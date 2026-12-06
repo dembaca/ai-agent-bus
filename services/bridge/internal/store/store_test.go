@@ -15,8 +15,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/message"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
 
 func open(t *testing.T) (*KV, *nats.Conn) {
@@ -448,5 +448,42 @@ func TestRT644ABadMadeUsernamesValue(t *testing.T) {
 	}
 	if made, err := kv.MadeUsernames(ctx, "agent-a"); err != nil || !slices.Equal(made, []string{"bb-alice-shop-a1b2"}) {
 		t.Fatalf("after the write: %v %v", made, err)
+	}
+}
+
+// RT-6.42 step 14: a person's last answer per ask, and a home's counted
+// answers, kept in the bucket across a restart.
+func TestTheAnswersAndTheCountedOnes(t *testing.T) {
+	kv, _ := open(t)
+	ctx := context.Background()
+	if _, ok, err := kv.Answer(ctx, "home", 7, "alice~k"); err != nil || ok {
+		t.Fatalf("none yet: %v %v", ok, err)
+	}
+	want := mirror.Answer{Post: "askpost", Choice: "go", Noted: true}
+	if err := kv.SetAnswer(ctx, "home", 7, "alice~k", want); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := kv.Answer(ctx, "home", 7, "alice~k"); err != nil || !ok || got != want {
+		t.Fatalf("the answer: %+v %v %v", got, ok, err)
+	}
+	if f, err := kv.Folds(ctx, "home"); err != nil || len(f) != 0 {
+		t.Fatalf("no folds yet: %+v %v", f, err)
+	}
+	folds := map[string]mirror.Fold{"alice~k": {Due: 60000, Seq: 9, Asks: []mirror.FoldedAsk{{Ask: 7, Choice: "go"}},
+		Listed: 10, More: 2}}
+	if err := kv.SetFolds(ctx, "home", folds); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := kv.Folds(ctx, "home"); err != nil || len(f) != 1 || f["alice~k"].More != 2 ||
+		f["alice~k"].Listed != 10 || f["alice~k"].Asks[0].Ask != 7 {
+		t.Fatalf("the folds: %+v %v", f, err)
+	}
+	// a write too big for the server is told apart from other failures
+	big := mirror.Fold{}
+	for i := range 40000 {
+		big.Asks = append(big.Asks, mirror.FoldedAsk{Ask: uint64(i), Choice: "go"})
+	}
+	if err := kv.SetFolds(ctx, "home", map[string]mirror.Fold{"bob": big}); !errors.Is(err, mirror.ErrFoldsTooBig) {
+		t.Fatalf("a write beyond the payload limit: %v", err)
 	}
 }

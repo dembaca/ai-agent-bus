@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus import lease, server
+from choirbus import lease, server
 
 from test_debug import chat, pinned  # noqa: F401 — fixtures
 
@@ -92,7 +92,7 @@ def test_the_instructions_say_a_home_over_nats_is_not_seen_in_mattermost(monkeyp
 
 def test_the_channel_tag_carries_shown_as_beside_the_author():
     """#66: the tag a pushed event arrives in shows a NATS sender's bot too; display only."""
-    from mattermost_ai_agent_bus import channel
+    from choirbus import channel
 
     post = {"id": "n1:home:7", "channel": "home", "author": "a" * 25,
             "shown_as": "agent-a", "message": "hi"}

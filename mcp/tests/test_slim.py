@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus import server, slim
-from mattermost_ai_agent_bus.client import ask_headline, post_of
+from choirbus import server, slim
+from choirbus.client import ask_headline, post_of
 
 from fakes import FakeChat
 
@@ -87,7 +87,7 @@ async def test_slim_puts_an_asks_title_after_the_mention_once():
 def test_the_hook_api_and_the_reminder_read_the_question_from_the_card():
     """RT-6.11 step 1: the hook API's posts carry a new ask's question after the
     mention; the open asks name it (RT-6.19)."""
-    from mattermost_ai_agent_bus import hookapi, tasks
+    from choirbus import hookapi, tasks
     assert hookapi._slim(post_of(NEW_ASK), set(), set(), set())["message"] == "\U0001F64B @dembaca — **Merge #4?**"
     assert [a["need"] for a in tasks.open_asks([post_of(NEW_ASK)], {"u1": "agent-x"})] == ["Merge #4?"]
 
@@ -254,7 +254,7 @@ async def test_reactions_show_on_any_post_not_only_an_ask():
 async def test_reactions_are_capped_with_the_trusted_first_and_counted():
     """200 reactions used to cost 13 KB on every read; the cap keeps the people who
     answered and says how many there were (the coordinator's first finding)."""
-    from mattermost_ai_agent_bus.model import Reaction
+    from choirbus.model import Reaction
     many = [Reaction(user_id=f"{i:026d}", post_id=RESULT_POST["id"], emoji_name="eyes",
                      create_at=i) for i in range(200)]
     p = await slim.post(_asker(), _reacted(RESULT_POST, (HUMAN, "thumbsup")))
@@ -695,7 +695,7 @@ def test_a_forged_note_in_the_middle_is_not_read_as_the_size():
     """The coordinator's finding: `_CUT_TOTAL` searched the whole text, so an author
     writing the note into a post had its number reported. Only the text's last line
     counts, and only when it is a note this module wrote."""
-    from mattermost_ai_agent_bus import slim as sm
+    from choirbus import slim as sm
 
     forged = "x" * 100 + "\n… (cut, 999999 bytes in all; get_thread n1:home:1)\n" + "y" * 3_000
     out = sm.cut(forged, "n1:home:1")

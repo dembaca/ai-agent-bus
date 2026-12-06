@@ -25,10 +25,10 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
 
 const exampleConf = "../../nats-server.example.conf"
@@ -681,6 +681,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			// it must not), and no consumer but its own.
 			pub := strings.Join(u.Permissions.Publish.Allow, " ")
 			for _, want := range []string{"$JS.ACK.BUS.bridge_home.>",
+				// its home's consumer's filters, checked for bus.ans (RT-6.42 step 14)
+				"$JS.API.CONSUMER.INFO.BUS.bridge_home",
 				"$JS.ACK.PRESENCE.bridge_presence.>", "$KV.BUS_BRIDGE.>",
 				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE",
 				// people onto NATS (RT-6.42)
@@ -932,7 +934,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			t.Fatalf("a notice kept: %v", err)
 		}
 	}
-	if err := mgr.EnsurePerson(ctx5(t), "person-alice", "alice", loginToken(newHost()), []string{"home"}, 8); err != nil {
+	if err := mgr.EnsurePerson(ctx5(t), "person-alice", consumers.Identity{Anchor: "alice"}, loginToken(newHost()), []string{"home"}, 8); err != nil {
 		t.Fatalf("a console login's consumers: %v", err)
 	}
 	served, stopServe := context.WithCancel(context.Background())

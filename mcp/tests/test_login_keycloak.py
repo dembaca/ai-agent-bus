@@ -23,7 +23,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import keystore, login
+from choirbus import keystore, login
 
 pytestmark = pytest.mark.keycloak
 
@@ -251,6 +251,24 @@ async def test_refresh_rotates_and_the_old_token_is_never_used_again(issuer):
     r3 = stored(store, issuer)
     assert r3 and r3 not in (r1, r2)
     assert rec.sent == [r1, r2]  # each one sent once, never again once replaced
+
+
+async def test_the_access_token_names_the_login_and_a_refresh_keeps_it(issuer):
+    """#628 (RT-6.43 step 2): the login service grants a person's answer right only within 600 s
+    of the token's `auth_time`, which the console reads from the access token, and which a
+    refresh must keep (a renewal is no new login). The realm's default scopes put it into the
+    access token (Keycloak 25 and later: the `basic` scope); this client stands for the
+    console's, whose standard flow writes the same claim."""
+    store, who, clock = keystore.Ephemeral(), Human("alice"), [time.time()]
+    lg = make(issuer, store, "alice", who, now=lambda: clock[0])
+    first = login.payload_of(await lg.access_token())
+    at = first.get("auth_time")
+    assert type(at) is int and 0 < at <= time.time() + 5, first.keys()
+    await asyncio.sleep(1.1)        # a refresh a second later would carry a newer time if it moved it
+    clock[0] += 290                 # 10 s left in the host's view: a refresh
+    second = login.payload_of(await lg.access_token())
+    assert second["iat"] > first["iat"] and second.get("auth_time") == at
+    assert who.events == ["waiting", "settled:approved"]  # a refresh, no second approval
 
 
 async def test_two_logins_on_one_directory_both_get_a_token_after_one_approval(issuer, tmp_path):

@@ -8,7 +8,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
 // lobbyRefused is the audit line of a lobby the owner is no member of.

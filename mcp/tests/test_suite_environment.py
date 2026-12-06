@@ -8,7 +8,7 @@ them; these tests pin that it does.
 
 import os
 
-from mattermost_ai_agent_bus.session_file import session_tie
+from choirbus.session_file import session_tie
 
 HARNESS_SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID")
 

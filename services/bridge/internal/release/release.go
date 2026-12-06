@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 // Handler answers the release record. Signers and Version come from the

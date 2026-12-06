@@ -44,6 +44,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"golang.org/x/time/rate"
+
+	"github.com/dembaca/choirbus/services/auth/internal/kvlist"
 )
 
 const (
@@ -127,7 +129,7 @@ type Record struct {
 func Config() jetstream.KeyValueConfig {
 	return jetstream.KeyValueConfig{
 		Bucket:       Bucket,
-		Description:  "ai-agent-bus theft notices for the console (RT-6.34); written only by the login service",
+		Description:  "Choirbus theft notices for the console (RT-6.34); written only by the login service",
 		History:      1,
 		TTL:          CopiedLife,
 		Storage:      jetstream.FileStorage,
@@ -321,16 +323,54 @@ func (s *Store) keep(ctx context.Context, anchor, kind, verdict, agent string, a
 	return "", false, errors.New("notices: no free key")
 }
 
+// listWait bounds trim's listing of an owner's records, and so does half of
+// the time the caller has left. A listing that stalls (#579: flow control the
+// connection may not answer) ends there and counts as short, while the
+// caller's context still has time to write the notice.
+var listWait = 2 * time.Second
+
+// listBound is the listing's context: listWait or half the caller's time
+// left, whichever is shorter.
+func listBound(ctx context.Context) (context.Context, context.CancelFunc) {
+	wait := listWait
+	if dl, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(dl)/2)
+	}
+	return context.WithTimeout(ctx, wait)
+}
+
+// ownKeys lists the owner's records for trim; none (nil, nil) means no trim.
+func (s *Store) ownKeys(ctx context.Context, anchor string) ([]string, error) {
+	// a listing that stalls ends at its own deadline, before the caller's,
+	// so the notice can still be written
+	lc, cancel := listBound(ctx)
+	defer cancel()
+	keys, err := kvlist.Keys(lc, s.kv, AnchorKey(anchor)+".*")
+	if errors.Is(err, jetstream.ErrNoKeysFound) {
+		return nil, nil
+	}
+	if err != nil && ctx.Err() == nil {
+		// a theft notice lost is worse than one over the cap: no trim, the
+		// notice is written all the same (#579). Also when the listing failed
+		// otherwise, as when its own bound ended while the watcher was still
+		// being made: the caller's context has time left to write.
+		event := "key listing failed"
+		if errors.Is(err, kvlist.ErrShortListing) {
+			event = "short key listing"
+		}
+		s.log.Warn("notices", "event", event, "anchor", strings.ReplaceAll(anchor, ".", "~"),
+			"error", err.Error())
+		return nil, nil
+	}
+	return keys, err
+}
+
 // trim makes room for one more record of the owner.
 func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
-	lister, err := s.kv.ListKeysFiltered(ctx, AnchorKey(anchor)+".*")
-	if errors.Is(err, jetstream.ErrNoKeysFound) {
-		return nil
-	}
+	keys, err := s.ownKeys(ctx, anchor)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lister.Stop() }()
 	type held struct {
 		key  string
 		rank int // the order they go in
@@ -342,7 +382,7 @@ func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
 		copied        // open, the copy: the last to go
 	)
 	var all []held
-	for k := range lister.Keys() {
+	for _, k := range keys {
 		e, err := s.kv.Get(ctx, k)
 		if errors.Is(err, jetstream.ErrKeyNotFound) {
 			continue
@@ -363,9 +403,6 @@ func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
 			h.rank = moved
 		}
 		all = append(all, h)
-	}
-	if err := ctx.Err(); err != nil {
-		return err // the listing may have stopped short
 	}
 	if len(all) < PerAnchor {
 		return nil

@@ -22,21 +22,21 @@ import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from mattermost_ai_agent_bus import owners
-from mattermost_ai_agent_bus.client import dm_partner, post_of, reaction_of, with_links
-from mattermost_ai_agent_bus.events import ChatEvent, PostEvent
-from mattermost_ai_agent_bus.ids import mm_name
-from mattermost_ai_agent_bus.mattermost_ws import event_of
-from mattermost_ai_agent_bus.model import (Channel, ChannelUser, FileInfo, Me, NotFound, Post, Reaction,
+from choirbus import owners
+from choirbus.client import dm_partner, post_of, reaction_of, with_links
+from choirbus.events import ChatEvent, PostEvent
+from choirbus.ids import mm_name
+from choirbus.mattermost_ws import event_of
+from choirbus.model import (Channel, ChannelUser, FileInfo, Me, NotFound, Post, Reaction,
                                            Thread, UnreadChannel)
-from mattermost_ai_agent_bus.session_file import SessionInfo
+from choirbus.session_file import SessionInfo
 
 if TYPE_CHECKING:
-    from mattermost_ai_agent_bus.compose import BusClient
-    from mattermost_ai_agent_bus.events import EventSource
-    from mattermost_ai_agent_bus.port import AttestedCircle, ChatPort
-    from mattermost_ai_agent_bus.registration import RegistrationPort
-    from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+    from choirbus.compose import BusClient
+    from choirbus.events import EventSource
+    from choirbus.port import AttestedCircle, ChatPort
+    from choirbus.registration import RegistrationPort
+    from choirbus.websocket_inbox import WebSocketInbox
 
 BOT = "u" * 26
 WORK = "c" * 26

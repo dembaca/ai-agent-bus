@@ -3,7 +3,7 @@
 # The build context is services/auth/, so the module's own go.mod is the only
 # one used:
 #
-#   docker build -f services/auth/Dockerfile -t ai-agent-bus-auth services/auth
+#   docker build -f services/auth/Dockerfile -t choirbus-auth services/auth
 #
 # Both stages pin their base image by digest: a tag can be moved, a digest
 # cannot, so the image changes only when this file changes.
@@ -24,7 +24,7 @@ COPY . .
 ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build \
         -trimpath \
-        -ldflags "-s -w -X github.com/dembaca/ai-agent-bus/services/auth/internal/httpserver.Version=${VERSION}" \
+        -ldflags "-s -w -X github.com/dembaca/choirbus/services/auth/internal/httpserver.Version=${VERSION}" \
         -o /out/authd ./cmd/authd
 
 # --- run ---------------------------------------------------------------------

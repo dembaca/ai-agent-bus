@@ -1,4 +1,4 @@
-module github.com/dembaca/ai-agent-bus/services/auth
+module github.com/dembaca/choirbus/services/auth
 
 go 1.27
 

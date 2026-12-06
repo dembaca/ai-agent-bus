@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
 
 // Reply is one carried post on <bus>.relay.dm.<agent>.<recipient's user id>.

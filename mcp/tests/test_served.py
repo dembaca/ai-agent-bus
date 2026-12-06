@@ -9,7 +9,7 @@ import json
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import served
+from choirbus import served
 
 VALUES = {
     "CB_LOGIN_ISSUER": "https://id.example.org/realms/bus",
@@ -180,6 +180,22 @@ def test_fetch_has_one_deadline_for_the_whole_request() -> None:
     with pytest.raises(served.Refused, match="not read within"):
         served.fetch("https://c.example.org/settings/v1", timeout=0.2, transport=httpx.MockTransport(slow))
     assert clock.monotonic() - started < 0.9
+
+
+def test_a_certificate_the_trust_store_does_not_know_names_its_cause() -> None:
+    """RT-6.48: the failed fetch says why when TLS was the cause, so a console behind a
+    private CA is told to set SSL_CERT_FILE, not left with a bare ConnectError."""
+    import ssl
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        tls = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        tls.verify_message = "unable to get local issuer certificate"
+        raise httpx.ConnectError(str(tls), request=request) from tls
+    with pytest.raises(served.Refused) as err:
+        served.fetch("https://c.example.org/settings/v1?secret=1", transport=httpx.MockTransport(refuse))
+    assert str(err.value) == ("not read (ConnectError: certificate verify failed: "
+                              "unable to get local issuer certificate)")
+    assert "secret" not in str(err.value)
 
 
 def test_the_worker_ends_itself_after_the_deadline() -> None:

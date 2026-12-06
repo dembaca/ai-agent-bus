@@ -11,7 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
 
 // usageOf is a bucket of used bytes in a limit.

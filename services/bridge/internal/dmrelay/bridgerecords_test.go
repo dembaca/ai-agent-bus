@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
 
 // A relayed DM reply (RT-6.47 step 4) as a host reads it (#566): the bytes

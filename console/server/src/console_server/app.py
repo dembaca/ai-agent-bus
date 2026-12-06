@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import auth, build, config, fleet, httpd, notices, pin, served, stats_view, telemetry
+from . import (answers, auth, build, config, fleet, httpd, marketplace, notices, pin, served, stats_view,
+               telemetry)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -66,9 +67,12 @@ STREAMS_PER_OPERATOR = 4            # every further stream answers 429
 SESSIONS_PER_OPERATOR = 4           # a fifth login closes the oldest (the
                                     # login service allows 8 per person)
 REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
-# What changes state, and so takes POST only: the logout, and the owner's "Seen"
-# on a theft notice (RT-6.34), the console's one write to the bus.
-POST_PATHS = ("/logout", "/v1/notices/confirm")
+# What changes state, and so takes POST only: the logout, the owner's "Seen"
+# on a theft notice (RT-6.34) and a person's answer to an agent's ask (RT-6.43
+# step 14), the console's two writes to the bus.
+POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer")
+ANSWER_PATH = "/v1/asks/answer"
+FRESH_LOGIN = "/login?fresh=1"      # login_stale's way out: Keycloak asks for the password
 CONFIRM_BURST = 5                   # "Seen" per session within the window
 CONFIRM_WINDOW_SEC = 5.0
 CONFIRM_SESSIONS_MAX = 1024         # sessions whose "Seen" times are kept
@@ -133,10 +137,16 @@ class Console:
         self.pin = pin.load(settings.pin_tag, settings.pin_commit,
                             settings.pin_tag_file, settings.release_signers_file)
         self._served = served.body(settings, self.pin)
+        # Claude Code's marketplace from the same pin object, so the two cannot
+        # differ, under the same rate bound (ADR-015, the addition of 2026-12-06)
+        self._market = marketplace.answer(settings.marketplace_name,
+                                          settings.marketplace_repo, self.pin)
         self.bound = served.Bound.of(settings.trusted_proxies)
         self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
                                       Awaitable[httpd.Response]]] = {
-            "/v1/notices/confirm": self._confirm_notice, served.PATH: self._settings}
+            "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
+            served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace}
+        self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
 
     @property
     def fleet(self) -> Fleet:
@@ -291,8 +301,9 @@ class Console:
         if self.settings.login_off:
             # tests and the mock's seam only, loopback by config: the
             # operator is a stand-in, never a logged-in person
+            # (signed in "now": it holds no NATS credential, so it answers nothing)
             return auth.Operator(username="nobody", display="nobody (login off)",
-                                 groups=())
+                                 groups=(), auth_time=time.time())
         return self.sessions.get(self._cookie_value(headers, COOKIE))
 
     def _session_token(self, headers: dict[str, str]) -> str | None:
@@ -327,6 +338,112 @@ class Console:
             return httpd.Response.json({"state": "unavailable"}, status=503, headers=API_HEADERS)
         return httpd.Response.json({"state": state}, status=200 if state == "confirmed" else 202,
                                    headers=API_HEADERS)
+
+    def _same_origin(self, headers: dict[str, str]) -> bool:
+        """The page's own fetch: Origin the console's own, Fetch Metadata same-origin (an
+        older browser that sends none passes on the Origin alone)."""
+        own = urlsplit(self.settings.public_url)
+        return (headers.get("origin", "") == f"{own.scheme}://{own.netloc}"
+                and headers.get("sec-fetch-site", "same-origin") == "same-origin")
+
+    def _answer_refused(self, reason: str, status: int,
+                        extra: dict[str, Any] | None = None) -> httpd.Response:
+        self.telemetry.note_answer_refused(reason)
+        return httpd.Response.json({"state": reason, **(extra or {})}, status=status,
+                                   headers=API_HEADERS)
+
+    async def _answer(self, query: dict[str, str],
+                      headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/asks/answer` (RT-6.43 step 14, #285): the operator's answer to an agent's
+        open ask over NATS, published under that person's own NATS credential on
+        `<bus>.ans.<home>.<anchor>`. The page's own fetch only (403), a session (401), JSON
+        of at most 512 bytes (415, 413, 400), a Keycloak login of at most 10 minutes (403
+        `login_stale`, with the path of a fresh login); the ask an open ask over NATS of an
+        agent that names the operator as owner or trusted (404), within 24 h (410), its
+        whole wording in the record, its agent reachable and on a release that reads
+        answers, the choice one it offers and the card hash the one the browser showed
+        (409); the login's credential still carrying its answer right, by its own record's
+        `answer_until` (403 `login_stale`: the login service grants the right only from a
+        login of the last 10 minutes and ends it with that window, #628); six answers a
+        minute per person, one per ten seconds per person and ask (429).
+        The same answer again within a minute returns the first result and publishes
+        nothing. 200 `confirmed` when the agent's ask record shows it within 5 s, else 202
+        `sent`: whether it approves is the asking agent's server's decision, never the
+        console's. A publish NATS refuses is never `sent`: 403 `login_stale`, or 503 when the
+        refusal cannot be told apart. One INFO line names home, ask, choice and anchor; never the card, a
+        token, a cookie or a key."""
+        if not self._same_origin(headers):
+            return self._answer_refused("cross_site", 403)
+        operator = self._operator(headers)
+        if operator is None:
+            self.telemetry.note_answer_refused("no_session")
+            return _unauthorized()
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._answer_refused("media_type", 415)
+        raw = headers.get(":body", "").encode("latin-1")
+        if len(raw) > answers.REQUEST_MAX:
+            return self._answer_refused("body", 413)
+        try:
+            req = answers.decode_request(raw)
+        except answers.BadRequest as exc:
+            return self._answer_refused("body", 400, {"why": str(exc)})
+        if not answers.login_fresh(operator.auth_time):
+            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
+        who = operator.sub or operator.username
+        repeated = await self._repeated(who, req)
+        if repeated is not None:
+            return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
+        view = self._view(self._session_token(headers))
+        state, target = view.answer_check(req)
+        if target is None:
+            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+        if not view.answer_right():
+            # the credential's own record: its answer right ended, or it has none (#628)
+            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
+        slot = self.answer_bounds.take(who, req)
+        if slot is None:
+            return self._answer_refused("rate", 429)
+        try:
+            sent = await view.answer_ask(req, target, answers.display_name(operator.display,
+                                                                           operator.username))
+        except BaseException:
+            self.answer_bounds.forget(who, req)
+            slot.cancel()
+            raise
+        if sent in ("unavailable", "refused"):
+            return self._answer_not_sent(who, req, slot, sent)
+        log.info("console answer: home %s ask %s choice %s by %s: %s", req.home, req.ask,
+                 req.choice, view.anchor(), sent)
+        result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
+        slot.set_result(result)
+        return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
+    def _answer_not_sent(self, who: str, req: answers.Request,
+                         slot: "asyncio.Future[answers.Result]", sent: str) -> httpd.Response:
+        """Nothing reached the agent: never 202 `sent` (#628). NATS refused the publish (the
+        credential has no answer right there: a stale login) is 403 `login_stale` with the
+        path of a fresh login; no connection, or a refusal that cannot be told apart, 503.
+        The next try is no repeat of this one."""
+        self.answer_bounds.forget(who, req)
+        if sent == "refused":
+            slot.set_result(answers.Result(403, {"state": "login_stale", "login": FRESH_LOGIN}))
+            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
+        slot.set_result(answers.Result(503, {"state": sent}))
+        return self._answer_refused("unavailable", 503)
+
+    async def _repeated(self, who: str, req: answers.Request) -> answers.Result | None:
+        """The first try's result for the same answer within a minute; None when there is
+        none, also when that first try was cancelled (its request ended without an answer),
+        so this one goes on as a new try rather than dropping its connection."""
+        first = self.answer_bounds.repeat(who, req)
+        if first is None:
+            return None
+        try:
+            return await asyncio.shield(first)
+        except asyncio.CancelledError:
+            if first.cancelled():
+                return None
+            raise
 
     def _confirm_allowed(self, token: str) -> bool:
         now = time.monotonic()
@@ -466,8 +583,8 @@ class Console:
             # a pin that does not verify makes the console no less ready
             if self.settings.nats_url and not await self._nats_reachable():
                 return httpd.Response.text("the NATS server does not answer\n"
-                                           + self.pin.health(), 503)
-            return httpd.Response.text("ok\n" + self.pin.health())
+                                           + self._health(), 503)
+            return httpd.Response.text("ok\n" + self._health())
         if path == "/livez":
             # liveness: the process serves; every reader retries on its own
             return httpd.Response.text("ok")
@@ -612,12 +729,36 @@ class Console:
         """RT-6.48: the served settings, public and from memory, under the
         endpoint's own rate bound; no CORS header, so no other site's page
         reads them in a browser."""
+        if refused := self._too_many(headers):
+            return refused
+        return httpd.Response(status=200, body=self._served,
+                              content_type="application/json", headers=API_HEADERS)
+
+    async def _marketplace(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """Claude Code's marketplace from the verified pin, public and from
+        memory, under the served settings' rate bound, no CORS header; no
+        repository set: not found, as any unknown path."""
+        if self._market is None:
+            return httpd.Response.text("not found", 404)
+        if refused := self._too_many(headers):
+            return refused
+        m = self._market
+        return httpd.Response(status=m.status, body=m.body, content_type=m.content_type,
+                              headers=API_HEADERS)
+
+    def _too_many(self, headers: dict[str, str]) -> httpd.Response | None:
+        """The 429 of the served settings' rate bound, one bucket for both
+        public paths; None when the request may pass."""
         wait = self.bound.admit(headers.get(":peer", ""), headers.get("x-forwarded-for", ""))
         if wait:
             return httpd.Response.json({"error": "too many requests"}, 429,
                                        API_HEADERS + (("Retry-After", served.retry_after(wait)),))
-        return httpd.Response(status=200, body=self._served,
-                              content_type="application/json", headers=API_HEADERS)
+        return None
+
+    def _health(self) -> str:
+        """The health answer's lines after its first: the pin's and the
+        marketplace's state, never a reason's detail."""
+        return self.pin.health() + "\n" + marketplace.health(self._market)
 
     # --- the login flow -------------------------------------------------------------------
 
@@ -643,8 +784,11 @@ class Console:
             # login state by filling the table (RISK-24)
             return httpd.Response.text("too many logins; wait a minute", 429)
         self._state_rate.append(now)
+        # fresh=1: the realm asks for the password again, for an answer that needs a
+        # login of at most 10 minutes (RT-6.43 step 14)
         url, state, verifier = auth.login_url(self.endpoints, self.settings.client_id,
-                                              f"{self.base()}/callback")
+                                              f"{self.base()}/callback",
+                                              fresh=query.get("fresh") == "1")
         browser, labels = self._flow_list(headers)
         browser = browser or secrets.token_urlsafe(16)
         held = [x for x in labels if x != state[:8]] + [state[:8]]
@@ -794,6 +938,12 @@ class Console:
             ("Set-Cookie", self._cookie(COOKIE, token, int(s.session_sec))),
             *done, self._guard(False))
         log.info("console login: %s", operator.username)
+        if operator.auth_time <= 0:
+            # Without it no login is ever fresh, and the person would loop through the
+            # password prompt on every answer (RT-6.43 step 14, console/server/README.md).
+            log.warning("console login: %s: the access token carries no auth_time, so this person"
+                        " cannot answer asks from the console; give the console's client the"
+                        " realm's \"basic\" client scope", operator.username)
         return response
 
     def _fault(self, exc: Exception, done: tuple[tuple[str, str], ...]

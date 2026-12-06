@@ -89,7 +89,7 @@ async def console() -> Console:
 async def test_healthz(console: Console) -> None:
     status, headers, body = await get(console, "/healthz")
     assert status == 200
-    assert body == b"ok\npin: no pin"   # the pin's state is named (RT-6.48)
+    assert body == b"ok\npin: no pin\nmarketplace: off"   # the pin's state is named (RT-6.48)
 
 
 async def test_me_answers_the_stand_in_operator(console: Console) -> None:
@@ -156,7 +156,7 @@ async def test_goals_answer_empty_with_a_reason_and_refuse_an_unknown_grouping(c
 async def test_goals_answer_the_records_of_the_homes_in_view(console: Console) -> None:
     """#326, RT-6.43 step 13: the route answers what the session's book holds for a home in
     view, grouped as asked; the reader of the stand-in is off, which the reason says."""
-    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from choirbus.natsbus import encode_claim
     from test_asks_stats import A, ack, fleet_with
     view = console.standin
     view.fleet = fleet_with()

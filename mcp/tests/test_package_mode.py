@@ -15,10 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import entry, hostsettings, pins, release, server, served
+from choirbus import entry, hostsettings, pins, release, server, served
 
 MCP = Path(__file__).resolve().parents[1]
-SRC = MCP / "src" / "mattermost_ai_agent_bus"
+SRC = MCP / "src" / "choirbus"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
@@ -50,10 +50,10 @@ def test_rt_6_20_the_skill_comes_from_the_own_package_else_the_tree(tmp_path, mo
     """RT-6.20 and RT-6.27 step 1: the wheel's copy first, the checkout's beside it
     otherwise; a checkout's package directory holds none."""
     assert not (SRC / "skills").exists(), "a checkout's package carries no skill copy"
-    assert release.SKILL_FILE == MCP.parent / "skills" / "ai-agent-bus" / "SKILL.md"
-    packaged = tmp_path / "pkg" / "skills" / "ai-agent-bus" / "SKILL.md"
+    assert release.SKILL_FILE == MCP.parent / "skills" / "choirbus" / "SKILL.md"
+    packaged = tmp_path / "pkg" / "skills" / "choirbus" / "SKILL.md"
     monkeypatch.setattr(release, "PACKAGED_SKILL", packaged)
-    assert release._skill_file() == MCP.parent / "skills" / "ai-agent-bus" / "SKILL.md"
+    assert release._skill_file() == MCP.parent / "skills" / "choirbus" / "SKILL.md"
     packaged.parent.mkdir(parents=True)
     packaged.write_text("the package's skill")
     assert release._skill_file() == packaged
@@ -78,9 +78,9 @@ def test_rt_6_20_the_wheel_carries_the_skill_and_the_lock():
     with a real install from git in the build PR, #464)."""
     wheel = tomllib.loads((MCP / "pyproject.toml").read_text())["tool"]["hatch"]["build"]["targets"]["wheel"]
     assert wheel["force-include"] == {
-        "../skills/ai-agent-bus/SKILL.md": "mattermost_ai_agent_bus/skills/ai-agent-bus/SKILL.md",
-        "uv.lock": "mattermost_ai_agent_bus/uv.lock"}
-    assert release.PACKAGED_SKILL.relative_to(release.PACKAGE_DIR) == Path("skills/ai-agent-bus/SKILL.md")
+        "../skills/choirbus/SKILL.md": "choirbus/skills/choirbus/SKILL.md",
+        "uv.lock": "choirbus/uv.lock"}
+    assert release.PACKAGED_SKILL.relative_to(release.PACKAGE_DIR) == Path("skills/choirbus/SKILL.md")
     assert release.PACKAGED_LOCK.relative_to(release.PACKAGE_DIR) == Path("uv.lock")
 
 
@@ -117,7 +117,7 @@ LOCK = """version = 1
 requires-python = ">=3.11"
 
 [[package]]
-name = "mattermost-ai-agent-bus"
+name = "choirbus"
 version = "0.110.0"
 source = { editable = "." }
 dependencies = [
@@ -178,7 +178,7 @@ DATA = tomllib.loads(LOCK)
 MAC = {"sys_platform": "darwin", "python_full_version": "3.13.1", "python_version": "3.13",
        "implementation_name": "cpython", "platform_python_implementation": "CPython", "os_name": "posix"}
 FULL = {"httpx": "0.28.1", "typing-extensions": "4.16.0", "mcp": "2.3.0", "pyjwt": "2.15.1",
-        "cryptography": "50.0.2", "mattermost-ai-agent-bus": "9.9.9"}
+        "cryptography": "50.0.2", "choirbus": "9.9.9"}
 VCS = {"url": "https://github.com/dembaca/ai-agent-bus", "subdirectory": "mcp",
        "vcs_info": {"vcs": "git", "commit_id": COMMIT, "requested_revision": COMMIT}}
 
@@ -232,7 +232,7 @@ def test_rt_6_20_a_required_distribution_that_is_missing_refuses():
     installed; the dev group, another platform's and an undecided edge are not needed."""
     less = {k: v for k, v in FULL.items() if k != "cryptography"}
     assert pins.differ(DATA, less, MAC) == ["cryptography (missing)"]
-    assert pins.differ(DATA, {"mattermost-ai-agent-bus": "1"}, MAC) == [
+    assert pins.differ(DATA, {"choirbus": "1"}, MAC) == [
         "cryptography (missing)", "httpx (missing)", "mcp (missing)", "pyjwt (missing)", "typing-extensions (missing)"]
 
 
@@ -315,8 +315,8 @@ def test_rt_6_20_the_check_runs_before_any_third_party_import():
              "    mods = {m.split('.')[0] for m in sys.modules}\n"
              "    return {m for m in mods if m not in sys.stdlib_module_names and not m.startswith('_')}\n"
              "before = third()\n"
-             "import mattermost_ai_agent_bus.entry, mattermost_ai_agent_bus.pins\n"
-             "print(sorted(third() - before - {'mattermost_ai_agent_bus'}))\n")
+             "import choirbus.entry, choirbus.pins\n"
+             "print(sorted(third() - before - {'choirbus'}))\n")
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]", out
     source = (SRC / "entry.py").read_text()
@@ -324,11 +324,11 @@ def test_rt_6_20_the_check_runs_before_any_third_party_import():
 
 
 def test_rt_6_20_the_entry_point_refuses_the_start_with_the_reason_first(monkeypatch, capsys):
-    from mattermost_ai_agent_bus import config
+    from choirbus import config
     monkeypatch.setattr(pins, "check", lambda: "installed dependencies differ: httpx")
     monkeypatch.setattr(config, "check", lambda: pytest.fail("the check comes first"))
     monkeypatch.setattr(entry, "serve", lambda: pytest.fail("the server must not start"))
     with pytest.raises(SystemExit) as stop:
         entry.main([])
     assert stop.value.code == 1
-    assert "ai-agent-bus: installed dependencies differ: httpx" in capsys.readouterr().err
+    assert "choirbus: installed dependencies differ: httpx" in capsys.readouterr().err

@@ -15,8 +15,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from mattermost_ai_agent_bus import askroute, attest, lease, server, session_file
-from mattermost_ai_agent_bus.client import MattermostAdapter, post_of
+from choirbus import askroute, attest, lease, server, session_file
+from choirbus.client import MattermostAdapter, post_of
 
 from fakes import WORK, FakeChat
 
@@ -228,7 +228,7 @@ async def test_a_record_by_someone_not_trusted_is_ignored_and_logged_once(pinned
     c.mode_records[WORK] = record("direct", set_at=1000)
     await askroute.refresh(c, BOT, WORK)
     c.mode_records[WORK] = record("coordinator", set_at=2000, by=OTHER, name="visitor")
-    with caplog.at_level(logging.INFO, logger="mattermost_ai_agent_bus.askroute"):
+    with caplog.at_level(logging.INFO, logger="choirbus.askroute"):
         for _ in range(3):
             assert await askroute.refresh(c, BOT, WORK) is False
     assert sum("not a trusted human" in r.getMessage() for r in caplog.records) == 1

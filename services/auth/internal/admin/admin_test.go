@@ -18,9 +18,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 func ctx(t *testing.T) context.Context {

@@ -30,7 +30,7 @@
     "version": "",
     "openAsks": 1,
     "asksForOperator": null,
-    "helloAt": 1763980760000,
+    "helloAt": 1763980000000,
     "lastPostAt": 1763980700000,
     "helloPostId": "",
     "tasks": []
@@ -72,7 +72,7 @@
         "version": "",
         "openAsks": 1,
         "asksForOperator": null,
-        "helloAt": 1763980760000,
+        "helloAt": 1763980000000,
         "lastPostAt": 1763980700000,
         "helloPostId": "",
         "tasks": []
@@ -123,7 +123,10 @@
         "go",
         "no-go"
       ],
-      "chosen": null
+      "chosen": null,
+      "sha256": "17cb6bd5aa796ce5e91ce3516c2c0de82c9bba14c526b0155e4f73f63d5d95d5",
+      "cut": false,
+      "console_answer": false
     }
   },
   "askOverNats": {
@@ -151,7 +154,10 @@
         "Tomorrow",
         "Next week"
       ],
-      "chosen": "Tomorrow"
+      "chosen": "Tomorrow",
+      "sha256": "c8f7055426dd4e4c66a698d6ba1dcf749207a61470d124cc32a653ec77bcbac0",
+      "cut": false,
+      "console_answer": false
     }
   },
   "me": {
@@ -831,6 +837,7 @@
         "ovh": 21230,
         "coord": 4460
       },
+      "tok24hEq": 14700,
       "tok7d": {
         "all": 92100,
         "in": 1200,
@@ -870,8 +877,12 @@
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
-        "tokens": null,
-        "tokensAgents": 0
+        "tokens": 92100,
+        "tokensAgents": 1,
+        "tokensSeen": 1,
+        "tokensEq": 14700,
+        "tokensEqAgents": 1,
+        "tokensEqRaw": 92100
       }
     ],
     "glance": {
@@ -890,8 +901,12 @@
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
-        "tokens": null,
-        "tokensAgents": 0
+        "tokens": 92100,
+        "tokensAgents": 1,
+        "tokensSeen": 1,
+        "tokensEq": 14700,
+        "tokensEqAgents": 1,
+        "tokensEqRaw": 92100
       },
       "flock": {
         "total": 1,
@@ -908,8 +923,12 @@
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
-        "tokens": null,
-        "tokensAgents": 0
+        "tokens": 92100,
+        "tokensAgents": 1,
+        "tokensSeen": 1,
+        "tokensEq": 14700,
+        "tokensEqAgents": 1,
+        "tokensEqRaw": 92100
       },
       "asks": {
         "forYou": 0,

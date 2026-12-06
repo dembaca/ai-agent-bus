@@ -24,8 +24,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/theft"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // Lifetime of an issued user JWT, counted from the check (ADR-014, point 7):
@@ -128,18 +129,94 @@ type Consumers interface {
 	// ReconcileGoals also says whether this login made or checked the agent's
 	// goals consumer for its home: only then may the credential read
 	// deliver.<agent>.goals (RT-6.46 step 4).
-	ReconcileGoals(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) (goals bool, err error)
+	// The consumers carry the identity in their metadata, for the brake's sweep (#336).
+	ReconcileGoals(ctx context.Context, agent, owner string, id consumers.Identity, channels []string, home string,
+		since map[string]uint64) (goals bool, err error)
+}
+
+// AnchorReader is an optional part of what SetAnchors is given (directory.Anchors has it): the
+// anchor the directory holds for a `sub`, read without writing, so the emergency brake holds a
+// known identity by its anchor before the login writes anything (#336).
+type AnchorReader interface {
+	Known(ctx context.Context, sub string) (anchor string, ok bool, err error)
+}
+
+// anchorOf is the identity's anchor: the owner's name without a directory,
+// else the one the directory holds or gives a new identity (RT-6.39 step 2).
+// A new identity's first anchor, just written, is refused when a brake line
+// names it (#336); the anchor comes back with the error for the log.
+func (s *Service) anchorOf(ctx context.Context, id token.Identity) (string, error) {
+	anchor := id.Owner
+	if ah := s.anchorHook(); ah != nil {
+		var err error
+		if anchor, err = ah.Anchor(ctx, id.Subject, id.Owner); err != nil {
+			return "", fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
+		}
+	}
+	if by := s.brake.Holds("", anchor, ""); by != "" {
+		s.logHold(by, id, anchor)
+		return anchor, ErrStopped
+	}
+	return anchor, nil
+}
+
+// braked refuses an identity the emergency brake holds (RT-6.39 step 4): by its `sub`, by the
+// anchor the directory holds for it (without a directory its username, as before ADR-016), and
+// while holdsByName is on by today's username. It reads the directory only when the brake has a
+// line, and a read that fails refuses the login. A hold by the username alone is logged with the
+// line that keeps holding the identity once the name match is gone (0.113.0).
+func (s *Service) braked(ctx context.Context, id token.Identity) error {
+	if !s.brake.Keyed() {
+		return nil
+	}
+	known := id.Owner
+	if ah := s.anchorHook(); ah != nil {
+		known = ""
+		if ar, ok := ah.(AnchorReader); ok {
+			a, ok, err := ar.Known(ctx, id.Subject)
+			if err != nil {
+				return fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
+			}
+			if ok {
+				known = a
+			}
+		}
+	}
+	by := s.brake.Holds(id.Subject, known, id.Owner)
+	if by == "" {
+		return nil
+	}
+	s.logHold(by, id, known)
+	return ErrStopped
+}
+
+// logHold logs a hold of the brake with the key that matched; a hold by the
+// username alone also with the identity's anchor and the line that keeps
+// holding it once the name match is gone (0.113.0). Agent and console logins
+// alike (#336).
+func (s *Service) logHold(by string, id token.Identity, anchor string) {
+	s.log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor)
+	switch {
+	case by == ByName && anchor == "":
+		// A new identity: its first login takes this name as its anchor when the name is free,
+		// so the line holds it then too; the sub line holds it in any case.
+		s.log.Warn("emergency brake: held by the username alone; a new identity, whose first anchor is this name when it is free",
+			"owner", id.Owner, "line", subPrefix+id.Subject)
+	case by == ByName:
+		s.log.Warn("emergency brake: held by the username alone; from 0.113.0 only the anchor or the sub holds",
+			"owner", id.Owner, "anchor", anchor, "line", subPrefix+id.Subject)
+	}
 }
 
 // reconcile makes the agent's consumers and, when this login did not make or check its goals
 // consumer (a goals consumer it could not remove or update may still carry another home's
 // record), denies the credential deliver.<agent>.goals (RT-6.46 step 4).
-func (s *Service) reconcile(ctx context.Context, uc *jwt.UserClaims, agent, owner, anchor string, channels []string,
-	home string, since map[string]uint64) error {
+func (s *Service) reconcile(ctx context.Context, uc *jwt.UserClaims, agent, owner string, id consumers.Identity,
+	channels []string, home string, since map[string]uint64) error {
 	goals := false
 	if c := s.consumerHook(); c != nil {
 		var err error
-		if goals, err = c.ReconcileGoals(ctx, agent, owner, anchor, channels, home, since); err != nil {
+		if goals, err = c.ReconcileGoals(ctx, agent, owner, id, channels, home, since); err != nil {
 			return fmt.Errorf("consumers could not be made: %w", err)
 		}
 	}
@@ -464,24 +541,20 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		return "", nil, err
 	}
 	who := []any{"host_nkey", host}
-	if err := s.brake.Check(""); err != nil {
-		return "", who, err
+	if err := s.brake.Stopped(); err != nil {
+		return "", append(who, "brake", ByAll), err
 	}
 	id, err := s.verifier.Verify(ctx, hello.Token)
 	if err != nil {
 		return "", who, err
 	}
-	// The brake holds names (the owner's username), before anything is written.
-	if err := s.brake.Check(id.Owner); err != nil {
+	// The brake holds the identity (#336), before anything is written.
+	if err := s.braked(ctx, id); err != nil {
 		return "", append(who, "owner", id.Owner, "sub", id.Subject), err
 	}
-	anchor := id.Owner
-	ah := s.anchorHook()
-	if ah != nil {
-		if anchor, err = ah.Anchor(ctx, id.Subject, id.Owner); err != nil {
-			return "", append(who, "owner", id.Owner, "sub", id.Subject),
-				fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
-		}
+	anchor, err := s.anchorOf(ctx, id)
+	if err != nil {
+		return "", append(who, "owner", id.Owner, "sub", id.Subject, "anchor", anchor), err
 	}
 	agent := s.cfg.NamePrefix + name(anchor, host, hello.Session)
 	who = append(who, "owner", id.Owner, "sub", id.Subject, "jti", id.ID, "agent", agent)
@@ -501,7 +574,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	}
 	// Only a credential that is issued writes the chat account's record
 	// (RT-6.42): a refused one leaves the directory as it is.
-	if ai, ok := ah.(AccountIndex); ok && id.ChatProven {
+	if ai, ok := s.anchorHook().(AccountIndex); ok && id.ChatProven {
 		if err := ai.Account(ctx, id.Subject, id.Owner); err != nil {
 			return "", append(who, "owner", id.Owner, "sub", id.Subject),
 				fmt.Errorf("%w: account index: %v", token.ErrDirectory, err)
@@ -538,7 +611,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
-	if err := s.reconcile(ctx, uc, agent, id.Owner, anchor, channels, home, hello.Since); err != nil {
+	if err := s.reconcile(ctx, uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
 		return "", who, err
 	}
 	// Encode stamps uc.IssuedAt anew from its own clock read, which can lie a

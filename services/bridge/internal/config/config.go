@@ -3,6 +3,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/netip"
@@ -13,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/netloc"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/signing"
+	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
+	"github.com/dembaca/choirbus/services/bridge/internal/signing"
 )
 
 // Config is the bridge's whole configuration.
@@ -77,6 +78,32 @@ type Config struct {
 	// disables a bot the bridge made once its agent showed no presence for
 	// longer (RT-6.44 step 8). Only with AdminToken.
 	BotKeep time.Duration
+	// CrownBeat is CB_CROWN_BEAT_SEC, the hosts' own setting, no CB_BRIDGE_ one:
+	// how often a crown holder renews its crown, read as lease.crown_beat_sec
+	// reads it (unset 60 s, digits at least 15 s; any other value refused). A
+	// handover names its taker the holder for two beats (RT-6.38 step 12, #597);
+	// set it alike on the hosts and the bridge, or the bridge's bound is longer
+	// or shorter than theirs.
+	CrownBeat time.Duration
+}
+
+// MaxCrownBeat is the longest crown beat the bridge takes, in seconds: a day.
+const MaxCrownBeat = 86400
+
+// CrownBeat reads CB_CROWN_BEAT_SEC as the MCP server's lease.crown_beat_sec:
+// unset or empty is 60 s, digits 0-9 are seconds, at least 15. Any other value
+// is refused, not read as 60 s: Python's isdigit also takes other scripts'
+// digits, and its int has no bound, so the two sides could differ unseen.
+func CrownBeat(v string) (time.Duration, error) {
+	if v == "" {
+		return 60 * time.Second, nil
+	}
+	n, err := strconv.Atoi(v)
+	if strings.Trim(v, "0123456789") != "" || err != nil || n > MaxCrownBeat {
+		return 0, fmt.Errorf("CB_CROWN_BEAT_SEC %q is no number of seconds: digits 0-9 only, at most %d",
+			v, MaxCrownBeat)
+	}
+	return time.Duration(max(15, n)) * time.Second, nil
 }
 
 // The keep time's default and minimum (RT-6.44 step 8), the one source the
@@ -119,6 +146,8 @@ func Load(env *Env) (Config, error) {
 	// new in #151 step 2: no old spelling
 	botKeep := strings.TrimSpace(get("CB_BRIDGE_MM_BOT_KEEP", ""))
 	consoleURL := strings.TrimSpace(get("CB_BRIDGE_CONSOLE_URL", ""))
+	crownBeat, beatErr := CrownBeat(get("CB_CROWN_BEAT_SEC", ""))
+	bad = cmp.Or(bad, beatErr) // the first error wins
 	c := Config{
 		NATSURL:     strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
 		SeedFile:    strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
@@ -148,6 +177,7 @@ func Load(env *Env) (Config, error) {
 		ReleaseSignersFile:  releaseSigners,
 		ReleaseVersion:      releaseVersion,
 		ReleaseWithdrawn:    releaseWithdrawn,
+		CrownBeat:           crownBeat,
 	}
 	if bad != nil {
 		return Config{}, bad

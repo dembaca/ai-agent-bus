@@ -7,7 +7,7 @@ piece 9, lease._beats). With a bot every answer is as before. Switched on by pla
 the flip.
 
 Unit tests on the fake NATS bus of test_nats_port.py with every plan B piece on and every
-Mattermost call of the adapter failing the test; with MM_TEST_NATS=1 and CB_NATS_SERVER one test
+Mattermost call of the adapter failing the test; with CB_TEST_NATS=1 and CB_NATS_SERVER one test
 against a real nats-server (the rig of test_planb_piece12.py)."""
 
 from __future__ import annotations
@@ -28,13 +28,13 @@ from test_planb_gate5_replay import History
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 from test_planb_piece14 import _real
 
-from mattermost_ai_agent_bus import (
+from choirbus import (
     channel, hookapi, identity, lease, natsbus, nobot, ownpost, server, session_file, unread, watermark,
 )
-from mattermost_ai_agent_bus import nats_port
-from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.model import Post, Reaction
-from mattermost_ai_agent_bus.natsbus import PersonEvent, PersonMessage
+from choirbus import nats_port
+from choirbus.events import PostEvent, ReactionEvent
+from choirbus.model import Post, Reaction
+from choirbus.natsbus import PersonEvent, PersonMessage
 
 ALL = ",".join(str(p) for p in range(1, 14))
 HOME_ID = "h" * 26
@@ -298,7 +298,7 @@ async def test_without_the_mirror_nothing_runs_and_bus_info_says_why(
     """RT-6.6 step 13: piece 9 off (or not readable) for a session without a bot: no status,
     no crown, no heartbeat (each would need Mattermost), logged once, and bus_info names it."""
     b = await BotLess(monkeypatch, pieces=",".join(str(p) for p in range(1, 14) if p != 9)).ready()
-    with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.lease"):
+    with caplog.at_level(logging.WARNING, logger="choirbus.lease"):
         await lease.set_status(b.port, "working", "proj")  # type: ignore[arg-type]
         assert await lease.command(b.port, "tick") == ""  # type: ignore[arg-type]
         await lease.nats_beat(b.port)  # type: ignore[arg-type]
@@ -308,7 +308,7 @@ async def test_without_the_mirror_nothing_runs_and_bus_info_says_why(
     monkeypatch.setattr(server, "_get_client", lambda: b.port)
     import json
     info = json.loads(await server.bus_info())
-    assert info["bot"] is None and info["no_bot"] == nobot.reason()
+    assert info["bot"] is None and info["no_bot"] == nobot.STATE  # #637: the state, not the refusal
     assert info["nats_name"] == NAME_ME and info["heartbeat_off"] == lease.beat_off()
     assert b.calls == []
 
@@ -371,7 +371,7 @@ async def test_the_start_cursor_without_a_bot_is_the_read_mark_of_the_nats_name(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.2 step 9, #213: a session without a bot (piece 14a's deferred start) restarts its
     consumers after the read mark keyed by its NATS name, as a bot's after its bot id."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     made: list[dict[str, Any]] = []
     port, inner, _ = make(bus=False)
@@ -480,7 +480,7 @@ async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatc
     assert byes == [NAME_ME]
 
 
-# --- against a real nats-server (MM_TEST_NATS=1) ----------------------------------------------
+# --- against a real nats-server (CB_TEST_NATS=1) ----------------------------------------------
 
 async def test_real_nats_a_session_without_a_bot_has_a_hook_api(
         rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, serve: Any) -> None:  # noqa: F811
@@ -538,7 +538,7 @@ async def test_the_counters_of_a_session_without_a_bot_are_keyed_by_its_name(
         bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.9, RT-6.2 step 9 (review of #342): a stale CB_MM_BOT_USER_ID must not key the counters of
     a session decided without a bot; before the decision, and with a bot, the env still comes first."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
 
     monkeypatch.setenv("CB_MM_BOT_USER_ID", "u" * 26)
     assert stats.bot_id() == NAME_ME  # held without a bot: the name nobot.hold set

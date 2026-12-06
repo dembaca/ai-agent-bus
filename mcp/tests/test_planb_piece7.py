@@ -7,7 +7,7 @@ asked on Mattermost before the switch, and the link `🙋 ask <id>` in a person'
 
 The switch is planb.on(7, channel) (RT-6.39 step 5); CB_PLANB_TEST="7" turns it on here. Unit
 tests drive a NatsPort over a fake bus beside a chat that records every Mattermost call; with
-MM_TEST_NATS=1 and CB_NATS_SERVER a real nats-server carries the reply and the reaction as the
+CB_TEST_NATS=1 and CB_NATS_SERVER a real nats-server carries the reply and the reaction as the
 bridge reads them.
 """
 
@@ -24,11 +24,11 @@ from test_nats_port import ME, _settings
 from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_piece6 import Recording, Records, _att
 
-from mattermost_ai_agent_bus import a2a, asks, natsbus, planb, server
-from mattermost_ai_agent_bus import requests as bridge_requests
-from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.nats_port import NatsEvents, NatsPort, NatsPortError, parse_post_id
-from mattermost_ai_agent_bus.natsbus import Event, Message, MessageError, NatsSettings, decode, encode
+from choirbus import a2a, asks, natsbus, planb, server
+from choirbus import requests as bridge_requests
+from choirbus.events import PostEvent, ReactionEvent
+from choirbus.nats_port import NatsEvents, NatsPort, NatsPortError, parse_post_id
+from choirbus.natsbus import Event, Message, MessageError, NatsSettings, decode, encode
 
 HUMAN = "h" * 26  # dembaca's Mattermost account
 PERSON_POST = "q" * 26  # a person's post in the home
@@ -237,7 +237,7 @@ async def test_on_the_asks_link_in_a_persons_thread_goes_over_nats(monkeypatch: 
 
 
 async def test_on_a_receipt_on_a_persons_post_goes_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mattermost_ai_agent_bus import receipt
+    from choirbus import receipt
     port, inner, fake = _world(monkeypatch)
     await receipt._react(port, [PERSON_POST], receipt.Mark.SEEN)
     assert [s[:3] for s in fake.sent] == [("react_mm", "home", PERSON_POST)]

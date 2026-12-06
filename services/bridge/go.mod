@@ -1,4 +1,4 @@
-module github.com/dembaca/ai-agent-bus/services/bridge
+module github.com/dembaca/choirbus/services/bridge
 
 go 1.27
 

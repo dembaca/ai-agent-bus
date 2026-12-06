@@ -17,7 +17,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from mattermost_ai_agent_bus import served as host_served
+from choirbus import served as host_served
 
 from console_server import auth, config, fingerprint, served, telemetry
 from console_server.app import Console
@@ -408,11 +408,11 @@ async def test_the_pin_as_served_and_in_the_health_answer(settings: config.Setti
         if status is None:
             assert data["pin"] == {"tag": "v0.109.0", "commit": REAL_COMMIT}
             assert "pin_status" not in data
-            assert health == "ok\npin: verified"
+            assert health == "ok\npin: verified\nmarketplace: off"
         else:
             assert data["pin"] is None and data["pin_status"] == status
-            assert health == ("ok\npin: no pin" if status == "no pin"
-                              else f"ok\npin: not verified: {status}")
+            assert health == ("ok\npin: no pin\nmarketplace: off" if status == "no pin"
+                              else f"ok\npin: not verified: {status}\nmarketplace: off")
         assert status is None or str(FIX) not in body.decode()
     finally:
         await c.stop()

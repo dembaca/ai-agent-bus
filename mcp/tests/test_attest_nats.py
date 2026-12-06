@@ -14,8 +14,8 @@ from fakes import BOT
 from test_crown_nats import HUMAN, NAME_A, NAME_B, NAME_ME, World, _file_crown, claimant
 from test_natsbus import T0, FakeMsg, _presence, _presence_reply, _unit_bus
 
-from mattermost_ai_agent_bus import compose, lease, owners
-from mattermost_ai_agent_bus.natsbus import Attestation, MessageError, NatsSettings, build_hello, decode_attestation
+from choirbus import compose, lease, owners
+from choirbus.natsbus import Attestation, MessageError, NatsSettings, build_hello, decode_attestation
 
 AGENT = "agent-them"
 
@@ -38,7 +38,7 @@ async def feed(bus: Any, data: bytes, seq: int = 1, t: float = T0, agent: str = 
 
 
 async def presence_of_owner(bus: Any, token: str, seq: int = 1, t: float = T0) -> None:
-    from mattermost_ai_agent_bus.natsbus import encode_presence
+    from choirbus.natsbus import encode_presence
     await bus._on_presence_msg(FakeMsg(f"presence.{token}.{AGENT}", _presence_reply(bus, seq, seq, t),
                                        encode_presence("online")))
 
@@ -345,7 +345,7 @@ async def test_a_record_for_another_anchor_is_foreign_even_without_my_own_record
 # --- the cut list of the host -----------------------------------------------------------------------
 
 def test_the_hello_says_when_the_host_cut_its_trusted_list() -> None:
-    from mattermost_ai_agent_bus.natsbus import normalise_trusted
+    from choirbus.natsbus import normalise_trusted
     assert normalise_trusted(["@Alice", "alice", "", "bob"]) == (("alice", "bob"), False)
     assert normalise_trusted(["alice", "Bad Name"]) == (("alice",), True)
     assert normalise_trusted([f"u{i}" for i in range(33)])[1] is True
@@ -362,7 +362,7 @@ def test_the_hello_says_when_the_host_cut_its_trusted_list() -> None:
 
 
 async def test_the_bus_puts_the_cut_into_the_hello_it_sends(monkeypatch: pytest.MonkeyPatch) -> None:
-    import mattermost_ai_agent_bus.natsbus as nb
+    import choirbus.natsbus as nb
     seen: list[bool] = []
     real = nb.build_hello
 
@@ -387,7 +387,7 @@ SUB1, SUB2 = "0b6f3c1e-1111-4222-8333-444455556666", "0b6f3c1e-2222-4222-8333-44
 async def test_a_circle_by_anchor_is_shown_by_names(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     import types
 
-    from mattermost_ai_agent_bus import debug, gate, server
+    from choirbus import debug, gate, server
     await _own_record_world(w)
     attested(w.fake, NAME_A, (SUB1, "alice"), ((SUB1, "alice"), (SUB2, "bob")))
     agent = await owners.read(w.port, NAME_A)  # type: ignore[arg-type]
@@ -429,7 +429,7 @@ async def test_my_own_anchors_are_my_trusted_entries_only_not_my_owner(w: World)
 
 
 async def test_a_record_older_than_the_streams_max_age_is_pruned() -> None:
-    from mattermost_ai_agent_bus.natsbus import MAX_AGE_SEC
+    from choirbus.natsbus import MAX_AGE_SEC
     bus, _ = _unit_bus()
     far = int(T0) + 10 * 86400  # not expired: only the pruning may remove it
     await feed(bus, body(exp=far), seq=1, t=T0)

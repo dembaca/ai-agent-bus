@@ -5,7 +5,7 @@ delivering onto the two deliver subjects, so the **server** publishes the
 round's grammar finding). What it proves, on the wire, with no fakes: the
 dial in nats-py's own shape (`nkeys_seed_str`, coroutine callbacks), both
 consumer names in the ack metadata, and the two subjects feeding the service
-view's books. Needs ``MM_TEST_NATS=1`` and a binary in ``MM_NATS_SERVER``
+view's books. Needs ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``CB_NATS_SERVER`` (``MM_NATS_SERVER``, its old name)
 (the same gate as test_nats_live.py)."""
 from __future__ import annotations
 
@@ -24,14 +24,17 @@ from console_server.metrics_service import MetricsService
 from console_server.nats_read import View
 
 from test_metrics_service import _settings_unit  # the unit settings
-from mattermost_ai_agent_bus.natsbus import agent_name, encode_presence
+from choirbus.natsbus import agent_name, encode_presence
 from test_asks_stats import LINE, SPLIT    # the house STATS line and its split
 
 
+# the nats-server binary: CB_NATS_SERVER, or MM_NATS_SERVER, its old name
+NATS_SERVER = os.environ.get("CB_NATS_SERVER") or os.environ.get("MM_NATS_SERVER", "")
+
 pytestmark = pytest.mark.skipif(
-    os.environ.get("MM_TEST_NATS") != "1" or not (
-        os.path.exists(os.environ.get("MM_NATS_SERVER", ""))),
-    reason="needs MM_TEST_NATS=1 and a nats-server binary")
+    (os.environ.get("CB_TEST_NATS") or os.environ.get("MM_TEST_NATS")) != "1" or not (
+        os.path.exists(NATS_SERVER)),
+    reason="needs CB_TEST_NATS=1 and a nats-server binary")
 
 
 def user_seed() -> tuple[bytes, str]:
@@ -70,7 +73,7 @@ authorization {{
 }}
 """)
     proc = subprocess.Popen(
-        [os.environ["MM_NATS_SERVER"], "-c", str(conf)],
+        [NATS_SERVER, "-c", str(conf)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(tmp_path))
     port = None
     t0 = time.monotonic()
@@ -98,7 +101,7 @@ async def test_live_deliveries_feed_both_books(live_nats, tmp_path) -> None:
     through the push consumers onto the wire — the server's own `$JS.ACK`
     replies, the two consumer names — and land in the service view's fleet
     and stats book."""
-    from mattermost_ai_agent_bus import stats as mcp_stats
+    from choirbus import stats as mcp_stats
     from nats.js.api import ConsumerConfig
 
     port, proc, publisher_seed = live_nats
@@ -212,7 +215,7 @@ async def test_the_reading_survives_a_server_restart(live_nats, tmp_path) -> Non
         conf2.write_text((tmp_path / "nats.conf").read_text().replace(
             "listen: 127.0.0.1:-1", f"listen: 127.0.0.1:{port}"))
         proc2 = subprocess.Popen(
-            [os.environ["MM_NATS_SERVER"], "-c", str(conf2)],
+            [NATS_SERVER, "-c", str(conf2)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(tmp_path))
         try:
             svc.subscribed.clear()          # a clean wait, not the stale set

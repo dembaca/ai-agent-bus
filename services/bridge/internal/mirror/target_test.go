@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
 // RT-6.42 step 13, plan B piece 7: an agent's reply in a person's Mattermost

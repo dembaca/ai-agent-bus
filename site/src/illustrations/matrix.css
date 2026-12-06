@@ -174,7 +174,7 @@
   & .mx-crow {
     position: relative;
     display: grid;
-    grid-template-columns: 104px repeat(4, minmax(0, 1fr)); /* one per feature row */
+    grid-template-columns: 104px repeat(5, minmax(0, 1fr)); /* one per feature row */
     align-items: center;
     height: 40px;
     border-bottom: 1px solid var(--ss-line-faint);

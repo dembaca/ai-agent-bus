@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
 
 // Run polls the open prompts' DMs until ctx ends. One prompt's failure is

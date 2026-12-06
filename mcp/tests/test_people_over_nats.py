@@ -16,11 +16,11 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings, arrive, make
 from test_natsbus import T0, FakeMsg, _presence_reply, _unit_bus
 
-from mattermost_ai_agent_bus import asks, channel, compose, files, server
-from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.model import FileInfo, Post, Reaction
-from mattermost_ai_agent_bus.nats_port import NatsEvents, NatsPort, person_id
-from mattermost_ai_agent_bus.natsbus import (
+from choirbus import asks, channel, compose, files, server
+from choirbus.events import PostEvent, ReactionEvent
+from choirbus.model import FileInfo, Post, Reaction
+from choirbus.nats_port import NatsEvents, NatsPort, person_id
+from choirbus.natsbus import (
     UNBOUND,
     Attestation,
     Message,
@@ -32,7 +32,7 @@ from mattermost_ai_agent_bus.natsbus import (
     decode_bridge_signal_full,
     decode_person,
 )
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus.websocket_inbox import WebSocketInbox
 
 MM1 = "q1w2e3r4t5y6u7i8o9p0a1s2d3"
 MM2 = "z9x8c7v6b5n4m3l2k1j0h9g8f7"
@@ -506,7 +506,7 @@ async def test_a_post_read_back_carries_not_approver_as_its_event_did(monkeypatc
     """Answer to question 5: get_thread, list_recent and an ask's card read back what came over
     NATS from a trusted person without a fresh approver record, marked not_approver, as
     wait_for_events marked it; once an approver record was fresh at its arrival, nothing."""
-    from mattermost_ai_agent_bus import slim
+    from choirbus import slim
 
     inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
     inner.registrar.session = inner.registrar.info
@@ -537,7 +537,7 @@ async def test_a_post_read_back_carries_not_approver_as_its_event_did(monkeypatc
 async def test_a_not_approvers_answer_keeps_the_reminders_going() -> None:
     """Spec author's decision: a yes over NATS without a fresh approver record answers
     nothing, so the reminders go on and the human learns the ask still waits."""
-    from mattermost_ai_agent_bus import remind, tasks
+    from choirbus import remind, tasks
 
     inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
     inner.registrar.session = inner.registrar.info
@@ -557,7 +557,7 @@ async def test_a_not_approvers_answer_keeps_the_reminders_going() -> None:
     # without the verdict it would count (the reminders used to stop here)
     assert tasks.ask_answered(Post(id=ASK, create_at=1000), [], reactions, {HUMAN: "dembaca"}, "dembaca")
     # the coordinator's open-ask list and the stall's answer time take the same verdict
-    from mattermost_ai_agent_bus import stall
+    from choirbus import stall
     flagged = await port.unapproved([Post(id=ASK, reactions=tuple(reactions))])
     asked = Post(id=ASK, user_id=BOT, kind="ask", message="@dembaca merge?", create_at=1000,
                  reactions=tuple(reactions))
@@ -604,7 +604,7 @@ async def test_a_delivered_not_approver_yes_leaves_the_ask_waiting(monkeypatch: 
 async def test_a_reaction_on_a_nats_post_reads_back_not_approver() -> None:
     """Cross-model review F2: a person's reaction on an agent's NATS post is read back from the
     NATS memory under the NATS id and its hu:<anchor> author: marked as its event was."""
-    from mattermost_ai_agent_bus import slim
+    from choirbus import slim
 
     port, inner, fake = make(trusted={HUMAN: "dembaca"})
     assert fake is not None

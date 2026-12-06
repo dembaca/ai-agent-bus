@@ -43,7 +43,7 @@ DOC_MAP = ROOT / "docs" / "doc-map.toml"
 PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
 CHANGELOG = ROOT / "CHANGELOG.md"
 PYPROJECT = ROOT / "mcp" / "pyproject.toml"
-PKG_INIT = ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "__init__.py"
+PKG_INIT = ROOT / "mcp" / "src" / "choirbus" / "__init__.py"
 
 # Files that may mention RT ids without being a reference (the checker itself).
 RT_SCAN_EXCLUDE = ("scripts/doc-check.py",)
@@ -227,7 +227,7 @@ def check_changelog() -> None:
 # the server checks it with: NEEDS_PATTERN and NEEDS_MAX of release.py, read
 # from its source (this script imports nothing of the package). A
 # `Withdrawn:` line names older releases.
-RELEASE_PY = ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "release.py"
+RELEASE_PY = ROOT / "mcp" / "src" / "choirbus" / "release.py"
 _release_src = RELEASE_PY.read_text()
 NEEDS_RE = re.compile(re.search(r'^NEEDS_PATTERN = r"(.*)"$', _release_src, re.MULTILINE)[1])
 NEEDS_MAX = int(re.search(r"^NEEDS_MAX = (\d+)$", _release_src, re.MULTILINE)[1])

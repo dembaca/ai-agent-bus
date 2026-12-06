@@ -29,7 +29,7 @@ if [[ -f /repo/mcp/pyproject.toml ]]; then
     echo '# <<< bus-spike-532'
   } >>"$cfg"
   mkdir -p "$HOME/bus-server-home"
-  ln -sfn /repo/skills/ai-agent-bus "$VIBE_HOME/skills/ai-agent-bus"
+  ln -sfn /repo/skills/choirbus "$VIBE_HOME/skills/choirbus"
 fi
 
 exec "$@"

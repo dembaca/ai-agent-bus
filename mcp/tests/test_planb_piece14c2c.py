@@ -17,7 +17,7 @@ from test_crown_nats import HOME, NAME_ME
 from test_planb_piece14c2b import HOME_ID, BotLess, forbid
 
 import test_planb_piece14c2b as p14c2b
-from mattermost_ai_agent_bus import asks, identity, login_notice, model, nobot, server, stats
+from choirbus import asks, identity, login_notice, model, nobot, server, stats
 
 # test_planb_piece14c2b's fixtures: the bot-less world, the hook API, the clean state (autouse)
 bl, serve, _clean = p14c2b.bl, p14c2b.serve, p14c2b._clean
@@ -142,7 +142,7 @@ async def test_a_refused_latch_leaves_the_names_login_ask_alone(monkeypatch: pyt
     """RT-6.34, RT-6.2 step 9 (review of #369): when the latch was refused because another live
     server holds the same name, asks-<name>.env is that process's; its running login ask must not
     vanish, and its file is not rewritten under it."""
-    from mattermost_ai_agent_bus import session_file
+    from choirbus import session_file
 
     _two_asks(NAME_ME)
     monkeypatch.setattr(session_file, "_refused", "the name's lock is another live server's")

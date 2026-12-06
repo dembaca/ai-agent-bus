@@ -13,7 +13,7 @@ import pytest
 
 from console_server import config
 from console_server.app import Console
-from mattermost_ai_agent_bus.natsbus import (
+from choirbus.natsbus import (
     PresenceCard, agent_name, encode_claim, encode_presence, owner_token,
 )
 
@@ -35,7 +35,7 @@ def fleet_scenario():
     from console_server.fleet import Fleet
     f = Fleet(presence_subject="presence")
     # The shapes an MCP server really publishes in a NATS home, made by its own
-    # encoders (mcp/src/mattermost_ai_agent_bus/natsbus.py): the agent's name
+    # encoders (mcp/src/choirbus/natsbus.py): the agent's name
     # is `agent_name` (the login service's hash, never the bot's username),
     # the presence subject `NatsBus._presence_subject`, its body
     # `encode_presence(status, bot id, bot username, card)` as `NatsBus` sends
@@ -50,7 +50,9 @@ def fleet_scenario():
              harness=FIXTURE["card"]["harness"], model=FIXTURE["card"]["model"],
              task=FIXTURE["card"]["task"], branch=FIXTURE["card"]["branch"],
              asks=FIXTURE["card"]["openAsks"], state=FIXTURE["card"]["state"],
-             last_post=FIXTURE["card"]["lastPostAt"] // 1000)),
+             last_post=FIXTURE["card"]["lastPostAt"] // 1000,
+             # the bus's start (#367): the card's helloAt, never the presence's time
+             since=FIXTURE["card"]["helloAt"] // 1000)),
          ack(1, 1, 1763980760.0)),
         # membership of the channel dev
         (f"presence.member.dev.{agent}", encode_claim(),
@@ -95,7 +97,7 @@ def test_a_guest_channel_is_no_home(fleet_scenario) -> None:
     assert fleet_scenario.home_of("nobody") == "" and fleet_scenario.guests_of("nobody") == []
     # an ask record's subject names the home: beside a membership it wins over the
     # alphabet (a channel the agent is no member of is no home, test_fleet.py)
-    from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record, encode_claim
+    from choirbus.natsbus import OpenAsk, encode_ask_record, encode_claim
     assert fleet_scenario.on_delivery(f"presence.member.home.{agent}", encode_claim(),
                                       ack(8, 8, 1763980800.0), "PRESENCE", "console")
     record = encode_ask_record([OpenAsk(mm="a" * 26, kind="question", human="-",
@@ -159,7 +161,8 @@ def test_the_app_side_shapes_split_by_seam() -> None:
     assert "card" not in ask  # the title only for a reader the asking agent does not name
     mine = FIXTURE["askForMe"]
     assert set(mine) == set(ask) | {"card"}
-    assert set(mine["card"]) == {"context", "recommendation", "where", "decision", "answers", "chosen"}
+    assert set(mine["card"]) == {"context", "recommendation", "where", "decision", "answers", "chosen",
+                                 "sha256", "cut", "console_answer"}  # RT-6.43 step 14
     me = FIXTURE["me"]
     assert set(me) == {"username", "display_name", "groups", "build"}
     assert set(me["build"]) == {"version", "revision"}  # #182: the footer's version
@@ -172,7 +175,7 @@ def test_the_ask_row_the_fixture_states(fleet_scenario) -> None:
     """RT-6.43 step 6: the ask row the app takes, built from the record an MCP server
     publishes (`natsbus.encode_ask_record`, as `NatsBus.publish_asks` sends it on
     `<presence>.ask.<home>.<name>`) and read by the fleet's strict decoder."""
-    from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record
+    from choirbus.natsbus import OpenAsk, encode_ask_record
 
     ask, mine = FIXTURE["ask"], FIXTURE["askForMe"]
     card = mine["card"]
@@ -194,7 +197,7 @@ def test_the_ask_over_nats_row_the_fixture_states(fleet_scenario) -> None:
     """RT-6.43 step 6, #380: an ask over NATS (plan B piece 6) is the same row, its `id` and
     `thread_id` its NATS post id, built from the record the MCP server publishes with its
     home and read back by the fleet with the subject's home."""
-    from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record
+    from choirbus.natsbus import OpenAsk, encode_ask_record
 
     nats, mine = FIXTURE["askOverNats"], FIXTURE["askForMe"]
     assert set(nats) == set(mine) and set(nats["card"]) == set(mine["card"])
@@ -215,7 +218,7 @@ def test_the_ask_over_nats_row_the_fixture_states(fleet_scenario) -> None:
 def test_the_report_the_fixture_states() -> None:
     """RT-6.43 step 8: a report as `/v1/stats` sends it, from the protocol's example line as
     an MCP server publishes it (`stats.nats_body`) on `<stats>.<name>`."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
     from console_server.stats_view import StatsBook
     from test_asks_stats import STATS_CONSUMER
 
@@ -238,7 +241,7 @@ def test_the_report_the_fixture_states() -> None:
 def test_the_activity_card_the_fixture_states() -> None:
     """#284: the activity card of `/v1/stats?range=7d` (`reports()[0]`) from a protocol line
     that carries `post_words`: seven daily bars, the four groups, the words of the hover."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
     from console_server.stats_view import StatsBook
     from test_asks_stats import STATS_CONSUMER
 
@@ -257,7 +260,7 @@ def test_the_activity_card_the_fixture_states() -> None:
 def test_the_24h_activity_cards_the_fixture_states() -> None:
     """#284, #290: "24 h" draws 24 hourly bars from the line that carries `post_hours` and says
     how many lines carried hours (`lines` of `of`); with none it is n/a with its reason."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
     from console_server.stats_view import StatsBook
     from test_asks_stats import STATS_CONSUMER, ack
 
@@ -293,7 +296,7 @@ def test_the_agent_stats_row_the_fixture_states() -> None:
     """/v1/agent-stats (#201): the row as the server sends it, one per agent, from the
     same protocol line as the report above — the token sums of both windows and the
     24-hour counts; a field the line does not carry is n/a, never 0."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
     from console_server.stats_view import StatsBook
     from test_asks_stats import STATS_CONSUMER
 
@@ -314,10 +317,11 @@ def test_the_agent_stats_row_the_fixture_states() -> None:
 
 def test_the_groups_the_fixture_states(fleet_scenario) -> None:
     """#283: `/v1/groups` for the operator's own agent: counted on the server, the keys the
-    browser's types take as they are."""
+    browser's types take as they are; the token sums from the fixture's agent stats row."""
     from console_server import groups
     f = fleet_scenario
-    got = groups.groups(f.cards("dion"), f.asks("dion"), [], by="home", scope="mine",
+    # with the agent's stats row, so the token sums reach the wire filled (#374)
+    got = groups.groups(f.cards("dion"), f.asks("dion"), FIXTURE["agentStats"], by="home", scope="mine",
                         own=f.own("dion"), own_or_trusted=f.own_or_trusted("dion"))
     assert got == FIXTURE["groups"]
 

@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import askroute, lease, mandate, stall
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import Refused
+from choirbus import askroute, lease, mandate, stall
+from choirbus.client import post_of
+from choirbus.model import Refused
 
 from fakes import BOT, WORK, FakeChat
 
@@ -210,7 +210,7 @@ async def test_the_link_comes_from_the_console_address_of_this_server(holder, mo
     home = c.work_channel_name.lower()
     assert c.header == _line(link=f"https://console.example.com/?group=home&open={home}")
     monkeypatch.setenv("CB_SETTINGS_URL", "https://console.example.com/x)[evil](https://evil.example")
-    with caplog.at_level("WARNING", logger="mattermost_ai_agent_bus.lease"):
+    with caplog.at_level("WARNING", logger="choirbus.lease"):
         await lease.header_tick(c, BOT)
         await lease.header_tick(c, BOT)
     assert c.header == DIRECT

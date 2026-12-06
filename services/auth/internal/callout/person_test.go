@@ -23,10 +23,10 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 const (
@@ -136,10 +136,13 @@ func (c *cl) personPath() *fakePersons {
 	return fp
 }
 
-// consoleToken is an access token of the console's client for owner.
+// consoleToken is an access token of the console's client for owner, from a
+// Keycloak login of this moment (`auth_time` now, #628); edit may change or
+// delete it.
 func (c *cl) consoleToken(owner string, edit func(jwt.MapClaims)) string {
 	return c.realm.Token(owner, func(m jwt.MapClaims) {
 		m["azp"], m["aud"], m["groups"] = consoleClient, []string{consoleClient}, []string{operators}
+		m["auth_time"] = time.Now().Unix()
 		if edit != nil {
 			edit(m)
 		}
@@ -581,15 +584,15 @@ func TestTheDocumentedMinimalRightsMakeAnOperatorsConsumers(t *testing.T) {
 		t.Fatalf("the login's record: %v", err)
 	}
 	for range 2 { // made, then kept
-		if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", "ann~k", login, []string{"home"}, 8); err != nil {
+		if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", consumers.Identity{Anchor: "ann.k"}, login, []string{"home"}, 8); err != nil {
 			t.Fatalf("EnsurePerson: %v", err)
 		}
 	}
-	if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", "ann~k", login, []string{"home", "lobby"}, 8); err != nil {
+	if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", consumers.Identity{Anchor: "ann.k"}, login, []string{"home", "lobby"}, 8); err != nil {
 		t.Fatalf("EnsurePerson with other channels: %v", err)
 	}
 	for _, bad := range [][2]string{{"person.x", login}, {"person-x", strings.ToUpper(login)}, {"person-x", login[:26]}, {"person-*", login}} {
-		if mgr.EnsurePerson(ctx5(t), bad[0], "ann~k", bad[1], nil, 8) == nil {
+		if mgr.EnsurePerson(ctx5(t), bad[0], consumers.Identity{Anchor: "ann.k"}, bad[1], nil, 8) == nil {
 			t.Errorf("EnsurePerson(%q, %q) accepted", bad[0], bad[1])
 		}
 	}

@@ -15,7 +15,7 @@ import pytest
 from console_server import config
 from console_server.app import Console
 from console_server.metrics_service import MetricsService
-from mattermost_ai_agent_bus.natsbus import agent_name
+from choirbus.natsbus import agent_name
 from console_server.nats_read import View
 
 from test_metrics import CONSOLE_FAMILIES, AGENT_FAMILIES, ack, page  # the house helpers
@@ -89,7 +89,7 @@ async def test_the_scrape_token_gates_the_service_page(tmp_path) -> None:
         assert series["choirbus_console_bus_connects_total"] == 0.0
         # fed right through the service view with its reading live once,
         # the series appear — review finding 2's fix
-        from mattermost_ai_agent_bus.natsbus import encode_presence
+        from choirbus.natsbus import encode_presence
         console.metrics.last_delivery = 1.0    # its reading delivered
         console.service.fleet._see(1764061800.0)
         name2 = agent_name("dion", "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4")
@@ -158,8 +158,8 @@ class FakeConn:
 async def test_the_deliver_subjects_feed_the_service_view() -> None:
     """The wiring: a presence claim reaches the fleet, a STATS line the
     book, and each delivery stamps the reading's liveness."""
-    from mattermost_ai_agent_bus import stats
-    from mattermost_ai_agent_bus.natsbus import agent_name, encode_presence
+    from choirbus import stats
+    from choirbus.natsbus import agent_name, encode_presence
 
     view = View("presence", "stats")
     svc = MetricsService(_settings_unit(), view, connect=None)

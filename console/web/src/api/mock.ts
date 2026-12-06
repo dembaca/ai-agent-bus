@@ -12,6 +12,7 @@ import type {
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
+  AnswerChoice, AnswerSent,
 } from "./types"
 import { mockGoals } from "./mockGoals"
 
@@ -157,6 +158,9 @@ const asks = (): AskWire[] => [
     context: "The ask goes over NATS; the bridge copies it into Mattermost, where people answer it.",
     recommendation: "Yes, the bridge carries piece 6 for this home.", where: "web-app",
     decision: "Turn plan B piece 6 on for web-app", answers: ["go", "no-go"], chosen: null,
+    // the console may answer it (RT-6.43 step 14): the server's hash of its card
+    cardSha256: "88bb724091fefe5bc2877838b48c87cfd6594a0d371b6ca855bc9461f1806690",
+    cut: false, consoleAnswer: true,
   },
 ]
 
@@ -388,10 +392,12 @@ function stack(label: string, eq: number[], raw: number[]): ReportStack {
 // shows n/a for its tokens, never 0.
 const agentStats = (): AgentStatsRow[] => [
   { agent: "agent-mac-ai-agent-164534",
-    tok24h: null, tok7d: null, posts24h: 21, wakes24h: 14, tools24h: 96 },
+    tok24h: null, tok24hEq: null, tok7d: null, posts24h: 21, wakes24h: 14, tools24h: 96 },
   { agent: "agent-mac-ai-agent-bb8f09",
     tok24h: { all: 92_100, in: 1_200, read: 90_000, w5m: null, w1h: null, out: 900,
               ovh: 21_230, coord: 4_460 },
+    // the stats page's weights: 1.2k + 90k * 0.1 + 0.9k * 5
+    tok24hEq: 14_700,
     tok7d: { all: 640_000, in: 8_400, read: 610_000, w5m: 4_200, w1h: null, out: 9_800,
              ovh: 148_000, coord: 31_000 },
     posts24h: 12, wakes24h: 9, tools24h: 61 },
@@ -413,12 +419,17 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
   const its = open.filter((a) => names.has(a.by))
   const seen = members.filter(mine).map((c) => c.name)
   const sums = rows.filter((r) => seen.includes(r.agent) && names.has(r.agent) && r.tok24h?.all != null)
+  const eqs = sums.filter((r) => r.tok24hEq != null)
   return {
     total: members.length, states, reachable: members.length - states.offline, working: states.working,
     asksOpen: its.length, asksForYou: its.filter((a) => a.forMe === true).length,
     asksMayAnswer: its.filter((a) => a.mayAnswer === true).length,
     tokens: sums.length ? sums.reduce((n, r) => n + (r.tok24h?.all ?? 0), 0) : null,
     tokensAgents: sums.length,
+    tokensSeen: seen.length,
+    tokensEq: eqs.length ? eqs.reduce((n, r) => n + (r.tok24hEq ?? 0), 0) : null,
+    tokensEqAgents: eqs.length,
+    tokensEqRaw: eqs.length ? eqs.reduce((n, r) => n + (r.tok24h?.all ?? 0), 0) : null,
   }
 }
 
@@ -549,6 +560,7 @@ export function mockApi(): ConsoleApi {
   let cardsNow: AgentCard[] = withTasks(cards())
   let askEnd: Ask["end"] | null = null
   const seenNotices = new Set<string>()
+  const answeredHere = new Map<string, string | null>()   // ask id → the answer chosen here
   return {
     me(): Promise<Operator> {
       // The mock's stand-in operator; the server answers from its session.
@@ -610,7 +622,10 @@ export function mockApi(): ConsoleApi {
       const all = askEnd ? [liveAsk(askEnd), ...asks()] : asks()
       // and the asking agent's readable name, "" for none (#522)
       const aliases = new Map(cards().map((c) => [c.name, c.alias ?? ""]))
-      return all.map((a): Ask => ({ ...a, displayName: short(a.by), alias: aliases.get(a.by) ?? "" }))
+      return all.map((a): Ask => ({ ...a, displayName: short(a.by), alias: aliases.get(a.by) ?? "",
+        // an answer given in this mock (answerAsk) stands until the page reloads
+        ...(answeredHere.has(a.id) ? { end: "answered", chosen: answeredHere.get(a.id) ?? null,
+                                        consoleAnswer: false } : {}) }))
     },
     async notices(): Promise<TheftNotice[]> {
       // One copied session key of the operator's, an hour old (RT-6.34): it stays until "Seen"
@@ -622,6 +637,13 @@ export function mockApi(): ConsoleApi {
     },
     async confirmNotice(id: string): Promise<NoticeSeen> {
       seenNotices.add(id)
+      return "confirmed"
+    },
+    async answerAsk(ask: Ask, choice: AnswerChoice): Promise<AnswerSent> {
+      // The agent's record shows the answer at once in the mock: confirmed.
+      const list = ask.answers && ask.answers.length > 0 ? ask.answers : ["go", "no-go"]
+      const at = choice === "go" ? 0 : choice === "no" ? 1 : "ABCD".indexOf(choice)
+      answeredHere.set(ask.id, list[at] ?? null)
       return "confirmed"
     },
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {

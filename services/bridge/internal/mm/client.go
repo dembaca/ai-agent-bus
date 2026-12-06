@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/netloc"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
 )
 
 // StatusError is Mattermost's answer to one request. Create, React and Unreact
@@ -204,6 +204,47 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 	return User{ID: raw.ID, Username: raw.Username, IsBot: raw.IsBot, Deactivated: raw.DeleteAt != 0,
 		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), AuthService: raw.AuthService,
 		AuthData: raw.AuthData}, nil
+}
+
+// Username is an account's username for a note (the console answer's,
+// RT-6.42 step 14): "" for an account that is gone (404, an answer naming no
+// user, or deactivated); every other failure, a 401 or 403 of a broken token
+// among them, is an error the caller tries again.
+func (c *Client) Username(ctx context.Context, userID string) (string, error) {
+	u, err := c.GetUser(ctx, userID)
+	var st *StatusError
+	switch {
+	case err == nil && u.Deactivated:
+		return "", nil
+	case err == nil:
+		return u.Username, nil
+	case errors.Is(err, errNoUser), errors.As(err, &st) && st.Status == http.StatusNotFound:
+		return "", nil
+	}
+	return "", err
+}
+
+// PropPosted says whether a post of this client's own user in the channel,
+// created or changed since sinceMs, carries the prop key with value: a console
+// answer's note posted before a restart (RT-6.42 step 14). Only the bridge
+// bot's own post counts: anyone in the channel can set a prop, and the value
+// is guessable. PostsSince stops at a thousand posts; a note it misses is
+// posted a second time, the safe direction.
+func (c *Client) PropPosted(ctx context.Context, channelID, key, value string, sinceMs int64) (bool, error) {
+	me, err := c.Me(ctx)
+	if err != nil {
+		return false, err
+	}
+	posts, err := c.PostsSince(ctx, channelID, sinceMs)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range posts {
+		if v, ok := p.Props[key].(string); ok && v == value && p.UserID == me {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // UserByName reads one user by username, as GetUser by id, with a bot's

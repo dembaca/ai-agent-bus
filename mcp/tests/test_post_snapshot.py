@@ -15,9 +15,9 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import client as client_mod
-from mattermost_ai_agent_bus import model, server
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+from choirbus import client as client_mod
+from choirbus import model, server
+from choirbus.websocket_inbox import ClassifiedEvent
 
 ME, HUMAN, AGENT, HOOK = "u" * 26, "h" * 26, "a" * 26, "w" * 26
 CH = "c" * 26

@@ -9,8 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import config, ownpost, session_file
-from mattermost_ai_agent_bus.client import MattermostAdapter, SessionInfo, post_of, unique_name
+from choirbus import config, ownpost, session_file
+from choirbus.client import MattermostAdapter, SessionInfo, post_of, unique_name
 
 REPO = Path(__file__).resolve().parents[2]
 INFO = SessionInfo(
@@ -138,12 +138,12 @@ def _bash(script, **env):
     )
 
 
-FIND = f'source "{REPO}/bin/mm-agent-lib.sh"; mm_bus_file; echo "[$MM_BOT_TOKEN]"'
+FIND = f'source "{REPO}/bin/choirbus-lib.sh"; cb_bus_file; echo "[$MM_BOT_TOKEN]"'
 
 
 def _endpoint(session_path):
     """The endpoint file the server writes next to its session file, same key:
-    the file mm_bus_file looks for."""
+    the file cb_bus_file looks for."""
     path = session_path.with_name(session_path.name.replace("mcp-", "endpoint-", 1))
     path.write_text("")
     return path
@@ -156,7 +156,7 @@ def test_hooks_find_the_file_the_server_names():
     path = _endpoint(session_file.write(INFO, "agents", "agents"))
     r = _bash(FIND, CB_MM_BOT_TOKEN="")
     assert r.stdout.strip() == f"{path}[]", r.stderr
-    assert "mm_load_hook_session" not in (REPO / "bin" / "mm-agent-lib.sh").read_text()
+    assert "mm_load_hook_session" not in (REPO / "bin" / "choirbus-lib.sh").read_text()
 
 
 def test_hooks_launch_under_bash():
@@ -242,7 +242,7 @@ def _shutdown_client(handler, *, own_session, token="bot-tok"):
 def _patch_http(monkeypatch, handler):
     real = httpx.Client
     monkeypatch.setattr(
-        "mattermost_ai_agent_bus.client.httpx.Client",
+        "choirbus.client.httpx.Client",
         lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
     )
 
@@ -335,7 +335,7 @@ def test_hook_takes_the_session_id_from_its_input(monkeypatch):
     path = _endpoint(session_file.write(INFO, "agents", "agents"))
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     r = subprocess.run(
-        ["bash", "-c", f'source "{REPO}/bin/mm-agent-lib.sh"; mm_read_hook_input; mm_bus_file'],
+        ["bash", "-c", f'source "{REPO}/bin/choirbus-lib.sh"; cb_read_hook_input; cb_bus_file'],
         input='{"session_id": "sess-one"}', capture_output=True, text=True,
         env={**os.environ, "CB_MM_BOT_TOKEN": ""}, cwd=REPO,
     )
@@ -624,7 +624,7 @@ async def test_reaping_strips_the_prefix_the_session_file_names(monkeypatch):
 async def test_session_end_names_the_bot_it_ended(monkeypatch):
     """RT-6.10: session_end() without a name answers with the registered bot's
     name, not MM_REG_BOT_NAME (which a self-registered server never sets)."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     monkeypatch.delenv("MM_REG_BOT_NAME", raising=False)
     c = MattermostAdapter(base_url="https://mm.example", token="t",

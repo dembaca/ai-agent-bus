@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from mattermost_ai_agent_bus import attest, served
+from choirbus import attest, served
 
 from . import pin
 
@@ -97,6 +97,9 @@ class Settings:
     # login's own stats consumer delivers; each line lies on <stats>.<agent>
     stats_subject: str = "stats"
     stats_stream: str = "STATS"
+    # the bus's subject prefix (the login service's CB_AUTH_SUBJECT_PREFIX): a
+    # person's answer to an ask goes out on <bus>.ans.<home>.<anchor> (RT-6.43 step 14)
+    bus_subject: str = "bus"
     # the bot username prefixes the agent list strips for its short names (#467);
     # none by default: names are shown whole
     name_prefixes: tuple[str, ...] = ()
@@ -129,6 +132,10 @@ class Settings:
     pin_commit: str = ""
     pin_tag_file: str = ""
     release_signers_file: str = ""
+    # Claude Code's marketplace (ADR-015, the addition of 2026-12-06): the
+    # repository its entry names, "" for none, and the marketplace's name
+    marketplace_repo: str = ""
+    marketplace_name: str = "choirbus"
 
 
 def find() -> Settings:
@@ -150,6 +157,9 @@ def find() -> Settings:
             raise ConfigError(f"{name} holds an unexpanded ${{...}}"
                               " placeholder: set it to a value or unset it")
         return value.strip()
+
+    def given_or(name: str, default: str) -> str:
+        return given(name) or default
 
     listen = given("CB_CONSOLE_ADDR")
     host, port = "127.0.0.1", 8747
@@ -173,6 +183,7 @@ def find() -> Settings:
         if not mp.isdigit() or not (0 < int(mp) < 65536):
             raise ConfigError("CB_CONSOLE_METRICS_LISTEN_ADDR: host:port")
         mport = int(mp)
+    market_repo, market_name = marketplace(given)
     settings = Settings(
         public_url=_required(given, "CB_CONSOLE_PUBLIC_URL"),
         issuer=given("CB_CONSOLE_ISSUER"),
@@ -186,10 +197,11 @@ def find() -> Settings:
         listen_port=port,
         nats_url=given("CB_CONSOLE_NATS_URL"),
         nats_ca_file=given("CB_CONSOLE_NATS_CA_FILE"),
-        presence_subject=given("CB_CONSOLE_PRESENCE_SUBJECT") or "presence",
-        presence_stream=given("CB_CONSOLE_PRESENCE_STREAM") or "PRESENCE",
-        stats_subject=given("CB_CONSOLE_STATS_SUBJECT") or "stats",
-        stats_stream=given("CB_CONSOLE_STATS_STREAM") or "STATS",
+        presence_subject=given_or("CB_CONSOLE_PRESENCE_SUBJECT", "presence"),
+        presence_stream=given_or("CB_CONSOLE_PRESENCE_STREAM", "PRESENCE"),
+        stats_subject=given_or("CB_CONSOLE_STATS_SUBJECT", "stats"),
+        stats_stream=given_or("CB_CONSOLE_STATS_STREAM", "STATS"),
+        bus_subject=given_or("CB_CONSOLE_BUS_SUBJECT", "bus"),
         name_prefixes=_listed(given("CB_CONSOLE_NAME_PREFIXES")),
         web_dir=given("CB_CONSOLE_WEB_DIR"),
         metrics_nkey_file=given("CB_CONSOLE_METRICS_NKEY_SEED_FILE"),
@@ -202,6 +214,8 @@ def find() -> Settings:
         pin_commit=given("CB_CONSOLE_PIN_COMMIT").lower(),
         pin_tag_file=given("CB_CONSOLE_PIN_TAG_FILE"),
         release_signers_file=given("CB_CONSOLE_RELEASE_SIGNERS_FILE"),
+        marketplace_repo=market_repo,
+        marketplace_name=market_name,
     )
     check_pin(settings)
     if bool(settings.metrics_nkey_file) != bool(settings.metrics_token_file):
@@ -326,6 +340,52 @@ def check_pin(s: Settings) -> None:
         raise ConfigError("CB_CONSOLE_PIN_COMMIT: the commit's 40 hex characters")
 
 
+# The repositories a marketplace entry may name: a copy of REPOSITORIES in
+# scripts/package-start.py, pinned equal by a test. Compared as written.
+MARKETPLACE_REPOSITORIES = ("dembaca/ai-agent-bus", "dembaca/choirbus")
+MARKETPLACE_NAME = "choirbus"
+# Claude Code's rule for a marketplace's name, and the names it keeps for itself
+_MARKETPLACE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Claude Code refuses a name that "impersonates an official Anthropic/Claude
+# marketplace" (2.1.332): official next to anthropic or claude, either order
+_MARKETPLACE_OFFICIAL_RE = re.compile(
+    r"official[^a-z0-9]*(anthropic|claude)|(anthropic|claude)[^a-z0-9]*official")
+MARKETPLACE_NAME_MAX = 64
+MARKETPLACE_RESERVED = (
+    "claude-code-marketplace", "claude-code-plugins", "claude-plugins-official",
+    "anthropic-marketplace", "anthropic-plugins", "agent-skills", "anthropic-agent-skills",
+    "life-sciences", "knowledge-work-plugins", "claude-for-legal",
+    "claude-for-financial-services", "financial-services-plugins", "first-party-plugins",
+    "claude-tag-plugins", "claude-community", "claude-plugins-community", "healthcare",
+    "anthropic-plugin-directory", "claude-plugin-directory", "inline", "builtin",
+    "skills-dir", "synced", "claude-plugin-test",
+)
+
+
+def marketplace(given: Callable[[str], str]) -> tuple[str, str]:
+    """CB_CONSOLE_MARKETPLACE_REPO, an entry of MARKETPLACE_REPOSITORIES or
+    unset (no marketplace), and CB_CONSOLE_MARKETPLACE_NAME, checked also
+    without a repository: a wrong value stops the start."""
+    repo = given("CB_CONSOLE_MARKETPLACE_REPO")
+    if repo and repo not in MARKETPLACE_REPOSITORIES:
+        raise ConfigError("CB_CONSOLE_MARKETPLACE_REPO: one of "
+                          + ", ".join(MARKETPLACE_REPOSITORIES) + ", as written")
+    name = given("CB_CONSOLE_MARKETPLACE_NAME") or MARKETPLACE_NAME
+    if not marketplace_name_ok(name):
+        raise ConfigError("CB_CONSOLE_MARKETPLACE_NAME: letters, digits, '.', '_', '-',"
+                          f" at most {MARKETPLACE_NAME_MAX}, no '..', none of Claude Code's own")
+    return repo, name
+
+
+def marketplace_name_ok(name: str) -> bool:
+    """Claude Code's rule; its own names and prefix compared without case."""
+    low = name.lower()
+    return (bool(_MARKETPLACE_NAME_RE.fullmatch(name)) and len(name) <= MARKETPLACE_NAME_MAX
+            and ".." not in name and not low.startswith("claudeai-")
+            and low not in MARKETPLACE_RESERVED
+            and not _MARKETPLACE_OFFICIAL_RE.search(low))
+
+
 def _listed(value: str) -> tuple[str, ...]:
     """A comma-separated setting's entries, stripped, the blank ones dropped."""
     return tuple(p.strip() for p in value.split(",") if p.strip())
@@ -361,14 +421,22 @@ def _check(s: Settings) -> None:
     if parts.scheme == "nats" and parts.hostname not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_NATS_URL: nats:// only to a loopback host"
                           " (a token to anywhere else would go in the clear); use tls://")
-    for name in (s.presence_subject, s.presence_stream):
-        if not name or any(c in name for c in ". *>"):
-            raise ConfigError("CB_CONSOLE_PRESENCE_SUBJECT/STREAM: one plain token")
-    for name in (s.stats_subject, s.stats_stream):
-        if not name or any(c in name for c in ". *>"):
-            raise ConfigError("CB_CONSOLE_STATS_SUBJECT/STREAM: one plain token")
+    _check_subjects(s)
+
+
+def _check_subjects(s: Settings) -> None:
+    """The subject prefixes and stream names: each one plain token; the STATS and the bus
+    prefixes none of the others (the bus prefix carries a person's answer, RT-6.43 step 14)."""
+    for names, what in (((s.presence_subject, s.presence_stream), "CB_CONSOLE_PRESENCE_SUBJECT/STREAM"),
+                        ((s.stats_subject, s.stats_stream), "CB_CONSOLE_STATS_SUBJECT/STREAM"),
+                        ((s.bus_subject,), "CB_CONSOLE_BUS_SUBJECT")):
+        if any(not name or any(c in name for c in ". *>") for name in names):
+            raise ConfigError(f"{what}: one plain token")
     if s.stats_subject in (s.presence_subject, "deliver"):
         raise ConfigError("CB_CONSOLE_STATS_SUBJECT: not the presence prefix, not deliver")
+    if s.bus_subject in (s.presence_subject, s.stats_subject, "deliver", "notice"):
+        raise ConfigError("CB_CONSOLE_BUS_SUBJECT: not the presence or stats prefix,"
+                          " not deliver or notice")
 
 
 def _https(s: Settings) -> Settings:

@@ -42,11 +42,11 @@ for _name in ("CORRAL_SANDBOX", "MM_BUS_MCP_ENDPOINT", "MM_BUS_ENDPOINT", "MM_BU
               "CB_BUS_MCP_ENDPOINT", "CB_BUS_ENDPOINT", "CB_BUS_KEY"):
     os.environ.pop(_name, None)
 
-from mattermost_ai_agent_bus import compose, gate, hookapi, release, server  # noqa: E402,F401
+from choirbus import compose, gate, hookapi, release, server  # noqa: E402,F401
 
 # Scripts that ask the hook API instead of Mattermost: no token in their environment.
-API_USERS = ("hooks/", "bin/mm-agent-listen.sh", "bin/mm-agent-post.sh", "bin/mm-agent-poll.sh",
-             "bin/mm-agent-status.sh")
+API_USERS = ("hooks/", "bin/choirbus-listen.sh", "bin/choirbus-post.sh", "bin/choirbus-poll.sh",
+             "bin/choirbus-status.sh")
 ME = "a" * 26
 # The version segment every server puts last in its status text (RT-6.30):
 # this checkout has no SOURCE: `plugin`.
@@ -349,7 +349,7 @@ def run(mm, tmp_path):
     pass key=None to drop a variable. Hooks and the agent's scripts get the hook
     API (RT-6.17) by env (bus="env"), by its file (bus="file") or none (bus=None).
     fd_token=True: the token on fd 3 instead (MM_BOT_TOKEN_FD), as the corral
-    host hooks hand it to mm-agent-status.sh. with_api=True: a script outside API_USERS gets
+    host hooks hand it to choirbus-status.sh. with_api=True: a script outside API_USERS gets
     the hook API and no token too (plan B piece 13)."""
     state = tmp_path / "state"
 
@@ -386,7 +386,7 @@ def run(mm, tmp_path):
                                capture_output=True, text=True, timeout=60, cwd=cwd)
         return Result(p.returncode, p.stdout, p.stderr)
 
-    _run.state_dir = state / "mm-agent-bus"
+    _run.state_dir = state / "choirbus"
     yield _run
     kill_host_processes(_run.state_dir)
 
@@ -406,7 +406,7 @@ def kill_host_processes(state_dir: Path) -> None:
             cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True,
                                  text=True, timeout=5).stdout
         except (OSError, subprocess.SubprocessError):  # a sandbox may deny ps
-            cmd = "mattermost_ai_agent_bus --host"   # recorded by this test's own preStart
-        if "mattermost_ai_agent_bus --host" in cmd:
+            cmd = "choirbus --host"   # recorded by this test's own preStart
+        if "choirbus --host" in cmd:
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)

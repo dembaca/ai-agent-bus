@@ -11,8 +11,8 @@ import (
 	gojwt "github.com/golang-jwt/jwt/v5"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // RT-6.39: the channel directory (ADR-016) changes no agent's name and no presence

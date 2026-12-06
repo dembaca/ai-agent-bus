@@ -6,9 +6,9 @@ import time
 import pytest
 from mcp.server.mcpserver import Image
 
-from mattermost_ai_agent_bus import channel, files, server, slim, turnend
-from mattermost_ai_agent_bus.client import Refused, file_of, post_of
-from mattermost_ai_agent_bus.model import FileInfo
+from choirbus import channel, files, server, slim, turnend
+from choirbus.client import Refused, file_of, post_of
+from choirbus.model import FileInfo
 
 from fakes import FakeChat
 
@@ -178,7 +178,7 @@ def test_file_info_is_read_from_mattermost_json():
 async def test_a_bot_less_session_refuses_a_file_no_seen_post_named(monkeypatch):
     """RT-6.23 error handling, plan B gate 3: a session without a bot refuses a file id no
     seen post named (a DM's file too) and makes no Mattermost call for it."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
 
     class _NoCall(FakeChat):
         async def file_info(self, file_id: str) -> FileInfo:
@@ -200,7 +200,7 @@ async def test_a_bot_less_session_refuses_a_file_no_seen_post_named(monkeypatch)
 
 
 def _bot_less_chat(cls: type) -> FakeChat:
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
     c = cls()
     c.token = None
     nobot.reset()
@@ -212,7 +212,7 @@ def _bot_less_chat(cls: type) -> FakeChat:
 async def test_a_bot_less_session_reads_a_file_a_persons_post_named(monkeypatch):
     """RT-6.23 step 2, plan B gate 3: a file id a person's post named, in a channel whose
     piece 8 is on, is served over the bridge: no Mattermost call at all."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
 
     class _Serving(FakeChat):
         async def file_info(self, file_id: str) -> FileInfo:
@@ -237,7 +237,7 @@ async def test_a_bot_less_session_reads_a_file_a_persons_post_named(monkeypatch)
 async def test_a_bot_less_session_refuses_a_seen_file_nats_does_not_serve(monkeypatch):
     """RT-6.23 error handling, plan B gate 3: a seen file whose channel does not serve files
     over NATS (piece 8 off, or a DM) is refused without a bot, no Mattermost call."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
 
     class _NoCall(FakeChat):
         async def file_info(self, file_id: str) -> FileInfo:
@@ -258,7 +258,7 @@ async def test_a_bot_less_session_refuses_a_seen_file_nats_does_not_serve(monkey
 async def test_a_bridge_or_bus_failure_is_refused_with_its_error(monkeypatch):
     """RT-6.23 error handling: with piece 8 on, the port's error (the bridge away, the bus
     down) comes back as `refused` with its text, never an escaping exception."""
-    from mattermost_ai_agent_bus.nats_port import NatsPortError
+    from choirbus.nats_port import NatsPortError
 
     class _Down(FakeChat):
         async def fetch_file(self, file_id: str):

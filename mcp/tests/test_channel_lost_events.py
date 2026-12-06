@@ -8,9 +8,9 @@ import asyncio
 import anyio
 import pytest
 
-from mattermost_ai_agent_bus import channel
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+from choirbus import channel
+from choirbus.client import post_of
+from choirbus.websocket_inbox import ClassifiedEvent
 
 from fakes import FakeChat
 from test_typing import _inbox
@@ -238,7 +238,7 @@ async def test_the_watermark_does_not_pass_events_given_back(monkeypatch, tmp_pa
     """The review's scenario: c1 (t1), c2 (t2) and a mention m (t3) in one channel, m comes first.
     m is pushed and acknowledged, then the relay ends and c1, c2 come back: the watermark must
     stay before them (they were out, not yet handled), so the Stop hook and a backfill still see them."""
-    from mattermost_ai_agent_bus import watermark
+    from choirbus import watermark
 
     inbox = _bus_inbox(monkeypatch, tmp_path)
     for n, kind in ((1, "watched_channel"), (2, "watched_channel"), (3, "mention")):
@@ -258,7 +258,7 @@ async def test_the_watermark_does_not_pass_events_given_back(monkeypatch, tmp_pa
 
 @pytest.mark.asyncio
 async def test_the_server_wires_ack_and_give_back(monkeypatch):
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     inbox, _ = _inbox()
     handled: list[str] = []
@@ -290,7 +290,7 @@ async def test_the_server_wires_ack_and_give_back(monkeypatch):
 @pytest.mark.asyncio
 async def test_bookkeeping_after_the_hand_over_never_ends_the_run(monkeypatch, caplog):
     """An exception in typing, the sign-off or the stats must not abort the pusher after the item was acknowledged."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     inbox, _ = _inbox()
     handled: list[str] = []
@@ -314,7 +314,7 @@ async def test_bookkeeping_after_the_hand_over_never_ends_the_run(monkeypatch, c
 
 @pytest.mark.asyncio
 async def test_a_batch_shows_typing_for_its_first_mention_only(monkeypatch):
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     inbox, _ = _inbox()
     started: list[str] = []

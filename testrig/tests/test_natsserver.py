@@ -26,7 +26,7 @@ import asyncio, inspect, json, os
 import nkeys
 from mcp.server.mcpserver.exceptions import ToolError
 from bus_testrig import natsserver
-from mattermost_ai_agent_bus import login, server
+from choirbus import login, server
 
 seed = nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER).decode()
 fake = natsserver.FakeLogin(seed, "testrig")

@@ -14,9 +14,9 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/mattermost"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/mattermost"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
 
 // RT-6.45: the STATS import's tests.

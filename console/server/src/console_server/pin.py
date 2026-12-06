@@ -47,7 +47,7 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from mattermost_ai_agent_bus import served
+from choirbus import served
 
 log = logging.getLogger("console")
 

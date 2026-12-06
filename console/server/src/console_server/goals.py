@@ -35,7 +35,7 @@ from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from mattermost_ai_agent_bus.natsbus import NO_OWNER, owner_token, parse_ack
+from choirbus.natsbus import NO_OWNER, owner_token, parse_ack
 
 log = logging.getLogger("console.goals")
 

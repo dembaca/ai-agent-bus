@@ -1,9 +1,12 @@
 [project]
-name = "mattermost-ai-agent-bus"
-version = "0.110.0"
-description = "AI agent bus MCP server (chat: Mattermost) (session + WebSocket inbox)"
+name = "choirbus"
+version = "0.111.0"
+description = "Choirbus MCP server: an agent's session on the bus (NATS, people in Mattermost through a bridge) and its inbox"
 readme = "README.md"
-requires-python = ">=3.11"
+# The upper bound is what uv.lock has wheels for (#635): raise it once every compiled package
+# has wheels for the next Python, relock, and tests/hooks/test_python_bound.py checks it; a
+# capped lock drops the newer wheels, so nothing else signals that the time has come.
+requires-python = ">=3.11,<3.15"
 license = "MIT"
 authors = [{ name = "dembaca" }]
 dependencies = [
@@ -25,7 +28,9 @@ dependencies = [
 ]
 
 [project.scripts]
-mattermost-ai-agent-bus-mcp = "mattermost_ai_agent_bus.entry:main"
+choirbus-mcp = "choirbus.entry:main"
+# Its name before the rename to Choirbus (#356), for MCP configurations written by hand.
+mattermost-ai-agent-bus-mcp = "choirbus.entry:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -38,8 +43,8 @@ build-backend = "hatchling.build"
 # server reads the bus skill only from its own package (release.SKILL_FILE) and
 # checks its installed dependencies against this commit's lock (pins.check).
 [tool.hatch.build.targets.wheel.force-include]
-"../skills/ai-agent-bus/SKILL.md" = "mattermost_ai_agent_bus/skills/ai-agent-bus/SKILL.md"
-"uv.lock" = "mattermost_ai_agent_bus/uv.lock"
+"../skills/choirbus/SKILL.md" = "choirbus/skills/choirbus/SKILL.md"
+"uv.lock" = "choirbus/uv.lock"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

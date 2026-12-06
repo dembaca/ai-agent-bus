@@ -1,4 +1,4 @@
-"""RT-6.34 step 10: the login command (`commands/login.md`) and its script, bin/mm-agent-login.sh.
+"""RT-6.34 step 10: the login command (`commands/login.md`) and its script, bin/choirbus-login.sh.
 
 What counts is what the script prints: the named fields of the server's answer, never the
 answer itself, so a token or a device code the answer might carry never reaches the terminal."""
@@ -12,8 +12,10 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "bin" / "mm-agent-login.sh"
+SCRIPT = ROOT / "bin" / "choirbus-login.sh"
 COMMAND = ROOT / "commands" / "login.md"
 
 WAITING = {"state": "waiting", "reason": "waiting for the device login: the link and the code are at this machine",
@@ -143,8 +145,26 @@ def test_the_command_runs_the_script_and_keeps_the_link_off_the_bus():
     # the two exact forms, no wildcard: the model cannot run anything else in the command's
     # turn (the crown's read of c2685467)
     allowed = next(line for line in head.splitlines() if line.startswith("allowed-tools:"))
-    assert "*" not in allowed and allowed.count("mm-agent-login.sh") == 2
-    assert '"${CLAUDE_PLUGIN_ROOT}/bin/mm-agent-login.sh" $ARGUMENTS' in body
+    assert "*" not in allowed and allowed.count("choirbus-login.sh") == 2
+    assert '"${CLAUDE_PLUGIN_ROOT}/bin/choirbus-login.sh" $ARGUMENTS' in body
     assert "Never" in body and "post them" in body and "RT-6.34" in body
-    assert "/ai-agent-bus:login again" in body
+    assert "/choirbus:login again" in body
     assert os.access(SCRIPT, os.X_OK)
+
+
+VECTORS = ROOT / "tests" / "vectors" / "login-lines.json"
+CASES = json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_the_script_prints_the_shared_lines(tmp_path, case):
+    """RT-6.34 step 10, #555: the script, the OpenCode plugin and the pi extension print the
+    same lines for the same answer (tests/vectors/login-lines.json)."""
+    status = case.get("status", 200)
+    p, _seen = _with(tmp_path, {("GET", "/v1/login/state"): (status, case["body"])})
+    if case["lines"] is None:
+        assert p.returncode == 1 and p.stdout == "", (p.stdout, p.stderr)
+    else:
+        # A 503 prints the state all the same and exits 1, as the server has no login running.
+        assert p.returncode == (0 if status == 200 else 1), p.stderr
+        assert p.stdout.splitlines() == case["lines"]

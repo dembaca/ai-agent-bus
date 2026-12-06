@@ -18,10 +18,10 @@ from fakes import WORK
 from test_natsbus import T0, FakeMsg, _presence_reply
 from test_planb_piece2 import AGENT_A, AGENT_B, _bot_body, _world
 
-from mattermost_ai_agent_bus import departed, identity, lease, nats_port, natsbus, unread
-from mattermost_ai_agent_bus.model import ChannelUser, Post
-from mattermost_ai_agent_bus.natsbus import NatsBus, encode_presence
-from mattermost_ai_agent_bus.websocket_inbox import classify_post
+from choirbus import departed, identity, lease, nats_port, natsbus, unread
+from choirbus.model import ChannelUser, Post
+from choirbus.natsbus import NatsBus, encode_presence
+from choirbus.websocket_inbox import classify_post
 
 OWN_BOT = "o" * 26  # agent-a's own Mattermost bot
 OTHER = "x" * 26  # an account that binds no anchor
@@ -275,7 +275,7 @@ async def test_a_dm_with_files_to_a_nats_name_is_refused_in_neutral_words(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """A DM with files never tries NATS: its refusal does not claim the agent takes no DMs
     over NATS (RT-6.36 step 7)."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
     port, bus, inner = await _world(monkeypatch)
     out = await server.post_as_bot(port, "FYI · the log", to=AGENT_A, files=["/nonexistent/log.txt"])  # type: ignore[arg-type]
     assert out["posted"] is False
@@ -408,7 +408,7 @@ async def test_the_readable_name_reaches_the_agent_from_its_record_alone(
 async def test_bus_info_shows_the_own_readable_name(monkeypatch: pytest.MonkeyPatch) -> None:
     """#413: bus_info carries `alias` — the session's own record's readable name —
     beside the NATS name; absent when no record states one."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
     from test_planb_piece2 import AGENT_B
 
     port, bus, inner = await _world(monkeypatch)
@@ -436,7 +436,7 @@ async def test_two_records_naming_one_alias_wake_neither(monkeypatch: pytest.Mon
     """fcae45's ruling (#523's read, 5): the bare name wakes only from the own fresh
     record, and two records naming one wake neither — the latch holds the line."""
     port, bus, inner = await _world(monkeypatch)
-    from mattermost_ai_agent_bus import identity, session_file
+    from choirbus import identity, session_file
 
     session_file._alias.clear()  # a latch of an earlier test must not leak
     bus._name = AGENT_A  # this session is agent-a
@@ -453,7 +453,7 @@ async def test_two_records_naming_one_alias_wake_neither(monkeypatch: pytest.Mon
 async def test_the_project_word_the_host_states_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     """fcae45's decision (#523's read, 11): `CB_AGENT_PROJECT` states another word,
     or empty for none — a directory named after a customer must not show."""
-    from mattermost_ai_agent_bus import natsbus
+    from choirbus import natsbus
 
     monkeypatch.setenv("CB_WORKSPACE", "/work/acme-customer-project")
     assert natsbus.project_word() == "acme-customer-project"  # the default

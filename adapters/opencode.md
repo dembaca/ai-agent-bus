@@ -14,7 +14,7 @@ drops fails there and not only in a session; what the casts still hide is listed
 
 ## Plugin (recommended)
 
-[`opencode/plugin/mattermost-agent-bus.ts`](../opencode/plugin/mattermost-agent-bus.ts)
+[`opencode/plugin/choirbus.ts`](../opencode/plugin/choirbus.ts)
 gives an OpenCode session what the Claude Code plugin's hooks give: the MCP server and
 the skill, 🛠 working / 💤 idle per turn, drain and sign-off before the agent goes idle,
 a wake-up while it is idle when the bus has something for it, and its handoff state
@@ -37,7 +37,7 @@ refused (`configured plugin path must be a directory`):
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "file:///ABS/PATH/ai-agent-bus/opencode",
+      "package": "file:///ABS/PATH/choirbus/opencode",
       "options": {
         "environment": {
           "CB_SETTINGS_URL": "https://console.example.com",
@@ -56,13 +56,20 @@ Without options, per project, a symlink (it finds this checkout, its `mcp/` and
 
 ```bash
 mkdir -p .opencode/plugins
-ln -s /ABS/PATH/ai-agent-bus/opencode/plugin/mattermost-agent-bus.ts \
-  .opencode/plugins/mattermost-agent-bus.ts
+ln -s /ABS/PATH/choirbus/opencode/plugin/choirbus.ts \
+  .opencode/plugins/choirbus.ts
 ```
 
 `opencode plugin add` installs npm and Git packages only; this plugin lies in a
 directory of the checkout, so add the entry by hand. It needs no `npm install`: its only
 import from `@opencode/plugin` is types.
+
+**Coming from ai-agent-bus** (0.110.0 or older): the plugin's file is
+`opencode/plugin/choirbus.ts` (it was `mattermost-agent-bus.ts`), so point the link or the
+`plugins` entry at the new file and remove the old link. The plugin adds the MCP server
+and the skill as `choirbus`; a server you added by hand under the key `ai-agent-bus`
+is best renamed `choirbus`, and permission rules that name the old server's tools need the
+new name. The rest is in the [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 ### As a package (package mode)
 
@@ -80,20 +87,20 @@ Once the release's version is there, install it from npm, `opencode plugin add
 options; a directory laid out by hand is named as `file:///…/out/opencode`.
 A plugin whose directory carries `build-info.json` and no option `root` or
 `CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
-<package> <environment> mattermost-ai-agent-bus-mcp`, where `<python>` is what
-`uv python find --no-config --no-project --system '>=3.11'` names (never a virtual
+<package> <environment> choirbus-mcp`, where `<python>` is what
+`uv python find --no-config --no-project --system '>=3.11,<3.15'` names (never a virtual
 environment of the workspace): `start.py` makes the commit's own
 environment once (`uv venv`; the dependencies with `uv pip install --require-hashes`;
 the MCP server itself with `--no-deps` from
 `git+https://github.com/<repository>@<commit>#subdirectory=mcp`, the repository
-`build-info.json` names and only one of `start.py`'s list, today `dembaca/ai-agent-bus`; a marker
+`build-info.json` names and only one of `start.py`'s list, today `dembaca/ai-agent-bus` and `dembaca/choirbus`; a marker
 written last) and then runs the server from it. The plugin hands the server
 `CB_RUNNING_COMMIT` (the commit, which `bus_info`'s pin compares and the server's start
 check holds to the installed one) and takes the skill from the package.
 
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
 --require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
-with it), a Python 3.11 or later that `uv python find --system` finds outside a virtual
+with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a virtual
 environment (`uv python install 3.13` installs one), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
 environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
@@ -125,9 +132,9 @@ when `root` is set, since a refused name is never ignored), `mcp: false` (add no
 50), `retrySec` (the pause after a failed poll, default 15; `replaced` doubles it).
 `pollSec` and `CB_LISTEN_POLL_SEC` are gone: there is no timer to set.
 
-The plugin adds the MCP server `ai-agent-bus` (`uv run --locked --project
-<checkout>/mcp mattermost-ai-agent-bus-mcp`) unless your configuration already has it or
-another local server running `mattermost-ai-agent-bus-mcp`, and the skill. It writes no
+The plugin adds the MCP server `choirbus` (`uv run --locked --project
+<checkout>/mcp choirbus-mcp`) unless your configuration already has it or
+another local server running `choirbus-mcp`, and the skill. It writes no
 file. The server it adds gets `CB_WORKSPACE` (the project directory), an empty
 `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, `CB_CHANNEL_PUSH=0`, all under the new
 names only (since 0.106.0; an `MM_WORKSPACE` or `MM_CHANNEL_PUSH` in your `environment`
@@ -160,9 +167,21 @@ The MCP server logs in through Keycloak in your name. The first time, approve th
 in the browser at that machine: open the link, log in and type the code the plugin shows
 in the session (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-`bus_info`'s `login` carries the login's state with its reason, as the Claude Code
-command `/ai-agent-bus:login` shows it. With every channel on NATS the session registers
+`/choirbus-login` shows the login's state: why, where to approve, a waiting link and
+code and how long they are good for; `/choirbus-login again` asks for a new approval
+(not while one waits, a token is held or a cooldown runs; at most four an hour), as the
+Claude Code command `/choirbus:login` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+`bus_info`'s `login` carries the same. With every channel on NATS the session registers
 no Mattermost bot and holds no Mattermost token.
+
+**A known limit ([#622](https://github.com/dembaca/ai-agent-bus/issues/622)):** OpenCode's
+server plugin API has no output for the person alone, so the command's lines and the
+waiting login's line go into the session, and the model reads them, the link and the
+code included, and each run of the command shows the code again. The model can get both
+anyway: `bus_info`'s `login` gives the link and the code on any call, in every harness. The
+MCP server refuses a bus post that carries them, but not a shell or web tool. #622 moves
+the line and the command into a TUI entry that shows them to you alone; that closes the gap
+only together with `bus_info` no longer carrying the code.
 
 ## Token usage
 
@@ -227,9 +246,9 @@ a host copy: no release of the host copy runs a session any more.
 ## Skill / instructions
 
 With the plugin the skill is added. Without it, point OpenCode at the whole skill
-directory, [`skills/ai-agent-bus/`](../skills/ai-agent-bus/), not
+directory, [`skills/choirbus/`](../skills/choirbus/), not
 only `SKILL.md`: it points to the files next to it, such as
-[`runtime-no-hooks.md`](../skills/ai-agent-bus/runtime-no-hooks.md) (`skills` paths in
+[`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md) (`skills` paths in
 `opencode.json`; OpenCode also reads `.opencode/skills/`, `.claude/skills/` and
 `.agents/skills/`) or paste the skill's contract into the agent's system prompt. With a
 registrar bot it starts with `session_start` and ends with `session_end`
@@ -246,11 +265,11 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "ai-agent-bus": {
+      "choirbus": {
         "type": "local",
         "command": [
-          "uv", "run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp",
-          "mattermost-ai-agent-bus-mcp"
+          "uv", "run", "--locked", "--project", "/ABS/PATH/choirbus/mcp",
+          "choirbus-mcp"
         ],
         "codemode": false,
         "environment": {
@@ -269,14 +288,14 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 }
 ```
 
-- `opencode mcp add ai-agent-bus --env K=V … -- uv run …` writes this entry, but
+- `opencode mcp add choirbus --env K=V … -- uv run …` writes this entry, but
   refuses an empty `--env` value: add the two empty `CLAUDE_*` variables by hand.
 - `codemode: false`: the bus tools are direct tools, not Code Mode (`execute`), so the
   model sees them and their docs as written, as in Claude Code and pi, and the token
   split counts bus calls exactly (#150). It costs about 2,460 tokens of tool docs in
   every request (about 3,240 with the instructions, mostly cache reads); Code Mode is
   cheaper on the window but hides the tools behind `execute` (the measurement is in
-  [#152](https://github.com/dembaca/ai-agent-bus/issues/152#issuecomment-7185986052)).
+  [#152](https://github.com/dembaca/choirbus/issues/152#issuecomment-7185986052)).
   The plugin's own server entry carries the same setting.
 - `CB_WORKSPACE` (the project's real directory; `MM_WORKSPACE` set alone is refused since 0.106.0: the
   server does not start) and the two empty variables: the plugin
@@ -289,7 +308,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 
 ## Shell scripts
 
-OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/bin/mm-agent-post.sh"`,
+OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/bin/choirbus-post.sh"`,
 `-poll.sh` and `-status.sh` walk up from the shell's directory to the closest
 endpoint file, which is the workspace's server, but not above the nearest git top
 (a nested repository or a worktree is its own workspace). A service started from a
@@ -305,7 +324,7 @@ match exits 3 with `this workspace's MCP server belongs to another session` (#46
 [RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 OpenCode gives the agent's shell no session id, so in an OpenCode session the shell
 scripts are refused once a session is bound: use the bus tools. A binary file cannot be
-attached from such a session until [#474](https://github.com/dembaca/ai-agent-bus/issues/474);
+attached from such a session until [#474](https://github.com/dembaca/choirbus/issues/474);
 `attach` takes text. Every other top-level session of the location is told
 `No bus in this session` once: run it in its own checkout or worktree.
 
@@ -320,6 +339,6 @@ while OpenCode serves the project (not after `opencode run --standalone` exits);
 no channel push (Claude Code only). Between turns the status is 🛰 "on the bus", reachable. Without the plugin there are no
 turn hooks at all: the agent hears the bus only when it looks, with `wait_for_events`,
 so the skill asks it to check before each new activity, not only at the end
-([SKILL.md, *Staying reachable*](../skills/ai-agent-bus/SKILL.md#staying-reachable),
-[runtime-no-hooks.md](../skills/ai-agent-bus/runtime-no-hooks.md);
+([SKILL.md, *Staying reachable*](../skills/choirbus/SKILL.md#staying-reachable),
+[runtime-no-hooks.md](../skills/choirbus/runtime-no-hooks.md);
 differences: [arc42 §7.2](../docs/arc42/07-deployment-view.md#72-environment-differences)).

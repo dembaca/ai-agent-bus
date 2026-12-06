@@ -15,10 +15,10 @@ import pytest
 from fakes import BOT, FakeBus, FakeRegistrar, HookClient
 from test_planb_piece14c2a import HOME, NAME, Bus
 
-from mattermost_ai_agent_bus import hookapi, login_notice, nats_port, nobot, session_file, stats
-from mattermost_ai_agent_bus.model import Me
-from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsSettings, Notice
+from choirbus import hookapi, login_notice, nats_port, nobot, session_file, stats
+from choirbus.model import Me
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import NatsSettings, Notice
 
 HUMAN_ID = "h" * 26
 SID = "a1b2c3d4-0000-4000-8000-000000000000"

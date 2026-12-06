@@ -25,11 +25,11 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mmws"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/store"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/mmws"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
 const (

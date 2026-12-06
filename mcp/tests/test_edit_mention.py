@@ -8,9 +8,9 @@ import pytest
 from fakes import frames
 from test_gate import GATED, HUMAN, ME, PROJ, STRANGER, Bus
 
-from mattermost_ai_agent_bus import channel, hookapi, server, unread, watermark
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import UnreadChannel
+from choirbus import channel, hookapi, server, unread, watermark
+from choirbus.client import post_of
+from choirbus.model import UnreadChannel
 
 P1, P2 = "p1000000000000000000000000", "p2000000000000000000000000"
 HOUR_MS = 3_600_000

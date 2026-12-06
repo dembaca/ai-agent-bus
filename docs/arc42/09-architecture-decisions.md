@@ -5492,7 +5492,9 @@ The console is the operators' view of the bus itself.
    is decided by the login service, through the consumers it makes, not by
    the console.
 
-   What A needs, none of it built:
+   What A needs (built since: the person's credential, the change to point
+   10 and the person's side of the check, by the additions below; the
+   answer by the addition of 2026-12-05):
    - **A person's credential from the login service.** Today it issues
      credentials only for "agent X on behalf of human Y", for a token whose
      `aud` and `azp` name the bus's client (ADR-014 point 6). New: a token
@@ -5550,7 +5552,8 @@ The console is the operators' view of the bus itself.
    console's release version and source commit, both from the image build
    (#182). A click on an agent (a row, an entry of the panel "Needs you",
    an ask) opens its detail as a drawer from the right, about half the
-   width and the whole width on a narrow window; it is not modal, so the
+   width and the whole width on a narrow window, starting below the top
+   bar at its real height (the bar wraps on a narrow window, #367); it is not modal, so the
    page behind stays usable. The open agent is part of the address
    (`?agent=<name>`), so a link or a reload opens the same drawer. A
    channel header's link (#541, RT-6.6 step 7) opens the Agents page with
@@ -5619,8 +5622,9 @@ The console is the operators' view of the bus itself.
      logout is a POST with an `Origin` and Fetch Metadata check (an
      `Origin: null` refused too; the pages send `Referrer-Policy:
      same-origin` so the browser names their origin there, fixed in the
-     pilot of 2026-11-26), and the answer button of a later stage, a POST
-     too, gets the same. The session
+     pilot of 2026-11-26), and the answer of a later stage,
+     `POST /v1/asks/answer`, gets the same (built, the addition of
+     2026-12-05 "answering an ask from the console"). The session
      lives in the server's memory: a restart logs every operator out,
      which is the state the pilot wants.
    - **The logout ends Keycloak's session too (2026-11-25, #108 point 3):**
@@ -5724,7 +5728,8 @@ The console is the operators' view of the bus itself.
    list is grouped by is not repeated in the row. A group has a header
    (name, a small bar of its states, "n of m reachable", "k working", a chip
    "n for you" when an ask of the group is for the operator, at the right
-   the tokens of today) that folds and unfolds it; groups with an ask for
+   the tokens of today, in input-token equivalents, the raw count in the
+   tooltip) that folds and unfolds it; groups with an ask for
    the operator come first. A scope switch picks Mine (the agents whose
    fresh attestation names the operator as owner, the default), Trusting me
    (those plus the others' agents that name the operator as trusted) or
@@ -5732,8 +5737,12 @@ The console is the operators' view of the bus itself.
    Everyone the groups start folded except those that need the operator,
    and, only in Everyone and only grouped by home, repo or owner, groups
    with nobody reachable and no open ask fold into one row named by the
-   grouping ("22 quiet homes", "22 quiet repos", "22 quiet owners"). A
-   search narrows the rows by any word of home, agent, person, repo,
+   grouping ("22 quiet homes", "22 quiet repos", "22 quiet owners", "1
+   quiet home"). While the pointer is over the list its order holds: a
+   group or row that the server now sorts elsewhere (an ask opened or
+   closed) stays in place, a new one comes last, and the list takes the
+   server's order again when the pointer leaves or rests 3 s without a move (#367: a click hit the
+   wrong agent). A search narrows the rows by any word of home, agent, person, repo,
    branch, task, harness, model or PR; while it is active the groups with
    hits show unfolded without touching the remembered folds, and clearing
    it brings them back. The status groups are
@@ -5768,14 +5777,19 @@ The console is the operators' view of the bus itself.
      title and the detail's facts, or where no name is stated at all (an
      older MCP server, a session without a Mattermost bot).
    - **On the row:** left the name with the crown and "waits on you" when
-     one of its open asks is the operator's, below it harness and model,
-     below that the context bar and the tokens of today; in the middle the
+     one of its open asks is the operator's, below it harness and model
+     (a model text that starts with the harness shows it once, #367),
+     below that the context bar and the tokens of today (input-token
+     equivalents as on the stats page, the raw count in the tooltip, the raw
+     count alone where the version states no split); in the middle the
      state and "last post …"; at the right repo and branch with the PR
      chip, small, above the task.
    - **In the detail only:** the full card (role, `for` with
      "autonomous", `trusts`, project, capabilities, the limits or the
      cost, the version among it), the task rows it holds, the session's
-     age (its HELLO's time, the NATS server's), the time since its last
+     age (since its bus started: the `since` the agent's presence states,
+     RT-6.37 step 6, never later than that presence's server time; "n/a"
+     from an older MCP server, never the newest presence's time, #367), the time since its last
      post (the agent's own word in its presence, never later than that
      presence's server time), its HELLO thread and the threads of its open
      asks.
@@ -5918,7 +5932,7 @@ The console is the operators' view of the bus itself.
     | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13) | the goal record of the home; the scopes as `/v1/groups` |
     | `GET /v1/stats` | the reports, filtered | `stats_report` |
     | `GET /v1/threads/<post id>` | one thread from the server's memory, paged, when the detail opens | the bus's thread of that post |
-    | `POST /v1/asks/<post id>/answer` | the operator's reaction or reply, published on NATS under that person's name; refused for a post that is no open ask | RT-6.11 step 3 |
+    | `POST /v1/asks/answer` (built, the addition of 2026-12-05) | the operator's answer to an open ask over NATS, `{"ask","choice","card"}`, published on `<bus>.ans.<home>.<anchor>` under that person's own credential; refused for anything that is no open ask the person may answer; a remark from the thread drawer comes later | RT-6.11 step 8, RT-6.43 step 14 |
 
     One direction of push is enough, so server-sent events, no WebSocket to
     the browser. Presence beats every 30 s and states change at the ends of
@@ -6277,7 +6291,10 @@ agent publishes passes for a person's word.
 
 *Asks*
 
-8. **Stage 1 shows the asks and does not answer them.** Recommended: the
+8. **Stage 1 shows the asks and does not answer them.** (Stage 1 only: the
+   later stage it names is decided and built, the addition of 2026-12-05
+   "answering an ask from the console", on a subject of its own,
+   `<bus>.ans`, not `<bus>.hu`.) Recommended: the
    console lists the open asks of the channels a person may see, with "for
    me" and "I may answer" (point 4) and marked expired after 24 h, and says
    where to answer: in the ask's thread in the chat, as today (point 11).
@@ -6457,11 +6474,15 @@ agent publishes passes for a person's word.
     has no row either until its first `STATS` part arrives. The app shows
     the rows in the Agents list's rows ("today") and the detail's
     "Today" block (tokens with the split by type, posts, wakes, tool
-    calls); an agent without a row shows a dash there, and the dash's
-    title, the list's footnote and the detail say: "No per-agent numbers
+    calls); an agent without a row shows a dash there, and the list's
+    footnote says: "No per-agent numbers
     for agents of other owners. Rows are of own or trusted agents running
     now: one has no row until its first STATS part arrives, and loses it
-    when it goes offline." A null number shows as n/a, never 0, and no
+    when it goes offline." The detail of one agent without a row names
+    every reason (#367: it said "other owners" of an own agent before its
+    first part, and the app cannot tell the two apart): "No numbers for
+    this agent: it is not yours and does not trust you, or it is offline, or
+    its first STATS part has not arrived yet." A null number shows as n/a, never 0, and no
     overhead share is computed from the sums. Why: an owner looks after their own
     agents and those that trust them, so their numbers are already that
     person's to see; nobody else gets a record per person. Still no report
@@ -6575,9 +6596,13 @@ answer, and the sum of today's tokens, and with it the panel's numbers for
 the operator's own agents and for the whole flock. The same rule as the
 per-agent rows holds: a group's token sum covers only the agents the
 operator may see numbers of (own or trusted, point 15) and that state a
-count, says how many that are (`tokensAgents` of `total`; the list shows "6
-of 7 agents" only when that leaves agents out), and is null (n/a), never 0,
-when none of them states a count. The panel's ask tiles count over all open
+count, says how many that are (`tokensAgents` of `total`), and is null (n/a),
+never 0, when none of them states a count. The list shows the same in
+input-token equivalents as the stats page counts them (`tokensEq` over
+`tokensEqAgents` agents, the raw sum of exactly those in `tokensEqRaw`, "n of"
+`tokensSeen`, the group's agents the operator may see numbers of; "6 of
+7 agents" only when that leaves agents out); with no agent that states the
+split it shows the raw sum, marked "raw". The panel's ask tiles count over all open
 asks in view (`glance.asks`: for you, may answer, open), whoever owns the
 asking agent. Without the operator's anchor nothing is "mine" and no ask is
 "for you". "Mine" counts the agents whose fresh attestation names the
@@ -7440,7 +7465,8 @@ login, keys, signing or trust, so they were his alone):
 5. **The emergency brake keyed by the Keycloak identity instead of the
    username** (#336, an open point of ADR-016) comes in 0.111.0, with the limit
    and the rename procedure stated in the operator guide; not later, since the
-   install release invites the first installations outside the lab.
+   install release invites the first installations outside the lab. Built in
+   0.111.0 (RT-6.39 step 4): see ADR-016's settled point on the brake.
 6. **The trust list is not served in 0.110.0.** It stays set by hand on the
    host, as the decision on the bus without a chat as its source has it
    (ADR-016 point 4), which this addition does not amend. A served list would
@@ -7634,7 +7660,8 @@ the next row's, *Built (0.110.0): publishing* below.
   an sdist). Not hash-checked: the MCP server, which a git URL fetches by its commit
   (`--require-hashes` refuses a git requirement without a hash, and none can be given),
   and the Python interpreter, which the plugin takes from `uv python find --no-config
-  --no-project --system '>=3.11'` (never a virtual environment of the workspace). Every
+  --no-project --system '>=3.11,<3.15'` (never a virtual environment of the workspace; the
+  range is the MCP package's `requires-python`, what its lock has wheels for, #635). Every
   uv call gets `--no-config` and no `UV_*` variable but the cache, the Python directory
   and network settings; the package empties the others for the server, the same set. The least uv is 0.13.0, the first with
   `uv pip install --require-build-hashes`.
@@ -7689,14 +7716,26 @@ What the build decided:
   `package.json` (`git+https://github.com/<repository>.git`, the directory), which
   npm's provenance and trusted publishing compare. `start.py` fetches the MCP server
   from that repository, **but only from its own list** `REPOSITORIES`, today exactly
-  `dembaca/ai-agent-bus`, compared as written (no host, no `.git`, no path, no other
-  case), and only beside the start's own commit; every other value refuses the start
-  before any uv or git call. `pack-packages.sh` reads the same list from the packed
-  commit's `start.py`, so a fork's workflow fails at pack. The list holds only a
-  repository that exists: the agents' `gh` acts with the owner's account today, so an
-  allow-listed name not yet created is only as safe as that account. The rename's PR
-  adds `dembaca/choirbus` in that one place, and a later one drops the old name. A
-  rewritten `build-info.json` can therefore name a commit of the writer's choice from
+  `dembaca/ai-agent-bus` and `dembaca/choirbus`, compared as written (no host, no `.git`,
+  no path, no other case), and only beside the start's own commit; every other value
+  refuses the start before any uv or git call. `pack-packages.sh` reads the same list
+  from the packed commit's `start.py`, so a fork's workflow fails at pack. The fourth
+  step of the rename (#356) adds `dembaca/choirbus` before that repository exists: the
+  packages built from the release tag after the owner renamed the repository name the
+  new one, and without it every one of them would refuse to start. From that merge until
+  the rename, the allow-listed name not yet created is only as safe as the owner's
+  account, with which the agents' `gh` acts today; the owner renames the repository
+  right after the release PR's merge to keep that window short, and a later release
+  drops the old name. The first three steps left the list alone: the first makes the
+  code find the new names, the second moves the Python package to `choirbus` (the
+  distribution `choirbus`, the console script `choirbus-mcp` and still `mattermost-ai-agent-bus-mcp` beside it,
+  the import name `choirbus` that the operator console's server and the fault-run rig
+  use too) and the files a package lays out (`opencode/plugin/choirbus.ts`,
+  `pi/choirbus.ts`, `skills/choirbus/`; the start's `DIST`, `ENTRY` and `MARKER`
+  follow), the third renames the Go modules, the images (`ghcr.io/dembaca/choirbus-auth`, `-bridge`, `-console`; the operator console's
+  image is built from `console/server/Dockerfile` as before) and the console's web package
+  (`choirbus-console-web`), none of which a package's start reads. A rewritten
+  `build-info.json` can therefore name a commit of the writer's choice from
   one listed repository, nothing else (RISK-37).
 - **Names in the tree, version only in the package.** `opencode/package.json` and
   `pi/package.json` carry the final names, a `files` list and `publishConfig.access`
@@ -7770,6 +7809,250 @@ only in the lists of refused old names (the rename maps in `config.py` and
 `bin/mm-agent-lib.sh`, the refused rows of `docs/env-names.md`), and the history of the
 decision on updates from a signed release (ADR-011) and of ADR-014 keeps them. Nothing
 changes for a host: an old `MM_` name set alone still refuses the start.
+
+**Addition, 2026-12-05: answering an ask from the console** (#285; the owner's go on
+the design of 2026-11-29, ask n1:ai-agent-bus-dev:2341, with its recommendations 1 to
+6; the build order: the login service, the MCP server, the console, the bridge's
+note). It takes up point 2's way "the operator's own credential" for the write, point
+8's later stage and point 10's last route, and changes point 1 of the decision: the
+console writes the answer to an ask beside the owner's "Seen" (RT-6.34), and is no
+longer read-only.
+
+- **What is built here: the console server's endpoint** (RT-6.43 step 14,
+  `console_server/answers.py`). `POST /v1/asks/answer` with
+  `{"ask":"n1:<home>:<n>","choice","card"}` publishes the person's answer with that
+  login's own NATS connection on `<bus>.ans.<home>.<anchor>` (the subject of its own
+  of the design's point 3, so the bridge's `<bus>.hu` keeps one publisher), the body
+  the asking MCP server decodes (RT-6.11 step 8, `docs/protocol.md`). The anchor
+  comes from the login's own record, never from the browser; the body's `name` is
+  display only and never shown as the author.
+- **The design's point 4, as built:** the logout's `Origin` and Fetch Metadata check;
+  JSON of at most 512 bytes; the ask one the person may answer (the "I may answer"
+  of `/v1/asks`), else 404; within 24 h, else 410; a choice the ask offers, the card
+  hash the one the page showed, its whole wording in the record (`cut`), its agent
+  reachable and on 0.111.0 or later, else 409; six answers a minute per person and
+  one per ten seconds per person and ask, else 429; the same answer again within a
+  minute returns the first result and publishes nothing; 200 when the agent's record
+  shows the answer within 5 s, else 202. Open question 1, a recent login: the access
+  token's `auth_time` at most 10 minutes old, else 403 with the path of a login that
+  asks for the password again (`prompt=login`, `max_age=0`). The design said "per
+  login" for the rates; they count per person (the token's `sub`) over all their
+  logins, the stricter reading.
+- **The page's buttons** (`console/web/src/ui/Asks.tsx`): only where `card.console_answer`
+  of `/v1/asks` is true (an ask over NATS of a release that reads answers, whole, open,
+  of a reachable agent); a click picks an answer, a second sends it; the outcome and
+  each refusal in words, a stale login with the link to log in again. Elsewhere they
+  stay disabled and say where to answer.
+- **What is not here:** a remark from the
+  thread drawer (open question 3: a later PR), and the bridge's note "answered in
+  the console by <name>" under the ask's Mattermost copy (open question 2, yes),
+  which RISK-12 asks for before the endpoint ships, since no person sees an answer
+  on `<bus>.ans`.
+- **The risk it makes real:** a compromised console server can approve as every
+  logged-in trusted human (RISK-12): it holds each login's key and token, and the
+  asking agent cannot tell its answer from the person's. The console's checks bound a
+  sound server, not a captured one; then only the asking agent's checks (the trusted
+  list, the approver's record, the 24 h, its own open ask, the card hash) and the
+  person's publish right (the homes of agents that trust the person, 1024 bytes)
+  remain.
+- **Rollout:** the login service and the MCP server of 0.111.0 first (the person's
+  right on `<bus>.ans` and the agents' second consumer filter); an agent of an older
+  release gets no buttons and a 409, since its consumer would never deliver the
+  answer. The console server before the agents, as #598 says: an older one refuses an
+  ask record that carries `cut`. The realm's access token must carry `auth_time`
+  (Keycloak writes it by default, since Keycloak 25 through the `basic` client scope;
+  the lab realm is checked before the release); without it nobody can answer.
+
+**Addition, 2026-12-06: the console as marketplace, with the pin** (the rest of
+#192, its first section; the 0.111.0 plan, #584 row 12; plan
+n1:ai-agent-bus-dev:9655 with the coordinator's points n1:ai-agent-bus-dev:9657).
+**Status: decided by the owner on 2026-12-06**: it belongs in 0.111.0 (the plan's
+question 7, ask n1:ai-agent-bus-dev:9726) and the marketplace's name is as point 4
+says (ask n1:ai-agent-bus-dev:9751); after the security read widened RISK-33 (auto-update,
+the commit's reach, the console's DNS and TLS, the agent-writable team settings) he kept it
+in 0.111.0 (ask n1:ai-agent-bus-dev:9820). It touches release and signing and hook trust, so
+it takes the full way, the security read included. Built in 0.111.0 (*Built
+(0.111.0)* below).
+
+**Context.** The install addition of 2026-12-03 left the console as marketplace
+undecided, with "four unchecked facts about Claude Code", and stated the limit the
+pin leaves: Claude Code's marketplace follows the repository's default branch
+unchecked, so a Claude Code host runs what that branch holds and the console's
+verified pin (its point 4, RT-6.48 step 5) only shows the difference. Claude Code's
+documentation as of 2026-12-06 settles the facts (code.claude.com, *Create a
+marketplace*, *Marketplace reference*, *Host and maintain a marketplace*):
+
+- a marketplace can be a single `marketplace.json` fetched by URL
+  (`/plugin marketplace add https://<console>/marketplace.json`, at most 5 MiB in
+  10 s); only that file is fetched, so its entries need a source of their own, not a
+  path inside the marketplace;
+- a `github` plugin source takes `ref` (a branch or tag) and `sha` (a full
+  40-character lower-case commit), and with both Claude Code checks out the `sha`;
+- an update reaches a person when the plugin's computed version changes,
+  `plugin.json`'s `version` first, which every release of this repository bumps;
+  background auto-update is off until the person turns it on in `/plugin` or managed
+  settings set `autoUpdate`, else `/plugin marketplace update` fetches it;
+- a repository registers a marketplace for its team in `.claude/settings.json`
+  (`claude plugin marketplace add <url> --scope project` writes
+  `extraKnownMarketplaces`), and `enabledPlugins` turns the plugin on;
+- an agent can install a plugin itself: `claude plugin install` is a shell command.
+
+Checked by running, on 2026-12-06 with Claude Code 2.1.332 and a configuration
+directory of its own: a URL marketplace whose one entry is `github` with `ref`
+`v0.110.0` and that tag's commit as `sha` passes `claude plugin validate`, installs,
+and records that commit as the one installed (`gitCommitSha`); a later refresh that
+gets a 503 fails with a readable message ("HTTP 503 error while downloading
+marketplace") and keeps the registered marketplace and the installed plugin at its
+version and commit. Moving the pin, checked the same way with the real tags (the
+plugin still named `ai-agent-bus` at both): installed at `v0.109.0`
+(`83b334fb…`), the pin moved forward to `v0.110.0` (`c06805e7…`), `claude plugin
+marketplace update` alone leaves the plugin at 0.109.0; `claude plugin update` then
+reports "updated from 0.109.0 to 0.110.0 … Restart to apply changes" and records
+0.110.0 and `c06805e7…`. Moved back to `v0.109.0`, the same two commands report
+"updated from 0.110.0 to 0.109.0" and record `83b334fb…`. So a pin moved back to an
+older release, a withdrawn one too, takes hosts back at their next plugin update, and
+a restart or a new session applies it.
+
+**Decision.**
+
+1. **The console serves a marketplace built from its verified pin.**
+   `GET /marketplace.json`, public, without a login, beside `/settings/v1` and under
+   its rate bound, `Cache-Control: no-store`, no CORS header, built once at the start
+   from the same verified pin object that `/settings/v1` serves, so the two cannot
+   differ (a test pins it). One plugin entry, source `github`: `repo` from the
+   setting of point 3, `ref` the pin's tag, `sha` the pin's commit, the commit the
+   tag object names and the console verified. No `version` field: the `plugin.json`
+   at that commit decides, so moving the pin to the next release is an update for
+   Claude Code.
+2. **No verified pin, no catalog.** When the pin does not verify, or names a release
+   before v0.111.0 (point 4), the endpoint answers 503 with a fixed short text, never
+   an older verified pin (the reasons of the install addition's point 4) and never an
+   entry without `sha`; the health answer's `pin:` line says why. As checked above, a
+   person's refresh then fails readably and the installed plugin stays at its commit:
+   a failed pin stops updates, not sessions. With no repository set the console
+   serves no marketplace (404).
+3. **The repository is a setting checked against the packages' list.**
+   `CB_CONSOLE_MARKETPLACE_REPO`, `owner/repo`, taken only when it is an entry of
+   `REPOSITORIES` in `scripts/package-start.py` (`dembaca/ai-agent-bus` and, since the
+   rename's step 4, `dembaca/choirbus`),
+   compared as written; any other value stops the console's start, as a malformed pin
+   setting does. The console carries its own copy of that list, and a test pins the
+   two equal. An operator's typo so never points hosts at a stranger's repository,
+   and the rename (plan row 2) changes nothing here beyond the list.
+4. **The names.** The plugin entry is named `choirbus`, fixed: it must equal the
+   `name` in `plugin.json` at the pinned commit, which the console cannot read (it
+   holds the tag object, not the tree); that name is `choirbus` from 0.111.0 on and
+   was `ai-agent-bus` in 0.110.0, hence the bound of point 2. The marketplace is named
+   `choirbus` by default, the GitHub marketplace's name, and
+   `CB_CONSOLE_MARKETPLACE_NAME` overrides it (the owner's decision of 2026-12-06,
+   ask n1:ai-agent-bus-dev:9751): with the same name the plugin's id stays `choirbus@choirbus`, so
+   people's permission rules and `enabledPlugins`, which name the plugin, keep
+   working; the price is that a person cannot register both, so the switch is
+   `/plugin marketplace remove choirbus` (which uninstalls the plugin and its
+   options) and then the console's `add` and `install`.
+5. **Commands for the person, never a prompt.** The operator guide and
+   `adapters/claude.md` give the two lines (`/plugin marketplace add
+   https://<console>/marketplace.json`, `/plugin install choirbus@choirbus`), the team
+   repository's `claude plugin marketplace add <url> --scope project`, and
+   auto-update through `/plugin` or managed settings, as the operator's trade-off and
+   off by default: with it a fix, and a taken-over console's commit, reach every host
+   without anyone acting. *Changed on 2026-12-06 (the owner's decision, ask
+   n1:ai-agent-bus-dev:10129, #643):* auto-update stays off as the project's rule, not
+   the operator's trade-off, since Claude Code checks no signature before a new plugin
+   version loads; the team repository's entry carries `"autoUpdate": false`, and only a
+   managed entry with it locks the person's toggle. For managed hosts the operator guide gives Claude Code's
+   managed `strictKnownMarketplaces` with the console's URL, which no agent can
+   write, beside a managed `extraKnownMarketplaces` entry. The skill says an agent
+   proposes and runs none of them and edits no `extraKnownMarketplaces` or
+   `enabledPlugins` for the bus, as it proposes no fingerprint (RT-6.48). A page in
+   the console that shows the lines is a later change.
+6. **Other harnesses unchanged.** OpenCode and pi install their packages, which carry
+   their commit; `/settings/v1` keeps serving the pin, and `bus_info` keeps comparing
+   it, for every harness.
+
+**Consequences.** A Claude Code host that adds the console's marketplace runs the
+commit the administrator pinned and the console verified, not the default branch; the
+install addition's stated limit stays only for hosts on the GitHub marketplace. Moving
+the pin (a new tag file and a restart of the console, as today) reaches people at their
+next refresh. The console's word now picks the code Claude Code hosts install, not only
+a comparison, and the marketplace's address is under no fingerprint, since Claude Code
+fetches it itself, outside the MCP server: RISK-33.
+
+**Not decided here:** the console page with the lines, a checksum per package
+channel, the writing console, trust lists set in the console, the default home per
+repository, Cursor and Codex lines.
+
+**Risks created:** the console as a release path for Claude Code hosts (RISK-33).
+
+**Built (0.111.0)** (the console server, `marketplace.py`; RT-6.48 steps 15 to 17).
+What the build decided where the text above left it open:
+
+- **The answers.** `GET /marketplace.json` is built once at the start by
+  `marketplace.answer` from the `Pin` object `served.body` gets. Verified and at
+  v0.111.0 or later (the numbers compared): `200`, `application/json`, the keys
+  `name`, `owner`, `description`, `plugins`, the one entry `choirbus` with source
+  `github`, `repo`, `ref` and `sha`, no `version`. A pin not verified, also no pin
+  at all: `503`, `text/plain`, `marketplace: pin not verified`. A verified pin before
+  v0.111.0: `503`, `marketplace: pin before v0.111.0`. No repository set: `404 not
+  found`, as any unknown path, outside the rate bound. Every answer carries the
+  headers of `/settings/v1`: `no-store`, `nosniff`, `no-referrer`, the CSP, no CORS
+  header; the 503 carries no `Retry-After`.
+- **One rate bound.** Both public paths count against one `served.Bound`, so a
+  flood on either meets the other's 429.
+- **The health answer** gets a third line, `marketplace: served`, `off`,
+  `not served: pin not verified` or `not served: pin before v0.111.0`, after the
+  `pin:` line; the first line stays `ok`.
+- **The settings.** `CB_CONSOLE_MARKETPLACE_REPO`: unset or empty serves no
+  marketplace; anything but an entry of the console's `MARKETPLACE_REPOSITORIES`
+  (a copy of `REPOSITORIES`, pinned equal by a test), compared as written after
+  the usual strip of surrounding blanks, stops the start. `CB_CONSOLE_MARKETPLACE_NAME`:
+  default `choirbus`; Claude Code's rule (a letter or digit first, then letters,
+  digits, `.`, `_`, `-`, no `..`, at most 64), and neither the prefix `claudeai-` nor
+  one of the 24 names Claude Code keeps for itself, nor `official` beside `anthropic`
+  or `claude` (Claude Code's "impersonates an official marketplace"), all compared
+  without case, so `Agent-Skills` and `claude-official-bus` are refused too. It is checked also without a repository: a
+  wrong name stops the start.
+
+**Addition, 2026-12-06: the answer right only from a fresh login** (#628; plan in the
+issue, its shape agreed with the coordinator in n1:ai-agent-bus-dev:10278; built in
+0.111.0). The 2026-12-05 addition's recent login (open question 1) was a check of the
+console's server alone: a captured server skips it, and every credential it held could
+answer for as long as the person stayed logged in.
+
+- **The gate is the login service's.** A person's credential carries an answer subject
+  (`<bus>.ans.<home>.<anchor>`) only while the token's `auth_time` (the Keycloak login,
+  which a refresh keeps) lies less than 600 s before the check and at most 60 s after
+  it (`callout.AnswerLoginWindow`, `AnswerLoginSkew`). Such a credential ends at
+  `auth_time` + 600 s instead of 15 minutes, so the right never outlives the window; a
+  token without `auth_time` never gets it (fail closed, one log line per issue). A
+  credential without the right is issued as before, without any `<bus>.ans` subject.
+- **The console's check stays,** as the first and friendlier word: the same numbers
+  (`answers.LOGIN_FRESH_SEC`, `LOGIN_SKEW_SEC`), pinned equal to the login service's by a
+  test on each side. The login's own record gains `answer_until` (the right's end, its
+  `exp` when it carries one, else 0), and the console refuses from then on before it
+  publishes.
+- **A refused publish is never "sent".** NATS reports a publish it refuses only to the
+  client's error callback; the console tells its own answer's refusal from it and
+  answers 403 `login_stale` (503 when it cannot tell), never 202.
+- **The renewal** of a credential that ends with the window comes at its end, not five
+  minutes before: inside the window every renewal would get the same end. The reading
+  reconnects once there, since no credential issued inside the window outlives it. A
+  connect refused there (a login service restarting, a credential that arrives expired)
+  is retried for 5 minutes past that end, the margin an ordinary credential has before
+  its own.
+- **What it bounds** (RISK-12): a captured console server can answer only as the people
+  whose Keycloak login is less than 10 minutes old, and only until that window ends.
+  `auth_time` is the Keycloak session's: any password login in that Keycloak session,
+  also for another application of the realm, renews it, and the server's refresh tokens
+  then carry the new time. So a captured server that holds a person's refresh token gets
+  the right back whenever that person signs in anywhere in the realm, without touching
+  the console.
+- **Mixed versions, one way only:** the record's new field makes a console server
+  before 0.111.0 drop the login's own record (it decodes exactly five fields) and read
+  the person as without one, while a 0.111.0 console server reads the record with or
+  without `answer_until`. So the console server is updated first, then the login
+  service. The gate holds only once every login service replica runs 0.111.0: an older
+  one still issues 15-minute credentials with the right.
 
 ## ADR-016: The bus without a chat as its source
 
@@ -8118,15 +8401,20 @@ Mattermost. Two points for the changeover follow from it:
   anchor and peers are compared by anchors. Still open on the host: an
   agent's own name for an anchor from `sub` (see "Agent names" under point
   1).
-- **Open, the emergency brake:** it holds usernames, and the consumers carry
-  the displayed name in their metadata. After the import a brake by name
-  hits an identity only as long as name and `sub` are resolved together; a
-  rename in Keycloak takes the person out of its reach. To be settled before
-  the first import, not in this step. Decided for the lab by the owner on
-  2026-11-28 (ask `6fybr8iemffcibp53j7oh7rfqy`): the lab's import may run
-  with the brake by name; the rename procedure goes into the lab runbook
-  (in the lab's infrastructure repository), and the brake by anchor (#336) comes before the
-  bus leaves the lab.
+- **Settled on 2026-12-06, the emergency brake (#336, 0.111.0):** it held
+  usernames, and the consumers carried the displayed name in their metadata,
+  so a rename in Keycloak took the person out of its reach. Decided for the
+  lab by the owner on 2026-11-28 (ask `6fybr8iemffcibp53j7oh7rfqy`): the lab's
+  import could run with the brake by name, with a rename procedure in the lab
+  runbook, and the brake by anchor before the bus leaves the lab. Since
+  0.111.0 a line holds an anchor or a Keycloak identity (`sub:<sub>`), checked
+  before a login writes anything, for agents and console logins alike, and
+  the consumers carry the anchor and the `sub` (RT-6.39 step 4, RT-6.35
+  step 5, RT-6.43 step 1). The old key, today's username, still holds until
+  0.113.0, so no file of names loses anyone while the keys switch; the
+  sweep's match of a consumer without an identity by its owner stays after
+  that, since a held agent never logs in to have its identity written. The
+  lab runbook's rename step is not needed once 0.111.0 runs there.
 
 Built as well, after 0.97.0: the upkeep through the login service's admin
 API and the one-time import from Mattermost (decisions 1, 2, 3 and 8;

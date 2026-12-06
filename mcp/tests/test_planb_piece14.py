@@ -5,7 +5,7 @@ when the records cannot be read, it registers as before. The MCP server's sessio
 (nobot.decide), on NatsPort.bot_needed; the host process that decided for a corral session went
 with the host side (plan B piece 14d).
 
-Unit tests on a fake bus, and, with MM_TEST_NATS=1 and CB_NATS_SERVER, against a real nats-server
+Unit tests on a fake bus, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, against a real nats-server
 whose records the test publishes as the login service does, with a registrar that records calls.
 """
 
@@ -23,10 +23,10 @@ from fakes import FakeBus, FakeRegistrar
 from test_natsbus import _login_service
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 
-from mattermost_ai_agent_bus import compose, identity, lease, nobot, sandbox, server, stats
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsSettings
+from choirbus import compose, identity, lease, nobot, sandbox, server, stats
+from choirbus.client import MattermostAdapter
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import NatsSettings
 
 ALL = frozenset(range(1, 14))
 CHANNELS = ("home", "guest", "lobby")
@@ -463,7 +463,7 @@ async def test_session_start_without_the_opt_in_does_not_wait(mcp: Any, monkeypa
     assert not nobot.held()
 
 
-# --- against a real nats-server (MM_TEST_NATS=1) ----------------------------------------------
+# --- against a real nats-server (CB_TEST_NATS=1) ----------------------------------------------
 
 async def _real(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,  # noqa: F811
                 pieces: dict[str, list[int]]) -> tuple[NatsPort, FakeBus]:
@@ -542,3 +542,21 @@ async def test_session_end_without_a_bot_says_why(mcp: Any, monkeypatch: pytest.
     assert str(err.value) == nobot.status() and "session_start first" not in str(err.value)
 
 
+
+
+def test_bus_info_says_how_to_get_on_while_the_login_waits(monkeypatch) -> None:
+    """#637: while the no-bot decision waits for the NATS login, bus_info's `how` points at the
+    login, not at the sandbox's refusal ("self-registration refused … Tell your human"), which
+    read as an error at the moment a person follows the quick start's login step."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    monkeypatch.setattr(server, "STALE", "")
+    monkeypatch.setattr(server.hostsettings, "gate", lambda: "")
+    monkeypatch.setattr(nobot, "deferrable", lambda client, environ=None: True)
+    assert server._off_how(object()) == server.LOGIN_HOW
+    assert "refused" not in server.LOGIN_HOW and "Tell your human" not in server.LOGIN_HOW
+    monkeypatch.setattr(nobot, "_needed", "plan B piece 7 is off in ~proj")  # decided: a bot is needed
+    assert server._off_how(object()).startswith("self-registration refused")  # its refusal, deferrable or not
+    monkeypatch.setattr(nobot, "_needed", "")
+    monkeypatch.setattr(nobot, "deferrable", lambda client, environ=None: False)
+    assert server._off_how(object()).startswith("self-registration refused")
+    assert nobot.STATE.startswith("no Mattermost bot") and "restart" not in nobot.STATE

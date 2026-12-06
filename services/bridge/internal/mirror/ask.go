@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
 // AskPiece is plan B's piece number of asks to humans and their answers.

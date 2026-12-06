@@ -3,7 +3,7 @@ channel ids from the channel directory, through the channel record the login ser
 the credential (`<presence>.directory.<agent>.v1`), instead of reading them from Mattermost.
 
 The switch is planb.on(1, channel): the channel's plan B record (RT-6.39 step 5), or
-CB_PLANB_TEST="1" in a test. Unit tests of the switch and the record's decoder, and, with MM_TEST_NATS=1 and CB_NATS_SERVER, tests against a
+CB_PLANB_TEST="1" in a test. Unit tests of the switch and the record's decoder, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a
 real nats-server (the rig of test_natsbus.py) for `NatsPort.resolve` and the records' key.
 """
 
@@ -17,9 +17,9 @@ import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
 from test_natsbus import Rig, _login_service
 
-from mattermost_ai_agent_bus import natsbus, planb
-from mattermost_ai_agent_bus.nats_port import NatsPort, NatsPortError
-from mattermost_ai_agent_bus.natsbus import MessageError, NatsSettings, decode_channel_record
+from choirbus import natsbus, planb
+from choirbus.nats_port import NatsPort, NatsPortError
+from choirbus.natsbus import MessageError, NatsSettings, decode_channel_record
 
 DIRECTORY_ID = "d" * 26  # what the directory binds the home to; never the fake chat's WORK id
 
@@ -131,7 +131,7 @@ async def test_resolve_takes_the_ids_from_the_directory_and_reads_nothing_in_mat
 async def test_resolve_fails_when_the_directory_has_no_id_and_never_asks_mattermost(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CB_PLANB_TEST", "1")
-    monkeypatch.setattr("mattermost_ai_agent_bus.nats_port.CHANNEL_RECORD_WAIT_SEC", 0.5)
+    monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 0.5)
     inner = NoMattermost(FakeRegistrar())
     port = _port(rig, inner)
     await _login_service(rig.admin, rig.names["bob"], ["home"], {})
@@ -177,7 +177,7 @@ async def test_a_start_whose_resolve_fails_stops_its_bus_before_the_retry(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """Switch off: a failed resolve after the bus is up stops that bus, so the retry runs the only one."""
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    monkeypatch.setattr("mattermost_ai_agent_bus.nats_port.START_RETRY_SEC", 0.1)
+    monkeypatch.setattr("choirbus.nats_port.START_RETRY_SEC", 0.1)
     buses: list[natsbus.NatsBus] = []
 
     class Counted(natsbus.NatsBus):
@@ -185,7 +185,7 @@ async def test_a_start_whose_resolve_fails_stops_its_bus_before_the_retry(
             super().__init__(*a, **kw)
             buses.append(self)
 
-    monkeypatch.setattr("mattermost_ai_agent_bus.nats_port.NatsBus", Counted)
+    monkeypatch.setattr("choirbus.nats_port.NatsBus", Counted)
     inner = FlakyMattermost(FakeRegistrar())
     port = _port(rig, inner)
     await _login_service(rig.admin, rig.names["alice"], ["home"], {})

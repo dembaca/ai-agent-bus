@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import life
+from choirbus import life
 
 
 @pytest.fixture

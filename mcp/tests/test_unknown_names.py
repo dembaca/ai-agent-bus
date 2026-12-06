@@ -3,7 +3,7 @@
 import asyncio
 import json
 
-from mattermost_ai_agent_bus import config, hookapi, lease, server
+from choirbus import config, hookapi, lease, server
 
 
 def test_a_wrong_prefix_gets_the_swap():

@@ -4,7 +4,7 @@ attestation and account records, compared by anchor; nothing from the host's Mat
 a lookup with the bot token or a bot's description. Off, today's path.
 
 Unit tests on the fakes of test_nats_port.py (the switch from CB_PLANB_TEST, which counts only
-under pytest), the natsbus reading of the account records, and, with MM_TEST_NATS=1 and
+under pytest), the natsbus reading of the account records, and, with CB_TEST_NATS=1 and
 CB_NATS_SERVER, one test against a real nats-server where the switch, the attestation and the
 account record come from the PRESENCE stream as the login service writes them.
 """
@@ -23,12 +23,12 @@ from test_crown_nats import claimant
 from test_nats_port import FakeNats, make
 from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from mattermost_ai_agent_bus import gate, lease, mandate, owners, planb, server
-from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.model import ChannelUser, Post, Reaction
-from mattermost_ai_agent_bus.nats_port import NatsPort, person_id
-from mattermost_ai_agent_bus.natsbus import UNBOUND, Attestation, BotRecord, NatsSettings
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+from choirbus import gate, lease, mandate, owners, planb, server
+from choirbus.events import PostEvent, ReactionEvent
+from choirbus.model import ChannelUser, Post, Reaction
+from choirbus.nats_port import NatsPort, person_id
+from choirbus.natsbus import UNBOUND, Attestation, BotRecord, NatsSettings
+from choirbus.websocket_inbox import ClassifiedEvent
 
 HUMAN = "h" * 26      # alice's Mattermost account, bound to the anchor u1
 VISITOR = "v" * 26    # a person bound to u9, whom this session does not trust
@@ -248,7 +248,7 @@ async def test_on_an_answer_the_session_did_not_see_come_is_judged_by_the_bindin
     trusted anchor, it answers the ask with no approver record (#266; tasks.ask_answered, as
     remind and the open asks use it). One that came while the session had no own attestation
     was judged then, without approval, and stays so."""
-    from mattermost_ai_agent_bus import tasks
+    from choirbus import tasks
     port, _inner, fake = _world()
     ask = Post(id="a" * 26, channel_id="c" * 26, user_id=BOT, message="ask", create_at=1)
     react = Reaction(user_id=HUMAN, post_id=ask.id, emoji_name="+1", create_at=2)
@@ -327,8 +327,8 @@ async def test_on_the_events_say_from_trusted_human_by_anchor(on: None, monkeypa
     """RT-6.8 step 3 by anchor: a post by the account bound to a trusted anchor is
     from_trusted_human and approves with no approver record (#266); the visitor's and an
     unbound account's are not; nothing reads the Mattermost trust."""
-    from mattermost_ai_agent_bus import gate
-    from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+    from choirbus import gate
+    from choirbus.websocket_inbox import ClassifiedEvent
     port, inner, fake = _world()
     _no_mattermost_trust(monkeypatch, inner)
     monkeypatch.setattr(server, "_get_client", lambda: port)
@@ -424,7 +424,7 @@ async def test_without_a_bot_the_own_bot_link_says_no_bot_link(
     _attest(fake, NAME_A, ("u1", "alice"), ALICE)
     monkeypatch.setattr(inner, "usernames", _boom("usernames"))
     monkeypatch.setattr(inner, "bots_named", _boom("bots_named"))
-    monkeypatch.setattr("mattermost_ai_agent_bus.identity.bot_less", lambda client: True)
+    monkeypatch.setattr("choirbus.identity.bot_less", lambda client: True)
     assert await port.agent_owner(PEERBOT) == ""
     assert await owners.no_owner_reason(port, PEERBOT) == "no bot link without a bot"
 
@@ -468,7 +468,7 @@ async def test_on_without_a_fresh_own_attestation_fail_closed_needs_no_host_vari
     right after names were read (no grace for the last ones): no agent becomes a peer and
     nobody's post passes the gate. With the attestation back, its names. With the switch off
     and nothing configured, the gate is off as before."""
-    from mattermost_ai_agent_bus import gate
+    from choirbus import gate
     assert not owners.configured()
     port, inner, fake = _world()
     _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A)
@@ -716,7 +716,7 @@ def test_no_approval_path_passes_a_posts_time() -> None:
     import ast
     from pathlib import Path
 
-    root = Path(__file__).resolve().parents[1] / "src" / "mattermost_ai_agent_bus"
+    root = Path(__file__).resolve().parents[1] / "src" / "choirbus"
     def calls(path: Path, funcs: tuple[str, ...]) -> list[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         with_at: list[str] = []
@@ -755,7 +755,7 @@ async def test_a_bot_less_session_links_a_bot_by_its_record_alone(
     _no_mattermost_trust(monkeypatch, inner)
     monkeypatch.setattr(inner, "usernames", _boom("usernames"))
     monkeypatch.setattr(inner, "bots_named", _boom("bots_named"))
-    monkeypatch.setattr("mattermost_ai_agent_bus.identity.bot_less", lambda client: True)
+    monkeypatch.setattr("choirbus.identity.bot_less", lambda client: True)
     _attest(fake, NAME_A, ("u1", "alice"), ALICE)
     record = BotRecord(agent=NAME_A, bot=PEERBOT, username="nats-" + NAME_A,
                        owner_account=HUMAN, exp=fake.server_now + 60)
@@ -855,7 +855,7 @@ async def test_decision_11_a_history_peer_still_approves_nothing(on: None, monke
     approves nothing - whatever its label. An agent never approves (no ✅ and no ask answer count
     from it: only a trusted human's, `may_approve`), and a mandate takes its holder by the live
     check (`mandate._nats_peer` through `owners.peer`), which no time reaches."""
-    from mattermost_ai_agent_bus import mandate
+    from choirbus import mandate
 
     port, fake, now = await _history_world(monkeypatch)
     del fake.attestations[NAME_A]  # today's record is gone; the time the post was written is covered
@@ -894,7 +894,7 @@ def test_the_attestation_history_window_and_its_bounds() -> None:
     record is no record (foreign, decision 11 test 1)."""
     from types import SimpleNamespace
 
-    from mattermost_ai_agent_bus import natsbus
+    from choirbus import natsbus
 
     bus = SimpleNamespace(_attest={})
     keep = natsbus.NatsBus._keep_attestation
@@ -961,7 +961,7 @@ def test_an_older_record_never_stands_in_for_a_newer_one_that_did_not_reach_the_
     before the time, the post is not covered, though an older, longer record would reach it."""
     from types import SimpleNamespace
 
-    from mattermost_ai_agent_bus import natsbus
+    from choirbus import natsbus
 
     bus = SimpleNamespace(_attest={})
     older = Attestation("u1", "alice", ALICE, False, 2_000.0)

@@ -94,7 +94,17 @@ comments say what each is for. It never pulls and holds no delete right. You mak
 buckets (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, `BUS_BRIDGE_RECORDS`, from `internal/store/`)
 and two kinds of consumers, a `bridge_<home>` per home on `BUS` and `bridge_presence` on
 `PRESENCE` ([the operator guide, chapter 6](../../docs/operator-guide.md#6-the-bridge)); the
-others it makes itself at every start.
+others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.hu` and
+`bus.ans`: the last is a person's answers from the console, which the bridge copies into
+the ask's thread as a note mentioning the person, at most 5 a minute per person and the rest listed after the
+minute, every ask by name, ten a note, so
+everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
+It checks that filter at its start and hourly with the info of its own home's consumer
+(`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, its one consumer-info right): a consumer
+without it is an error in the log with the `nats consumer edit` command and a line
+`answers not noted: ~<home>` on `/healthz` (until the next hourly check or a restart);
+without the right, a warning naming it, beside the connection's own `bridge: NATS refused`
+error line for the refused request.
 
 ## How it starts
 
@@ -117,9 +127,9 @@ go vet ./... && go test ./...
 go run ./cmd/bridged
 ```
 
-As a container: `docker build -f services/bridge/Dockerfile -t ai-agent-bus-bridge
+As a container: `docker build -f services/bridge/Dockerfile -t choirbus-bridge
 services/bridge`. Each merge to `main` that changes this directory publishes the
-image to `ghcr.io/dembaca/ai-agent-bus-bridge` once `.github/workflows/bridge.yml`
+image to `ghcr.io/dembaca/choirbus-bridge` once `.github/workflows/bridge.yml`
 passed; deploy it by digest.
 
 ## Its keys for the hosts

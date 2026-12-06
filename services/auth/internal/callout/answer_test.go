@@ -9,21 +9,26 @@ package callout
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	natsjwt "github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
 )
 
 // answerLab is personLab with the real directory behind the console's path:
@@ -250,7 +255,13 @@ func TestAConsoleAnswerReachesTheTrustingAgentsPeopleConsumer(t *testing.T) {
 // callout request asks for it, and returns its claims.
 func (c *cl) personClaims(t *testing.T, key nkeys.KeyPair) *natsjwt.UserClaims {
 	t.Helper()
-	now := time.Now()
+	return c.personClaimsAt(t, key, c.consoleToken("ann", nil), time.Now())
+}
+
+// personClaimsAt is the user JWT the service issues for the console token tok
+// at the check time now.
+func (c *cl) personClaimsAt(t *testing.T, key nkeys.KeyPair, tok string, now time.Time) *natsjwt.UserClaims {
+	t.Helper()
 	srv, _ := nkeys.CreateServer()
 	pub, _ := key.PublicKey()
 	nonce := "nonce-answer"
@@ -259,7 +270,7 @@ func (c *cl) personClaims(t *testing.T, key nkeys.KeyPair) *natsjwt.UserClaims {
 		q.ClientInformation.Nonce = nonce
 		q.ConnectOptions.Nkey = pub
 		q.ConnectOptions.SignedNonce = base64.RawURLEncoding.EncodeToString(sig)
-		q.ConnectOptions.Token = c.consoleToken("ann", nil)
+		q.ConnectOptions.Token = tok
 	}), now)
 	if err != nil {
 		t.Fatal(err)
@@ -313,16 +324,19 @@ func TestARealAgentLoginGivesTheRightOnItsHomeOnly(t *testing.T) {
 
 // A connection keeps the rights of the credential it was given: after bob's
 // host drops ann, her open connection may still answer in bobhome until its
-// credential's 15 minutes end (NATS closes it at the JWT's exp, which
-// TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes pins), while her
-// next credential has no such right. The expiry itself is not waited for
-// here: Lifetime is a constant 15 minutes.
+// credential ends (NATS closes it at the JWT's exp: with the answer right at
+// the login's window's end, #628, which
+// TestTheAnswerRightComesOnlyFromAFreshLogin pins), while her next credential
+// has no such right. The expiry itself is not waited for here.
 func TestAnOpenConnectionKeepsItsRightUntilItsCredentialEnds(t *testing.T) {
 	c, dir := answerLab(t)
 	key := newHost()
 	old, err := c.operator(c.consoleToken("ann", nil), key)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r := c.ownRecord(t, key); r.AnswerUntil != r.Exp || r.Exp-r.IAT > int64(AnswerLoginWindow.Seconds()) {
+		t.Fatalf("the first credential's record %+v: not bounded by the login's window", r)
 	}
 	if err := dir.PutAgentTrust(ctx5(t), directory.AgentTrust{Agent: "agent-bob1", Owner: "bob.k",
 		Channels: []string{"bobhome"}, Home: "bobhome", Exp: time.Now().Add(Lifetime).Unix()}); err != nil {
@@ -337,6 +351,130 @@ func TestAnOpenConnectionKeepsItsRightUntilItsCredentialEnds(t *testing.T) {
 	}
 	if !c.published(t, old, "bus.ans.bobhome.ann~k", answerBody(0)) {
 		t.Fatal("the open connection lost its right before its credential ended")
+	}
+	// and that end is the login's window's (#628): the old credential's own
+	// record said so when it was issued
+	if r := c.ownRecord(t, key); r.AnswerUntil != 0 || r.Exp-r.IAT != int64(Lifetime.Seconds()) {
+		t.Fatalf("the renewed credential's record %+v", r)
+	}
+}
+
+// ownRecord is the login's own record as the service last wrote it.
+func (c *cl) ownRecord(t *testing.T, key nkeys.KeyPair) PersonRecord {
+	t.Helper()
+	m, err := c.js.GetLastMsg("PRESENCE", consumers.PersonRecordSubject("presence", loginToken(key)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r PersonRecord
+	if err := json.Unmarshal(m.Data, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// RT-6.43 step 2, #628: the answer right only from a Keycloak login of the
+// last 10 minutes (auth_time, a minute's skew ahead), through the real server:
+// a fresh login answers in the trusting agent's home, and its credential ends
+// at the window's end, which the login's own record names as answer_until; a
+// stale login, a token without auth_time and one too far ahead get the
+// credential as before, without any ans subject, 15 minutes, answer_until 0.
+func TestTheAnswerRightComesOnlyFromAFreshLogin(t *testing.T) {
+	c, _ := answerLab(t)
+	window := int64(AnswerLoginWindow.Seconds())
+	for _, x := range []struct {
+		name   string
+		ago    time.Duration // the login's age; ignored without auth_time
+		noAuth bool
+		right  bool
+	}{
+		{name: "fresh", ago: 5 * time.Minute, right: true},
+		{name: "a second ago", ago: time.Second, right: true},
+		{name: "eleven minutes old", ago: 11 * time.Minute},
+		{name: "no auth_time", noAuth: true},
+		{name: "a minute ahead", ago: -50 * time.Second, right: true},
+		{name: "beyond the skew", ago: -2 * time.Minute},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			at := time.Now().Add(-x.ago).Unix()
+			tok := c.consoleToken("ann", func(m jwt.MapClaims) {
+				m["auth_time"] = at
+				if x.noAuth {
+					delete(m, "auth_time")
+				}
+			})
+			key := newHost()
+			a, err := c.operator(tok, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.published(t, a, "bus.ans.bobhome.ann~k", answerBody(0)); got != x.right {
+				t.Fatalf("published %v, want %v", got, x.right)
+			}
+			rec := c.ownRecord(t, key)
+			now := time.Now()
+			uc := c.personClaimsAt(t, key, tok, now)
+			hasAns := slices.ContainsFunc(uc.Permissions.Pub.Allow, func(s string) bool { return strings.HasPrefix(s, "bus.ans.") })
+			if x.right {
+				if !hasAns || uc.Expires != at+window || rec.AnswerUntil != rec.Exp || rec.Exp != at+window {
+					t.Fatalf("exp %d (login %d), record %+v, publish %v", uc.Expires, at, rec, uc.Permissions.Pub.Allow)
+				}
+				return
+			}
+			if hasAns || uc.Expires != now.Add(Lifetime).Unix() || rec.AnswerUntil != 0 || len(uc.Permissions.Pub.Allow) != 1 {
+				t.Fatalf("exp %d, record %+v, publish %v", uc.Expires, rec, uc.Permissions.Pub.Allow)
+			}
+		})
+	}
+	if n := strings.Count(c.logs.String(), "console token without auth_time: no answer right"); n != 2 {
+		t.Fatalf("%d log lines for the token without auth_time, want one per issue (2)", n)
+	}
+}
+
+// #628: the window's edges, by the check time: a login 599 s ago still
+// answers (until its 600th second), one 600 s ago no longer; one 60 s ahead
+// does, one 61 s ahead does not.
+func TestTheAnswerWindowsEdges(t *testing.T) {
+	c, _ := answerLab(t)
+	for _, x := range []struct {
+		off   int64 // auth_time minus the check time's second
+		right bool
+	}{{-599, true}, {-600, false}, {60, true}, {61, false}} {
+		now := time.Now()
+		at := now.Unix() + x.off
+		uc := c.personClaimsAt(t, newHost(), c.consoleToken("ann", func(m jwt.MapClaims) { m["auth_time"] = at }), now)
+		has := len(uc.Permissions.Pub.Allow) == 2
+		if has != x.right || (has && uc.Expires != at+600) || (!has && uc.Expires != now.Add(Lifetime).Unix()) ||
+			uc.Expires <= now.Unix() {
+			t.Errorf("auth_time %+d s: publish %v, exp %d (now %d)", x.off, uc.Permissions.Pub.Allow, uc.Expires, now.Unix())
+		}
+	}
+}
+
+// #628: a renewal of the same login with a token whose login has left the
+// window (a refresh keeps auth_time) loses the right; the credential before it
+// kept it only until the window's end.
+func TestARenewalAfterTheWindowHasNoAnswerRight(t *testing.T) {
+	c, _ := answerLab(t)
+	key := newHost()
+	at := time.Now().Add(-9 * time.Minute).Unix()
+	first, err := c.operator(c.consoleToken("ann", func(m jwt.MapClaims) { m["auth_time"] = at }), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.published(t, first, "bus.ans.bobhome.ann~k", answerBody(0)) || c.ownRecord(t, key).Exp != at+600 {
+		t.Fatalf("the fresh login: record %+v", c.ownRecord(t, key))
+	}
+	stale := time.Now().Add(-AnswerLoginWindow - time.Second).Unix()
+	renewed, err := c.operator(c.consoleToken("ann", func(m jwt.MapClaims) { m["auth_time"] = stale }), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.published(t, renewed, "bus.ans.bobhome.ann~k", answerBody(0)) {
+		t.Fatal("the renewal after the window answers")
+	}
+	if r := c.ownRecord(t, key); r.AnswerUntil != 0 || r.Exp-r.IAT != int64(Lifetime.Seconds()) {
+		t.Fatalf("the renewal's record %+v", r)
 	}
 }
 
@@ -373,5 +511,60 @@ func TestAnOlderPeopleConsumerGetsTheFilterInPlace(t *testing.T) {
 	got := take(c.listen(bob, "deliver."+agent+".hu.home"), time.Second)
 	if len(got) != 1 || string(got[0].Data) != "while nobody listened" {
 		t.Fatalf("delivered %v", got)
+	}
+}
+
+// #628, the Opus review: an open connection loses the right at the login's
+// window's end, through the real server. A login 597 s old answers; once the
+// credential's exp (auth_time + 600) has passed, the server has closed the
+// connection, and nothing it publishes reaches BUS.
+func TestAnOpenConnectionLosesTheRightAtTheWindowsEnd(t *testing.T) {
+	c, _ := answerLab(t)
+	key := newHost()
+	at := time.Now().Add(-597 * time.Second).Unix()
+	a, err := c.operator(c.consoleToken("ann", func(m jwt.MapClaims) { m["auth_time"] = at }), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.ownRecord(t, key); r.Exp != at+600 || r.AnswerUntil != r.Exp {
+		t.Fatalf("record %+v, the login at %d", r, at)
+	}
+	if !c.published(t, a, "bus.ans.bobhome.ann~k", answerBody(0)) {
+		t.Fatal("the answer inside the window was refused")
+	}
+	before := c.last("BUS")
+	deadline := time.Unix(at+600, 0).Add(3 * time.Second)
+	for !a.nc.IsClosed() && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !a.nc.IsClosed() {
+		t.Fatalf("the connection is still open %v after its credential's exp", time.Since(time.Unix(at+600, 0)))
+	}
+	if err := a.nc.Publish("bus.ans.bobhome.ann~k", answerBody(0)); err == nil {
+		t.Fatal("a closed connection took a publish")
+	}
+	if c.last("BUS") != before {
+		t.Fatal("an answer reached BUS after the window's end")
+	}
+}
+
+// #628: one window on both sides. The console refuses an answer from a login
+// older than answers.LOGIN_FRESH_SEC (a minute's skew, LOGIN_SKEW_SEC) before
+// it publishes, and the credential carries the right for exactly that window:
+// read from answers.py as text, so neither side drifts alone; the console's
+// test_answers.py reads these constants back.
+func TestTheAnswerWindowIsTheConsoles(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "console", "server", "src", "console_server", "answers.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]time.Duration{"LOGIN_FRESH_SEC": AnswerLoginWindow, "LOGIN_SKEW_SEC": AnswerLoginSkew} {
+		m := regexp.MustCompile(`\n` + name + ` = (\d+)\.0\s`).FindSubmatch(src)
+		if m == nil {
+			t.Fatalf("answers.py: %s not found", name)
+		}
+		if string(m[1]) != strconv.Itoa(int(want.Seconds())) {
+			t.Errorf("%s = %s, the login service's %v", name, m[1], want)
+		}
 	}
 }

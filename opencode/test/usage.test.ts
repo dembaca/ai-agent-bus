@@ -165,6 +165,7 @@ test("RT-6.9 step 2: OpenCode usage: no stat without a request or without usage"
 test("RT-6.9 step 2: OpenCode usage: which tool goes where", () => {
   assert.equal(busTool("ai-agent-bus_post_message"), "post_message")
   assert.equal(busTool("mattermost-agent-bus_get_me"), "get_me")
+  assert.equal(busTool("choirbus_get_me"), "get_me") // the name after the rename (#356)
   assert.equal(busTool("mybus_get_me", ["mybus"]), "get_me") // a server configured by hand (busNames)
   assert.equal(busTool("bash"), null)
   assert.equal(busWord({ kind: "hello" }), "HELLO")
@@ -212,6 +213,8 @@ test("RT-6.9 step 2: OpenCode usage: a wait_for_events result: bodies coordinati
 test("RT-6.9 step 2: OpenCode usage: loading the bus skill and reading its side files is overhead", () => {
   assert.equal(skillRead("skill", { name: "ai-agent-bus" }), true)
   assert.equal(skillRead("skill", { name: "other" }), false)
+  assert.equal(skillRead("skill", { name: "choirbus:choirbus" }), true) // after the rename (#356)
+  assert.equal(skillRead("read", { filePath: "/p/skills/choirbus/SKILL.md" }), true)
   assert.equal(skillRead("read", { path: "/x/ai-agent-bus/skills/ai-agent-bus/coordinator.md" }), true)
   // Only reads: writing, editing or searching there is task work.
   for (const t of ["write", "edit", "grep", "glob", "bash"])

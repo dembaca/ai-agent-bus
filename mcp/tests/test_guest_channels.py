@@ -15,10 +15,10 @@ import pytest
 from fakes import BOT, WORK, FakeChat, FakeEvents, frames, read_frames
 from test_channel import Conn
 
-from mattermost_ai_agent_bus import channel, gate, lease, ownpost, server, unread
-from mattermost_ai_agent_bus.client import MattermostAdapter, SessionInfo, channel_list, post_of
-from mattermost_ai_agent_bus.model import Channel, ChannelUser, UnreadChannel
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+from choirbus import channel, gate, lease, ownpost, server, unread
+from choirbus.client import MattermostAdapter, SessionInfo, channel_list, post_of
+from choirbus.model import Channel, ChannelUser, UnreadChannel
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 GUEST = "g" * 26     # ~guest-a, a guest channel
 LATER = "k" * 26     # ~guest-b, a channel the bot is added to at runtime

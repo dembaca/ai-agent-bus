@@ -6,7 +6,7 @@ file in) everything is as before: byte-identical, a test pins it.
 The put flow sends a file in parts on `<req>.file.<agent>`, the first declaring the length and
 the SHA-256 hash of the whole; the get flow reads the bridge's parts and checks them before
 anything is served. Unit tests run against a scripted bridge (the `request` call), and with
-MM_TEST_NATS=1 (CB_NATS_SERVER) against a real nats-server (the rig of test_natsbus.py).
+CB_TEST_NATS=1 (CB_NATS_SERVER) against a real nats-server (the rig of test_natsbus.py).
 """
 
 import base64
@@ -19,14 +19,14 @@ from typing import Any
 
 import pytest
 
-import mattermost_ai_agent_bus.files as files_mod
+import choirbus.files as files_mod
 from fakes import FakeBus, WORK
 
-from mattermost_ai_agent_bus import attach, files, natsfiles, planb
-from mattermost_ai_agent_bus.model import FileInfo, Post
-from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
-from mattermost_ai_agent_bus.requests import HISTORY_SEC, RequestError, request
+from choirbus import attach, files, natsfiles, planb
+from choirbus.model import FileInfo, Post
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
+from choirbus.requests import HISTORY_SEC, RequestError, request
 
 PART = natsfiles.PART_MAX
 FILE_ID = "f" * 26
@@ -339,7 +339,7 @@ async def test_fetch_names_a_bot_the_author_and_never_trusted(
 def test_a_slim_post_names_the_channel_of_its_files() -> None:
     post = Post(id="p" * 26, channel_id=CID, user_id="u-carol", message="see this",
                 files=[FileInfo(id=FILE_ID, name="notes.txt", extension="txt", size=5)])
-    from mattermost_ai_agent_bus import slim
+    from choirbus import slim
     out = slim._one(post, {}, {CID: "home"})  # noqa: SLF001 - the harvest sits in the builder
     assert out["files"] == [{"id": FILE_ID, "name": "notes.txt", "type": "txt", "size": 5}]
     assert files.channel_of(FILE_ID) == CID
@@ -353,7 +353,7 @@ async def test_a_later_post_naming_a_seen_file_does_not_move_its_channel(
     (here in a guest channel) leaves the remembered channel alone in every reader."""
     files.saw([FileInfo(id=FILE_ID)], CID)
     port, inner, fake = _world8(monkeypatch)
-    from mattermost_ai_agent_bus.natsbus import Event
+    from choirbus.natsbus import Event
 
     await port._on_event(Event("home", "b" * 25, 51, 1_800_000_000.0,
                                Message("post", "mine now", files=(FILE_ID,))))
@@ -501,7 +501,7 @@ async def test_attach_upload_goes_through_the_port_and_stays_refused_before_any_
     assert inner.uploads == []
 
 
-# --- against a real nats-server (MM_TEST_NATS=1) -------------------------------------------------
+# --- against a real nats-server (CB_TEST_NATS=1) -------------------------------------------------
 
 
 async def test_upload_and_fetch_over_a_real_nats(rig: Any,
@@ -597,7 +597,7 @@ async def test_with_piece_8_on_and_the_bus_down_files_raise_instead_of_mattermos
         monkeypatch: pytest.MonkeyPatch) -> None:
     """#299: RT-6.33 and the docstrings promise no Mattermost call with the switch on; a
     bus that is down must raise, not upload or fetch over Mattermost."""
-    from mattermost_ai_agent_bus.nats_port import NatsPortError
+    from choirbus.nats_port import NatsPortError
 
     monkeypatch.setenv("CB_PLANB_TEST", "8")
     port, inner = _port()
@@ -616,9 +616,9 @@ async def test_with_piece_8_on_and_the_bus_down_files_raise_instead_of_mattermos
 # (`inner.post`, the registrar bot's), with a bot or without one. It goes over NATS naming the
 # files, and the file request's `copy` op asks the bridge to post its copy and attach them.
 
-from mattermost_ai_agent_bus import a2a, natsbus, server  # noqa: E402
-from mattermost_ai_agent_bus.nats_port import NatsPortError, parse_post_id  # noqa: E402
-from mattermost_ai_agent_bus.natsbus import Message, MessageError, decode, encode  # noqa: E402
+from choirbus import a2a, natsbus, server  # noqa: E402
+from choirbus.nats_port import NatsPortError, parse_post_id  # noqa: E402
+from choirbus.natsbus import Message, MessageError, decode, encode  # noqa: E402
 from test_planb_piece7 import PERSON_POST, _sent, _world  # noqa: E402
 
 GID = "g" * 26  # a second file
@@ -796,7 +796,7 @@ async def test_a_post_with_files_names_its_files_and_their_channel(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """A reader (another agent's post) records the ids' channel: get_file takes the bridge."""
     port, inner, fake = _world8(monkeypatch)
-    from mattermost_ai_agent_bus.natsbus import Event
+    from choirbus.natsbus import Event
 
     await port._on_event(Event("home", "b" * 25, 50, 1_800_000_000.0,
                                Message("post", "see", files=(FILE_ID,))))
@@ -918,7 +918,7 @@ async def test_history_file_ids_reach_only_the_channel_they_were_read_in(
     not move it. The bridge refuses a channel the agent cannot read (files.go's membership
     check, TestTheGetRefusals), and a session without a bot then has no Mattermost fallback;
     an id whose channel serves no files over NATS is refused, as a live one is."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
 
     monkeypatch.setenv("CB_PLANB_TEST", "8")
     inner = FakeBus()

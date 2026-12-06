@@ -65,8 +65,8 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   since a sandbox's `~` is not the host's.
 - **Where a console serves the settings** (release 0.110.0): the grants
   `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead of the eleven values it
-  serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, and the
-  console's host reachable from the sandbox. The cache of the console's answer and the
+  serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, `SSL_CERT_FILE` where the
+  console's certificate comes from one, and the console's host reachable from the sandbox. The cache of the console's answer and the
   confirmed set lie beside the login store in the sandbox's home; under corral the
   cache keeps only the six values under the fingerprint, so when the console does not
   answer the team, lobby, default home, homes over NATS and bridge bot come only by
@@ -99,10 +99,19 @@ providers:
       - CB_SETTINGS_FINGERPRINT  # from your operator, never from the console or bus_info
       - CB_TRUSTED_HUMANS        # who may approve
       - CB_NATS_CA_FILE          # only where the bus uses a private CA
+      - SSL_CERT_FILE            # only where the console's certificate comes from a private CA
   paths:
     ro:
-      - ~/.config/ai-agent-bus/nats-ca.pem   # the file CB_NATS_CA_FILE names
+      - ~/.config/choirbus/nats-ca.pem   # the file CB_NATS_CA_FILE names
+      - ~/.config/choirbus/ca-bundle.pem # the file SSL_CERT_FILE names: the system's CAs plus the private one
 ```
+
+**Coming from ai-agent-bus** (0.110.0 or older): a grant you wrote that names an old path
+(`~/.local/state/mm-agent-bus`, a path under `ai-agent-bus`) or the old plugin
+(`--channels plugin:ai-agent-bus@…` after `--`) needs the new name, `choirbus`. The state
+folder in the sandbox's home moves by itself: the login store is copied once into
+`~/.local/state/choirbus/` and the old folder is still read until 0.113.0 (the
+[0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110)).
 
 Grant by grant:
 
@@ -110,7 +119,7 @@ Grant by grant:
   from the marketplace (Claude Code) or as the OpenCode or pi package. No `paths` entry
   names a checkout or a host copy of the bus.
 - **The login store** needs none either. It lies in the sandbox's private home
-  (corral's home provider, on by default) under `~/.local/state/mm-agent-bus/login/`,
+  (corral's home provider, on by default) under `~/.local/state/choirbus/login/` (`mm-agent-bus/login/` before 0.111.0, copied over once),
   beside the console's cached answer and the confirmed set. An agent in the sandbox can
   read and write all of it: it can copy the login
   ([the risks](../docs/arc42/11-risks-and-technical-debt.md), RISK-26) and change what
@@ -120,8 +129,9 @@ Grant by grant:
   (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
   host's value. Without a console, pass the values your operator hands you through instead
   ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)).
-- **The CA file** is read-only (`paths.ro`). Name the file your `CB_NATS_CA_FILE` names;
-  without a private CA leave out both its lines.
+- **The CA files** are read-only (`paths.ro`). Name the file your `CB_NATS_CA_FILE` names
+  and the bundle your `SSL_CERT_FILE` names (the system's CAs plus the private one); leave
+  out the lines you do not need.
 - **The network** needs no entry: corral's `net: open`, its default and only accepted
   value, reaches the console, Keycloak, the login service and NATS, and for a package the
   npm registry, github.com and PyPI.

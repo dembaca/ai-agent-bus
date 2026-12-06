@@ -6,7 +6,7 @@ the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
 `GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`, `/v1/goals`,
-`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
+`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `POST /v1/asks/answer` (a person's answer to an agent's open ask over NATS, RT-6.43 step 14: the page's own Origin only, JSON of at most 512 bytes, a Keycloak login of at most 10 minutes (the access token's `auth_time`; else 403 `login_stale` and `/login?fresh=1`, which asks for the password again), an ask the person may answer, its card hash and choice, the credential's own answer right, by the `answer_until` of the login's record (else 403 `login_stale`: the login service grants it only within 10 minutes of a Keycloak login and ends it there, #628), six a minute per person and one per ten seconds per ask; published on `<bus>.ans.<home>.<anchor>` with the login's own connection, 200 once the agent's record shows it, 202 before; a publish NATS refuses 403 `login_stale`, never 202; **a captured console server can answer as every operator who logged in with the password within the last 10 minutes**, RISK-12), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
 bounded — no agent, owner or home) — and with it the built browser app.
@@ -42,9 +42,16 @@ name: it subscribes to `deliver.person.<login>.presence`, `.stats` and
 `.notices` by their literal names (`<login>`: the login's whole public key, lower case)
 and learns the name and anchor from the login's own record, which the
 service writes at each issue on `presence.person.<login>.v1`
-(`{"v":1,"name","anchor","iat","exp"}`, the anchor in its subject form)
-and which arrives with the presence lines; its `exp` is that credential's
-end, and the renewal comes five minutes before it at the latest. Until
+(`{"v":1,"name","anchor","iat","exp","answer_until"}`, the anchor in its
+subject form, `answer_until` the end of the credential's answer right, its
+`exp` when it carries one, else 0; a record without it, from a login service
+before 0.111.0, is read too) and which arrives with the presence lines; its
+`exp` is that credential's end, and the renewal comes five minutes before it
+at the latest, never sooner than a minute after the connect. A credential
+whose answer right ends with it (the login service caps it at the end of
+the login's 10 minutes, #628) is renewed at its `exp` instead: inside the
+window every renewal would get the same end; the one at its end gets a
+credential without the right, after a short reconnect. Until
 the record arrives the reading says `waiting: …`, and after 30 s without
 it says so — no
 inbox, no JetStream call, nothing published. Each session has its own
@@ -61,6 +68,11 @@ anchor as for `/v1/agent-stats`, null on every other card and before the
 login's own record arrived), and the version (`version`, on every card) and the context (`ctx`, in percent, on the cards of own or trusted agents only like `lastPostAt`, else null) the presence's `release` and `usage` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
 never trusted); everything the bus does not carry today, and those fields
 from an older MCP server, arrive as unknown (`null`/empty), never guessed as zero — the app shows `n/a`.
+"On the bus since" (`helloAt`; the MCP server's bus start, not the HELLO post) is when the agent's bus started as its presence
+states it (`since`, RT-6.37 step 6), bounded as `lastPostAt`; `null` from an
+older MCP server, never the presence's own time (#367). The home is the
+channel of the agent's ask record, which an idle agent renews too (RT-6.43
+step 5).
 
 **Renewal.** Every 10 minutes the server refreshes the operator's access
 token with the refresh token of the ordinary Keycloak session (the
@@ -130,9 +142,15 @@ agents and for the whole flock. "Mine" is the agents whose fresh attestation
 names the operator's anchor as owner, "trusting" those that name it as owner or
 trusted (so each scope widens the one before), "everyone" all. The panel's ask
 tiles are `glance.asks`: `forYou`, `mayAnswer` and `open`, counted over all open
-asks in view whoever owns the asking agent. The token sum covers only the
+asks in view whoever owns the asking agent. A `/v1/agent-stats` row's `tok24h` is the raw
+tokens of the last 24 hours, `tok24hEq` the same in input-token equivalents, computed with the
+stats page's `stats.split_summary`, null without the split. The token sum covers only the
 agents the operator may see per-agent numbers of (own or trusted) that state a
-count and says how many (`tokensAgents` of `total`); null where none states a count; without the anchor nothing is mine and
+count and says how many (`tokensAgents` of `total`); null where none states a count. `tokensEq`,
+`tokensEqAgents` are the same in input-token equivalents, as the stats page counts them (null where no
+agent states the split, never 0); `tokensEqRaw` is the raw sum of exactly the agents counted in `tokensEq`
+(null with it), and `tokensSeen` how many of the group's agents the operator may see numbers of, what the
+agent counts are "n of"; the console shows these, the raw sum in the tooltip; without the anchor nothing is mine and
 no ask is for you. An unknown `by` or `scope` is a 400.
 `/v1/graph?scope=mine|trusting|everyone` (#353, RT-6.43 step 12; "mine" without
 it) answers the graph strip beside the agents list: the agents of the scope, by
@@ -234,6 +252,8 @@ never reads the file.
 | `CB_CONSOLE_NATS_CA_FILE` | the CA for `tls://` |
 | `CB_CONSOLE_PRESENCE_SUBJECT`, `CB_CONSOLE_PRESENCE_STREAM` | defaults `presence`, `PRESENCE` |
 | `CB_CONSOLE_STATS_SUBJECT`, `CB_CONSOLE_STATS_STREAM` | the STATS lines' prefix (the login service's `CB_AUTH_STATS_PREFIX`) and stream, defaults `stats`, `STATS` |
+| (the realm) | the console client's access token must carry `auth_time` (Keycloak 25 and later: the `basic` client scope, a default scope), else nobody can answer an ask from the console (403 `login_stale`, fail closed; RT-6.43 step 14); a login whose token lacks it is logged as a warning that names the person and the scope |
+| `CB_CONSOLE_BUS_SUBJECT` | the bus's subject prefix (the login service's `CB_AUTH_SUBJECT_PREFIX`), default `bus`: a person's answer to an ask goes out on `<it>.ans.<home>.<anchor>` (RT-6.43 step 14); one plain token, none of the presence or stats prefixes, `deliver` or `notice` |
 | `CB_CONSOLE_NAME_PREFIXES` | the bot username prefixes the agent list strips for an agent's short name, comma-separated, the longest first (#467); unset: none, names are shown whole |
 | `CB_CONSOLE_NATS_SEED_FILE` | **gone**: set, it refuses the start (the static account's secret goes with it) |
 | `CB_CONSOLE_WEB_DIR` | the built browser app (`console/web/dist`) |
@@ -244,11 +264,21 @@ never reads the file.
 | `CB_CONSOLE_PIN_TAG`, `CB_CONSOLE_PIN_COMMIT` | the pinned release, `v<x.y.z>` and its 40-hex commit, both or neither |
 | `CB_CONSOLE_PIN_TAG_FILE` | the tag object's bytes (`git cat-file tag v<x.y.z>`), its SSH signature checked once at the start |
 | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | the release keys, authorized_keys form (`ssh-ed25519` or `sk-ssh-ed25519`, no options); a pin that does not verify is served as `"pin": null` with its reason, never an earlier one |
+| `CB_CONSOLE_MARKETPLACE_REPO` | the repository of Claude Code's marketplace at `GET /marketplace.json`, `owner/repo`, only an entry of `REPOSITORIES` in `scripts/package-start.py` (`dembaca/ai-agent-bus`, `dembaca/choirbus`), compared as written; any other value stops the start; unset: no marketplace, the path answers 404 |
+| `CB_CONSOLE_MARKETPLACE_NAME` | the marketplace's name, default `choirbus`; Claude Code's rule (a letter or digit first, then letters, digits, `.`, `_`, `-`, no `..`, at most 64), not `claudeai-…` and none of Claude Code's own names, nor `official` beside `anthropic` or `claude` (compared without case); another value stops the start |
 
 `console-settings-fingerprint <console address>` (a console script of this package)
 fetches `/settings/v1` as a host will and prints the six fingerprinted values and their
 fingerprint for the operator's hand-out; the values prove nothing alone until compared
 with the services' own configuration ([the operator guide](../../docs/operator-guide.md#served-settings-and-the-fingerprint-hand-out)).
+
+`GET /marketplace.json`, beside `/settings/v1` and under the same rate bound (one
+bucket for both), is Claude Code's marketplace built once at the start from the same
+verified pin: one plugin `choirbus`, source `github` with the pin's tag as `ref` and its
+commit as `sha`, no `version`. A pin not verified, or one before v0.111.0, answers 503
+with a fixed text, never an older pin; without `CB_CONSOLE_MARKETPLACE_REPO` the path
+answers 404 ([RT-6.48](../../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)
+steps 15 to 17; [the operator guide](../../docs/operator-guide.md#serving-claude-codes-marketplace)).
 
 ## The Keycloak client of the console's own (the lab's part)
 
@@ -307,7 +337,10 @@ any other path and `favicon.svg` are `no-cache` (revalidated on each load).
   `tls://`, a TCP connect for loopback `nats://`; asked at most every
   5 s), else 503 "the NATS server does not answer". It waits for no
   fleet: there is no reader before a login, and each login's connection
-  renews and retries on its own. `/livez` answers 200 while the server
+  renews and retries on its own. Its body names the pin's state (`pin: …`)
+  and the marketplace's (`marketplace: served`, `off`, `not served: pin not
+  verified` or `not served: pin before v0.111.0`) after the first line.
+  `/livez` answers 200 while the server
   serves — **a liveness probe on `/healthz` would restart the pod while
   NATS is merely down**.
 
@@ -319,7 +352,7 @@ uv run python -m console_server
 
 # the tests (the NATS ones run against a real nats-server, as mcp's:
 # CI downloads it; locally point MM_NATS_SERVER at one)
-MM_NATS_SERVER=./nats-server MM_TEST_NATS=1 uv run pytest -q
+MM_NATS_SERVER=./nats-server CB_TEST_NATS=1 uv run pytest -q
 ```
 
 The image (`Dockerfile`, built from the repository root) carries the
@@ -327,7 +360,7 @@ built browser app and the server, no shell, not root, like the login
 service's image. The release pins its bases by digest. `checks.yml`'s
 `publish-console` job publishes it, and only after the console's two jobs
 have passed: each push to `main` that changes `console/`, `mcp/` (the server's
-path dependency) or that workflow builds it from the repository root and pushes `ghcr.io/dembaca/ai-agent-bus-console:<full commit
+path dependency) or that workflow builds it from the repository root and pushes `ghcr.io/dembaca/choirbus-console:<full commit
 SHA>` and `:main`, with a build provenance attestation; the digest stands in
 the job's summary, and a deployment names the image by its digest, never by a
 tag — as `services/auth/README.md` puts it for the login service.

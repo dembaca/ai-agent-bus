@@ -31,7 +31,7 @@ doc_check = _doc_check()
 
 def test_the_page_parses_into_its_lists() -> None:
     page = doc_check.env_page()
-    assert len(page["old"]) == 213          # the mapping tables' left column (incl. CB_SESSION_NONCE, CB_COPIED_FROM, CB_STATE_KEY, CB_TIE, CB_TAKEN_BY, CB_TAKING, CB_MOVING, CB_APPENDING, CB_APPENDED, CB_PLANB_TEST, CB_RECORDS_URL, CB_BRIDGE_MM_BOT_KEEP, CB_AUTH_LDAP_ID_CLAIM, the bridge commands' 10, the release record's 2 and the two request prefixes of plan B's wave 0 and the two goal-record prefixes (RT-6.46); + 2 with #413: MM_AGENT_ALIAS / CB_AGENT_ALIAS, the endpoint file's readable name; + 1 with #523: CB_AGENT_PROJECT; + 16 with the served settings, RT-6.48: the console's eleven CB_CONSOLE_SERVE_*, CB_CONSOLE_TRUSTED_PROXIES and the pin's four; + 2 with the host's side, RT-6.48: CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT; + 1 with the packages, RT-6.20 step 1: CB_RUNNING_COMMIT; + 1 with #541: CB_BRIDGE_CONSOLE_URL)
+    assert len(page["old"]) == 217          # the mapping tables' left column (incl. CB_SESSION_NONCE, CB_COPIED_FROM, CB_STATE_KEY, CB_TIE, CB_TAKEN_BY, CB_TAKING, CB_MOVING, CB_APPENDING, CB_APPENDED, CB_PLANB_TEST, CB_RECORDS_URL, CB_BRIDGE_MM_BOT_KEEP, CB_AUTH_LDAP_ID_CLAIM, the bridge commands' 10, the release record's 2 and the two request prefixes of plan B's wave 0 and the two goal-record prefixes (RT-6.46); + 2 with #413: MM_AGENT_ALIAS / CB_AGENT_ALIAS, the endpoint file's readable name; + 1 with #523: CB_AGENT_PROJECT; + 16 with the served settings, RT-6.48: the console's eleven CB_CONSOLE_SERVE_*, CB_CONSOLE_TRUSTED_PROXIES and the pin's four; + 2 with the host's side, RT-6.48: CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT; + 1 with the packages, RT-6.20 step 1: CB_RUNNING_COMMIT; + 1 with #541: CB_BRIDGE_CONSOLE_URL; + 2 with the console's marketplace, RT-6.48 steps 15 to 17: CB_CONSOLE_MARKETPLACE_REPO, CB_CONSOLE_MARKETPLACE_NAME; + 1 with #597: CB_CROWN_BEAT_SEC, the bridge reads it too)
     assert len(page["registrar"]) == 10     # kept names, their own table
     assert not page["old"] & page["registrar"]
     # the two exclusion lists the guard accepts
@@ -204,7 +204,7 @@ def test_every_cb_name_the_page_lists_is_known_to_the_servers_unknown_name_warni
     """#261: the MCP server warns about a CB_ name it does not know; a name that
     docs/env-names.md lists must never be one of them (the server's own list is in
     config.py: RENAMED, INTERNAL, OTHER and the other components' prefixes)."""
-    from mattermost_ai_agent_bus import config
+    from choirbus import config
 
     page = doc_check.env_page()
     missing = sorted(n for n in page["new"] | page["not_env"]

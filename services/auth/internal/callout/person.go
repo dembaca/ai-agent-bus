@@ -11,9 +11,9 @@ import (
 
 	"github.com/nats-io/jwt/v2"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // The operator console's path (RT-6.43, the addition of 2026-11-25 to
@@ -32,13 +32,16 @@ import (
 // the owner's go of 2026-11-29), and on <bus>.ans.<home>.<anchor>, an answer
 // to an ask, for each home where an agent that is the person's or trusts the
 // person directly asks (issue 285, the owner's go of 2026-11-29, ask
-// n1:ai-agent-bus-dev:2341; Persons.Answerable). The asking agent's MCP server
+// n1:ai-agent-bus-dev:2341; Persons.Answerable), but only from a Keycloak
+// login of the last AnswerLoginWindow, and such a credential ends when the
+// window does (#628, answerRight). The asking agent's MCP server
 // checks the answer (RT-6.11, the MCP side in PR #392). No JetStream API, no inbox: what the
 // person reads comes from three push consumers the login service makes for
 // that login (consumers.EnsurePerson), so whoever takes over the console's
 // server can read what the person reads, mark that person's own notices seen
-// and answer, as that person, the asks of agents that trust them, and do
-// nothing else (RISK-12, RISK-14). The console never derives the person's name: at each issue
+// and, for people who signed in again within the window, answer, as that
+// person, the asks of agents that trust them, and do nothing else (RISK-12,
+// RISK-14). The console never derives the person's name: at each issue
 // the service writes the login's own record (PersonRecord) on
 // consumers.PersonRecordSubject, which only that login's consumer delivers.
 
@@ -132,14 +135,15 @@ type Persons interface {
 // PersonConsumers makes a login's consumers (consumers.Manager). The
 // service's Consumers must offer it for the path to issue anything.
 type PersonConsumers interface {
-	// anchor: the person's anchor as a subject token, for its own theft notices (RT-6.34).
-	EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error
+	// id: the person's anchor, for its own theft notices (RT-6.34), and `sub`; both go into the
+	// consumers' metadata for the brake's sweep (#336).
+	EnsurePerson(ctx context.Context, person string, id consumers.Identity, login string, channels []string, maxLogins int) error
 }
 
 // PersonGoalsConsumers makes a login's goals consumer (RT-6.46 step 4) and says whether this
 // login made or checked it. A Consumers that offers no such method gives no login the goals.
 type PersonGoalsConsumers interface {
-	EnsurePersonGoals(ctx context.Context, person, login string, channels []string) (bool, error)
+	EnsurePersonGoals(ctx context.Context, person string, id consumers.Identity, login string, channels []string) (bool, error)
 }
 
 type personHooks struct {
@@ -200,6 +204,44 @@ const RelayToken = "relay"
 // is the larger of the two, the smallest that covers both.
 const MaxAnswer = 1024
 
+// The answer right's window (RT-6.43 step 2, #628, the addition to ADR-015):
+// a person's credential carries an answer subject only while the Keycloak
+// login it comes from (the token's `auth_time`, which a refresh keeps) is
+// less than AnswerLoginWindow old, or at most AnswerLoginSkew ahead of this
+// service's clock, and it ends when the window does. The console's
+// answers.LOGIN_FRESH_SEC and LOGIN_SKEW_SEC are the same numbers (a test
+// reads both sides); the console's check is the friendlier first word, this
+// one the gate.
+const (
+	AnswerLoginWindow = 600 * time.Second
+	AnswerLoginSkew   = 60 * time.Second
+)
+
+// answerRight is what a person's credential may answer: the homes of the
+// directory's answerable ones that are channel tokens, the credential's
+// expiry and the right's end (Unix seconds). With a fresh login and at least
+// one home, the expiry is capped at the window's end and the right ends with
+// the credential; otherwise no home, the expiry Lifetime from now, and 0. A
+// token without `auth_time` never answers (fail closed) and says so in the
+// log, once per issue.
+func (s *Service) answerRight(id token.Identity, homes []string, now time.Time) (granted []string, exp, until int64) {
+	exp = now.Add(Lifetime).Unix()
+	if id.AuthTime.IsZero() {
+		s.log.Warn("auth callout", "event", "console token without auth_time: no answer right", "sub", id.Subject)
+		return nil, exp, 0
+	}
+	end := id.AuthTime.Add(AnswerLoginWindow)
+	if now.Sub(id.AuthTime) < -AnswerLoginSkew || !now.Before(end) {
+		return nil, exp, 0
+	}
+	granted = slices.DeleteFunc(slices.Clone(homes), func(h string) bool { return checkToken(h) != nil })
+	if len(granted) == 0 {
+		return nil, exp, 0
+	}
+	exp = min(exp, end.Unix())
+	return granted, exp, exp
+}
+
 // AnswerSubject is the subject a person with the anchor token tok answers on
 // in home.
 func AnswerSubject(bus, home, tok string) string {
@@ -233,6 +275,10 @@ type PersonRecord struct {
 	Anchor string `json:"anchor"`
 	IAT    int64  `json:"iat"`
 	Exp    int64  `json:"exp"`
+	// AnswerUntil is when the credential's answer right ends (Unix seconds,
+	// RT-6.43 step 2, #628): its Exp when it carries one, else 0. The console
+	// refuses an answer from then on without publishing it.
+	AnswerUntil int64 `json:"answer_until"`
 }
 
 // personConsumers makes the login's consumers and, when this login did not make or check its
@@ -240,19 +286,20 @@ type PersonRecord struct {
 // without it), denies the credential deliver.person.<login>.goals: a goals consumer it could
 // not remove or update may still carry a home the person has left (RT-6.46 step 4). The deny
 // is part of the credential, so this runs before it is encoded.
-func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person, tok, login string, channels, readable []string) error {
+func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person string, id consumers.Identity, login string,
+	channels, readable []string) error {
 	goals := false
 	if c := s.consumerHook(); c != nil {
 		pc, ok := c.(PersonConsumers)
 		if !ok {
 			return ErrPersonPath
 		}
-		if err := pc.EnsurePerson(ctx, person, tok, login, channels, s.cfg.Console.MaxLogins); err != nil {
+		if err := pc.EnsurePerson(ctx, person, id, login, channels, s.cfg.Console.MaxLogins); err != nil {
 			return fmt.Errorf("consumers could not be made: %w", err)
 		}
 		if pg, ok := c.(PersonGoalsConsumers); ok {
 			var err error
-			if goals, err = pg.EnsurePersonGoals(ctx, person, login, readable); err != nil {
+			if goals, err = pg.EnsurePersonGoals(ctx, person, id, login, readable); err != nil {
 				return fmt.Errorf("consumers could not be made: %w", err)
 			}
 		}
@@ -275,6 +322,26 @@ func visibleAndReadable(ctx context.Context, dir Persons, sub string) (channels,
 	return channels, readable, nil
 }
 
+// personAnchor is the anchor the directory holds for the person and its
+// subject token; ErrUnbound without one. The brake holds a person as it holds
+// their agents (RT-6.43 step 1, #336): by the `sub`, the anchor and, while
+// holdsByName is on, today's username; before anything is written.
+func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identity) (anchor, tok string, err error) {
+	anchor, ok, err := dir.Anchor(ctx, id.Subject)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
+	}
+	tok = ownerToken(anchor)
+	if !ok || tok == "-" {
+		return anchor, "", ErrUnbound
+	}
+	if by := s.brake.Holds(id.Subject, anchor, id.Owner); by != "" {
+		s.logHold(by, id, anchor)
+		return anchor, "", ErrStopped
+	}
+	return anchor, tok, nil
+}
+
 // authorizePerson issues an operator's credential.
 func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationRequestClaims, raw string, now time.Time) (string, []any, error) {
 	opts := req.ConnectOptions
@@ -283,8 +350,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", nil, err
 	}
 	who := []any{"path", "person", "login_nkey", key}
-	if err := s.brake.Check(""); err != nil {
-		return "", who, err
+	if err := s.brake.Stopped(); err != nil {
+		return "", append(who, "brake", ByAll), err
 	}
 	h := s.personHooks()
 	if h.verifier == nil || h.dir == nil {
@@ -298,13 +365,9 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if !slices.Contains(id.Groups, s.cfg.Console.OperatorGroup) {
 		return "", who, ErrNotOperator
 	}
-	anchor, ok, err := h.dir.Anchor(ctx, id.Subject)
+	anchor, tok, err := s.personAnchor(ctx, h.dir, id)
 	if err != nil {
-		return "", who, fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
-	}
-	tok := ownerToken(anchor)
-	if !ok || tok == "-" {
-		return "", who, ErrUnbound
+		return "", append(who, "anchor", anchor), err
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
 	who = append(who, "person", person, "login", login)
@@ -320,13 +383,15 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
 	}
-	who = append(who, "answer_homes", homes)
+	// Only from a fresh Keycloak login, and never past its window (#628).
+	homes, exp, answerUntil := s.answerRight(id, homes, now)
+	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
-	uc.Expires = now.Add(Lifetime).Unix()
+	uc.Expires = exp
 	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes)
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes or an
@@ -341,7 +406,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Payload = MaxAnswer
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
-	if err := s.personConsumers(ctx, uc, person, tok, login, channels, readable); err != nil {
+	if err := s.personConsumers(ctx, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login,
+		channels, readable); err != nil {
 		return "", who, err
 	}
 	vr := jwt.CreateValidationResults()
@@ -355,7 +421,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, err
 	}
 	if at, _ := s.attestHooks(); at != nil {
-		body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: uc.Expires})
+		body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: uc.Expires,
+			AnswerUntil: answerUntil})
 		if err := at.Publish(ctx, consumers.PersonRecordSubject(s.cfg.Subjects.Presence, login), body); err != nil {
 			return "", who, fmt.Errorf("the login's record: %w", err)
 		}

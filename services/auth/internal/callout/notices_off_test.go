@@ -12,9 +12,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/theft"
 )
 
 // RT-6.35 step 6, the ADR-015 addition of 2026-11-29 (#373): a NATS server
@@ -221,7 +221,7 @@ func TestAPersonsLoginGoesOnWithoutItsNoticesConsumer(t *testing.T) {
 	for i, login := range []string{loginToken(newHost()), loginToken(newHost())} {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		began := time.Now()
-		err := mgr.EnsurePerson(ctx, "person-ann~k", "ann~k", login, []string{"home"}, 8)
+		err := mgr.EnsurePerson(ctx, "person-ann~k", consumers.Identity{Anchor: "ann.k"}, login, []string{"home"}, 8)
 		left := ctx.Err() == nil
 		cancel()
 		if err != nil {

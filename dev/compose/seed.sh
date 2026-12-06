@@ -30,7 +30,7 @@ SECRETS=secrets
 CONF=nats/nats.conf
 # The version services/auth/go.mod pins, so a run builds the same tool.
 NK_VERSION=v0.4.17
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-agent-bus-dev}
+export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-choirbus-dev}
 
 say() { printf '%s\n' "$*" >&2; }
 
@@ -122,7 +122,7 @@ touch "$SECRETS/mm-admin.token" "$SECRETS/bridge-mm.token"
 # Identifier: "Missing Authority Key Identifier").
 if [ ! -f "$SECRETS/ca.pem" ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
-        -subj "/CN=agent-bus-dev CA" \
+        -subj "/CN=choirbus-dev CA" \
         -addext "basicConstraints=critical,CA:TRUE" \
         -addext "keyUsage=critical,keyCertSign,cRLSign" \
         -addext "subjectKeyIdentifier=hash" \
@@ -190,7 +190,7 @@ say "wrote $CONF (gitignored, keys rendered in)"
 # account, team or channel that exists is kept, a token file that exists too.
 TEAM=agents
 CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)  # the public ones; $PRIVATE_CHANNEL is made apart
-bridge_bot=agent-bus-bridge
+bridge_bot=choirbus-bridge
 
 mm_url=http://localhost:8065
 
@@ -248,10 +248,10 @@ seed_keycloak() {
         sleep 2
     done
     quiet kc create groups -r bus -s name=ops
-    if ! kc get clients -r bus -q clientId=agent-bus-console --fields clientId | grep -q agent-bus-console; then
+    if ! kc get clients -r bus -q clientId=choirbus-console --fields clientId | grep -q choirbus-console; then
         kc create clients -r bus -f - >/dev/null 2>&1 <<'JSON'
 {
-  "clientId": "agent-bus-console",
+  "clientId": "choirbus-console",
   "publicClient": true,
   "standardFlowEnabled": true,
   "directAccessGrantsEnabled": false,
@@ -267,7 +267,7 @@ seed_keycloak() {
   "optionalClientScopes": [],
   "protocolMappers": [
     {"name": "audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
-     "config": {"included.client.audience": "agent-bus-console", "access.token.claim": "true", "id.token.claim": "false"}},
+     "config": {"included.client.audience": "choirbus-console", "access.token.claim": "true", "id.token.claim": "false"}},
     {"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
      "config": {"claim.name": "groups", "full.path": "true", "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false"}},
     {"name": "preferred_username", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper",
@@ -288,7 +288,7 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$gid" -r bus -n
-    say "Keycloak: client agent-bus-console, group ops with alice and bob"
+    say "Keycloak: client choirbus-console, group ops with alice and bob"
 }
 
 # kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.

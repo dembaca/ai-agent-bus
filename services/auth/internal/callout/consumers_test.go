@@ -22,11 +22,11 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // cl is a lab with the consumer manager wired into the service, on the
@@ -672,7 +672,7 @@ func TestRemoveOwner(t *testing.T) {
 
 type failingConsumers struct{}
 
-func (failingConsumers) ReconcileGoals(context.Context, string, string, string, []string, string, map[string]uint64) (bool, error) {
+func (failingConsumers) ReconcileGoals(context.Context, string, string, consumers.Identity, []string, string, map[string]uint64) (bool, error) {
 	return false, errors.New("jetstream is down")
 }
 

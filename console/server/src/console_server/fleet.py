@@ -30,8 +30,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Iterable
 
-from mattermost_ai_agent_bus import natsbus, release, usage
-from mattermost_ai_agent_bus.natsbus import (
+from choirbus import natsbus, release, usage
+from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
     decode_presence,
@@ -40,7 +40,7 @@ from mattermost_ai_agent_bus.natsbus import (
     parse_ack,
 )
 
-from . import notices
+from . import answers, notices
 
 log = logging.getLogger(__name__)
 # An ask older than this is shown as expired: a hint, a yes approves nothing then (RT-6.11);
@@ -501,7 +501,10 @@ class Fleet:
             # unknown is null here, not 0: an older MCP server states no asks
             "openAsks": stated.asks,
             "asksForOperator": None,
-            "helloAt": int(presence[0] * 1000),
+            # when the agent's bus started, as its presence states it (`since`, #367,
+            # RT-6.37 step 6), bounded by that presence's time as `lastPostAt` is; null
+            # from an older MCP server, never the presence's own time (the newest one)
+            "helloAt": last_post_at(stated.since, presence[0]),
             # the agent's last post in its home as its presence states it
             # (RT-6.37 step 6): a time only, for own or trusted agents only;
             # null for every other agent and from an older MCP server
@@ -749,8 +752,69 @@ class Fleet:
                 # anchor named by the agent's attestation; everyone else, and every reader
                 # before that anchor is known, gets the title alone and no `card` key.
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
-                    rows[-1]["card"] = _card(ask)
+                    rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _answer_card(self, agent: str, home: str, ask: natsbus.OpenAsk,
+                     row: dict[str, Any]) -> dict[str, Any]:
+        """The card `/v1/asks` hands, with what a console answer needs (RT-6.43 step 14): the
+        card's hash, `cut`, and whether the buttons may show — an ask over NATS, its whole
+        wording in the record, open, of a reachable agent whose release reads answers. A
+        hint for the page; the route checks it all again."""
+        card = _card(ask)
+        card["sha256"] = natsbus.ask_card_sha256(ask)
+        card["cut"] = ask.cut
+        card["console_answer"] = (
+            ask.mm.startswith(f"n1:{home}:") and not ask.cut and not row["agent_gone"]
+            and row["end"] != "expired" and answers.release_answers(self.release_of(agent))
+            and self.holders(ask.mm) == [agent])
+        return card
+
+    def answer_target(self, anchor: str | None, ask_id: str
+                      ) -> tuple[str, natsbus.OpenAsk] | None:
+        """The ask a console answer names (RT-6.43 step 14): (the asking agent, its open ask)
+        when `ask_id` is an open ask over NATS of a fresh record, filed in the ask's own home,
+        and the agent's fresh attestation names `anchor` (the operator's, from the login's
+        own record) as owner or trusted: the "may answer" of `/v1/asks`. None for anything
+        else, a stranger's look at another owner's ask included, so a refusal tells nothing
+        `/v1/asks` does not."""
+        if not anchor or anchor == natsbus.NO_OWNER:
+            return None
+        now = self.server_now
+        allowed = self.own_or_trusted(anchor)
+        for agent, row in self._asks.items():
+            _seq, _at, home, record = row
+            if agent not in allowed or self._ask_exp(row) <= now:
+                continue
+            for ask in record.asks:
+                if ask.mm == ask_id and ask_id.startswith(f"n1:{home}:"):
+                    return agent, ask
+        return None
+
+    def holders(self, ask_id: str) -> list[str]:
+        """Every agent whose fresh record, filed in the ask's own home, lists `ask_id` (any
+        reader's view, trusted or not). More than one: some record claims another agent's
+        ask, so the console answers it from nowhere (a 409; the person answers in the chat):
+        an agent could otherwise shadow an honest one's ask with its own wording (RT-6.43
+        step 14). Only an agent that may file a record in that home (a member, by its
+        presence right) can switch an ask's console answer off this way; the decoder already
+        keeps a record to its own home's ids, and this checks the home again."""
+        now = self.server_now
+        return sorted(agent for agent, row in self._asks.items()
+                      if ask_id.startswith(f"n1:{row[2]}:") and self._ask_exp(row) > now
+                      and any(a.mm == ask_id for a in row[3].asks))
+
+    def open_ask(self, agent: str, ask_id: str) -> natsbus.OpenAsk | None:
+        """`agent`'s own fresh record's ask `ask_id`, None when it lists none."""
+        row = self._asks.get(agent)
+        if row is None or self._ask_exp(row) <= self.server_now:
+            return None
+        return next((a for a in row[3].asks if a.mm == ask_id), None)
+
+    def release_of(self, agent: str) -> str:
+        """The release version an agent's presence states, "" for none."""
+        return release.from_status(self._cards.get(agent, PresenceCard()).release or "").get(
+            "version", "")
 
 
 def _card(ask: natsbus.OpenAsk) -> dict[str, Any]:

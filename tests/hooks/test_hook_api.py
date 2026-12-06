@@ -18,7 +18,7 @@ from conftest import CHANNEL, ME, PROJECT, ROOT, VSEG
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
-LISTEN = "bin/mm-agent-listen.sh"
+LISTEN = "bin/choirbus-listen.sh"
 COMPACT = "hooks/after-compact.sh"
 
 
@@ -85,15 +85,15 @@ def _curl_shim(tmp_path):
 
 def test_the_bot_token_never_shows_in_curls_argv(mm, run, tmp_path):
     """RT-6.17 step 1: the shell CLI hands the bot token to curl on stdin too
-    (mm_curl_auth), like mm_bus the key: mm_api, and mm-agent-post.sh holds
+    (cb_curl_auth), like cb_bus the key: cb_api, and choirbus-post.sh holds
     only the hook API's key (RT-6.17)."""
     path, log = _curl_shim(tmp_path)
     script = tmp_path / "api.sh"
-    script.write_text(f'source "{ROOT}/bin/mm-agent-lib.sh"\n'
-                      'mm_api GET /api/v4/users/me; echo "status=$CB_MM_API_STATUS"\n')
+    script.write_text(f'source "{ROOT}/bin/choirbus-lib.sh"\n'
+                      'cb_api GET /api/v4/users/me; echo "status=$CB_MM_API_STATUS"\n')
     r = run(str(script), PATH=path)
     assert "status=200" in r.stdout   # the header got through
-    r = run("bin/mm-agent-post.sh", CHANNEL, "hello", PATH=path)
+    r = run("bin/choirbus-post.sh", CHANNEL, "hello", PATH=path)
     assert r.code == 0 and '"message": "hello"' in r.stdout and ("POST", "/api/v4/posts") in [w[:2] for w in mm.writes]
     argv = log.read_text()
     assert "/api/v4/users/me" in argv and "/v1/post" in argv

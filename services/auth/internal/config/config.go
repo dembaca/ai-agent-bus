@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/envname"
 )
 
 // Defaults, also the values documented in services/auth/README.md.

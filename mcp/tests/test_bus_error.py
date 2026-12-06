@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import buserror
-from mattermost_ai_agent_bus import server as srv
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.nats_port import NatsPortError, NatsPortRefusal
-from mattermost_ai_agent_bus.sandbox import SANDBOX_MARKERS
+from choirbus import buserror
+from choirbus import server as srv
+from choirbus.client import MattermostAdapter
+from choirbus.nats_port import NatsPortError, NatsPortRefusal
+from choirbus.sandbox import SANDBOX_MARKERS
 
 PACKAGE = Path(buserror.__file__).resolve().parent
 _LITERAL = (str, int, float)

@@ -117,7 +117,7 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
   })
 
   it("mirrors the server's natsbus._CARD_CONTROL range for range", () => {
-    const py = sourceText("../../../mcp/src/mattermost_ai_agent_bus/natsbus.py")
+    const py = sourceText("../../../mcp/src/choirbus/natsbus.py")
     const call = /^_CARD_CONTROL = re\.compile\(([\s\S]*?)\)$/m.exec(py)
     expect(call).not.toBeNull()
     const literal = [...call![1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("")

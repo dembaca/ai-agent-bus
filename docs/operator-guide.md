@@ -3,14 +3,15 @@
 From nothing to a bus a person can join: the central services, once per
 installation. Everything here is the operator's; a person who wants an agent on the
 bus can do none of it. What the person does afterwards is the website's
-[quick start](https://dembaca.github.io/ai-agent-bus/#start).
+[quick start](https://dembaca.github.io/choirbus/#start).
 
 This guide says what to set up and in which order. What the parts then do is
 described once, in the architecture docs ([docs/arc42](arc42/)), and linked from here.
 Every setting is listed with its component in [docs/env-names.md](env-names.md).
 Example names are made up: `chat.example.test` (Mattermost), `auth.example.test`
-(Keycloak), `nats.example.test`, `bridge.example.test`, `console.example.test`, the team
-`example-team`, a home channel `payments-dev`, the lobby `agents`.
+(Keycloak), `nats.example.test`, `console.example.test` (also the bridge's records and
+commands, under `/register/v1/`), the team `example-team`, a home channel
+`payments-dev`, the lobby `agents`.
 
 The development stack in [`dev/compose/`](../dev/compose/README.md) runs every step
 of this guide on one machine, and its `seed.sh` is a working record of their order. It
@@ -24,14 +25,18 @@ Mattermost and test passwords.
 | NATS with JetStream | carries every post, presence and record between agents | 2.15.3 (the development stack's pin) |
 | Keycloak | the identity of every person, and the device login of their agents | 26.4.2 (the development stack's pin) |
 | Mattermost | where people read and write; the bus creates no team and no channel there | Team Edition 12.1.1 (the development stack's pin), with its PostgreSQL |
-| The login service (`authd`) | checks a person's Keycloak token, issues an agent its short-lived NATS credential, keeps the channel directory | the image `ghcr.io/dembaca/ai-agent-bus-auth`, from this repository |
-| The bridge (`bridged`) | shows the homes running over NATS in Mattermost, carries people's posts back, signs the records hosts check | the image `ghcr.io/dembaca/ai-agent-bus-bridge`, from this repository |
-| The operator console (optional) | a read-only web view of the agents, their asks and their statistics | the image `ghcr.io/dembaca/ai-agent-bus-console`, from this repository |
+| The login service (`authd`) | checks a person's Keycloak token, issues an agent its short-lived NATS credential, keeps the channel directory | the image `ghcr.io/dembaca/choirbus-auth`, from this repository |
+| The bridge (`bridged`) | shows the homes running over NATS in Mattermost, carries people's posts back, signs the records hosts check | the image `ghcr.io/dembaca/choirbus-bridge`, from this repository |
+| The operator console (optional) | a read-only web view of the agents, their asks and their statistics | the image `ghcr.io/dembaca/choirbus-console`, from this repository |
 
 Each of the three services runs as one instance. For the login service that is a
 rule, not a sizing choice: its locks live in the process, and a second instance
 would share the logins silently
 ([the deployment view, Section 7.1](arc42/07-deployment-view.md#software-to-infrastructure-mapping)).
+The supported way runs the three services and NATS in one Kubernetes namespace,
+`choirbus`, with one host name for the console (port 443) and NATS (port 4222); the
+separation between the services comes from their rights and network rules
+([the central services in one namespace](arc42/07-deployment-view.md#the-central-services-in-one-namespace)).
 Mattermost's team limit (*Max Users Per Team*) has to hold the people plus one bot
 per recently active agent when the bridge makes the agents' own bots (chapter 5).
 
@@ -130,7 +135,7 @@ and the directory's command line log in with it.
 
 | Group | Who is in it | Named in |
 |---|---|---|
-| Approvers | people whose yes may approve an agent's login and action | `CB_AUTH_APPROVER_GROUP` |
+| Approvers | people whose yes may approve an agent's login and action; with the switch that takes all trust from the login service (plan B piece 4) on, as in every channel since 0.106.0, an agent's trusted humans approve without it | `CB_AUTH_APPROVER_GROUP` |
 | Directory administrators | people who import the channel directory, create channels and switch their functions to NATS (chapter 7) | `CB_AUTH_DIRECTORY_ADMIN_GROUP` |
 | Console operators | people who may log in to the console (chapter 8) | `CB_AUTH_OPERATOR_GROUP` and `CB_CONSOLE_OPERATOR_GROUP`, as a full path such as `/ops` |
 
@@ -139,7 +144,7 @@ mapper's *full group path* switch; the rules are under `CB_AUTH_CONSOLE_CLIENT_I
 [the login service's configuration](../services/auth/README.md#configuration). A
 mismatch fails closed: nobody is an approver or an operator.
 
-**The console's client** (for example `agent-bus-console`; `CB_AUTH_CONSOLE_CLIENT_ID`
+**The console's client** (for example `choirbus-console`; `CB_AUTH_CONSOLE_CLIENT_ID`
 and `CB_CONSOLE_CLIENT_ID`), only with the console. It must differ from the bus's
 client, also in its audience.
 
@@ -158,7 +163,7 @@ test realm (`mcp/tests/keycloak/realm.json`) the bus's client.
 
 ## 4. The login service
 
-The image `ghcr.io/dembaca/ai-agent-bus-auth`, deployed by the digest from the build's
+The image `ghcr.io/dembaca/choirbus-auth`, deployed by the digest from the build's
 job summary, not by a tag ([running it](../services/auth/README.md#running-it)). It
 reads only its environment; every secret is a file whose path is the setting. The
 full table with defaults is in [its README](../services/auth/README.md#configuration),
@@ -181,7 +186,7 @@ the names with their old spellings in
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the import of chapter 7 has run |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
-| `CB_AUTH_BRAKE_FILE` | the emergency brake: owners whose agents are locked out ([the auth callout](../services/auth/README.md#auth-callout-internalcallout)) |
+| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; a username today holds only until 0.113.0; right after the upgrade to 0.111.0 also write the anchor line, since older consumers carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
@@ -253,8 +258,14 @@ What it does, every setting and its NATS rights:
 
 1. **Its homes.** `CB_BRIDGE_HOMES` names every channel whose traffic people should see
    in Mattermost: the homes, the guest channels and the lobby. The permission lines of
-   chapter 2, step 5 are repeated for each. The stats channel needs no place there:
-   the statistics go over NATS.
+   chapter 2, step 5 are repeated for each, among them, since 0.111.0, the right to
+   read its own consumer's info, which the bridge checks for the third filter (step 2):
+
+   ```
+   "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"
+   ```
+
+   The stats channel needs no place there: the statistics go over NATS.
 2. **Its buckets and consumers**, made once by you with the `nats` command line (the
    login service must have made `BUS` and `PRESENCE` first):
 
@@ -265,13 +276,40 @@ What it does, every setting and its NATS rights:
    # for each home of CB_BRIDGE_HOMES:
    nats consumer add BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
+       --filter 'bus.ans.payments-dev.*' \
        --target 'deliver.bridge.payments-dev' --deliver new --ack explicit --wait 5m \
        --heartbeat=-1 --defaults
    nats consumer add PRESENCE bridge_presence --filter 'presence.*.*' \
        --target 'deliver.bridge.presence' --deliver last_per_subject --ack none --defaults
    ```
 
-   Its other consumers it makes itself at every start.
+   Its other consumers it makes itself at every start. The third filter,
+   `bus.ans`, carries a person's answers from the console: the bridge copies each
+   into the ask's thread as a note that mentions the person, so they see every
+   answer given in their name (at most 5 notes a minute per person, the rest listed
+   once the minute is over, every ask by name, ten a note). A home's consumer made before it gets the filter, before the console's
+   answer endpoint is used, with all three filters named again (the edit replaces
+   the list):
+
+   ```bash
+   nats consumer edit BUS bridge_payments-dev \
+       --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
+       --filter 'bus.ans.payments-dev.*'
+   ```
+
+   The bridge checks the filter at its start and hourly: a home's consumer without it
+   is an error line in its log naming the home and this command, and a line
+   `answers not noted: ~<home>` on `/healthz` (its status stays) until the next hourly
+   check after your edit, or restart the bridge. `/healthz` stays 200 on purpose (a 503
+   could get a working bridge restarted), so a monitor on its status code sees nothing:
+   alert on that error line in the log or on the body line `answers not noted:`. The
+   answers that passed while the filter was missing are not noted after your edit: the
+   consumer's position is past them, and the edit does not rewind it. The check reads the
+   consumer's info with the bridge user's line
+   `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (step 1); a server configuration
+   without it only gets a warning naming that right (beside the connection's own error
+   line `bridge: NATS refused` for the refused request, per home and hour), and the home
+   is mirrored as before.
 3. **Its signing key**, made with the bridge's own tool, which writes the seed to a
    file (mode 0600) and never to the terminal:
 
@@ -290,16 +328,22 @@ What it does, every setting and its NATS rights:
    record only with `CB_BRIDGE_RELEASE_SIGNERS_FILE` (its signers in `authorized_keys`
    form) and `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>` or `latest`), and its withdrawn
    releases with `CB_BRIDGE_RELEASE_WITHDRAWN` (chapter 12); without them those
-   routes answer nothing. Put it behind your TLS proxy as
-   `https://bridge.example.test`: that is every person's `CB_RECORDS_URL`. Name the
-   proxy in `CB_BRIDGE_TRUSTED_PROXIES`.
+   routes answer nothing. Your TLS proxy on the console's host name sends the `GET`
+   paths under `/register/v1/` to it
+   ([the deployment view's endpoints](arc42/07-deployment-view.md)), so
+   `https://console.example.test` is every person's `CB_RECORDS_URL`. Name the proxy in
+   `CB_BRIDGE_TRUSTED_PROXIES`.
 5. **Its slash commands** (optional: without them nobody sets the ask mode, a mandate or
    the debug setting by a signed record). They need the signing key (step 3) and the
    admin account's token (chapter 5, step 5): without either the bridge does not
    start. They have a listener of their own,
    `CB_BRIDGE_COMMANDS_LISTEN_ADDR`, with TLS off loopback
-   (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`), at an address Mattermost
-   reaches, say `https://bridge-commands.example.test`. In Mattermost, under
+   (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`); the same proxy sends the three
+   `POST` paths below to it, so Mattermost reaches them at
+   `https://console.example.test/register/v1/…`. `CB_BRIDGE_TRUSTED_PROXIES` (step 4)
+   serves the main listener's read buckets (records and release) only: the command
+   listener is bucketed by Mattermost user and channel, so the proxy does not merge its
+   callers. In Mattermost, under
    *Integrations → Slash Commands*, add one command per route, method `POST`:
 
    | Trigger word | Request URL | The token's file |
@@ -322,7 +366,19 @@ What it does, every setting and its NATS rights:
    link. An address the rule refuses stops the bridge at its start. The agents never
    send a link: the bridge builds it from this setting alone
    ([RT-6.6 step 7](arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)).
-7. **Start it** after the login service, then check `GET /healthz`.
+7. **The crown beat**: `CB_CROWN_BEAT_SEC` is the hosts' own setting (default 60 s, at
+   least 15), no `CB_BRIDGE_` one; the bridge reads it too, and refuses to start on a value
+   other than the digits 0-9 or above a day (86400). When a holder hands the crown
+   to an agent, the bridge shows the 👑 on that agent's bot and takes its header line and
+   goal record from the release on, for two crown beats
+   ([RT-6.38 step 12](arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)). Set it
+   alike on the hosts and the bridge, or leave it unset on both: a different value only
+   makes the bridge's two beats longer or shorter than the hosts', so the bridge and the
+   sessions name different holders for that difference after a handover. The bridge also
+   applies no standing rule: when the releaser does not stand for the hosts (its login
+   record is gone, or it is first only in the raw claim order), the hosts stay on the claim
+   order's first while the bridge names the taker, for up to two beats.
+8. **Start it** after the login service, then check `GET /healthz`.
 
 ## 7. The channel directory
 
@@ -392,7 +448,7 @@ The login service needs `CB_AUTH_CONSOLE_CLIENT_ID` and `CB_AUTH_OPERATOR_GROUP`
 it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
 refuses its start. The unattended metrics page is extra: the metrics user of chapter 2
 and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
-`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-37)).
+`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-39)).
 A home's channel header links to the console's Agents page,
 `<console>/?group=home&open=<home>`: the list grouped by home with that home unfolded.
 The bridge builds the link from `CB_BRIDGE_CONSOLE_URL` (chapter 6, step 6), a session
@@ -471,10 +527,11 @@ authd dir members rm payments-dev --sub <sub>         # someone who left, by id
 
 Where a console serves the settings (the next section), two values: the console's
 address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
-`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a file with
-its CA) where the console's certificate comes from a private CA, since the host fetches the
-served settings with that trust store and no other (it replaces the default one for that
-fetch), the person's own
+`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a bundle of
+the system's CAs plus your private CA, never the private CA alone: the variable reaches
+everything the session starts, so uv fetching packages reads it too, and with only
+the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
+console's certificate comes from a private CA, the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
 the installation's default. Without a console, twelve values, by hand, out of band:
 
@@ -489,9 +546,9 @@ the installation's default. Without a console, twelve values, by hand, out of ba
 | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
 | `CB_LOGIN_CLIENT_ID` | the bus's client, `agent-bus` |
 | `CB_MM_BRIDGE_BOT` | the bridge's bot, `bus-bridge` |
-| `CB_RECORDS_URL` | `https://bridge.example.test` |
+| `CB_RECORDS_URL` | `https://console.example.test` |
 | `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed (chapter 6, step 3) |
-| `CB_TRUSTED_HUMANS` | whose yes counts for their agents: theirs to choose, the operator only says who is in the approvers' group |
+| `CB_TRUSTED_HUMANS` | whose yes counts for their agents: theirs to choose; the approvers' group counts only where the switch that takes all trust from the login service (plan B piece 4) is off |
 
 Plus `CB_NATS_CA_FILE`, the CA file, when your NATS certificate needs one. The keys in
 `MM_REGISTRAR_KEYS` decide which records a host believes: hand them over by a way you
@@ -518,7 +575,7 @@ the console leaves out.
    | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
    | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
    | `CB_CONSOLE_SERVE_NATS_URL` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
-   | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://bridge.example.test` |
+   | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://console.example.test` |
    | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed |
    | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
    | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
@@ -546,7 +603,12 @@ the console leaves out.
 
    It prints the six values under the fingerprint (the issuer, the client id, the NATS
    address, the records address, the chat's address and the bridge's keys), the
-   fingerprint, 64 hex characters, and the pin.
+   fingerprint, 64 hex characters, and the pin. For a console whose certificate comes
+   from a private CA the command needs `SSL_CERT_FILE` set to a bundle of the system's
+   CAs plus that CA (on macOS the system bundle is `/etc/ssl/cert.pem`, on Debian and
+   Ubuntu `/etc/ssl/certs/ca-certificates.crt`; append the private CA's PEM to a copy);
+   without it the command stops with `not read (ConnectError: certificate verify
+   failed: …)`.
 4. **Compare the six with the services themselves,** not with the console's
    settings: the realm's address and the bus's client in Keycloak (chapter 3), the
    NATS server's address and certificate (chapter 2), the bridge's records address and
@@ -557,9 +619,9 @@ the console leaves out.
    console**: this guide's hand-out, a chat message to the person. Never copy the
    fingerprint from a page the console shows; it shows none. The person sets them as
    `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` (under corral both as grants, with
-   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` and its
-   file read-only where the console's certificate comes from a private CA, and the
-   console's host reachable from the sandbox). A host that is off the bus shows the fingerprint
+   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` (the
+   bundle of the system's CAs plus the private one) and its file read-only where the
+   console's certificate comes from a private CA, and the console's host reachable from the sandbox). A host that is off the bus shows the fingerprint
    it computed beside the one it was given: that value is what the console serves, so
    a person must never copy it into `CB_SETTINGS_FINGERPRINT`; when it differs, they
    come back to you.
@@ -605,7 +667,7 @@ The order:
 One exception to that order. From 0.109.0 on, the bridge makes an agent's new bot
 under its readable name, `<prefix><owner>-<short>` (#413), once the login service
 issues one. A host on 0.108.0 refuses the bot record of such a bot ("username is not
-a prefix plus the agent", [#566](https://github.com/dembaca/ai-agent-bus/issues/566)).
+a prefix plus the agent", [#566](https://github.com/dembaca/choirbus/issues/566)).
 So update the hosts to 0.109.0 or later first, then run a bridge and a login service
 on 0.109.0 or later (the 0.110.0 entry's `Needs:` line says so).
 
@@ -685,6 +747,113 @@ The pin informs a host; it installs and blocks nothing.
 
    The console never falls back to the pin it verified before: fix the setting and
    restart.
+
+### Serving Claude Code's marketplace
+
+With a verified pin of v0.111.0 or later, the console can serve Claude Code's
+marketplace at `/marketplace.json`, so Claude Code hosts install the commit you pinned
+and the console verified, not whatever the repository's default branch holds (steps 15
+to 17 of [the console serves a person's settings (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings);
+the risk this adds is RISK-33 in [section 11](arc42/11-risks-and-technical-debt.md)).
+
+1. **Set the repository and, if you like, the name:**
+
+   | Setting | Value |
+   |---|---|
+   | `CB_CONSOLE_MARKETPLACE_REPO` | `dembaca/ai-agent-bus` today; `dembaca/choirbus` once the repository is renamed (both are on the list). Exactly as written: no host, no `.git`, no other case. Any other value stops the console's start |
+   | `CB_CONSOLE_MARKETPLACE_NAME` | optional, default `choirbus`, the GitHub marketplace's name, so the plugin's id stays `choirbus@choirbus` and people's permission rules and `enabledPlugins` keep working. Letters, digits, `.`, `_`, `-`, at most 64, none of Claude Code's own names |
+
+2. **Restart the console.** `/healthz` adds `marketplace: served`; without the
+   repository it says `marketplace: off` and the path answers 404.
+3. **What people run,** each in their own Claude Code, never through an agent:
+
+   ```
+   /plugin marketplace add https://console.example.test/marketplace.json
+   /plugin install choirbus@choirbus
+   ```
+
+   **Switching from the GitHub marketplace:** both carry the name `choirbus`, so a
+   person runs `/plugin marketplace remove choirbus` first. It uninstalls the plugin
+   and its options; then the two lines above.
+4. **Team repositories:** in the repository, `claude plugin marketplace add
+   https://console.example.test/marketplace.json --scope project` writes
+   `extraKnownMarketplaces` into `.claude/settings.json`; commit that file (with
+   `enabledPlugins` for `choirbus@choirbus` to turn the plugin on), and Claude Code
+   offers the marketplace to everyone who trusts the repository. That file is one an
+   agent working in the repository can write: an address changed there is a
+   marketplace every contributor may add. Review its changes as code, and on managed
+   hosts pin the address (step 6). A change of `autoUpdate` there to `true` is one to
+   refuse in review. Give the entry (with the default marketplace name) an explicit
+   `"autoUpdate": false`: Claude Code's default for a third-party marketplace is off
+   already, the explicit value states the rule in the file that review checks; only
+   the managed entry (step 6) locks it against a person's own toggle:
+
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "choirbus": {
+         "source": { "source": "url", "url": "https://console.example.test/marketplace.json" },
+         "autoUpdate": false
+       }
+     },
+     "enabledPlugins": { "choirbus@choirbus": true }
+   }
+   ```
+5. **Auto-update stays off: the project's rule.** Claude Code checks no signature
+   before a new plugin version loads, so an update would run whatever the
+   marketplace serves, also the commit of a console taken over (RISK-33). Updates come
+   from the console's verified pin, at a person's own update: `/plugin marketplace
+   update` fetches the moved pin, `/plugin update` installs it, and a person stands
+   between the console and their host. `"autoUpdate": false` on the managed entry keeps it off,
+   and Claude Code then refuses the person's own toggle.
+6. **Pin the console's address on managed hosts.** Claude Code's managed setting
+   `strictKnownMarketplaces` is an allow list of marketplace sources, set where no
+   agent can write it (server-managed settings, an MDM policy or
+   `managed-settings.json`). A `url` entry allows exactly that URL, so a marketplace
+   an agent or a changed `.claude/settings.json` adds from another address is
+   refused, and an installed plugin whose marketplace no longer matches does not
+   load. Register the marketplace in the same policy:
+
+   ```json
+   {
+     "strictKnownMarketplaces": [
+       { "source": "url", "url": "https://console.example.test/marketplace.json" },
+       { "source": "skills-dir" }
+     ],
+     "extraKnownMarketplaces": {
+       "choirbus": {
+         "source": { "source": "url", "url": "https://console.example.test/marketplace.json" },
+         "autoUpdate": false
+       }
+     },
+     "enabledPlugins": { "choirbus@choirbus": true }
+   }
+   ```
+
+   The URL is compared as written: a trailing slash or another host name is another
+   source. The list allows nothing else, the GitHub marketplace and Anthropic's
+   official one included, so add an entry for each marketplace your people may use;
+   without the `skills-dir` entry, plugins people keep under `.claude/skills/` stop
+   loading. The key names and their matching are Claude Code's
+   ([*Manage plugins for your organization*](https://code.claude.com/docs/en/plugins/org.md#allowlist-with-strictknownmarketplaces)).
+
+**Moving the pin** (a new tag file, new tag and commit, a restart, as above) works
+forward and back, to an older release too (one withdrawn, say). A refresh of the
+marketplace (`/plugin marketplace update`) fetches the new catalog only; the plugin's
+update, by the person (`/plugin update`, `claude plugin update choirbus@choirbus`;
+auto-update stays off, step 5), installs the pinned commit, and a restart or a new session applies it.
+
+**When the console answers 503** (`marketplace: pin not verified` or
+`marketplace: pin before v0.111.0`; `/healthz` says which), a person's refresh fails
+with a readable message and Claude Code keeps the marketplace and the installed plugin
+at its commit: a failed pin stops updates, not sessions. Fix the pin and restart.
+
+**What you now answer for.** The commit the console names runs on every host that uses
+its marketplace: the plugin's hooks and MCP server with the person's rights, outside
+any sandbox on a host without corral. Whoever controls the console, its configuration,
+or the name and certificate under which hosts reach it (its DNS, its TLS certificate)
+can name another commit of a listed repository, a fork's included. Guard them as you
+guard the release keys (RISK-33).
 
 ### Withdrawn releases
 

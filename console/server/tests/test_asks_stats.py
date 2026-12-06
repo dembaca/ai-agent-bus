@@ -9,8 +9,8 @@ import logging
 
 import pytest
 
-from mattermost_ai_agent_bus import stats
-from mattermost_ai_agent_bus.natsbus import OpenAsk, agent_name, encode_ask_record, encode_presence
+from choirbus import stats
+from choirbus.natsbus import OpenAsk, agent_name, ask_card_sha256, encode_ask_record, encode_presence
 
 from console_server.fleet import ASK_EXPIRED_SEC, Fleet
 from console_server.stats_view import StatsBook
@@ -111,13 +111,18 @@ def test_the_asked_human_and_a_trusted_person_get_the_card() -> None:
     the people the asking agent trusts, as plain text, its answers in order."""
     f = _card_fleet()
     mine = {r["id"]: r for r in f.asks("dion")}[mm(1)]
+    hashed = {k: mine["card"].pop(k) for k in ("sha256", "cut", "console_answer")}
+    # RT-6.43 step 14: the card's hash; a Mattermost ask is never answered from the console
+    assert hashed == {"sha256": ask_card_sha256(OpenAsk(mm(1), "approval", "dion", "Merge?",
+                                                        int(NOW) - 60, **CARD)),
+                      "cut": False, "console_answer": False}
     assert mine["for_me"] is True and mine["card"] == {
         "context": "Two PRs touch the same file.\nMine is smaller.", "recommendation": "Merge mine first.",
         "where": "PR 118", "decision": "Merge PR 118 into main", "answers": ["go", "no-go"],
         "chosen": "go"}
     trusted = {r["id"]: r for r in f.asks("carol~x")}
     assert trusted[mm(1)]["for_me"] is False and trusted[mm(1)]["may_answer"] is True
-    assert trusted[mm(1)]["card"] == mine["card"]
+    assert trusted[mm(1)]["card"] == mine["card"] | hashed
     # B is carol's own agent: she may answer its ask to eve, so she reads its card too
     assert trusted[mm(2)]["card"]["answers"] == ["A", "B", "C"] and trusted[mm(2)]["card"]["chosen"] is None
     assert trusted[mm(2)]["card"]["decision"] == "" and trusted[mm(2)]["card"]["where"] == ""
@@ -159,9 +164,14 @@ def test_an_ask_over_nats_is_listed_by_its_nats_id_under_the_mattermost_asks_rul
     """RT-6.43 step 6, #380: an ask over NATS is a row like a Mattermost ask, keyed by its
     NATS post id (`id` and `thread_id`); for every reader — the asked owner, a trusted
     person, a stranger, an asked human the agent does not name, no anchor yet — the row is
-    exactly the one the same ask over Mattermost gives, the card included or left out alike."""
+    exactly the one the same ask over Mattermost gives, the card included or left out alike
+    (but its hash, which binds the ask's id, RT-6.43 step 14)."""
     def without_ids(rows: list[dict]) -> list[dict]:
-        return [{k: v for k, v in r.items() if k not in ("id", "thread_id")} for r in rows]
+        out = [{k: v for k, v in r.items() if k not in ("id", "thread_id")} for r in rows]
+        for r in out:
+            if "card" in r:
+                r["card"] = {k: v for k, v in r["card"].items() if k != "sha256"}
+        return out
 
     for reader in ("dion", "carol~x", "mallory", "eve", None):
         over_nats = _both_fleet(NATS_A, NATS_B).asks(reader)
@@ -555,15 +565,60 @@ def test_agent_rows_sums_each_window_per_agent() -> None:
                      (A, today, NOW - 600))
     assert book.agent_rows({A, B}) == [
         {"agent": B,
-         "tok24h": None, "tok7d": {"all": 5000, "in": None, "read": 5000, "w5m": None, "w1h": None,
+         "tok24h": None, "tok24hEq": None, "tok7d": {"all": 5000, "in": None, "read": 5000, "w5m": None, "w1h": None,
                                    "out": None, "ovh": 500, "coord": 400},
          "posts24h": None, "wakes24h": None, "tools24h": None},
-        {"agent": A,
+        {"agent": A, "tok24hEq": None,
          "tok24h": {"all": 840, "in": 100, "read": 700, "w5m": None, "w1h": None, "out": 40,
                     "ovh": 130, "coord": 70},
          "tok7d": {"all": 855, "in": 110, "read": 700, "w5m": None, "w1h": None, "out": 45,
                    "ovh": 132, "coord": 71},
          "posts24h": 4, "wakes24h": 3, "tools24h": 4}]
+
+
+def test_agent_rows_state_the_day_in_input_token_equivalents() -> None:
+    """RT-6.43 step 8: `tok24hEq` is what the stats page's split sums (stats.split_summary's
+    `eq`), only for an agent the operator may see (a row exists for no other), and None,
+    never 0, for parts without the split; the groups sum it over the agents that have it."""
+    from console_server import groups
+    split = LINE | {"sid": "666666666666", "tok": {"req": 2, "all": {"in": 100, "read": 700, "out": 40},
+                                                    "ovh": {"in": 30}, "coord": {"in": 20}, "m": 1}}
+    f = fleet_with()
+    book = book_with((A, split, NOW - 600), (B, split, NOW - 600), (C, LINE, NOW - 600))
+    rows = {r["agent"]: r for r in book.agent_rows(f.own_or_trusted("dion"))}
+    want = stats.split_summary([split])["eq"]
+    assert rows[A]["tok24hEq"] == sum(want.values()) == 100 + 70 + 200
+    assert B not in rows  # another owner's agent: no row, so no number
+    plain = {r["agent"]: r for r in book_with((A, LINE, NOW - 600)).agent_rows({A})}
+    assert plain[A]["tok24h"] is not None and plain[A]["tok24hEq"] is None
+    doc = groups.groups(f.cards("dion"), [], list(rows.values()), by="none", scope="everyone",
+                        own=f.own("dion"), own_or_trusted=f.own_or_trusted("dion"))
+    group = doc["groups"][0]
+    assert group["tokensEq"] == 370 and group["tokensEqAgents"] == 1
+    assert group["tokensSeen"] == 1  # B is another owner's: never counted, nor summed
+    assert group["tokensEqRaw"] == 840  # the raw tokens of exactly the agent counted in tokensEq
+    nothing = groups.groups(f.cards("dion"), [], [{"agent": A, "tok24h": {"all": 5}, "tok24hEq": None}],
+                            by="none", scope="everyone", own=f.own("dion"),
+                            own_or_trusted=f.own_or_trusted("dion"))["groups"][0]
+    assert nothing["tokens"] == 5 and nothing["tokensEq"] is None and nothing["tokensEqRaw"] is None
+
+
+def test_the_equivalents_count_the_parts_of_the_raw_sum_and_only_whole() -> None:
+    """RT-6.43 step 8: `tok24hEq` counts the same parts as `tok24h` (`tok.all` non-empty) and is
+    set only when each carries the split; never 0, never a partial number."""
+    tok = {"req": 2, "all": {"in": 100, "out": 10}, "ovh": {"in": 10}, "m": 1}
+    whole = LINE | {"sid": "777777777777", "tok": tok}
+    unsplit = LINE | {"sid": "888888888888", "tok": {"req": 1, "all": {"in": 50}}}
+    no_all = LINE | {"sid": "999999999999", "tok": {"req": 4, "m": 1}}
+    book = book_with((A, whole, NOW - 600), (B, whole, NOW - 600), (C, no_all, NOW - 600))
+    rows = {r["agent"]: r for r in book.agent_rows({A, B, C})}
+    assert rows[A]["tok24hEq"] == 150  # 100 + 10 * 5
+    assert rows[C]["tok24h"] is None and rows[C]["tok24hEq"] is None  # m: 1 but no `all`: no 0
+    both = book_with((A, whole, NOW - 600), (A, no_all, NOW - 500))  # the part without `all` counts nowhere
+    assert both.agent_rows({A})[0]["tok24hEq"] == 150
+    mixed = book_with((A, whole, NOW - 600), (A, unsplit, NOW - 500))
+    row = mixed.agent_rows({A})[0]
+    assert row["tok24h"]["all"] == 160 and row["tok24hEq"] is None  # one part without the split
 
 
 def test_agent_rows_without_tok_is_na_never_zero() -> None:
@@ -573,7 +628,7 @@ def test_agent_rows_without_tok_is_na_never_zero() -> None:
     plain = LINE | {"sid": "dddddddddddd", "posts": [1, 20]}
     del plain["tok"]
     book = book_with((A, plain, NOW - 600), (A, LINE, NOW - 3 * 86400))
-    assert book.agent_rows({A}) == [{"agent": A, "tok24h": None,
+    assert book.agent_rows({A}) == [{"agent": A, "tok24h": None, "tok24hEq": None,
                                   "tok7d": {"all": 1100, "in": 1000, "read": None, "w5m": None,
                                             "w1h": None, "out": 100, "ovh": None, "coord": None},
                                   "posts24h": 1, "wakes24h": None, "tools24h": None}]
@@ -649,7 +704,7 @@ def test_one_agent_row_that_cannot_be_computed_is_n_a(monkeypatch) -> None:
                      ack("STATS", STATS_CONSUMER, 9, NOW - 300), "STATS", STATS_CONSUMER)
     rows = {r["agent"]: r for r in book.agent_rows({A, B})}
     assert rows[A]["tok24h"] is not None
-    assert rows[B] == {"agent": B, "tok24h": None, "tok7d": None,
+    assert rows[B] == {"agent": B, "tok24h": None, "tok24hEq": None, "tok7d": None,
                        "posts24h": None, "wakes24h": None, "tools24h": None}
 
 
@@ -714,7 +769,7 @@ def test_the_graph_shows_the_lists_scope_and_nothing_beyond_it() -> None:
     """#353, RT-6.43 step 12: the graph beside the list takes the list's scope on the server: its agents are
     the list's agents of that scope, and only their owners and channels are nodes, so no
     other owner's agent, person or channel shows beyond what the list shows."""
-    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from choirbus.natsbus import encode_claim
     from console_server.fleet import person_id
     f = fleet_with()
     for seq, (channel, agent) in enumerate((("dev", A), ("ops", B), ("shared", A), ("shared", B)), 100):
@@ -758,7 +813,7 @@ def test_the_graph_hands_out_no_anchor_and_no_two_ids_meet() -> None:
     id per person across answers), so the graph names no owner's anchor the cards do not;
     the label is the name the cards show. Ids carry their kind, so a channel named like an
     agent or `owner` is no other node's or edge's twin."""
-    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from choirbus.natsbus import encode_claim
     f = fleet_with()
     for seq, (channel, agent) in enumerate(((A, A), ("owner", A), ("owner", B)), 100):
         f.on_delivery(f"presence.member.{channel}.{agent}", encode_claim(),

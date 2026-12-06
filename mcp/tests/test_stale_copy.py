@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus import server
+from choirbus import server
 
-KEY = "ai-agent-bus@ai-agent-bus"
+KEY = "choirbus@choirbus"
 
 
 def _plugin(tree, version):
@@ -39,7 +39,7 @@ def home(monkeypatch, tmp_path):
 
 
 def _code(tree):
-    f = tree / "mcp" / "src" / "mattermost_ai_agent_bus" / "server.py"
+    f = tree / "mcp" / "src" / "choirbus" / "server.py"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text("")
     return f
@@ -71,6 +71,25 @@ def test_an_install_under_the_old_plugin_name_counts(home):
     _registry(home, **{"mattermost-ai-agent-bus@old": [("user", old_name)]})
     assert server._registered_trees() == [(old_name.resolve(), "0.95.0")]
     assert server._stale_reason(_code(old_name), "0.95.0") == ""
+
+
+def test_an_install_under_the_name_after_the_rename_counts(home):
+    """RT-6.10 step 1, #356: a release that installs as `choirbus` is this plugin. An old
+    copy is stale against it, and a session on its tree is current."""
+    renamed, old = _cache(home, "0.112.0", "choirbus"), _cache(home, "0.111.0")
+    _registry(home, **{"choirbus@choirbus": [("user", renamed)]})
+    assert server._registered_trees() == [(renamed.resolve(), "0.112.0")]
+    assert server._stale_reason(_code(renamed), "0.112.0") == ""
+    assert server._stale_reason(_code(old), "0.111.0").endswith("installed is 0.112.0")
+
+
+def test_the_new_name_counts_under_any_marketplace_as_the_old_one_does(home):
+    """RT-6.10, #356: the key's plugin name decides, the marketplace does not, as for
+    `ai-agent-bus@<any>` before: `choirbus@other` is this plugin's install."""
+    other = _cache(home, "0.112.0", "other")
+    _registry(home, **{"choirbus@other": [("user", other)]})
+    assert server._registered_trees() == [(other.resolve(), "0.112.0")]
+    assert server._stale_reason(_code(_cache(home, "0.111.0")), "0.111.0").endswith("installed is 0.112.0")
 
 
 def test_another_plugin_is_not_this_one(home):
@@ -124,7 +143,7 @@ def test_the_marketplace_clone_follows_the_checkout_rule(home):
 def test_an_environment_in_a_checkout_is_checked_against_that_checkout(tmp_path):
     """A repository's .venv with an older copy than the checkout (case 2); a newer one is no stale copy."""
     repo = _plugin(tmp_path / "work" / "repo", "0.71.6")
-    venv = repo / "mcp" / ".venv" / "lib" / "python3.13" / "site-packages" / "mattermost_ai_agent_bus" / "server.py"
+    venv = repo / "mcp" / ".venv" / "lib" / "python3.13" / "site-packages" / "choirbus" / "server.py"
     venv.parent.mkdir(parents=True)
     venv.write_text("")
     assert "this server is 0.69.0" in server._stale_reason(venv, "0.69.0")

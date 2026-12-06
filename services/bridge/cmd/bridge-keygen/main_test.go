@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/signing"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/signing"
 )
 
 // The keygen's output is enough for the bridge: the file holds a seed that

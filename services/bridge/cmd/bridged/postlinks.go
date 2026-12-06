@@ -4,10 +4,10 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/postlinks"
+	"github.com/dembaca/choirbus/services/bridge/internal/config"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/postlinks"
 )
 
 // postReader reads a post for a link with the bridge bot (GET /api/v4/posts/{id}).

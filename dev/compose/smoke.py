@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 SECRETS = HERE / "secrets"
 RUN = SECRETS / "run"
-SERVER = REPO / "mcp" / ".venv" / "bin" / "mattermost-ai-agent-bus-mcp"
+SERVER = REPO / "mcp" / ".venv" / "bin" / "choirbus-mcp"
 
 HOME_CH = "web-app"
 MM = "http://localhost:8065"
@@ -162,7 +162,7 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_MM_TEAM": "agents",
         "CB_MM_CHANNEL": "agents",
         "CB_MM_PROJECT_CHANNEL": f"{HOME_CH},core-infra",
-        "CB_MM_BRIDGE_BOT": "agent-bus-bridge",
+        "CB_MM_BRIDGE_BOT": "choirbus-bridge",
         "CB_NATS_URL": "tls://localhost:4222",
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
         # Every channel the session is in, the lobby included: only then may it

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mattermost_ai_agent_bus import server, session_file
-from mattermost_ai_agent_bus.client import SessionInfo
+from choirbus import server, session_file
+from choirbus.client import SessionInfo
 
 INFO = SessionInfo(url="https://mm.example", name="cur-1", username="agent-cur-1",
                    user_id="u" * 26, bot_token="tok-secret")
@@ -87,17 +87,22 @@ async def test_roots_are_asked_once_initialized(tmp_path, monkeypatch):
     assert asked == [1] and session_file.workspace()[1] == "roots"
 
 
-def test_a_symlinked_state_dir_is_fine_off_the_host(tmp_path, monkeypatch):
+def test_a_state_base_behind_a_symlink_is_fine_off_the_host(tmp_path, monkeypatch):
     """#93 kept the host process's files out of symlinked directories; a
-    developer's own state dir may be one (RT-6.18 applies to the host only)."""
+    developer's own state base may lie behind one (RT-6.18 applies to the host only).
+    The state folder itself must be this user's real directory since #356
+    (session_file.written_dir_problem): a link in its place is not written through."""
     real = tmp_path / "real"
     real.mkdir()
     (tmp_path / "link").symlink_to(real)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "link" / "x"))
     (real / "x").mkdir()
-    (real / "x" / "mm-agent-bus").symlink_to(real)
     session_file.write_private(session_file.state_dir() / "a.env", "A=1\n")
-    assert (real / "a.env").read_text() == "A=1\n"
+    assert (real / "x" / session_file.STATE_DIR_NAME / "a.env").read_text() == "A=1\n"
+    (real / "x" / session_file.STATE_DIR_NAME).rename(real / "moved")
+    (real / "x" / session_file.STATE_DIR_NAME).symlink_to(real / "moved")
+    with pytest.raises(OSError, match="link"):
+        session_file.write_private(session_file.state_dir() / "b.env", "B=1\n")
 
 
 async def test_no_take_over_before_the_roots_name_the_workspace(monkeypatch):

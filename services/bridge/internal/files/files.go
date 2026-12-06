@@ -71,9 +71,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 // The piece's number in plan B's switches (RT-6.39 step 5): without it no

@@ -220,8 +220,10 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 			v.Attest == nil || !v.Attest.Read() || v.Switches == nil || !v.Switches.CaughtUp() {
 			return Crown{}, false, ErrClaimsUnread
 		}
-		member := func(channel, name string) bool { return v.Presence.MemberWithin(channel, name, ClaimKeep) }
-		q := v.Claims.Qualified(home, v.Presence, CrownWindow, member)
+		// The raw claim order, never the handover's taker: the record lists every
+		// candidate, and a reading session applies its own view to it (RT-6.38
+		// step 12).
+		q := v.Claims.Qualified(home, v.Presence, CrownWindow, v.Presence.CrownMember)
 		// As NatsPort.crown_view (#397, #400): with records on, a qualified
 		// claimant without a fresh record makes the crown not known, so a login
 		// service outage never lets the record name a holder the sessions do not

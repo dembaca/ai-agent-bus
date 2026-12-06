@@ -2,7 +2,7 @@
 
 import asyncio
 
-from mattermost_ai_agent_bus import server
+from choirbus import server
 
 
 def _names():

@@ -13,9 +13,9 @@ import httpx
 import pytest
 from fakes import BOT, WORK, HookClient
 
-from mattermost_ai_agent_bus import attach, hookapi, secret_scan, server
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.model import Channel, NotFound, Refused
+from choirbus import attach, hookapi, secret_scan, server
+from choirbus.client import MattermostAdapter
+from choirbus.model import Channel, NotFound, Refused
 
 GUEST, DM, GROUP, OTHER, PEER, ROOT = "g" * 26, "d" * 26, "x" * 26, "o" * 26, "p" * 26, "r" * 26
 GONE = "n" * 26  # a channel id that does not exist, or is none of the bot's
@@ -369,7 +369,7 @@ async def test_the_adapter_uploads_multipart_and_posts_the_ids():
 async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
     """RT-6.33 step 2, plan B gate 3: a DM is Mattermost's, so a session without a bot
     refuses `attach(to=…)` as the hook API refuses `?to=` (403), with no Mattermost call."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
 
     c = Chat()
     c.token = None
@@ -393,7 +393,7 @@ async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
 async def _held(session: str, tmp_path: Path, monkeypatch) -> "object":
     """The outbox held for `session` below `tmp_path` as the workspace, fresh
     for each test (the module holds one per server start)."""
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     outbox._held = None
@@ -456,7 +456,7 @@ async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch)
 async def test_a_planted_mm_outbox_link_is_refused(tmp_path, monkeypatch):
     """#508's plan read, 1: a `.mm-outbox` that is a symlink is refused, never
     followed — `path` is off, the session goes on."""
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -514,7 +514,7 @@ async def test_a_file_with_other_names_is_refused(tmp_path, monkeypatch):
     the workspace into the outbox is a hurdle the agent can clear, but not
     one the server reads past."""
     await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     box = outbox.hold("kohry2")
     src = tmp_path / "src.txt"
@@ -530,9 +530,9 @@ async def test_the_bus_own_state_never_leaves_through_the_outbox(tmp_path, monke
     device and inode, never by its path alone."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
-    state = tmp_path / "state" / "mm-agent-bus" / "login" / "overflow"
+    state = tmp_path / "state" / "choirbus" / "login" / "overflow"
     state.mkdir(parents=True)
     seed = state / "overflow-key"
     seed.write_text("k")
@@ -547,12 +547,12 @@ async def test_the_identity_check_covers_subdirs_of_the_denied(tmp_path, monkeyp
     """#508's second read, 7, kept: a hardlink of a file inside a
     subdirectory of a denied dir is refused, not only a top-level entry."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    state = tmp_path / "state" / "mm-agent-bus" / "login" / "overflow"
+    state = tmp_path / "state" / "choirbus" / "login" / "overflow"
     state.mkdir(parents=True)
     seed = state / "overflow-key"
     seed.write_text("k")
     await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     box = outbox.hold("kohry2")
     hard = box.path / "key.txt"
@@ -564,7 +564,7 @@ async def test_the_identity_check_covers_subdirs_of_the_denied(tmp_path, monkeyp
 async def test_a_too_broad_workspace_refuses_path(tmp_path, monkeypatch):
     """#508's second read, 1, kept: a workspace of / or the home directory is
     no workspace — the outbox would sit where everything is."""
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     outbox._held = None
     monkeypatch.setenv("CB_WORKSPACE", "/")
@@ -611,7 +611,7 @@ async def test_stale_siblings_of_the_session_are_emptied(tmp_path, monkeypatch):
     """#508's plan read, 1: the previous run's directory of the same session
     loses its plain files and is removed at the next start; two sessions in
     one workspace never touch each other's."""
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     stale = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "deadbeef")
@@ -696,7 +696,7 @@ async def test_attach_takes_a_path_and_only_one_of_text_and_path(monkeypatch, tm
     """#474: the tool uploads a binary by a plain name in the outbox, its name
     the file's unless the agent names one; text or path, one of them; the
     answer names the outbox."""
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     c = Chat()
     monkeypatch.setattr(server, "_get_client", lambda: c)
@@ -743,7 +743,7 @@ async def test_bus_info_names_and_makes_the_outbox(monkeypatch, tmp_path):
     """fcae45's point 3, as the crown chose it: `bus_info` names the outbox
     and makes it on demand, so the agent learns where to copy before the
     first attach — a first use from nothing."""
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     c = Chat()
     monkeypatch.setattr(server, "_get_client", lambda: c)
@@ -762,7 +762,7 @@ async def test_a_live_sibling_of_the_same_session_is_left_alone(tmp_path, monkey
     import fcntl as _fcntl
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     live = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "11ee00aa")
     live.mkdir(parents=True)
@@ -804,7 +804,7 @@ def test_the_made_directory_is_ours_and_empty_and_plain(tmp_path, monkeypatch):
     """L5 of the boundary read: a directory that is not 0700, not this uid's
     or not empty is not the server's — each guard proven alone (dropping one
     passes without this test)."""
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     d = tmp_path / "d"
     d.mkdir()
@@ -836,7 +836,7 @@ async def test_a_recreated_outbox_path_gets_a_fresh_one(tmp_path, monkeypatch):
     """L3: on APFS a removed-then-recreated path can hold a live descriptor;
     the held directory is compared with its path's identity — a recreated
     path means a fresh outbox, never the old descriptor's files."""
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     outbox._held = None
@@ -919,7 +919,7 @@ async def test_the_sweep_pins_each_guard(tmp_path, monkeypatch):
     import fcntl as _fcntl
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
-    from mattermost_ai_agent_bus import outbox
+    from choirbus import outbox
 
     key = __import__("hashlib").sha256(b"kohry2").hexdigest()[:12]
     # the exact form: anything else stays, however old — the sweep takes

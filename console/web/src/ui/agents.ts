@@ -67,6 +67,19 @@ export function harnessLabel(harness: AgentCard["harness"]): string {
   return harness === null ? "harness n/a" : HARNESS_LABEL[harness]
 }
 
+/** The harness and the model, as "Claude Code · Opus 5.5" (#367): the model is the
+ * agent's own word (RT-6.37) and often starts with the harness already; that
+ * repeat is dropped, never anything else of it. */
+export function harnessAndModel(card: Pick<AgentCard, "harness" | "model">): string {
+  const label = harnessLabel(card.harness)
+  let model = card.model.trim()
+  if (card.harness !== null && model.toLowerCase().startsWith(label.toLowerCase())) {
+    const rest = model.slice(label.length)
+    if (rest === "" || /^[\s·/:,]/.test(rest)) model = rest.replace(/^[\s·/:,]+/, "")
+  }
+  return `${label} · ${model || "model n/a"}`
+}
+
 /** An ask still waiting: open, or past 24 h (a hint, the asking server decides). */
 export function isOpen(ask: Ask): boolean {
   return ask.end === "open" || ask.end === "expired"
@@ -79,6 +92,10 @@ export function isOpen(ask: Ask): boolean {
  * never as "n/a" (that is a number no part states). The README, the
  * CHANGELOG and ADR-015 quote both sentences word for word. */
 export const NO_STATS_ROW = "No per-agent numbers for agents of other owners."
+/** The drawer's word for one agent without a row (#367): the list cannot tell an own
+ * agent before its first STATS part from another owner's, so it names both. */
+export const NO_AGENT_ROW =
+  "No numbers for this agent: it is not yours and does not trust you, or it is offline, or its first STATS part has not arrived yet."
 export const STATS_ROWS_NOTE =
   "Rows are of own or trusted agents running now: one has no row until its first STATS part arrives, and loses it when it goes offline."
 
@@ -95,6 +112,44 @@ export function tokenCount(n: number | null): string {
   if (n < 1000) return String(n)
   const k = rounded(n / 1000)
   return k < 1000 ? `${k}k` : `${rounded(n / 1_000_000)}M`
+}
+
+/** The tokens of the last 24 hours as a row, a group and the drawer show them: the
+ * input-token equivalents (as the stats page counts), the raw count in the tooltip. Without
+ * equivalents (a version without the split) the raw count is shown, `raw: true` so that the
+ * caller marks it, and the tooltip says equivalents are n/a; with neither, null (n/a, never 0).
+ * `rawOfEq` is the raw count of exactly what the equivalents cover (a group's). */
+export function tokensToday(eq: number | null, raw: number | null, rawOfEq: number | null = raw):
+    { text: string; raw: boolean; title: string } | null {
+  if (eq !== null) {
+    const rawNote = rawOfEq === null ? "" : ` (raw: ${tokenCount(rawOfEq)} tokens)`
+    return { text: tokenCount(eq), raw: false,
+      title: `${tokenCount(eq)} input-token equivalents in the last 24 hours${rawNote}` }
+  }
+  if (raw === null) return null
+  return { text: tokenCount(raw), raw: true,
+    title: `${tokenCount(raw)} raw tokens in the last 24 hours: the version states no token split, so input-token equivalents are n/a` }
+}
+
+export type TokensToday = NonNullable<ReturnType<typeof tokensToday>>
+
+/** An agent's tokens today from its `GET /v1/agent-stats` row; null without one or a count. */
+export function rowTokensToday(row: AgentStatsRow | null | undefined): TokensToday | null {
+  return tokensToday(row?.tok24hEq ?? null, row?.tok24h?.all ?? null)
+}
+
+/** The count as the list shows it: " raw" after a raw count. */
+export function todayText(day: TokensToday): string {
+  return day.raw ? `${day.text} raw` : day.text
+}
+
+/** A fact of the drawer: label, value and an optional tooltip. */
+export type Fact = [string, string, string?]
+
+/** The drawer's fact of the equivalents alone, its tooltip naming the raw count; "n/a" when
+ * only the raw count exists. */
+export function equivalentsFact(day: TokensToday | null): Fact {
+  return ["tokens (input-token equivalents)", day !== null && !day.raw ? day.text : "n/a", day?.title]
 }
 
 /** One decimal below 100, none from 100 on. */

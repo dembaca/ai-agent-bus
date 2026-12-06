@@ -9,7 +9,7 @@ a stale record still names the person and approves nothing (RT-6.42's freshness 
 bridge's `more`/`next` pages forward and dedupes, a failed request reads nothing (no
 Mattermost fallback), and with the switch off Mattermost is read as before.
 
-MM_TEST_NATS=1 and CB_NATS_SERVER run them against a real nats-server whose users hold the
+CB_TEST_NATS=1 and CB_NATS_SERVER run them against a real nats-server whose users hold the
 login service's rights for a home (the rig of test_natsbus.py).
 """
 
@@ -25,13 +25,13 @@ import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
 from test_natsbus import Rig, _login_service
 
-from mattermost_ai_agent_bus import a2a, planb
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.model import ChannelUser, Post, Reaction
-from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsSettings, OpenAsk
-from mattermost_ai_agent_bus.requests import RequestError
+from choirbus import a2a, planb
+from choirbus.client import post_of
+from choirbus.events import PostEvent, ReactionEvent
+from choirbus.model import ChannelUser, Post, Reaction
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import NatsSettings, OpenAsk
+from choirbus.requests import RequestError
 
 HOME = "home"
 P1 = "p" * 26  # people's posts keep their Mattermost ids
@@ -313,7 +313,7 @@ async def test_a_channel_read_walks_next_while_more_and_dedupes(
             assert [(q["since"], q["limit"]) for q in fake.asked] == [(since, 3), (next_ms, 200)]
 
         async with Bridge(rig, endless) as fake:
-            with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.nats_port"):
+            with caplog.at_level(logging.WARNING, logger="choirbus.nats_port"):
                 got = await port.posts_after(10, channel_id=WORK, max_pages=5)
             assert [p.id for p in got] == [P1]  # deduped across the five pages
             assert fake.asked[0].get("newest") is True and len(fake.asked) == 1 + 5  # refused, then forward
@@ -339,7 +339,7 @@ async def test_a_whole_window_is_read_newest_first_one_page_per_request(
     post back with the bridge's `before` cursor, one Mattermost page per request; the page cap
     leaves out the oldest posts, not people's newest; an older bridge that refuses the key is
     asked again after HISTORY_NEWEST_RETRY_SEC."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     port, _inner = await _setup(rig, monkeypatch, [5])
     base = _now() * 1000
@@ -372,7 +372,7 @@ async def test_a_whole_window_is_read_newest_first_one_page_per_request(
             return out
 
         async with Bridge(rig, capped) as fake:
-            with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.nats_port"):
+            with caplog.at_level(logging.WARNING, logger="choirbus.nats_port"):
                 got = await port.posts_after(base - 2500, channel_id=WORK, max_pages=3)
             assert len(fake.asked) == 3 and [p.id for p in got] == [f"{i:026d}" for i in (3, 2, 1)]
             assert "its oldest posts are left out" in caplog.text  # the newest three are kept
@@ -810,7 +810,7 @@ async def test_without_a_bot_an_unknown_post_id_reads_no_mattermost(
     Mattermost to fall back to, and none is called."""
     port, inner = await _setup(rig, monkeypatch, [5])
     # the session as the flip leaves it: decided without a bot (identity.bot_less, RT-6.18 step 13)
-    monkeypatch.setattr("mattermost_ai_agent_bus.identity.bot_less", lambda client: True)
+    monkeypatch.setattr("choirbus.identity.bot_less", lambda client: True)
     unknown = "z" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -1065,7 +1065,7 @@ async def test_the_unknown_post_walk_lives_under_one_deadline(
     """#481 (a low of #471's review): each piece-5 channel's thread read may take the bridge up
     to HISTORY_SEC, so a stale one cost that per channel. The walk gives the whole of it one
     deadline and asks the next channel only while that holds."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     port, _inner = await _setup(rig, monkeypatch, [5])
     monkeypatch.setattr(nats_port.bridge_requests, "HISTORY_SEC", 0.2)
@@ -1109,7 +1109,7 @@ async def test_the_unknown_post_walk_does_not_read_a_first_timeout_as_nowhere(
     """#483's read (a low): a timeout used to break out of the walk and read as "the bridge found
     it nowhere", so the tool's reason claimed a look that never happened. It now says the bridge
     did not answer, and the walk stops there instead of asking the next channel."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     port, _inner = await _setup(rig, monkeypatch, [5])
     monkeypatch.setattr(nats_port.bridge_requests, "HISTORY_SEC", 0.2)

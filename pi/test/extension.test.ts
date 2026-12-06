@@ -10,12 +10,12 @@ import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import ocBus from "../../opencode/plugin/mattermost-agent-bus.ts"
-import { busFile as ocBusFile } from "../../opencode/plugin/mattermost-agent-bus.ts"
+import ocBus from "../../opencode/plugin/choirbus.ts"
+import { busFile as ocBusFile } from "../../opencode/plugin/choirbus.ts"
 import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
   TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
-  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST } from "../mattermost-agent-bus.ts"
+  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE } from "../choirbus.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = dirname(dirname(HERE))
@@ -38,6 +38,8 @@ let dropped = 0
 // An answer of { [LATER]: ms, body } goes out after ms; `done` lists the calls
 // in the order their answers went out (a real server applies a state then).
 const LATER = Symbol("later")
+// An answer of { [STATUS]: code, body } goes out with that status (a 503 with a body).
+const STATUS = Symbol("status")
 let done: Call[] = []
 
 const until = async (cond: () => boolean, what: string, ms = 3000) => {
@@ -93,6 +95,10 @@ before(async () => {
         })
         return
       }
+      if (answer?.[STATUS]) {
+        res.writeHead(answer[STATUS], { "Content-Type": "application/json" }).end(JSON.stringify(answer.body))
+        return
+      }
       if (answer === undefined) res.writeHead(503).end('{"error":"no bus session"}')
       else res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer))
     })
@@ -130,9 +136,10 @@ afterEach(async () => {
 // A fake pi: the ExtensionAPI parts the extension uses, and one context for
 // the session, as pi hands them to the factory and to every handler.
 function fakePi(env: Record<string, string | undefined> = { CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY },
-                here = join(REPO, "pi", "mattermost-agent-bus.ts")) {
+                here = join(REPO, "pi", "choirbus.ts")) {
   const handlers: Record<string, Array<(e: any, c: any) => any>> = {}
   const registered: Array<{ name: string; config: any }> = []
+  const commands: Record<string, any> = {}
   const sent: Array<{ text: string; opts: any }> = []
   const messages: Array<{ message: any; opts: any }> = []
   const box = { idle: true, usage: undefined as any, notes: [] as string[] }
@@ -144,6 +151,7 @@ function fakePi(env: Record<string, string | undefined> = { CB_BUS_ENDPOINT: end
       return () => {}
     },
     registerMcpServer: (name: string, config: any) => registered.push({ name, config }),
+    registerCommand: (name: string, options: any) => (commands[name] = options),
     sendUserMessage: (text: string, opts?: any) => sent.push({ text, opts }),
     sendMessage: (message: any, opts?: any) => messages.push({ message, opts }),
   }
@@ -154,7 +162,7 @@ function fakePi(env: Record<string, string | undefined> = { CB_BUS_ENDPOINT: end
     return out
   }
   live.push(() => emit("session_shutdown", { reason: "quit" }))
-  return { pi, ext, emit, registered, sent, messages, box, handlers, ctx: ctx as any }
+  return { pi, ext, emit, registered, sent, messages, box, handlers, commands, ctx: ctx as any }
 }
 
 const started = async (env?: Record<string, string | undefined>) => {
@@ -174,7 +182,7 @@ test("RT-6.27 step 1: the MCP server and the skill at session_start, nothing whe
   assert.equal(calls.length, 0, "no request before the session starts")
   await f.emit("session_start", { reason: "startup" })
   assert.deepEqual(f.registered, [{ name: SERVER, config: {
-    command: "uv", args: ["run", "--locked", "--project", join(REPO, "mcp"), "mattermost-ai-agent-bus-mcp"],
+    command: "uv", args: ["run", "--locked", "--project", join(REPO, "mcp"), "choirbus-mcp"],
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: "",
            CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws, // the new names only (0.106.0)
            UV_PROJECT_ENVIRONMENT: join(homedir(), ".cache", "mm-agent-bus", `venv-${sha16(realpathSync(REPO))}`),
@@ -195,11 +203,11 @@ test("RT-6.27 step 1, RT-6.2 step 9: the pi session's id reaches the server as P
 })
 
 test("RT-6.27 step 1: the server's instructions reach the model as a system prompt section (#153)", async () => {
-  answers["/v1/instructions"] = { instructions: "AI agent bus 0.101.0, chat: Mattermost. Answer in the thread." }
+  answers["/v1/instructions"] = { instructions: "Choirbus 0.101.0, agent bus; chat: Mattermost. Answer in the thread." }
   const f = await started()
   const options: any = { sections: {} }
   await f.emit("before_agent_start", { messageType: "user", prompt: "hi", systemPromptOptions: options })
-  assert.equal(options.sections[SERVER], "AI agent bus 0.101.0, chat: Mattermost. Answer in the thread.")
+  assert.equal(options.sections[SERVER], "Choirbus 0.101.0, agent bus; chat: Mattermost. Answer in the thread.")
 })
 
 test("RT-6.27 step 1: without the server's instructions the system prompt is left alone (#153)", async () => {
@@ -512,7 +520,7 @@ test("RT-6.27 step 4 (ADR-008): the context use for the status, when it moved or
 
 test("RT-6.27 step 2: the server is found like the OpenCode plugin finds it", async () => {
   const env = { XDG_STATE_HOME: join(tmp, "state") }
-  const dir = join(tmp, "state", "mm-agent-bus")
+  const dir = join(tmp, "state", "choirbus")
   mkdirSync(dir, { recursive: true })
   assert.equal(busFile(env, ws), null)
   assert.equal(await hookApi(env, ws)("GET", "/v1/handoff"), null, "no file: no call")
@@ -520,7 +528,7 @@ test("RT-6.27 step 2: the server is found like the OpenCode plugin finds it", as
   assert.equal(busFile(env, ws), join(dir, `endpoint-${sha16(ws)}.env`))
   assert.equal(busFile(env, ws), ocBusFile(env, ws), "the same file as the OpenCode plugin's")
   assert.deepEqual(await hookApi(env, join(ws, "."))("GET", "/v1/handoff"), { context: "" })
-  assert.equal(busRoot({}, join(REPO, "pi", "mattermost-agent-bus.ts")), REPO)
+  assert.equal(busRoot({}, join(REPO, "pi", "choirbus.ts")), REPO)
   assert.equal(busRoot({ CB_AGENT_BUS_ROOT: REPO }, "/nowhere/x.ts"), REPO)
   assert.equal(waitSec(), 50)
   assert.equal(waitSec(500), 55)
@@ -542,7 +550,7 @@ const HASHED = "httpx==0.28.1 \\\n    --hash=sha256:" + "a".repeat(64) + "\n"
 function piPackage(name: string, info: any = { commit: COMMIT, version: "0.110.0" }, pins: string | null = HASHED) {
   const dir = join(tmp, "pkgs", name)
   mkdirSync(join(dir, "skills", SKILL), { recursive: true })
-  writeFileSync(join(dir, "mattermost-agent-bus.ts"), "")
+  writeFileSync(join(dir, "choirbus.ts"), "")
   writeFileSync(join(dir, "skills", SKILL, "SKILL.md"), "---\nname: ai-agent-bus\n---\n")
   writeFileSync(join(dir, BUILD_INFO), typeof info === "string" ? info : JSON.stringify(info))
   if (pins !== null) writeFileSync(join(dir, PINS_FILE), pins)
@@ -570,7 +578,7 @@ test("RT-6.27 step 1: package mode registers the package's start.py for its comm
   }
   let f
   try {
-    f = fakePi(env, join(dir, "mattermost-agent-bus.ts"))
+    f = fakePi(env, join(dir, "choirbus.ts"))
     await f.emit("session_start", { reason: "startup" })
   } finally {
     finder.run = old
@@ -579,7 +587,7 @@ test("RT-6.27 step 1: package mode registers the package's start.py for its comm
   const cfg = f.registered[0].config
   assert.equal(cfg.command, process.execPath)
   assert.deepEqual(cfg.args, ["-I", join(dir, START_FILE), COMMIT, dir, `/h/.cache/ai-agent-bus/venvs/${COMMIT}`,
-    "mattermost-ai-agent-bus-mcp"])
+    "choirbus-mcp"])
   assert.deepEqual(packageCommand({ ...(readPackage(dir) as any), python: process.execPath }, env),
                    [process.execPath, ...cfg.args])
   // the interpreter: found in the package's directory, without what picks a workspace's Python
@@ -598,7 +606,7 @@ test("RT-6.27 step 1: package mode registers the package's start.py for its comm
   assert.deepEqual(f.box.notes, [])
   // CB_AGENT_BUS_ROOT names a checkout: checkout mode, as before.
   assert.equal(busPackage({ CB_AGENT_BUS_ROOT: REPO }, join(dir, "x.ts")), null)
-  assert.equal(busPackage({}, join(REPO, "pi", "mattermost-agent-bus.ts")), null)  // no build-info: a checkout
+  assert.equal(busPackage({}, join(REPO, "pi", "choirbus.ts")), null)  // no build-info: a checkout
   // A checkout is never a package, also with a planted build-info.json and pins in its pi/.
   const co = join(tmp, "pi-checkout")
   mkdirSync(join(co, "mcp"), { recursive: true })
@@ -607,7 +615,7 @@ test("RT-6.27 step 1: package mode registers the package's start.py for its comm
   for (const n of [BUILD_INFO, PINS_FILE, BUILD_PINS_FILE, START_FILE]) {
     writeFileSync(join(co, "pi", n), n === BUILD_INFO ? JSON.stringify({ commit: COMMIT, version: "0.110.0" }) : HASHED)
   }
-  assert.equal(busPackage({}, join(co, "pi", "mattermost-agent-bus.ts")), null)
+  assert.equal(busPackage({}, join(co, "pi", "choirbus.ts")), null)
   assert.equal(readPackage(join(co, "pi")), null)
   // A checkout does not know its commit: an inherited CB_RUNNING_COMMIT is blanked.
   assert.equal(mcpConfig(REPO, ws, { CB_RUNNING_COMMIT: COMMIT }).env.CB_RUNNING_COMMIT, "")
@@ -615,7 +623,7 @@ test("RT-6.27 step 1: package mode registers the package's start.py for its comm
 
 test("RT-6.27 step 1: a refused package build, no uv or no git: the reason in pi's UI", async () => {
   const run = async (dir: string, path: string) => {
-    const f = fakePi({ CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: path }, join(dir, "mattermost-agent-bus.ts"))
+    const f = fakePi({ CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: path }, join(dir, "choirbus.ts"))
     await f.emit("session_start", { reason: "startup" })
     return { f, skill: await f.emit("resources_discover", { cwd: ws, reason: "startup" }) }
   }
@@ -648,7 +656,7 @@ test("RT-6.27 step 1: a refused package build, no uv or no git: the reason in pi
     finder.run = () => { throw new Error("No interpreter found") }
     const nopy = await run(dir, both)
     assert.deepEqual(nopy.f.registered, [])
-    assert.ok(nopy.f.box.notes.some((n) => n.includes("uv finds no Python 3.11 or later outside a virtual environment")))
+    assert.ok(nopy.f.box.notes.some((n) => n.includes("uv finds no Python 3.11 to 3.14 outside a virtual environment")))
   } finally {
     finder.run = old
   }
@@ -706,8 +714,8 @@ test("RT-6.27 step 2: the keep-in-step helpers are the OpenCode plugin's, to the
     assert.ok(m, `no keep-in-step block in ${path}`)
     return m![0]
   }
-  assert.equal(block(join(REPO, "pi", "mattermost-agent-bus.ts")),
-               block(join(REPO, "opencode", "plugin", "mattermost-agent-bus.ts")))
+  assert.equal(block(join(REPO, "pi", "choirbus.ts")),
+               block(join(REPO, "opencode", "plugin", "choirbus.ts")))
 })
 
 test("RT-6.9 step 1: an inject's length counts Unicode code points, as the server and the hooks do", () => {
@@ -766,7 +774,7 @@ test("RT-6.9 step 2: a bus tool by its word, kind or first word; other bus tools
     ["read", { path: "x" }, TASK],
     // Reading the bus skill (amendment A3), absolute or relative; not another skill.
     ["read", { path: "/home/a/ai-agent-bus/skills/ai-agent-bus/SKILL.md" }, OVERHEAD],
-    ["read", { path: "skills/ai-agent-bus/coordinator.md" }, OVERHEAD],
+    ["read", { path: "skills/choirbus/coordinator.md" }, OVERHEAD],
     ["read", { path: "/home/a/skills/ai-agent-bus-extra/SKILL.md" }, TASK],
     ["read", { path: "/home/a/skills/other/SKILL.md" }, TASK],
   ]
@@ -930,6 +938,7 @@ test("RT-6.9 step 2: a wait_for_events result by its items (amendment A1)", () =
 test("RT-6.9 step 2: exact bus tool names, Python's JSON sizes, code points without an array", () => {
   assert.equal(busTool("mcp__ai_agent_bus__reply_in_thread"), "reply_in_thread")
   assert.equal(busTool("mcp__mattermost-agent-bus__get_me"), "get_me")
+  assert.equal(busTool("mcp__choirbus__get_me"), "get_me") // the name after the rename (#356)
   assert.equal(busTool("mcp__ai_agent_bus_x__get_me"), null)
   assert.equal(busTool("post_message"), null)
   assert.equal(pyJson({ a: [1, true, null], b: { c: "\u00e9\n" } }), '{"a": [1, true, null], "b": {"c": "\u00e9\\n"}}')
@@ -1120,4 +1129,53 @@ test("RT-6.34: a grant that starts after the session start reaches the TUI at th
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   assert.equal(rest().filter((p) => p === "GET /v1/login").length, 0, "no separate login read")
   answers["/v1/turn-end"] = undefined
+})
+
+// The login command (RT-6.34 step 10, #555): the lines of bin/choirbus-login.sh for the same
+// answer (tests/vectors/login-lines.json), in the UI alone, never in the model's context.
+const LOGIN_CASES = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "login-lines.json"), "utf8")).cases
+
+test("RT-6.34 step 10, #555: loginLines gives the script's lines for every shared case", () => {
+  for (const c of LOGIN_CASES) assert.deepEqual(loginLines(c.body), c.lines, c.name)
+})
+
+test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new approval, in the UI alone", async () => {
+  const f = await started()
+  const cmd = f.commands[LOGIN_COMMAND]
+  assert.ok(cmd, "the command is registered")
+  assert.deepEqual(cmd.getArgumentCompletions("ag"), [{ value: "again", label: "again" }])
+  const waiting = LOGIN_CASES[0]
+  answers["/v1/login/state"] = waiting.body
+  answers["/v1/login/again"] = { state: "starting", reason: "a new approval starts" }
+  await cmd.handler("", f.ctx)
+  assert.equal(f.box.notes.at(-1), waiting.lines.join("\n"))
+  await cmd.handler(" again ", f.ctx)
+  assert.deepEqual(bodies("/v1/login/again"), [{}])
+  assert.equal(f.box.notes.at(-1), "Login state: starting\nReason: a new approval starts")
+  await cmd.handler("now", f.ctx)
+  assert.equal(f.box.notes.at(-1), LOGIN_USAGE)
+  // Without a NATS login the server answers 503 with the state: shown, not "no server".
+  const none = LOGIN_CASES.find((c: any) => c.status === 503)
+  answers["/v1/login/again"] = { [STATUS]: 503, body: none.body }
+  await cmd.handler("again", f.ctx)
+  assert.equal(f.box.notes.at(-1), none.lines.join("\n"))
+  answers["/v1/login/state"] = answers["/v1/login/again"] = undefined
+  // Nothing of it reaches the model: no message, no user message.
+  assert.equal(f.sent.length, 0)
+  assert.ok(f.messages.every((m) => !JSON.stringify(m).includes("BCDF-GHJK")))
+})
+
+test("RT-6.34 step 10, #555: /choirbus-login without a server or a UI", async () => {
+  const f = fakePi()
+  const cmd = f.commands[LOGIN_COMMAND]
+  await cmd.handler("", f.ctx) // before session_start: no hook API yet
+  assert.equal(f.box.notes.at(-1), LOGIN_NO_SERVER)
+  const warned: string[] = []
+  const warn = mock.method(console, "warn", (m: string) => warned.push(m))
+  try {
+    await cmd.handler("", { ...f.ctx, hasUI: false, ui: { notify: () => assert.fail("no UI to notify") } })
+  } finally {
+    warn.mock.restore()
+  }
+  assert.ok(warned.some((m) => m.includes(`/${LOGIN_COMMAND} ran`)), warned.join("|"))
 })

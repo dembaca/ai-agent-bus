@@ -23,9 +23,9 @@ from test_stall import Client as StallClient
 from test_stall import post as stall_post
 
 from fakes import FakeEvents
-from mattermost_ai_agent_bus import a2a, crownmove, lease, natsbus, receipt, server
-from mattermost_ai_agent_bus.model import Mark, Me
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+from choirbus import a2a, crownmove, lease, natsbus, receipt, server
+from choirbus.model import Mark, Me
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 CROWN = a2a.symbol(Mark.CROWN)
 
@@ -309,7 +309,7 @@ async def test_the_event_reaches_the_agent_as_the_servers_own(monkeypatch: pytes
     assert [(i["kind"], i["to_me"], i["from"], i["to"], i["why"], i.get("intent")) for i in items] == [
         ("crown_moved", True, "agent-a", "agent-me", "lapsed", None),
         ("crown_moved", False, "agent-me", "agent-a", "idle", "fyi")]
-    from mattermost_ai_agent_bus import channel
+    from choirbus import channel
 
     assert channel.wakes(items[0], coordinator=True, in_my_thread=False)
     assert not channel.wakes(items[1], coordinator=False, in_my_thread=False)
@@ -373,7 +373,7 @@ async def test_a_hand_back_to_an_agent_that_does_not_fit_goes_to_the_claim_order
 
 
 def _idle_member() -> Any:
-    from mattermost_ai_agent_bus.model import ChannelUser
+    from choirbus.model import ChannelUser
 
     status = {"emoji": a2a.status_emoji(lease.StatusMark.IDLE), "text": f"idle · ⇄{TAG[NAME_A]} · ~{HOME}",
               "duration": "date_and_time",
@@ -576,15 +576,17 @@ async def test_a_handover_past_a_third_claim_tells_no_move(
         w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
     """The crown's review of 8fef8d30, finding 2 (RT-6.38 step 12, point 2): agent-a holds, this
     agent's claim is next, agent-b's take is pending behind it; agent-a's release names agent-b.
-    For a moment this agent is first: no line and no event while the handover is pending; it
-    steps aside, agent-b holds, and that handover is never told as a move, also later."""
+    This agent is first in the claim order, but agent-b holds the view from the release on (#588):
+    no line and no event while the handover is pending; it steps aside, agent-b still holds, and
+    that handover is never told as a move, also later."""
     posts = _posts(monkeypatch, w.port)
     await _three(w, {NAME_A: 5, NAME_ME: 6, NAME_B: 7})
     await w.tick()
     assert w.view().holder == NAME_A  # type: ignore[union-attr]
     _take(w, NAME_B, 20)
     await _claim_as(w, NAME_A, to=NAME_B)
-    assert w.view().holder == NAME_ME and w.view().handover is not None  # type: ignore[union-attr]
+    assert w.view().holder == NAME_B and w.view().handover is not None  # type: ignore[union-attr]
+    assert w.view().candidates[0] == NAME_ME  # type: ignore[union-attr] — the claim order alone
     await lease.nats_beat(w.port)  # type: ignore[arg-type]
     await w.tick()  # it steps aside
     assert w.view().holder == NAME_B  # type: ignore[union-attr]

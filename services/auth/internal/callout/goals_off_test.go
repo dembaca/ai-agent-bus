@@ -10,7 +10,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 )
 
 // RT-6.46, like the theft notices of RT-6.35 step 6: a NATS server whose

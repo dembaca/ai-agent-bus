@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
 // Member is one of the home's bots, as the roster shows it.

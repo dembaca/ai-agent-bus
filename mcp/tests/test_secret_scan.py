@@ -12,8 +12,8 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import secret_scan
-from mattermost_ai_agent_bus import server as srv
+from choirbus import secret_scan
+from choirbus import server as srv
 
 R = secret_scan.REDACTED
 _PK = "PRIVATE" + " KEY"

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
 // RT-6.39 step 5, RT-6.40: an administrator switches plan B pieces per

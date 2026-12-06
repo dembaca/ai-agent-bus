@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
 // RT-6.11, plan B piece 6: the bridge posts an ask the agent sent over NATS

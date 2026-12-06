@@ -14,7 +14,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
 )
 
 // safe returns what the server keeps of the safe configuration of a stream.
@@ -412,7 +412,7 @@ func TestTheGoalsConsumerIsTheHomesOnly(t *testing.T) {
 		len(g.filters) != 1 || g.filters[0] != "goals.home.v1" {
 		t.Fatalf("goal consumer %+v", g)
 	}
-	if c := m.config(g, "agent-a", "alice", []string{"home"}); c.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
+	if c := m.config(g, "agent-a", owned{name: "alice"}, []string{"home"}); c.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
 		t.Errorf("deliver policy %v", c.DeliverPolicy)
 	}
 	for _, home := range []string{"", "ga", "elsewhere"} {

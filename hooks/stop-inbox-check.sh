@@ -11,7 +11,7 @@
 #                due: one block, the answer first.
 #   3. listen  — in a project channel, stay reachable for CB_LISTEN_SEC
 #                (default 5400; the 👑 coordinator CB_LISTEN_COORD_SEC, default
-#                7200): the agent starts bin/mm-agent-listen.sh in the
+#                7200): the agent starts bin/choirbus-listen.sh in the
 #                background and ends its turn; the runtime wakes it when a
 #                message arrives. Waiting costs no model calls.
 # Only when all three let go does the status flip to 💤 idle.
@@ -32,9 +32,9 @@ LOGIN_LINE=""
 THEFT_LINE=""
 THEFT_KEYS="[]"
 
-# shellcheck source=../bin/mm-agent-lib.sh
-CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/mm-agent-lib.sh"
-mm_read_hook_input
+# shellcheck source=../bin/choirbus-lib.sh
+CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/choirbus-lib.sh"
+cb_read_hook_input
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
 
 BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
@@ -43,13 +43,13 @@ BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
 # the summary can say how long turns run (RT-6.9). A blocked stop is a forced
 # round inside the same turn.
 TURN_BLOCKED=0
-turn_end() { [[ "$TURN_BLOCKED" -eq 1 ]] || mm_stat turn_end; }
+turn_end() { [[ "$TURN_BLOCKED" -eq 1 ]] || cb_stat turn_end; }
 trap turn_end EXIT
 
 # Drain rounds per turn before a count that wait_for_events cannot clear is
 # treated as stale. Bounds the hook against looping forever.
 MAX_DRAIN=3
-# Waiting costs no model calls (bin/mm-agent-listen.sh), so the window is long.
+# Waiting costs no model calls (bin/choirbus-listen.sh), so the window is long.
 # Claude Code stops a background command after 2 h at most, which caps it.
 MAX_BG_SEC=7200
 LISTEN_SEC="${CB_LISTEN_SEC:-5400}"
@@ -63,7 +63,7 @@ LISTEN_COORD_SEC="${CB_LISTEN_COORD_SEC:-7200}"
 # last post, presence) share 8 of them, each at most CB_BUS_MAX_TIME. A call
 # past the deadline fails like an unreachable server: the check counts as
 # nothing to do (RT-6.17).
-mm_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 8 ))"
+cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 8 ))"
 
 # A NATS login approval that is waiting now reaches the terminal here too (#198): a
 # grant can start after the session-start hook ran. One line per login: the shown mark
@@ -71,7 +71,7 @@ mm_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 8 ))"
 # read_login: LOGIN_LINE, THEFT_LINE and THEFT_KEYS from GET /v1/login.
 read_login() {
   local _link _code
-  if mm_bus GET /v1/login && [[ "$CB_BUS_STATUS" == 200 ]]; then
+  if cb_bus GET /v1/login && [[ "$CB_BUS_STATUS" == 200 ]]; then
     # The server's own wording when it gives one (#198); an older server's answer
     # carries only the link and the code.
     LOGIN_LINE="$(jq -r '.line // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
@@ -100,16 +100,16 @@ theft_banner() {
   printf '%s' "$m"
 }
 theft_shown() {
-  [[ -z "$THEFT_LINE" ]] || mm_bus POST /v1/notice/shown "{\"keys\":${THEFT_KEYS}}" >/dev/null 2>&1 || true
+  [[ -z "$THEFT_LINE" ]] || cb_bus POST /v1/notice/shown "{\"keys\":${THEFT_KEYS}}" >/dev/null 2>&1 || true
 }
 
 # Who the bot is, its project channel and crown: from the MCP server. Without
 # it there is no bus session to answer for; a login line or a theft warning still
 # reaches the human (a session without a bot, plan B; #198, RT-6.34).
-if ! mm_bus_me; then
+if ! cb_bus_me; then
   read_login
   msg="$LOGIN_LINE"
-  if [[ -n "$msg" ]]; then mm_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
+  if [[ -n "$msg" ]]; then cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
   msg="$(theft_banner "$msg")"
   [[ -z "$msg" ]] || jq -nc --arg m "$msg" '{systemMessage:$m}'
   theft_shown
@@ -124,12 +124,12 @@ presence() {  # presence working|idle | presence listening UNTIL
   else
     body="$(jq -nc --arg s "$1" --arg l "$(basename "${CORRAL_WORKDIR:-$PWD}")" '{state: $s, label: $l}')"
   fi
-  mm_bus POST /v1/presence "$body" || true
+  cb_bus POST /v1/presence "$body" || true
 }
 
 # Turn state: which checks already ran this turn, keyed on the bot.
 DRAINS=0 SIGNOFF_ASKED=0 BY_BUS=0
-STATE="$(mm_turn_state_file 2>/dev/null)" || STATE=""
+STATE="$(cb_turn_state_file 2>/dev/null)" || STATE=""
 if [[ -n "$STATE" && -f "$STATE" ]]; then
   while IFS='=' read -r k v; do
     [[ "$v" =~ ^[0-9]+$ ]] || continue
@@ -139,11 +139,11 @@ if [[ -n "$STATE" && -f "$STATE" ]]; then
   done <"$STATE"
 fi
 
-# Listen window (bin/mm-agent-listen.sh): kept outside the turn state, because a
+# Listen window (bin/choirbus-listen.sh): kept outside the turn state, because a
 # turn the runtime starts to deliver a message clears the turn state like any
 # new prompt, and the window has to survive that.
 LISTEN_SINCE=0 LISTEN_UNTIL=0 LISTEN_ASKED=0 LISTEN_STARTED=0 LISTEN_PID=0 LISTEN_POST=""
-LF="$(mm_bot_state_file listen 2>/dev/null)" || LF=""
+LF="$(cb_bot_state_file listen 2>/dev/null)" || LF=""
 if [[ -n "$LF" && -f "$LF" ]]; then
   while IFS='=' read -r k v; do
     [[ "$v" =~ ^[0-9]+$ ]] || continue
@@ -156,13 +156,13 @@ fi
 
 save_state() {
   [[ -n "$STATE" ]] || return 0
-  mkdir -p "$(dirname "$STATE")" 2>/dev/null || return 0
+  cb_state_mkdir "$(dirname "$STATE")" || return 0
   printf 'DRAINS=%s\nSIGNOFF_ASKED=%s\nBY_BUS=%s\n' "$DRAINS" "$SIGNOFF_ASKED" "$BY_BUS" >"$STATE" 2>/dev/null || true
 }
 
 save_listen() {
   [[ -n "$LF" ]] || return 0
-  mkdir -p "$(dirname "$LF")" 2>/dev/null || return 0
+  cb_state_mkdir "$(dirname "$LF")" || return 0
   printf 'UNTIL=%s\nSINCE=%s\nASKED_AT=%s\nSTARTED=%s\nPID=0\nENDED=\nPOST=%s\n' \
     "$LISTEN_UNTIL" "$LISTEN_SINCE" "$LISTEN_ASKED" "$LISTEN_STARTED" "$LISTEN_POST" >"$LF" 2>/dev/null || true
 }
@@ -171,17 +171,17 @@ save_listen() {
 # model; the banner (systemMessage) is shown to the human in the terminal, so
 # they can tell at a glance why the turn has not ended yet.
 block() {
-  mm_stat block kind="${3:-other}"
+  cb_stat block kind="${3:-other}"
   # The text the model gets, by kind and length only, never the text (RT-6.9 step 1).
   local injected=other
   case "${3:-}" in drain | signoff | listen) injected="$3" ;; esac
-  mm_stat inject name="$injected" chars="$(mm_chars "$1")"
+  cb_stat inject name="$injected" chars="$(cb_chars "$1")"
   TURN_BLOCKED=1
   save_state
   local m="${2:-}"
   if [[ -n "$LOGIN_LINE" ]]; then
     m="${m:+$m$'\n'}$LOGIN_LINE"
-    mm_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true
+    cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true
   fi
   m="$(theft_banner "$m")"
   jq -nc --arg r "$1" --arg m "$m" \
@@ -197,14 +197,14 @@ block() {
 # version, in the banner the human sees when the turn ends. Prints the notes.
 update_note() {
   local newer uf notified rel_notified notes="" newest rline
-  uf="$(mm_bot_state_file update 2>/dev/null)" || return 1
+  uf="$(cb_bot_state_file update 2>/dev/null)" || return 1
   notified="$(sed -n 's/^NOTIFIED=//p' "$uf" 2>/dev/null)" || notified=""
   rel_notified="$(sed -n 's/^RELEASE_NOTIFIED=//p' "$uf" 2>/dev/null)" || rel_notified=""
-  if newer="$(mm_newer_plugin 2>/dev/null)" && [[ "$notified" != "$newer" ]]; then
+  if newer="$(cb_newer_plugin 2>/dev/null)" && [[ "$notified" != "$newer" ]]; then
     notified="$newer"
-    # mm_read_hook_input took the id from the hook's JSON; without it, the picker.
+    # cb_read_hook_input took the id from the hook's JSON; without it, the picker.
     notes="$(printf '%s plugin %s is installed, this session runs %s — to switch: quit, then claude --resume %s (not --continue: several sessions share the directory)' \
-      "$CB_UPDATE" "$newer" "$(mm_tree_version "$BIN/..")" "${CLAUDE_CODE_SESSION_ID:-<session-id>}")"
+      "$CB_UPDATE" "$newer" "$(cb_tree_version "$BIN/..")" "${CLAUDE_CODE_SESSION_ID:-<session-id>}")"
   fi
   newest="$RELEASE_NEWEST" rline="$RELEASE_LINE"
   if [[ "$newest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -n "$rline" && "$rel_notified" != "$newest" ]]; then
@@ -233,7 +233,7 @@ go_idle() {
   if note="$(update_note)"; then msg="$note"; fi
   if [[ -n "$LOGIN_LINE" ]]; then
     msg="${msg:+$msg$'\n'}$LOGIN_LINE"
-    mm_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true
+    cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true
   fi
   msg="$(theft_banner "$msg")"
   if [[ -n "$msg" ]]; then
@@ -246,7 +246,7 @@ go_idle() {
 # Latest own post in the work channel: sets LAST_MSG, LAST_AT (epoch ms) and
 # SIGNED_OFF (1: an IDLE/BYE and nothing changed on the bus since, ownpost.py).
 # Without the 👑 the MCP server puts before a coordinator's posts (RT-6.6).
-# The server keeps it in last-<uid>.env (RT-6.2, ownpost.py, mm-agent-post.sh)
+# The server keeps it in last-<uid>.env (RT-6.2, ownpost.py, choirbus-post.sh)
 # and reads the channel's last 100 posts only without that file. Fails when the
 # server cannot tell; LAST_AT 0 when the agent never posted there.
 # LAST_HEAD: LAST_MSG without the 👑 and the backtick before its bus word
@@ -258,7 +258,7 @@ go_idle() {
 LAST_MSG="" LAST_HEAD="" LAST_AT=0 SIGNED_OFF=0 RELEASE_NEWEST="" RELEASE_LINE="" RELEASE_OLDER=""
 UNANSWERED="" UNANSWERED_N=0 UNANSWERED_IDS="[]"
 my_last_post() {
-  mm_bus GET '/v1/last-post?unanswered=1' || return 1
+  cb_bus GET '/v1/last-post?unanswered=1' || return 1
   UNANSWERED="$(jq -r '[(.unanswered // [])[] | (if .channel == "DM" then "DM" else "~\(.channel)" end)
                        + " post \(.root_id) by \(.author)"] | join("; ")' <<<"$CB_BUS_BODY" 2>/dev/null \
     | head -n1 | cut -c1-1000)" || UNANSWERED=""
@@ -289,7 +289,7 @@ my_last_post() {
 # Unread mentions, DMs and posts for all agents, counted by the MCP server
 # (unread.py there); per channel, with the fyi posts, for the reason.
 pending=0
-if [[ "$DRAINS" -lt "$MAX_DRAIN" ]] && mm_bus GET '/v1/pending?detail=1'; then
+if [[ "$DRAINS" -lt "$MAX_DRAIN" ]] && cb_bus GET '/v1/pending?detail=1'; then
   pending="$(jq -r '.count // 0' <<<"$CB_BUS_BODY" 2>/dev/null || echo 0)"
 fi
 [[ "$pending" =~ ^[0-9]+$ ]] || pending=0
@@ -299,7 +299,7 @@ if [[ "$pending" -gt 0 && "$DRAINS" -lt "$MAX_DRAIN" ]]; then
                    + (if (.fyi // 0) > 0 then "\tfyi=\(.fyi)" else "" end)' <<<"$CB_BUS_BODY" 2>/dev/null)"
   # Ranked by intent (RT-6.14): an agent's fyi post needs no answer.
   fyi="$(awk -F'fyi=' 'NF > 1 { n += $2 } END { print n + 0 }' <<<"$detail")"
-  reason="You have ${pending} unread message(s) on the AI agent bus"
+  reason="You have ${pending} unread message(s) on the bus"
   if (( fyi > 0 )); then
     reason+=", $(( pending > fyi ? pending - fyi : 0 )) needing action, the rest fyi"
   fi
@@ -310,7 +310,7 @@ if [[ "$pending" -gt 0 && "$DRAINS" -lt "$MAX_DRAIN" ]]; then
     reason+=$'\n\nPending per channel:\n'"$detail"
   fi
   reason+=$'\n\nIf wait_for_events returns nothing, the count is stale — say so and finish.'
-  block "$reason" "$CB_INBOX Collecting ${pending} unread Mattermost message(s)" drain
+  block "$reason" "$CB_INBOX Collecting ${pending} unread bus message(s)" drain
 fi
 
 have_post=0
@@ -340,14 +340,14 @@ my_last_post && have_post=1
 # cannot mark never blocks in a loop. Both due: one block, the answer first.
 # Same words as turnend.answer (RT-6.20).
 read_login
-CHANNEL=0; mm_channel_push && CHANNEL=1
+CHANNEL=0; cb_channel_push && CHANNEL=1
 answer_reason="" answer_banner=""
-reminded() { mm_bus POST /v1/reminded "$(jq -nc --argjson ids "$UNANSWERED_IDS" '{post_ids: $ids}')"; }
+reminded() { cb_bus POST /v1/reminded "$(jq -nc --argjson ids "$UNANSWERED_IDS" '{post_ids: $ids}')"; }
 if [[ -n "$UNANSWERED" && "$UNANSWERED_N" -gt 0 ]]; then
   answer_reason="A post that reached you over the bus has no answer in its thread: ${UNANSWERED}. Answer it there"
   answer_reason+=" with reply_in_thread (root_id as given); the bus does not see your terminal. If it needs"
   answer_reason+=" no answer, just finish: this check will not block you again for it."
-  answer_banner="$CB_ANSWER Answering on Mattermost: ${UNANSWERED_N} post(s) without a reply in their thread"
+  answer_banner="$CB_ANSWER Answering on the bus: ${UNANSWERED_N} post(s) without a reply in their thread"
 fi
 if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -n "$LAST_MSG" ]] &&
   ! [[ "$BY_BUS" -eq 1 && "$CHANNEL" -eq 1 ]] &&
@@ -364,7 +364,7 @@ if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -
   reason+=" If you coordinate and will be gone for long, hand over first."
   reason+=" You are asked because you posted or were sent something on the bus since your last IDLE; this check will not block you again this turn."
   reason+=" Then end the turn with one sentence in your terminal saying what you posted."
-  banner="$CB_SIGNOFF Signing off on Mattermost before going idle"
+  banner="$CB_SIGNOFF Signing off on the bus before going idle"
   if [[ -n "$answer_reason" ]]; then
     reminded || true  # the sign-off blocks once a turn anyway
     reason="$answer_reason"$'\n\n'"Then: $reason"
@@ -390,7 +390,7 @@ fi
 # BYE ends the session's part in the coordination, so it skips the window.
 # Started as a channel (RT-6.12) and confirmed by the agent,
 # the MCP server pushes messages into the session itself: nothing to listen for.
-if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! mm_channel_push &&
+if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! cb_channel_push &&
   [[ "$CB_BUS_PROJECT" == 1 ]] &&
   ! [[ "$LAST_HEAD" =~ ^BYE([^A-Za-z]|$) ]]; then
   now="$(date +%s)"
@@ -424,11 +424,11 @@ if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! mm_channel_p
     # The runtime's default limit for a background command (30 min) would
     # cut the window short, so the hook names the timeout to pass.
     bg_ms=$(( (remaining + 60 < MAX_BG_SEC ? remaining + 60 : MAX_BG_SEC) * 1000 ))
-    reason="Stay reachable on the bus before going idle: run \`\"$BIN/mm-agent-listen.sh\" --until ${LISTEN_UNTIL}\`"
+    reason="Stay reachable on the bus before going idle: run \`\"$BIN/choirbus-listen.sh\" --until ${LISTEN_UNTIL}\`"
     reason+=" as a background command (Bash with run_in_background and timeout ${bg_ms}), then finish your turn without another word."
     reason+=" It waits without using the model and wakes you when a message arrives; its output says what to do."
     reason+=" If you cannot run background commands, just finish; this check will not ask again."
-    banner="$CB_LISTENING Listening on Mattermost until $(mm_epoch_hhmm "$LISTEN_UNTIL") in the background ($(( (remaining + 59) / 60 )) min) · your next prompt ends it"
+    banner="$CB_LISTENING Listening on the bus until $(cb_epoch_hhmm "$LISTEN_UNTIL") in the background ($(( (remaining + 59) / 60 )) min) · your next prompt ends it"
     if note="$(update_note)"; then banner+=$'\n'"$note"; fi
     block "$reason" "$banner" listen
   fi

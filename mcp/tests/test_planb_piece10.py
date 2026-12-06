@@ -7,7 +7,7 @@ verdict only from what the bridge carries on `<bus>.hu.dm.<agent>.<anchor>`: fro
 person the prompt went to, one of the session's attested trusted anchors who approves, within
 the prompt's 24 h. Without a bridge whose fresh signal names piece 10 the prompt stays in the
 terminal. With the switch off nothing changes (test_permission.py). Against a real nats-server
-(MM_TEST_NATS=1) the request goes out and a person's answer comes back on the DM consumer.
+(CB_TEST_NATS=1) the request goes out and a person's answer comes back on the DM consumer.
 """
 
 from __future__ import annotations
@@ -23,9 +23,9 @@ from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, until
 from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
 
-from mattermost_ai_agent_bus import channel, compose, lease, natsbus, permission, planb, requests, server
-from mattermost_ai_agent_bus.nats_port import NatsPort, NatsPortError
-from mattermost_ai_agent_bus.natsbus import Attestation, NatsSettings, PersonMessage
+from choirbus import channel, compose, lease, natsbus, permission, planb, requests, server
+from choirbus.nats_port import NatsPort, NatsPortError
+from choirbus.natsbus import Attestation, NatsSettings, PersonMessage
 
 REQUEST = {"request_id": "abcde", "tool_name": "Bash",
            "description": "Comment on PROJ-1", "input_preview": '{"command": "jira comment PROJ-1"}'}

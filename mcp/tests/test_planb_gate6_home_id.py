@@ -13,9 +13,9 @@ import pytest
 from test_crown_nats import HOME, World
 from test_planb_piece14c2b import ALL, HOME_ID, BotLess, _clean, serve  # noqa: F401 — fixtures
 
-from mattermost_ai_agent_bus import homes, identity
-from mattermost_ai_agent_bus.model import NotFound
-from mattermost_ai_agent_bus.nats_port import NatsPortError
+from choirbus import homes, identity
+from choirbus.model import NotFound
+from choirbus.nats_port import NatsPortError
 
 
 @pytest.fixture

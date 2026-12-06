@@ -6,11 +6,11 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import a2a, asks, channel, server
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import Reaction
-from mattermost_ai_agent_bus.nats_port import NatsPortError
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+from choirbus import a2a, asks, channel, server
+from choirbus.client import post_of
+from choirbus.model import Reaction
+from choirbus.nats_port import NatsPortError
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 from fakes import FakeChat, FakeEvents, read_frames
 
@@ -437,7 +437,7 @@ async def test_ask_human_still_mentions(monkeypatch):
 async def test_humans_among_asks_once_and_skips_bots():
     import httpx
 
-    from mattermost_ai_agent_bus.client import MattermostAdapter
+    from choirbus.client import MattermostAdapter
     calls = []
 
     def handler(req):
@@ -757,7 +757,7 @@ async def test_agents_stay_mentioned_with_any_registrar_prefix(monkeypatch):
 
 def _answers():
     """The `answer` events the stats hold (RT-6.9)."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
     f = stats._path()
     lines = f.read_text().splitlines() if f and f.exists() else []
     return [json.loads(x) for x in lines if '"k": "answer"' in x]
@@ -776,7 +776,7 @@ async def test_the_wait_for_an_ask_ends_at_the_first_trusted_answer(monkeypatch,
     first answer by a trusted human counts, whichever way it comes: a remark
     emoji, an untrusted human, a second reaction, a reply, or a restarted server
     changes nothing; an expired answer counts with its full wait."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
     c = _Client()
     monkeypatch.setattr(server, "_get_client", lambda: c)
     inbox = _inbox(c)
@@ -869,9 +869,9 @@ def test_asks_go_on_the_bus_even_when_asked_in_the_terminal():
     bus is where they see what waits. SKILL.md and the instructions say so."""
     from pathlib import Path
 
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
-    skill = Path(server.__file__).resolve().parents[3] / "skills" / "ai-agent-bus" / "SKILL.md"
+    skill = Path(server.__file__).resolve().parents[3] / "skills" / "choirbus" / "SKILL.md"
     assert "even when you also asked in your terminal\nor UI" in skill.read_text()
     assert "even when you also asked in your terminal or UI" in server._instructions()
 

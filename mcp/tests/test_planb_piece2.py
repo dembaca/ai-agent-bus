@@ -5,7 +5,7 @@ Mattermost accounts come from NATS alone: presence and membership, the bridge's 
 
 The switch is planb.on(2, channel) (RT-6.39 step 5); CB_PLANB_TEST="2" turns it on here. Unit tests drive a
 real NatsBus with the messages a consumer would deliver (no server) beside a chat that fails the
-test at any read of Mattermost's users; with MM_TEST_NATS=1 and CB_NATS_SERVER a real nats-server
+test at any read of Mattermost's users; with CB_TEST_NATS=1 and CB_NATS_SERVER a real nats-server
 shows the round trip and that an agent cannot publish a bot record.
 """
 
@@ -23,9 +23,9 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import _settings
 from test_natsbus import T0, FakeMsg, Rig, _presence, _presence_reply, _unit_bus, until
 
-from mattermost_ai_agent_bus import departed, lease, natsbus, planb
-from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import MessageError, NatsBus, decode_bot_record, encode_presence
+from choirbus import departed, lease, natsbus, planb
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import MessageError, NatsBus, decode_bot_record, encode_presence
 
 BOT_A = "a" * 26
 BOT_B = "b" * 26
@@ -323,8 +323,8 @@ async def test_an_id_the_records_do_not_know_is_what_mattermost_says_never_a_per
     Mattermost half of a split home) has no bot record, and a bridge bot's record can lapse: such
     an id keeps Mattermost's answer as with the switch off, so the gate never takes it for a
     person (OTHER)."""
-    from mattermost_ai_agent_bus import gate
-    from mattermost_ai_agent_bus.model import Post
+    from choirbus import gate
+    from choirbus.model import Post
     port, bus, inner = await _world(monkeypatch)
     inner.names[STRAY], inner._agents = "registrar-bot", {STRAY, BOT_A}
     inner.descriptions[STRAY] = "for @alice"
@@ -503,7 +503,7 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
     and every NATS post came back twice. The bridge's bot record names the bot: its copy is
     dropped, also once the record is stale (the agent left), another sender's bot hides
     nothing, and Mattermost is never asked."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
 
     port, bus, inner = await _world(monkeypatch)
     inner.token, inner.registrar.session = None, None
@@ -539,7 +539,7 @@ async def test_without_a_bot_a_bot_record_without_its_owners_account_still_tells
     """#458 cross-review: a bot record whose owner's account record is missing (no owned_link,
     so not in _known2) still names the bridge's copy for a session without a bot, by the
     record of that bot id; Mattermost is not asked, and another sender's bot hides nothing."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
 
     port, bus, inner = await _world(monkeypatch, records=False)
     inner.token, inner.registrar.session = None, None

@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
 // chatIDRE is a Mattermost user id: 26 characters, no dot or wildcard, so it

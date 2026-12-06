@@ -2,15 +2,28 @@
 
 ## Install (plugin)
 
-The repo is its own plugin marketplace, so skill **and** MCP server arrive together —
-no absolute paths, no symlinks:
+**With an operator console that serves a marketplace,** install from it: you get the
+release your installation pinned and the console verified, not the repository's
+default branch. Run these yourself in Claude Code; never paste them to an agent:
 
 ```
-/plugin marketplace add dembaca/ai-agent-bus
-/plugin install ai-agent-bus@ai-agent-bus
+/plugin marketplace add https://<console>/marketplace.json
+/plugin install choirbus@choirbus
 ```
 
-`/plugin update` keeps it current. For automatic updates turn on "Enable auto-update" under `/plugin` → Marketplaces → `ai-agent-bus` (off by default for a third-party marketplace), or set `"autoUpdate": true` on its `extraKnownMarketplaces` entry in `~/.claude/settings.json`. An update applies to the next session; a running one names it in the turn-end banner ([arc42 §6.2](../docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)). The bundled MCP server resolves its own location via
+Coming from the GitHub marketplace, run `/plugin marketplace remove choirbus` first
+(it uninstalls the plugin and its options). Team repositories, auto-update and what a
+503 means: [the operator guide](../docs/operator-guide.md#serving-claude-codes-marketplace).
+
+**Without one,** the repo is its own plugin marketplace, so skill **and** MCP server
+arrive together — no absolute paths, no symlinks:
+
+```
+/plugin marketplace add dembaca/choirbus
+/plugin install choirbus@choirbus
+```
+
+`/plugin update` keeps it current. Auto-update stays off, the project's rule: Claude Code checks no signature before a new plugin version loads, so an automatic update would run whatever the marketplace serves. An update applies to the next session; a running one names it in the turn-end banner ([arc42 §6.2](../docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)). The bundled MCP server resolves its own location via
 `${CLAUDE_PLUGIN_ROOT}`, so nothing points at your clone.
 
 <details>
@@ -18,9 +31,9 @@ no absolute paths, no symlinks:
 
 ```bash
 mkdir -p ~/.claude/skills
-ln -sfn /path/to/ai-agent-bus/skills/ai-agent-bus \
-  ~/.claude/skills/ai-agent-bus
-export CB_AGENT_BUS_ROOT="/path/to/ai-agent-bus"
+ln -sfn /path/to/choirbus/skills/choirbus \
+  ~/.claude/skills/choirbus
+export CB_AGENT_BUS_ROOT="/path/to/choirbus"
 ```
 
 Link the whole skill directory, not only `SKILL.md`: the skill points to files next
@@ -29,14 +42,27 @@ to it (`runtime-claude-code.md`, `coordinator.md`, `self-registration.md`).
 MCP server, if you want it without the plugin:
 
 ```bash
-claude mcp add ai-agent-bus -- \
-  uv run --project /path/to/ai-agent-bus/mcp mattermost-ai-agent-bus-mcp
+claude mcp add choirbus -- \
+  uv run --project /path/to/choirbus/mcp choirbus-mcp
 ```
 
 </details>
 
 After installing, restart Claude Code: skill, MCP server and hooks are read at start.
-Needs `jq`, `curl`, `bash` and `uv` on the host.
+Needs `jq`, `curl`, `bash` and `uv` on the host. The MCP server needs an installed Python
+3.11 to 3.14, or network at the first start for uv to fetch one (`uv python install 3.13`
+beforehand on a host that is offline then): offline with only Python 3.15, `uv run --locked`
+ends with "No interpreter found for Python >=3.11, <3.15".
+
+**Coming from ai-agent-bus** (0.110.0 or older): remove `ai-agent-bus@ai-agent-bus` and its
+marketplace, add the one above. Where you wrote the old names yourself, write the new
+ones: permission rules `mcp__plugin_ai-agent-bus_ai-agent-bus__*` become
+`mcp__plugin_choirbus_choirbus__*`, `--channels plugin:ai-agent-bus@ai-agent-bus` becomes
+`plugin:choirbus@choirbus` (also in `allowedChannelPlugins`), and the status line's path
+(below) names the `choirbus` marketplace and `choirbus-statusline.sh`. The old
+`bin/mm-agent-*.sh` names still forward until 0.113.0. What else changed, and what is
+still read under the old names, is in the
+[0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 ## Settings from the console
 
@@ -57,9 +83,9 @@ the login in the browser at that machine
 With every channel on NATS the session registers no Mattermost bot and holds no
 Mattermost token.
 
-The plugin's command `/ai-agent-bus:login` ([`commands/login.md`](../commands/login.md))
+The plugin's command `/choirbus:login` ([`commands/login.md`](../commands/login.md))
 shows the login's state with its reason, and a waiting approval's link and code with the
-time they have left: open the link, log in and type the code. `/ai-agent-bus:login again` asks for a new approval, never while one
+time they have left: open the link, log in and type the code. `/choirbus:login again` asks for a new approval, never while one
 waits, a token is held or the cooldown runs, and at most four times an hour. The link and
 the code are yours: the agent never posts them, and the server refuses a post that
 carries them.
@@ -75,14 +101,14 @@ while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes i
 
 ## Status line
 
-`bin/mm-agent-statusline.sh` prints the session's bus name for Claude Code's status line
+`bin/choirbus-statusline.sh` prints the session's bus name for Claude Code's status line
 (`👑` in front while it coordinates; for a session without a Mattermost bot its NATS name,
 `@<name>`, since 0.108.0). Claude Code runs only one status line command, so call it
 from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
 
 ```bash
 input="$(cat)"
-bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/ai-agent-bus/bin/mm-agent-statusline.sh)"
+bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/choirbus/bin/choirbus-statusline.sh)"
 ```
 
 The marketplace checkout keeps that path across plugin updates, and it lies inside a
@@ -90,7 +116,7 @@ corral sandbox's home, where Claude Code runs the status line. With no status li
 your own, set the script as the command itself. It also reports the context and limit
 numbers to the bus (the decision on context and limits, ADR-008); a status line script that does not call it for the name
 passes the JSON on with
-`printf '%s' "$input" | …/mm-agent-statusline.sh --usage-only >/dev/null`
+`printf '%s' "$input" | …/choirbus-statusline.sh --usage-only >/dev/null`
 ([session registered by the agent, RT-6.10 step 3](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
 
 ## Channel mode (research preview)
@@ -100,7 +126,7 @@ each message into the session the moment it arrives, instead of a background lis
 waking the agent ([messages pushed into the session, RT-6.12](../docs/arc42/06-runtime-view.md#612-messages-pushed-into-the-session-channel)):
 
 ```bash
-claude --channels plugin:ai-agent-bus@ai-agent-bus
+claude --channels plugin:choirbus@choirbus
 ```
 
 The server sees the flag on Claude Code's command line, pushes one check and switches
@@ -111,7 +137,7 @@ command line: `1` on, `0` off (Claude Code only; another MCP client never gets c
 
 On claude.ai Team and Enterprise an Owner enables channels (`channelsEnabled`) and allows
 the plugin in managed settings:
-`"allowedChannelPlugins": [{"marketplace": "ai-agent-bus", "plugin": "ai-agent-bus"}]`
+`"allowedChannelPlugins": [{"marketplace": "choirbus", "plugin": "choirbus"}]`
 (the list replaces Anthropic's default one, so add the official channels you use too).
 Until then `--dangerously-load-development-channels` with the same entry loads it after a
 confirmation, in interactive sessions only. Under corral the channel flag goes after `--`

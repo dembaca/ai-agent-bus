@@ -9,10 +9,10 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import a2a, asks, channel, hookapi, lease, mandate, remind, server, stall, stats, tasks
-from mattermost_ai_agent_bus.client import post_of, reaction_of
-from mattermost_ai_agent_bus.model import Me, Post, RosterEntry, Thread
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus import a2a, asks, channel, hookapi, lease, mandate, remind, server, stall, stats, tasks
+from choirbus.client import post_of, reaction_of
+from choirbus.model import Me, Post, RosterEntry, Thread
+from choirbus.websocket_inbox import WebSocketInbox
 
 from fakes import FakeEvents
 

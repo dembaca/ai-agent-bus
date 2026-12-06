@@ -33,8 +33,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 const (
@@ -202,13 +202,17 @@ func (n NATS) Publish(ctx context.Context, subject string, body []byte) error {
 // Writer answers one home's goal request: the home is served, the claims name
 // the sender its holder, and the record validates. The zero Writer refuses.
 type Writer struct {
-	Homes     []string // the homes the bridge serves
-	Claims    *presence.Claims
-	Presence  presence.PresenceOf
-	Prefix    string // the goals subject prefix; "" takes DefaultPrefix
-	Window    time.Duration
-	Member    func(channel, name string) bool // nil checks no membership, until piece 5
-	Publisher Publisher
+	Homes    []string // the homes the bridge serves
+	Claims   *presence.Claims
+	Presence presence.PresenceOf
+	Prefix   string // the goals subject prefix; "" takes DefaultPrefix
+	Window   time.Duration
+	Member   func(channel, name string) bool // as the crown counts it (Snapshot.CrownMember, #597); nil: none
+	// MembersRead says the memberships Member reads were read to their end
+	// (Snapshot.MembersRead); before that a record is refused as "not read yet;
+	// try again", never as "not the crown holder". nil waits for nothing.
+	MembersRead func() bool
+	Publisher   Publisher
 }
 
 // subject is the home's record subject: <goals>.<home><Suffix>.
@@ -261,6 +265,9 @@ func (w *Writer) holds(agent string, req requests.Request) (Payload, error) {
 	}
 	if w.Claims == nil || !w.Claims.Read() {
 		return p, errors.New("the crown claims are not read yet; try again")
+	}
+	if w.MembersRead != nil && !w.MembersRead() {
+		return p, errors.New("the memberships are not read yet; try again")
 	}
 	window := w.Window
 	if window == 0 {

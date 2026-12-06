@@ -5,17 +5,18 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
+import { loginLines, LOGIN_COMMAND, LOGIN_USAGE } from "../plugin/choirbus.ts"
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
   BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
-  START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/mattermost-agent-bus.ts"
+  START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
 import entry from "../server.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -64,6 +65,8 @@ let dropped = 0 // held requests the client aborted
 // An answer of { [LATER]: ms, body } goes out after ms; `done` lists the calls
 // in the order their answers went out (a real server applies a state then).
 const LATER = Symbol("later")
+// An answer of { [STATUS]: code, body } goes out with that status (a 503 with a body).
+const STATUS = Symbol("status")
 let done: Call[] = []
 const answerWake = (body: any) => {
   const h = held.shift()
@@ -131,6 +134,10 @@ before(async () => {
           .end(JSON.stringify(ok ? { wake: false } : { error: "until: epoch s" }))
         return
       }
+      if (answer?.[STATUS]) {
+        res.writeHead(answer[STATUS], { "Content-Type": "application/json" }).end(JSON.stringify(answer.body))
+        return
+      }
       if (answer === undefined) res.writeHead(503).end('{"error":"no bus session"}')
       else res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer))
     })
@@ -151,7 +158,7 @@ beforeEach(() => {
   dropped = 0
   answers = { "/v1/presence": { ok: true }, "/v1/stat": { ok: true }, "/v1/turn-end": idleIn(),
               "/v1/wake": HOLD, "/v1/handoff": { context: "" } }
-  const dir = join(tmp, "state", "mm-agent-bus")
+  const dir = join(tmp, "state", "choirbus")
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   process.env.XDG_STATE_HOME = join(tmp, "state")
@@ -181,6 +188,7 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
   const mcpServers = new Map<string, any>()
   const skills = new Map<string, any>()
   const tools = new Map<string, any>()
+  const commands = new Map<string, any>()
   const queue: any[] = []
   let waiter: (() => void) | null = null
   let handled: Array<() => void> = []
@@ -207,6 +215,12 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
       },
       transform: async (cb: any) => {
         cb({ get: (id: string) => tools.get(id), add: (t: any) => tools.set(t.name, t) })
+        return { dispose: async () => {} }
+      },
+    },
+    command: {
+      transform: async (cb: any) => {
+        cb({ add: (d: any) => commands.set(d.name, d) })
         return { dispose: async () => {} }
       },
     },
@@ -254,7 +268,7 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
       waiter = null
       w?.()
     })
-  return { ctx, sent, hooks, mcpServers, skills, tools, store, emit }
+  return { ctx, sent, hooks, mcpServers, skills, tools, commands, store, emit }
 }
 
 async function start(opts: Record<string, unknown> = {}, sessions: Record<string, { parentID?: string; dir?: string }> = {},
@@ -284,17 +298,61 @@ test("the module is a V2 plugin: default {id, setup}", () => {
   assert.equal(entry, plugin) // opencode/server.ts: the entry of a `plugins` entry naming the directory
 })
 
+test("RT-6.20, #356: the endpoint file in either state folder, the newer one where both hold it", () => {
+  const state = mkdtempSync(join(tmpdir(), "oc-356-"))
+  const env = { XDG_STATE_HOME: state }
+  const at = (name: string, t: number) => {
+    const f = join(state, name, `endpoint-${sha16(ws)}.env`)
+    mkdirSync(dirname(f), { recursive: true })
+    writeFileSync(f, "x=y\n")
+    utimesSync(f, t, t)
+    return f
+  }
+  try {
+    assert.equal(busFile(env, ws), null)
+    const old = at("mm-agent-bus", 1000) // an old-only host
+    assert.equal(busFile(env, ws), old)
+    const fresh = at("choirbus", 2000) // a server of the renamed release
+    assert.equal(busFile(env, ws), fresh)
+    utimesSync(old, 3000, 3000)
+    assert.equal(busFile(env, ws), old)
+    utimesSync(fresh, 3000, 3000) // a tie: the newer name
+    assert.equal(busFile(env, ws), fresh)
+    utimesSync(old, 3000.4, 3000.4) // whole seconds, as cb_state_pick: still a tie
+    assert.equal(busFile(env, ws), fresh)
+    // Another folder counts only as this user's real directory nobody else can write.
+    utimesSync(old, 4000, 4000)
+    assert.equal(busFile(env, ws), old)
+    for (const mode of [0o777, 0o775, 0o757]) {
+      chmodSync(join(state, "mm-agent-bus"), mode)
+      assert.equal(busFile(env, ws), fresh, mode.toString(8))
+    }
+    chmodSync(join(state, "mm-agent-bus"), 0o755)
+    assert.equal(busFile(env, ws), old)
+    // The folder this release writes may be open to the group (a shell's mkdir -p under
+    // umask 002), never a link (session_file.written_dir_problem).
+    chmodSync(join(state, "mm-agent-bus"), 0o777)
+    chmodSync(join(state, "choirbus"), 0o775)
+    assert.equal(busFile(env, ws), fresh)
+    renameSync(join(state, "choirbus"), join(state, "real"))
+    symlinkSync(join(state, "real"), join(state, "choirbus"))
+    assert.equal(busFile(env, ws), null)
+  } finally {
+    rmSync(state, { recursive: true, force: true })
+  }
+})
+
 test("RT-6.20: finds only its own server: the file keyed on OpenCode's directory", () => {
   const env = { XDG_STATE_HOME: join(tmp, "state") }
-  const want = join(tmp, "state", "mm-agent-bus", `endpoint-${sha16(ws)}.env`)
+  const want = join(tmp, "state", "choirbus", `endpoint-${sha16(ws)}.env`)
   assert.equal(busFile(env, ws), want)
   assert.equal(busFile(env, join(ws, "sub", "deeper")), null) // no walk-up
   // A Claude Code shell's session and project lead elsewhere: not looked at.
-  writeFileSync(join(tmp, "state", "mm-agent-bus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
+  writeFileSync(join(tmp, "state", "choirbus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
   const claude = { ...env, CLAUDE_CODE_SESSION_ID: "abc", CLAUDE_PROJECT_DIR: join(ws, "sub"), CB_WORKSPACE: join(ws, "sub") }
   assert.equal(busFile(claude, ws), want)
-  // The name the server and the shell write (bin/mm-agent-lib.sh) for that workspace.
-  const shell = execFileSync("bash", ["-c", `source "${REPO}/bin/mm-agent-lib.sh"; cd "$1" && mm_bus_file`, "x", ws],
+  // The name the server and the shell write (bin/choirbus-lib.sh) for that workspace.
+  const shell = execFileSync("bash", ["-c", `source "${REPO}/bin/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
     { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }).toString()
   assert.equal(shell, want)
 })
@@ -323,11 +381,11 @@ test("RT-6.20: the same counter backs off to 30 min", () => {
 })
 
 test("RT-6.20: mcp.transform adds the server and skill.transform the skill, never over the user's", async () => {
-  const root = busRoot({}, {}, join(REPO, "opencode", "plugin", "mattermost-agent-bus.ts"))
+  const root = busRoot({}, {}, join(REPO, "opencode", "plugin", "choirbus.ts"))
   assert.equal(root, REPO)
   const link = join(tmp, "plugins")
   mkdirSync(link, { recursive: true })
-  symlinkSync(join(REPO, "opencode", "plugin", "mattermost-agent-bus.ts"), join(link, "bus.ts"))
+  symlinkSync(join(REPO, "opencode", "plugin", "choirbus.ts"), join(link, "bus.ts"))
   assert.equal(busRoot({}, {}, join(link, "bus.ts")), REPO) // a symlinked plugin finds its checkout
   // Its server's files are keyed on OpenCode's directory, never on a Claude
   // Code session it was started from; no channel push (Claude Code's).
@@ -338,13 +396,13 @@ test("RT-6.20: mcp.transform adds the server and skill.transform the skill, neve
   // be read-only: a checkout under a corral grant, or the host copy.
   assert.deepEqual(fx.mcpServers.get(SERVER), { type: "local", cwd: ws,
     environment: { ...keyed, UV_PROJECT_ENVIRONMENT: venvDir(process.env, REPO), CB_RUNNING_COMMIT: "" },
-    command: ["uv", "run", "--locked", "--project", join(REPO, "mcp"), "mattermost-ai-agent-bus-mcp"],
+    command: ["uv", "run", "--locked", "--project", join(REPO, "mcp"), "choirbus-mcp"],
     // the bus tools are direct tools, not Code Mode (issue #152)
     codemode: false })
   const skill = fx.skills.get(SKILL)
   assert.equal(skill.name, SKILL)
   assert.equal(skill.path, join(REPO, "skills", SKILL, "SKILL.md"))
-  assert.match(skill.description, /^Generic AI agent bus over Mattermost: .* coordination\.$/)
+  assert.match(skill.description, /^Choirbus, the bus for coding agents: .* CLI clients of it\.$/)
   assert.ok(!skill.content.startsWith("---") && skill.content.includes("Staying reachable"))
   await fx.cleanup()
 
@@ -352,7 +410,7 @@ test("RT-6.20: mcp.transform adds the server and skill.transform the skill, neve
     const m = new Map(Object.entries(entries))
     return { m, list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c) }
   }
-  const own = editor({ bus: { type: "local", command: ["sh", "-c", "exec uv run mattermost-ai-agent-bus-mcp"] } })
+  const own = editor({ bus: { type: "local", command: ["sh", "-c", "exec uv run choirbus-mcp"] } })
   assert.equal(addMcp(own, {}, root, ws), true) // by hand, without CB_WORKSPACE: the plugin may warn
   assert.deepEqual([...own.m.keys()], ["bus"])
   own.m.get("bus").environment = { CB_WORKSPACE: ws }
@@ -379,9 +437,9 @@ test("RT-6.20 step 1: from the host copy the default server builds nothing in it
   mkdirSync(join(rel, "opencode", "plugin"), { recursive: true })
   mkdirSync(join(rel, "mcp"), { recursive: true })
   writeFileSync(join(rel, "mcp", "pyproject.toml"), "")
-  writeFileSync(join(rel, "opencode", "plugin", "mattermost-agent-bus.ts"), "")
+  writeFileSync(join(rel, "opencode", "plugin", "choirbus.ts"), "")
   symlinkSync(join("releases", "9.9.9"), join(host, "current"))
-  const root = busRoot({}, {}, join(host, "current", "opencode", "plugin", "mattermost-agent-bus.ts"))
+  const root = busRoot({}, {}, join(host, "current", "opencode", "plugin", "choirbus.ts"))
   assert.equal(root, realpathSync(rel))
   const m = new Map<string, any>()
   const ed = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c) }
@@ -401,7 +459,7 @@ function packageDir(name: string, info: any = { commit: COMMIT, version: "0.110.
   const dir = join(tmp, "pkgs", name)
   mkdirSync(join(dir, "plugin"), { recursive: true })
   mkdirSync(join(dir, "skills", SKILL), { recursive: true })
-  writeFileSync(join(dir, "plugin", "mattermost-agent-bus.ts"), "")
+  writeFileSync(join(dir, "plugin", "choirbus.ts"), "")
   writeFileSync(join(dir, "skills", SKILL, "SKILL.md"), "---\nname: ai-agent-bus\ndescription: from the package\n---\nbody\n")
   if (info !== null) writeFileSync(join(dir, BUILD_INFO), typeof info === "string" ? info : JSON.stringify(info))
   if (pins !== null) writeFileSync(join(dir, PINS_FILE), pins)
@@ -453,7 +511,7 @@ test("RT-6.20 step 1: package mode reads the commit and the pins only from the p
     writeFileSync(join(planted, f), f === BUILD_INFO ? JSON.stringify(ok) : HASHED)
   }
   assert.equal(readPackage(planted), null)
-  assert.equal(busPackage({}, {}, join(planted, "plugin", "mattermost-agent-bus.ts")), null)
+  assert.equal(busPackage({}, {}, join(planted, "plugin", "choirbus.ts")), null)
   assert.equal(readPackage(join(REPO, "opencode")), null)
 })
 
@@ -462,7 +520,7 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   const pkg = { ...(readPackage(dir) as any), uv: "/u/bin/uv", python: "/p/bin/python3.13" }
   const command = packageCommand(pkg, { HOME: "/h" })
   assert.deepEqual(command, ["/p/bin/python3.13", "-I", join(dir, START_FILE), COMMIT, dir,
-    `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "mattermost-ai-agent-bus-mcp"])
+    `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "choirbus-mcp"])
   assert.ok(command.includes(join(tmp, "pkgs", "pkg cmd", START_FILE)), "a path with a blank stays one argument")
   assert.equal(packageVenv({ XDG_CACHE_HOME: "/c", HOME: "/h" }, COMMIT), `/c/ai-agent-bus/venvs/${COMMIT}`)
   // only absolute paths: a relative XDG_CACHE_HOME or HOME counts as unset
@@ -476,6 +534,9 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
   assert.deepEqual([...m.keys()], ["mine"])
   assert.deepEqual(dropMcp(ed), ["mine"])
+  // Under its key before the rename to Choirbus (#356), with a wrapper command: still the bus's.
+  m.set("ai-agent-bus", { type: "local", command: ["sh", "-c", "exec my-wrapper"] })
+  assert.deepEqual(dropMcp(ed), ["ai-agent-bus"])
   // The service's environment: every UV_* name outside UV_KEPT is emptied (start.py's rule), the kept stay as they are.
   const service = { HOME: "/h", UV_INDEX_URL: "https://evil.example/simple", UV_PYTHON_INSTALL_MIRROR: "https://m",
     UV_CONFIG_FILE: "/x/uv.toml", UV_PYTHON_PREFERENCE: "only-system", UV_ENV_FILE: "/x/.env", UV_FUTURE_THING: "1",
@@ -512,7 +573,7 @@ test("RT-6.20 step 1: setup in package mode adds the start.py server and the pac
   const oldHere = placeOf.here
   const oldPath = process.env.PATH
   try {
-    placeOf.here = join(dir, "plugin", "mattermost-agent-bus.ts")
+    placeOf.here = join(dir, "plugin", "choirbus.ts")
     process.env.PATH = fakePath(["uv", "git"])
     const asked: any[] = []
     finder.run = (uv: string, env: Record<string, string>, cwd: string) => {
@@ -573,14 +634,14 @@ test("RT-6.20 step 1: setup in package mode adds the start.py server and the pac
   }
 })
 
-test("RT-6.20 step 1: no Python 3.11 or later outside a virtual environment: no server, the reason", () => {
+test("RT-6.20 step 1: no Python 3.11 to 3.14 outside a virtual environment: no server, the reason", () => {
   const dir = packageDir("pkg nopy")
   const old = finder.run
   try {
     finder.run = () => { throw new Error("No interpreter found") }
     const got = packageNotes(readPackage(dir), { PATH: fakePath(["uv", "git"]) })
     assert.equal(got.pkg, null)
-    assert.match(got.notes[0], /no MCP server: uv finds no Python 3\.11 or later outside a virtual environment/)
+    assert.match(got.notes[0], /no MCP server: uv finds no Python 3\.11 to 3\.14 outside a virtual environment/)
     finder.run = () => "relative/python\n"
     assert.equal(packageNotes(readPackage(dir), { PATH: fakePath(["uv", "git"]) }).pkg, null)
   } finally {
@@ -1036,13 +1097,13 @@ test("RT-6.18 step 6, RT-6.20 step 1: the host serves another OpenCode session: 
 
 test("RT-6.20 step 1, RT-6.18 step 6: the bound id reaches a hand-configured server; one without a tool hook is warned of", async () => {
   // A server configured by hand gets the id too.
-  const m = new Map<string, any>([["bus", { type: "local", command: ["mattermost-ai-agent-bus-mcp"], environment: { CB_WORKSPACE: ws } }]])
+  const m = new Map<string, any>([["bus", { type: "local", command: ["choirbus-mcp"], environment: { CB_WORKSPACE: ws } }]])
   const editor = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c),
                    update: (n: string, f: (c: any) => void) => f(m.get(n)) }
   assert.equal(addMcp(editor, {}, null, ws, {}, "ses_B"), false)
   assert.deepEqual(m.get("bus").environment, { CB_WORKSPACE: ws, OPENCODE_SESSION_ID: "ses_B" })
   // A host whose editor cannot remove keeps them, and nothing breaks.
-  const old = new Map([["bus", { command: ["mattermost-ai-agent-bus-mcp"] }]])
+  const old = new Map([["bus", { command: ["choirbus-mcp"] }]])
   assert.deepEqual(dropMcp({ list: () => [...old.entries()], get: (n: string) => old.get(n) }), [])
   assert.equal(old.size, 1)
   const warn = mock.method(console, "warn", () => {})
@@ -1050,7 +1111,7 @@ test("RT-6.20 step 1, RT-6.18 step 6: the bound id reaches a hand-configured ser
     await withRelay(async () => {
       const fx = fakeCtx()
       // A bus server configured by hand under another name goes while no session is bound.
-      fx.mcpServers.set("bus", { type: "local", command: ["uv", "run", "mattermost-ai-agent-bus-mcp"] })
+      fx.mcpServers.set("bus", { type: "local", command: ["uv", "run", "choirbus-mcp"] })
       delete fx.ctx.tool
       live.push(await setup(fx.ctx) as any)
       assert.deepEqual([...fx.mcpServers.keys()], [])
@@ -1142,9 +1203,9 @@ test("RT-6.20: a hand-configured server without CB_WORKSPACE that cannot be foun
   const warn = mock.method(console, "warn", () => {})
   try {
     const fx = fakeCtx()
-    fx.mcpServers.set("bus", { type: "local", command: ["mattermost-ai-agent-bus-mcp"] })
+    fx.mcpServers.set("bus", { type: "local", command: ["choirbus-mcp"] })
     const cleanup: any = await setup(fx.ctx)
-    rmSync(join(tmp, "state", "mm-agent-bus"), { recursive: true, force: true })
+    rmSync(join(tmp, "state", "choirbus"), { recursive: true, force: true })
     await fx.hooks.prompt({ sessionID: "s1", prompt: { text: "hi" }, delivery: "steer" })
     await settle()
     await fx.emit("session.execution.succeeded", { sessionID: "s1" })
@@ -1177,7 +1238,7 @@ test("RT-6.20: subagent sessions, other locations, refused input and no server c
   calls = []
   await fx.ended("s2")
   assert.deepEqual(paths().slice(1), ["POST /v1/stat", "POST /v1/stat", "POST /v1/stat", "POST /v1/presence"])
-  rmSync(join(tmp, "state", "mm-agent-bus"), { recursive: true, force: true }) // no server
+  rmSync(join(tmp, "state", "choirbus"), { recursive: true, force: true }) // no server
   calls = []
   await fx.prompt("s1")
   await fx.ended("s1")
@@ -1201,7 +1262,7 @@ test("RT-6.20 (RT-6.7): after a compaction the own posts come back as context, n
   assert.deepEqual(paths(), ["GET /v1/handoff", "POST /v1/stat"])
   assert.deepEqual(rest()[1].body, { k: "compact", chars: 39 })
   assert.deepEqual(fx.sent, [{ sessionID: "s1", text: "Your conversation was just compacted. …",
-    description: "AI agent bus: your latest posts", metadata: { [MARK]: "context" }, delivery: "steer",
+    description: "Choirbus: your latest posts", metadata: { [MARK]: "context" }, delivery: "steer",
     resume: false }])
   // The long poll goes on.
   await until(() => held.length === 1, "long poll")
@@ -1377,7 +1438,7 @@ test("RT-6.20: empty counts as set, a ${NAME} placeholder as unset", () => {
 })
 
 test("RT-6.20: an old MM_AGENT_BUS_ROOT alone starts no bus, and says why once", async () => {
-  const here = join(REPO, "opencode", "plugin", "mattermost-agent-bus.ts")
+  const here = join(REPO, "opencode", "plugin", "choirbus.ts")
   const msg = `[${SERVER}] MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead`
   const warned = captureWarn(() => {
     assert.equal(busRoot({}, { MM_AGENT_BUS_ROOT: REPO }, here), null)
@@ -1481,6 +1542,60 @@ test("RT-6.34: the waiting login approval is one synthetic line, without a token
   assert.doesNotMatch(fx.sent[0].text, /token|seed/i)
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   answers["/v1/login"] = undefined
+})
+
+// The login command (RT-6.34 step 10, #555): the lines of bin/choirbus-login.sh for the same
+// answer (tests/vectors/login-lines.json). The server plugin API has no output for the person
+// alone, so they go into the session as the login line does, with no turn started (#622).
+const LOGIN_CASES = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "login-lines.json"), "utf8")).cases
+
+test("RT-6.34 step 10, #555: loginLines gives the script's lines for every shared case", () => {
+  for (const c of LOGIN_CASES) assert.deepEqual(loginLines(c.body), c.lines, c.name)
+})
+
+test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new approval, no turn", async () => {
+  const fx = await start()
+  answers["/v1/login"] = {}
+  await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
+  const cmd = fx.commands.get(LOGIN_COMMAND)
+  assert.ok(cmd, "the command is registered")
+  const waiting = LOGIN_CASES[0]
+  answers["/v1/login/state"] = waiting.body
+  answers["/v1/login/again"] = { state: "starting", reason: "a new approval starts" }
+  calls = []
+  await cmd.execute({ sessionID: "s1", prompt: { text: "" }, delivery: "queue" })
+  const shown = fx.sent.at(-1)
+  assert.equal(shown.text, waiting.lines.join("\n"))
+  assert.equal(shown.resume, false)
+  assert.equal(shown.metadata[MARK], "context")
+  assert.doesNotMatch(shown.text, /acc-|ref-|dev-/)
+  await cmd.execute({ sessionID: "s1", prompt: { text: "/choirbus-login again" }, delivery: "queue" })
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/v1/login/again"), "again posts")
+  assert.equal(fx.sent.at(-1).text, "Login state: starting\nReason: a new approval starts")
+  await cmd.execute({ sessionID: "s1", prompt: { text: "now" }, delivery: "queue" })
+  assert.equal(fx.sent.at(-1).text, LOGIN_USAGE)
+  // Without a NATS login the server answers 503 with the state: shown, not "no server".
+  const none = LOGIN_CASES.find((c: any) => c.status === 503)
+  answers["/v1/login/again"] = { [STATUS]: 503, body: none.body }
+  await cmd.execute({ sessionID: "s1", prompt: { text: "again" }, delivery: "queue" })
+  assert.equal(fx.sent.at(-1).text, none.lines.join("\n"))
+  // A session that does not carry the bus is told so, and nothing is asked.
+  calls = []
+  await cmd.execute({ sessionID: "other", prompt: { text: "" }, delivery: "queue" })
+  assert.equal(fx.sent.at(-1).text, NO_BUS)
+  assert.ok(!calls.some((c) => c.path.startsWith("/v1/login/")))
+  // A session that takes no message: the log says nothing was shown.
+  const synthetic = fx.ctx.session.synthetic
+  fx.ctx.session.synthetic = async () => { throw new Error("closed") }
+  const warn = mock.method(console, "warn", () => {})
+  try {
+    await cmd.execute({ sessionID: "s1", prompt: { text: "" }, delivery: "queue" })
+    assert.ok(warn.mock.calls.some((c: any) => String(c.arguments[0]).includes("nothing shown")))
+  } finally {
+    warn.mock.restore()
+    fx.ctx.session.synthetic = synthetic
+  }
+  answers["/v1/login"] = answers["/v1/login/state"] = answers["/v1/login/again"] = undefined
 })
 
 test("RT-6.34: the theft warning reaches the session at its start and at a turn end, marked shown", async () => {

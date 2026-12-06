@@ -1,7 +1,7 @@
 // The token split of an OpenCode session (RT-6.9 step 2, ADR-017; the
 // contract of stage 2b, #139): which share of each model request's tokens is
 // task work, bus overhead or multi-agent coordination, per token type. The
-// same rules as Claude Code's method 1 (mcp/src/mattermost_ai_agent_bus/overhead.py),
+// same rules as Claude Code's method 1 (mcp/src/choirbus/overhead.py),
 // fed from OpenCode's event stream instead of a transcript, in process: it
 // adds no text anywhere the model reads.
 //
@@ -29,8 +29,9 @@ export const COORDINATION = 2
 type Cat = 0 | 1 | 2
 type Triple = [number, number, number]
 
-// The bus's MCP server keys (overhead.BUS); a server added by hand may run under the old one.
-export const BUS_SERVERS = ["ai-agent-bus", "mattermost-agent-bus"]
+// The bus's MCP server keys (overhead.BUS); a server added by hand may run under the old one,
+// a release after the rename to Choirbus (#356) under `choirbus`.
+export const BUS_SERVERS = ["ai-agent-bus", "mattermost-agent-bus", "choirbus"]
 // Own posts by bus word: these are overhead, any other word and a plain reply coordination
 // (overhead.OVERHEAD_WORDS); the words are a2a.WORDS.
 export const OVERHEAD_WORDS = new Set(["HELLO", "IDLE", "BYE"])
@@ -87,14 +88,19 @@ export function toolCategory(tool: string, input: Record<string, unknown>): Cat 
 // The bus skill: loading it (OpenCode's `skill` tool, input `{id}`) or reading one of
 // its side files (the `read` tool, input `{path}`) is overhead; other tools under that
 // path (write, edit, grep) are task work.
-export const SKILL = "ai-agent-bus"
-const SKILL_DIR = `/skills/${SKILL}/`
+export const SKILL = "choirbus"
+// The skill's names: today's and the one before the rename to Choirbus (#356).
+const SKILLS = [SKILL, "ai-agent-bus"]
+const isSkill = (x: unknown): boolean => {
+  const s = String(x ?? "")
+  return SKILLS.some((k) => s === k || s.endsWith(`:${k}`))
+}
 export function skillRead(name: string, input: Record<string, unknown>): boolean {
-  if (name === "skill") return [input.id, input.name].some((x) => {
-    const s = String(x ?? "")
-    return s === SKILL || s.endsWith(`:${SKILL}`)
+  if (name === "skill") return [input.id, input.name].some(isSkill)
+  if (name === "read") return [input.path, input.filePath].some((x) => {
+    const path = String(x ?? "").replaceAll("\\", "/")
+    return SKILLS.some((k) => path.includes(`/skills/${k}/`))
   })
-  if (name === "read") return [input.path, input.filePath].some((x) => String(x ?? "").replaceAll("\\", "/").includes(SKILL_DIR))
   return false
 }
 
@@ -344,7 +350,7 @@ export class Tracker {
       case "session.skill.activated": {
         // A skill's text put into the context: the bus skill's is overhead.
         if (this.compacting) break
-        const bus = [d?.id, d?.name].some((x) => String(x ?? "") === SKILL || String(x ?? "").endsWith(`:${SKILL}`))
+        const bus = [d?.id, d?.name].some(isSkill)
         this.ctx.add(bus ? OVERHEAD : TASK, cp(String(d?.text ?? "")))
         break
       }

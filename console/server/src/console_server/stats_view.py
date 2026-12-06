@@ -29,8 +29,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection
 
-from mattermost_ai_agent_bus import stats
-from mattermost_ai_agent_bus.natsbus import agent_ok, parse_ack
+from choirbus import overhead, stats
+from choirbus.natsbus import agent_ok, parse_ack
 
 log = logging.getLogger(__name__)
 
@@ -282,7 +282,10 @@ class StatsBook:
         (``Fleet.own_or_trusted``, ADR-015 point 15): no other agent gets a row,
         and an agent without a known attestation none either. A field no part of
         the window carries is ``None`` ("n/a", never 0) — the reports' rule
-        (RT-6.43 step 8) — and so is a window without any ``tok`` at all. One row
+        (RT-6.43 step 8) — and so is a window without any ``tok`` at all. ``tok24hEq``
+        is the last day's tokens in input-token equivalents, as the stats page counts
+        them, over the same parts as ``tok24h`` and only when each carries the split
+        (n/a otherwise). One row
         that cannot be computed has its numbers n/a; it never fails the others."""
         edge = self.server_now - WEEK_SEC
         day = self.server_now - DAY_SEC
@@ -342,6 +345,7 @@ def _row(agent: str, rows: list[tuple[float, dict[str, Any]]], day: float) -> di
     last_day = [line for at, line in rows if at >= day]
     return {"agent": agent,
             "tok24h": _tok(last_day),
+            "tok24hEq": _eq_total(last_day),
             "tok7d": _tok([line for _at, line in rows]),
             "posts24h": _count(last_day, "posts"),
             "wakes24h": _count(last_day, "wakes"),
@@ -350,8 +354,32 @@ def _row(agent: str, rows: list[tuple[float, dict[str, Any]]], day: float) -> di
 
 def _row_na(agent: str) -> dict[str, Any]:
     """The row of an agent whose numbers could not be computed: all n/a."""
-    return {"agent": agent, "tok24h": None, "tok7d": None,
+    return {"agent": agent, "tok24h": None, "tok24hEq": None, "tok7d": None,
             "posts24h": None, "wakes24h": None, "tools24h": None}
+
+
+def _counted(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The parts a window's token sums count: those whose ``tok.all`` is a non-empty object."""
+    return [line for line in lines
+            if isinstance(line.get("tok"), dict) and isinstance(line["tok"].get("all"), dict)
+            and line["tok"]["all"]]
+
+
+def _eq_total(lines: list[dict[str, Any]]) -> int | float | None:
+    """The last day's tokens in input-token equivalents, as the stats page's "tokens by
+    category" sums them (``stats.split_summary``, its ``eq``, the weights of ``stats._eq``).
+    The same parts as ``_tok`` count (``tok.all`` non-empty), and the number is set only when
+    every one of them carries the split (``tok.m`` is ``overhead.METHOD``, the method this reader knows); a part
+    without it, or no counted part, gives None: n/a, never 0 and never a partial number. A
+    part that breaks the arithmetic gives n/a, as ``_safe`` has it."""
+    parts = _counted(lines)
+    if not parts or any(line["tok"].get("m") != overhead.METHOD for line in parts):
+        return None
+    split = _safe(stats.split_summary, parts)
+    try:
+        return sum(split["eq"].values()) if split else None
+    except (KeyError, TypeError, AttributeError):
+        return None
 
 
 def _safe(compute: Any, lines: list[Any]) -> Any:
@@ -401,9 +429,7 @@ def _tok(lines: list[dict[str, Any]]) -> dict[str, Any] | None:
     ``all``); inside a row a type no part states is None, and so is an overhead or
     coordination no part states or states only as an empty object, but a stated 0
     stays 0 (n/a is "not carried", never "zero")."""
-    parts = [line["tok"] for line in lines
-             if isinstance(line.get("tok"), dict) and isinstance(line["tok"].get("all"), dict)
-             and line["tok"]["all"]]
+    parts = [line["tok"] for line in _counted(lines)]
     if not parts:
         return None
 

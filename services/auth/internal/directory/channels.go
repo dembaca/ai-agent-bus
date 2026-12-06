@@ -90,6 +90,13 @@ func (a Anchors) Anchor(ctx context.Context, sub, display string) (string, error
 	return id.Anchor, nil
 }
 
+// Known is the anchor the directory holds for `sub`, false for an identity it
+// does not know yet. It writes nothing: the callout's emergency brake reads it
+// before a login writes anything (#336, RT-6.39 step 4).
+func (a Anchors) Known(ctx context.Context, sub string) (string, bool, error) {
+	return Persons{Store: a.Store}.Anchor(ctx, sub)
+}
+
 // Account keeps the Mattermost account index current from a verified login:
 // the caller (the callout) calls it only when the login's chat account is
 // proven to be the token's (token.Identity.ChatOpenID). Before the import it

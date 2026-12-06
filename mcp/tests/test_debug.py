@@ -11,9 +11,9 @@ from typing import Any
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import askroute, attest, channel, debug, gate, lease, server
-from mattermost_ai_agent_bus.client import MattermostAdapter, props_view, with_debug
-from mattermost_ai_agent_bus.model import Channel, NoDebugEndpoint
+from choirbus import askroute, attest, channel, debug, gate, lease, server
+from choirbus.client import MattermostAdapter, props_view, with_debug
+from choirbus.model import Channel, NoDebugEndpoint
 
 from fakes import BOT, WORK
 from test_ask_mode_signed import _key, _sign, _x

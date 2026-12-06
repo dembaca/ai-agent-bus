@@ -29,7 +29,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Auth: registration secret **or** the bot’s own token.  
    Idempotent (`200` / `204` / `404` treated as success).
 
-Wrapper: `bin/mm-agent-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
+Wrapper: `bin/choirbus-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
 registers through the MCP server's `session_start`; its shell has no way to
 ([arc42 §6.17](arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 
@@ -138,7 +138,7 @@ An agent whose turn has ended cannot be reached until its human resumes it, so b
 going idle it posts `IDLE` or `BYE` with its status. Under Claude Code the `Stop` hook
 reminds it once per turn while its latest post in the work channel says otherwise.
 In a project channel the hook then has the agent start the background listener
-(`bin/mm-agent-listen.sh`, which waits without the model) for `CB_LISTEN_SEC`
+(`bin/choirbus-listen.sh`, which waits without the model) for `CB_LISTEN_SEC`
 (default 90 min; the coordinator `CB_LISTEN_COORD_SEC`, default 2 h) before it goes idle; its status reads 👂 `listening`
 (sequence: [arc42 §6.2](arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)).
 Runtimes without turn hooks (Cursor, OpenCode without its plugin) have no listen window from a hook; their agents
@@ -151,7 +151,7 @@ off the bus and adds no noise to the default channel.
 
 The agent-side rules (when to announce, how to treat requests from other agents,
 handover, sign-off) are in the skill's *Coordination manifest*
-([SKILL.md](../skills/ai-agent-bus/SKILL.md)).
+([SKILL.md](../skills/choirbus/SKILL.md)).
 
 ## Asking a human
 
@@ -246,7 +246,7 @@ cut at 16,000 bytes and one post stays under 20,000 bytes, pointing at `raw=true
 `get_file` fetches an attached file through the server
 ([arc42 §6.23](arc42/06-runtime-view.md#623-files-attached-to-a-post)); an agent
 attaches its own with `files` on `post_message` / `reply_in_thread`, uploaded by
-`mm-agent-post.sh --file` or the `attach` tool
+`choirbus-post.sh --file` or the `attach` tool
 ([arc42 §6.33](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)).
 
 Every session publishes a `STATS` part on NATS (`<stats>.<name>`; `CB_MM_STATS_CHANNEL=off`
@@ -301,6 +301,126 @@ unknown or duplicate key, an unknown kind or a malformed id, and a `files` list 
 10, an entry that is no file id, or one named twice. Edits and deletes are not
 carried. An operator switches piece 15 on in a home only once every host **and the bridge** run the release that reads it: an older host or bridge refuses the record and reads every piece of that channel as off at once (hosts first, then the piece).
 post, its text included.
+
+## Over NATS: a person's answer from the operator console
+
+Built in the MCP server (`natsbus.decode_console_answer`, `natsbus.ask_card_sha256`,
+`NatsPort._on_console_answer`) and in the login service (the publish right and the
+people consumer's second filter) and in the console server (`POST /v1/asks/answer`,
+`console_server/answers.py`, [§6.43 step 14](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator));
+and the page's buttons (`console/web/src/ui/Asks.tsx`)
+([arc42 §6.11 step 8](arc42/06-runtime-view.md#611-asking-a-human),
+[§6.42 step 8](arc42/06-runtime-view.md#642-peoples-posts-onto-nats), #285).
+A person answers an agent's open ask over NATS (`n1:<home>:<n>`) from the console under
+their own NATS credential, on a subject of its own beside the bridge's `hu`:
+
+```
+<bus>.ans.<home>.<anchor>     anchor: the person's identity, "." written as "~"; never "-"
+```
+
+The person is the subject's last token, never the body. The body, format v1, at
+most 1024 bytes, exactly these six keys:
+
+```json
+{"v": 1, "kind": "answer", "ask": 4711, "choice": "go",
+ "card": "3f0c…64 lower-case hex…", "name": "Ann Example"}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `v` | `1` |
+| `kind` | `answer` |
+| `ask` | The ask's stream sequence: the ask `n1:<home>:<ask>`, an integer from 1 to 18 digits |
+| `choice` | `go` or `no` (👍 and 👎) for an ask with no answers or two; on one with two answers `go` picks `answers[0]` and `no` picks `answers[1]`, as the thumbs do. `A` to `D` (the keycaps, by position) for one with three or four |
+| `card` | SHA-256 of the ask's card as the console showed it, 64 lower-case hex characters (below) |
+| `name` | The person's display name for people reading along, one line of 1 to 64 characters without control or direction characters. Display only: the MCP server checks its form and drops it; it is never stored, shown to the agent or trusted, and a name of another person changes nothing |
+
+A decoder refuses an unknown key (an author or anchor field among them), a missing or
+duplicate one, a wrong type and a longer body; a dropped answer is logged with its
+reason and home alone, once a minute per reason and home.
+
+**The card hash** binds the answer to the ask's id and its whole wording, so an answer
+replays neither onto a new ask with the same text nor after `resolve_ask`. It is
+SHA-256 over the UTF-8 bytes of this JSON object, with its keys sorted, no whitespace
+(separators `,` and `:`), non-ASCII characters written as themselves (only what JSON
+must escape is escaped, as Python's `json.dumps(…, sort_keys=True, separators=(",", ":"),
+ensure_ascii=False)` writes it), and exactly these keys, an absent part as `""` or `[]`:
+
+| Key | Value |
+|-----|-------|
+| `v` | `1` |
+| `mm` | The ask's id as the record carries it, `n1:<home>:<n>` |
+| `kind`, `title`, `asked` | As the ask record carries them |
+| `context`, `recommendation`, `decision`, `where` | As the ask record carries them, `""` when absent |
+| `answers` | As the ask record carries them, `[]` when absent |
+
+The values are the record's own (below): normalised and within their bounds, as the
+console reads them. `human`, `answered`, `chosen` and `cut` are left out: the first's
+form differs between the session and the record, the others are the ask's state. For
+the ask over NATS in the example record below, `n1:dev:2105`, the bytes and the hash are:
+
+```
+{"answers":[],"asked":1764061500,"context":"","decision":"Turn plan B piece 6 on for dev","kind":"approval","mm":"n1:dev:2105","recommendation":"","title":"Turn plan B piece 6 on for dev?","v":1,"where":""}
+88bb724091fefe5bc2877838b48c87cfd6594a0d371b6ca855bc9461f1806690
+```
+
+A console in Python calls `natsbus.ask_card_sha256` on the ask it decoded; the asking
+MCP server calls it on its own ask and compares in constant time; any other hash
+answers nothing.
+
+**A cut card answers nothing.** The hash binds what the console showed, so the
+console must have shown the ask's whole wording. When the record does not carry it,
+the record marks the ask `"cut": true` (below): a part longer than its bound (the
+chat shows a decision of up to 2000 characters, the record 400), or a card or its
+answers shed to fit the record. The asking server refuses every console answer to
+such an ask, whatever hash it carries; a console disables its buttons and says to
+answer in the chat.
+
+**What counts.** An answer counts only for an open ask of the asking session in its
+home (a resolved ask is none), with the ask's card hash and a choice the ask offers.
+A repeat is dropped, a change is told: the same answer (yes, no or the same
+alternative) by the same person again, when it or their last answer came from the
+console (the console's resend, a 👍 or ✅ in the chat after a console `go`, a console
+`go` after a 👍), is dropped and logged `the same answer again`; a changed answer (a
+console `go`, then a 👎 in the chat) reaches the agent as two chat reactions do, so it
+sees the correction. This is held in the session's memory per ask id and the ask's
+time (the last 512 asks); two chat reactions stay as without a console. An answer
+published while the asking session is down is lost: the people consumer starts with
+new messages. An answer that counts reaches
+the agent as the reaction its choice stands for, with `via: "console"`, at the stream's
+time, and is judged as one: it approves only when `from_trusted_human` and neither
+`not_approver` nor `expired` (24 h after the ask, by the server's times); `via` itself
+approves nothing.
+
+**The console's side** (RT-6.43 step 14). The page posts
+`{"ask":"n1:<home>:<n>","choice":"go|no|A|B|C|D","card":"<sha256>"}` to
+`POST /v1/asks/answer` (JSON, at most 512 bytes, the page's own `Origin`). The console
+server publishes the body above on `<bus>.ans.<home>.<anchor>` with that login's own
+NATS connection, the anchor from the login's own record and `name` the person's display
+name, after its own checks: a Keycloak login at most 10 minutes old, an open ask over
+NATS of an agent that names the person as owner or trusted, within 24 h, not `cut`, of a
+reachable agent on 0.111.0 or later, a choice the ask offers, the card hash of the
+record's ask, six answers a minute per person and one per ten seconds per ask. It
+answers `{"state": …}`:
+
+| Status | `state` | Meaning |
+|--------|---------|---------|
+| 200 | `confirmed` | Published; the asking agent's own record showed it answered with this choice's answer within 5 s |
+| 202 | `sent` | Published; no sign from the agent in time, or none possible (an ask without answers of its own records no chosen answer). Whether it counts is the asking server's decision |
+| 400 | `body` | Not the request's form (`why` names the rule) |
+| 403 | `cross_site` | Not the page's own fetch |
+| 403 | `login_stale` | The login is older than 10 minutes, the credential's answer right ended (`answer_until`), or NATS refused the publish (#628); `login` names `/login?fresh=1` |
+| 404 | `unknown` | No open ask over NATS the person may answer |
+| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id) |
+| 410 | `expired` | Older than 24 h |
+| 413, 415 | `body`, `media_type` | Over 512 bytes, not JSON |
+| 429 | `rate` | Over a bound |
+| 503 | `unavailable` | No live connection, or NATS refused something the console cannot tell apart from this publish: nothing counts as sent |
+
+`/v1/asks` hands with each card its `sha256` (this hash, over the record's ask), `cut` and
+`console_answer` (whether the console may answer it, a hint the route checks again). An ask
+already answered is not refused: a changed answer reaches the agent as a correction, a repeat
+is dropped there.
 
 ## Over NATS: an agent's reply or reaction to a person's post
 
@@ -412,8 +532,8 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 | Connect nkey | A key pair per login, made by the console's server; it signs the server's nonce |
 | Name | `<CB_AUTH_PERSON_PREFIX><anchor>`, default `person-`, the anchor the directory holds for the token's `sub` with `.` written as `~` |
 | `<login>` | The login's whole public key, in lower case (56 characters): no other login's token can be ground |
-| Rights | Publish only `notice.confirm.<anchor>.<login>`, the owner's "Seen" on their own theft notice (RT-6.34), and `<bus>.ans.<home>.<anchor>`, an answer to an ask (#285), for each home of an agent that is the person's or trusts them directly by the login service's trust index, read at every issue; at most 1024 bytes a publish; subscribe only on `deliver.person.<login>.>`; 15 minutes |
-| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …}`, the anchor in its subject form (as an ask's `human`). The console takes the name and anchor from it, never from the token. Only this login's consumer filters on the subject |
+| Rights | Publish only `notice.confirm.<anchor>.<login>`, the owner's "Seen" on their own theft notice (RT-6.34), and `<bus>.ans.<home>.<anchor>`, an answer to an ask (#285), for each home of an agent that is the person's or trusts them directly by the login service's trust index, read at every issue, and only while the token's `auth_time` lies less than 600 s before the issue and at most 60 s after it (#628); at most 1024 bytes a publish; subscribe only on `deliver.person.<login>.>`; 15 minutes, or until `auth_time` + 600 s when it carries an answer subject |
+| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. Only this login's consumer filters on the subject |
 | Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 365 days back; one on the notices bucket `KV_BUS_NOTICES`, delivering to `deliver.person.<login>.notices` the records of the person's own anchor (`$KV.BUS_NOTICES.<anchor in hex>.<key>`), last per notice; their names are the service's own business. All ack none, gone 15 minutes after nobody listens |
 | Renewal | Connect again with the same key and a fresh access token, also on every NATS reconnect (it runs the callout again): the consumers keep their position while the visible channels are the same |
 | Refused | Another client's token, one whose `aud` names both clients, an expired one, one without the operators' group, a `sub` without an anchor in the directory, a new login above `CB_AUTH_PERSON_MAX_LOGINS` (default 8) of one person: no credential, the reason in the login service's log |
@@ -432,7 +552,7 @@ reaches every login of that owner
 Built in the login service (the `GOALS` stream and the agents' consumers), the
 bridge (`internal/goal`, the only writer) and the MCP server (`goal` tool,
 `natsbus.decode_goal`). For the console's Progress view
-([#326](https://github.com/dembaca/ai-agent-bus/issues/326),
+([#326](https://github.com/dembaca/choirbus/issues/326),
 [arc42 §6.46](arc42/06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus)).
 
 ```
@@ -452,11 +572,11 @@ left out, the estimates' `by`/`at` the bridge's):
 
 ```json
 {"v": 1, "home": "team-a", "by": "agenta", "at": "2026-11-28T23:00:00Z",
- "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/ai-agent-bus",
+ "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/choirbus",
    "state": "active", "start": "2026-11-20",
    "estimate": {"percent": 64, "end": "2026-12-02", "by": "agenta", "at": "2026-11-28T23:00:00Z"},
    "steps": [{"name": "gate 3", "state": "in-progress", "weight": 2, "who": "b31e42",
-              "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]}]}]}
+              "links": ["https://github.com/dembaca/choirbus/pull/329"]}]}]}
 ```
 
 A goal's state is `proposed`, `active`, `done` or `dropped`; a step's is `open`,
@@ -526,8 +646,9 @@ the empty one at the agent's bye:
 | `decision` | ask | Optional, the card: the decision's wording, what a yes approves, as `context`, 1 to 400 characters |
 | `answers` | ask | Optional, the card: the ask's own answers in the order it was posted with (the first is the go), two to four one-line texts of 1 to 120 characters each |
 | `chosen` | ask | Optional, only with `answers`: the answer a trusted human's reaction picked, one of them word for word; absent for a reply or none yet |
+| `cut` | ask | Optional, only `true`: the record does not carry the ask's whole wording (a part over its bound, or its card or answers shed to fit), so no answer from the console counts for it ([below](#over-nats-a-persons-answer-from-the-operator-console)); a console points to the chat |
 
-The six card keys are sent only when the ask has that part (an empty one is
+The six card keys and `cut` are sent only when the ask has that part (an empty one is
 left out), so the record of an ask without a card keeps the shape a reader
 before them takes; a reader before them refuses the record of an ask with
 one (unknown key), which is why the console server is updated before the
@@ -548,8 +669,9 @@ the owner's decision of 2026-11-28).
 The whole record is at most 4 KiB; the MCP server's encoder stops at 3840
 bytes, since the stream's limit counts headers too (it sends none). No
 other key, no `props`, no duplicate key; a record that breaks a rule is
-dropped whole. The server publishes it at each change, every 10 minutes
-while an ask is open, and an empty list at its bye; a refused publish is
+dropped whole. The server publishes it at each change and every 10 minutes,
+an empty list too (its subject states the agent's home, which the console
+reads from it, #367), and an empty list at its bye; a refused publish is
 tried again after a minute or the next change. A `STATS` part on NATS
 is the same JSON object the stats channel's line carries after `STATS `
 ([arc42 §6.9](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)),
@@ -613,7 +735,7 @@ it.
 
 ## Polling vs WebSocket
 
-- **CLI poll** (`mm-agent-poll.sh`) — JSON lines from the session's MCP server (`GET /v1/posts?since=`).
+- **CLI poll** (`choirbus-poll.sh`) — JSON lines from the session's MCP server (`GET /v1/posts?since=`).
 - **MCP inbox** — Mattermost WebSocket `posted` events with classification filter, and `post_edited` when an edit makes a post name the agent ([RT-6.12](arc42/06-runtime-view.md#612-messages-pushed-into-the-session-channel) step 3).
 
 Prefer WebSocket for interactive agents; poll is fine for cron-style loops.

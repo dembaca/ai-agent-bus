@@ -6,13 +6,13 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/header"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/status"
+	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
+	"github.com/dembaca/choirbus/services/bridge/internal/config"
+	"github.com/dembaca/choirbus/services/bridge/internal/header"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/status"
 )
 
 // piece9 is plan B piece 9 (ADR-014 phase 5; RT-6.6 steps 1 and 7, RT-6.38
@@ -43,7 +43,8 @@ func newPiece9(cfg config.Config, log *slog.Logger, client *mm.Client, bots *age
 		shown: &presence.ShownStore{}, log: log}
 	own := ownBots{bots}
 	p.mirror = &status.Mirror{Homes: cfg.Homes, Presence: snapshot, Shown: p.shown, Claims: p.claims,
-		Switches: switches, Bots: statusBots{own}, Log: log}
+		Switches: switches, Bots: statusBots{own}, Member: snapshot.CrownMember,
+		MembersRead: snapshot.MembersRead, Log: log}
 	ids := map[string]func(context.Context) (string, error){}
 	for _, home := range cfg.Homes {
 		ids[home] = channelOnce(cfg.MMTeam, home, client)
@@ -53,7 +54,7 @@ func newPiece9(cfg config.Config, log *slog.Logger, client *mm.Client, bots *age
 	// from the bridge's own setting.
 	emoji := &header.Emoji{Exists: func(ctx context.Context) bool { return client.EmojiExists(ctx, header.EmojiName) }}
 	p.writer = &header.Writer{Homes: cfg.Homes, Claims: p.claims, Presence: snapshot, Switches: switches,
-		Console: cfg.ConsoleURL, Emoji: emoji,
+		Member: snapshot.CrownMember, MembersRead: snapshot.MembersRead, Console: cfg.ConsoleURL, Emoji: emoji,
 		Bots: headerBots{own}, Possible: bots.CanHave, ChannelID: func(ctx context.Context, home string) (string, error) {
 			id, ok := ids[home]
 			if !ok {

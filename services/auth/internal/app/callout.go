@@ -21,15 +21,15 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/admin"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/callout"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/mattermost"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/admin"
+	"github.com/dembaca/choirbus/services/auth/internal/callout"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/mattermost"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/theft"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // ErrConfig marks a configuration the service refuses to start with.
@@ -373,8 +373,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
-	brake := callout.NewBrake(s.BrakeFile, func(line string) {
-		log.Warn("emergency brake: a line that is no username holds nobody", "line", line)
+	brake := callout.NewBrake(s.BrakeFile, func(n int, line string) {
+		log.Warn("emergency brake: a line that is neither an anchor nor sub:<sub> holds nobody", "line_no", n, "line", line)
 	})
 	connect := func(url, name string, kp nkeys.KeyPair) (*nats.Conn, error) {
 		return nats.Connect(url, connectOptions(s, url, name, kp, log)...)

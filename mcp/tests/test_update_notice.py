@@ -2,9 +2,9 @@
 
 import json
 
-from mattermost_ai_agent_bus import server
+from choirbus import server
 
-KEY = "ai-agent-bus@ai-agent-bus"
+KEY = "choirbus@choirbus"
 
 
 def _install(home, version, key=KEY, folder=None):

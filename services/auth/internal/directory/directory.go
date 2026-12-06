@@ -192,7 +192,7 @@ func Config(bucket string) jetstream.KeyValueConfig {
 	}
 	return jetstream.KeyValueConfig{
 		Bucket:       bucket,
-		Description:  "ai-agent-bus channel directory (ADR-016); written only by the login service",
+		Description:  "Choirbus channel directory (ADR-016); written only by the login service",
 		History:      5,
 		Storage:      jetstream.FileStorage,
 		MaxValueSize: 256 << 10,

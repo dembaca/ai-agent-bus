@@ -25,11 +25,11 @@ from test_nats_port import ME, FakeNats, _settings, make
 from test_people_over_nats import _att
 from test_planb_piece11 import _events, _on, _person, _queued, _reads, _settle
 
-from mattermost_ai_agent_bus import asks, channel, compose, nats_port, server
-from mattermost_ai_agent_bus.events import PostEvent
-from mattermost_ai_agent_bus.nats_port import NatsEvents, NatsPort, person_id
-from mattermost_ai_agent_bus.natsbus import PersonMessage
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus import asks, channel, compose, nats_port, server
+from choirbus.events import PostEvent
+from choirbus.nats_port import NatsEvents, NatsPort, person_id
+from choirbus.natsbus import PersonMessage
+from choirbus.websocket_inbox import WebSocketInbox
 
 ALICE = "c" * 26  # dembaca's Mattermost account
 MALLORY = "m" * 26  # another person's account, no approver
@@ -271,7 +271,7 @@ async def test_an_unknown_channel_id_or_a_failed_delivery_owes_a_retry(
         return {}
 
     port._people_map = no_ids  # type: ignore[method-assign]
-    with caplog.at_level("WARNING", logger="mattermost_ai_agent_bus.nats_port"):
+    with caplog.at_level("WARNING", logger="choirbus.nats_port"):
         await _outage(port, fake, 20)
     assert history.asked == [] and "home" in port._replay_owed
     assert any("not known" in r.getMessage() for r in caplog.records)

@@ -17,8 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mattermost_ai_agent_bus import stats
-from mattermost_ai_agent_bus.natsbus import (OpenAsk, PresenceCard, agent_name,
+from choirbus import stats
+from choirbus.natsbus import (OpenAsk, PresenceCard, agent_name,
                                              encode_ask_record, encode_presence)
 
 from console_server import config, telemetry

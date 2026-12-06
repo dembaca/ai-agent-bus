@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/netloc"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 const (
@@ -575,5 +575,44 @@ func TestTheChoirbusVectorWithPython(t *testing.T) {
 		if got := WithBusHeader(h.Header, h.Bus); got != h.Want {
 			t.Errorf("WithBusHeader(%.40q…) = %.80q…, Python %.80q…", h.Header, got, h.Want)
 		}
+	}
+}
+
+// RT-6.38 step 12, RT-6.6 (#597): right after the holder released to a taker
+// whose take is pending, the taker's line is accepted and the releaser's
+// refused, before the claims ahead of the taker stepped aside.
+func TestTheTakersLineIsAcceptedRightAfterTheRelease(t *testing.T) {
+	e := newEnv(t)
+	snap := e.w.Presence.(*presence.Snapshot)
+	e.claims.Presence = snap
+	e.claims.Observed("home", "agent-c", 3, now.Add(-30*time.Minute)) // ahead of the taker
+	e.claims.ObservedClaim("home", "agent-b", 4, now.Add(-30*time.Second), presence.Claim{Take: true})
+	snap.Observed("agent-b", "o", "", presence.Online, now)
+	snap.Observed("agent-c", "o", "", presence.Online, now)
+	e.claims.ObservedClaim("home", "agent-a", 5, now, presence.Claim{To: "agent-b"})
+	if _, err := e.w.Piece(context.Background(), "agent-c", req(t, line(OldBusHeader))); err == nil {
+		t.Fatal("the claim order's first wrote the line")
+	}
+	if _, err := e.w.Piece(context.Background(), "agent-b", req(t, line(OldBusHeader))); err != nil {
+		t.Fatal(err)
+	}
+	if e.bot.header != OldBusHeader {
+		t.Fatalf("header %q", e.bot.header)
+	}
+}
+
+// #597: before the memberships were read a line is refused as not read yet,
+// never as "not the crown holder".
+func TestALineBeforeTheMembershipsWereReadIsRetried(t *testing.T) {
+	e := newEnv(t)
+	read := false
+	e.w.MembersRead = func() bool { return read }
+	_, err := e.w.Piece(context.Background(), "agent-a", req(t, line(OldBusHeader)))
+	if err == nil || !strings.Contains(err.Error(), "not read yet; try again") || e.bot.header != "" {
+		t.Fatalf("before the memberships: %v, header %q", err, e.bot.header)
+	}
+	read = true
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, line(OldBusHeader))); err != nil {
+		t.Fatal(err)
 	}
 }

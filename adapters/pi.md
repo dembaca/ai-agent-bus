@@ -10,7 +10,7 @@ against 1.3.0). The extension uses pi's extension API: `pi.registerMcpServer`,
 
 ## Extension (recommended)
 
-[`pi/mattermost-agent-bus.ts`](../pi/mattermost-agent-bus.ts) gives a pi session what
+[`pi/choirbus.ts`](../pi/choirbus.ts) gives a pi session what
 the Claude Code plugin's hooks give: the MCP server and the skill, 🛠 working / 💤 idle
 per turn, drain and sign-off before the agent goes idle, a wake-up for as long as the
 session lives, the context use in the bot's status, and its handoff state and the
@@ -22,7 +22,8 @@ It also splits the run's tokens into task work, bus overhead and coordination
 ADR-017): pi's `context` event gives each model request's messages (without the system
 prompt and the tool docs), `message_end` the answer's `usage` (`input`, `cacheRead`,
 `cacheWrite`, `output`). Bus tools are known by pi's names for them,
-`mcp__ai_agent_bus__<tool>`. When a run settles it posts one `usage` stat with the run's
+`mcp__choirbus__<tool>` (a server still named `ai-agent-bus` in `mcp.json` counts too,
+`mcp__ai_agent_bus__<tool>`). When a run settles it posts one `usage` stat with the run's
 sums, numbers only, including per input type the tokens in front of what the extension
 sees (`h_in`, `h_read`, `h_w`: pi's system prompt and tool docs); it adds no text to the
 context. The stat is sent once and not kept: if that POST fails (no server, a timeout),
@@ -33,15 +34,21 @@ Load it for every project with a symlink (it finds this checkout, its `mcp/` and
 
 ```bash
 mkdir -p ~/.pi/agent/extensions
-ln -s /ABS/PATH/ai-agent-bus/pi/mattermost-agent-bus.ts \
-  ~/.pi/agent/extensions/mattermost-agent-bus.ts
+ln -s /ABS/PATH/choirbus/pi/choirbus.ts \
+  ~/.pi/agent/extensions/choirbus.ts
 ```
 
 or for one project (`.pi/extensions/`, after pi's project trust), as an `extensions`
-path in pi's settings, or for one run with `pi --extension /ABS/PATH/…/pi/mattermost-agent-bus.ts`.
-A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/ai-agent-bus` (`MM_AGENT_BUS_ROOT` alone is refused since 0.106.0)
+path in pi's settings, or for one run with `pi --extension /ABS/PATH/…/pi/choirbus.ts`.
+A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/choirbus` (`MM_AGENT_BUS_ROOT` alone is refused since 0.106.0)
 in pi's environment. It needs no `npm install`: its only import from pi is types.
 `/reload` loads a changed file (after a `git pull` here).
+
+**Coming from ai-agent-bus** (0.110.0 or older): the extension's file is
+`pi/choirbus.ts` (it was `pi/mattermost-agent-bus.ts`), so point the symlink or the
+`extensions` path at the new file and remove the old link; it registers the MCP server
+and the skill as `choirbus`. A server of your own in pi's `mcp.json` is best renamed
+`choirbus` too. The rest is in the [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 ### As a package (package mode)
 
@@ -56,17 +63,17 @@ builds need, with hashes). From 0.110.0 the publishing workflow publishes it on 
 ([operator guide](../docs/operator-guide.md#publishing-the-packages-the-repositorys-owner)).
 Once the release's version is there, install it from npm into a directory of your own
 (`npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<version>`) and link or name its
-`node_modules/@choirbus/pi/mattermost-agent-bus.ts` as above; a directory laid out by hand
-is linked or named as `<out dir>/pi/mattermost-agent-bus.ts`. An
+`node_modules/@choirbus/pi/choirbus.ts` as above; a directory laid out by hand
+is linked or named as `<out dir>/pi/choirbus.ts`. An
 extension whose directory carries `build-info.json` and no `CB_AGENT_BUS_ROOT` naming a
 checkout registers the MCP server as `<python> -I <package>/start.py <commit> <package>
-<environment> mattermost-ai-agent-bus-mcp`, with the interpreter found as for OpenCode, the start OpenCode's plugin uses
+<environment> choirbus-mcp`, with the interpreter found as for OpenCode, the start OpenCode's plugin uses
 ([adapters/opencode.md](opencode.md#as-a-package-package-mode)), hands it
 `CB_RUNNING_COMMIT` and adds the package's skill directory.
 
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
 --require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
-with it), a Python 3.11 or later that `uv python find --system` finds outside a virtual
+with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a virtual
 environment (`uv python install 3.13` installs one), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
 environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
@@ -74,7 +81,7 @@ delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with
 `build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
 or `build-pins.txt` that is missing or holds no hashed pin, the extension adds no server and
 says why in pi's UI; it never starts one without its pins. A `build-info.json` without a
-repository, or with one that is not on `start.py`'s list (today `dembaca/ai-agent-bus`), or
+repository, or with one that is not on `start.py`'s list (today `dembaca/ai-agent-bus` and `dembaca/choirbus`), or
 naming another commit, is refused by `start.py` before any uv or git call, with the reason in `/mcp`. A directory inside a checkout
 (`mcp/pyproject.toml` beside it) is never a package: a `build-info.json` there is
 ignored. A first start that cannot fetch (no network, github.com or PyPI unreachable, a
@@ -105,8 +112,8 @@ pi's terminal — never a token — and marks it shown. A grant that starts afte
 session start comes with the turn-end answer (`/v1/turn-end` carries the same line),
 shown once and marked shown after it went out.
 
-The extension registers the MCP server `ai-agent-bus` for the session (`uv run
---locked --project <checkout>/mcp mattermost-ai-agent-bus-mcp`) and the skill directory.
+The extension registers the MCP server `choirbus` for the session (`uv run
+--locked --project <checkout>/mcp choirbus-mcp`) and the skill directory.
 pi starts the server with its own environment plus `CB_WORKSPACE` (the session's
 directory), an empty `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, and
 `CB_CHANNEL_PUSH=0` (`MM_` beside both, for a server of the previous release), and `UV_PROJECT_ENVIRONMENT` in your cache
@@ -136,9 +143,14 @@ The MCP server logs in through Keycloak in your name. The first time, approve th
 in the browser at that machine: open the link, log in and type the code the extension
 shows in pi's terminal (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-`bus_info`'s `login` carries the login's state with its reason, as the Claude Code
-command `/ai-agent-bus:login` shows it. With every channel on NATS the session registers
-no Mattermost bot and holds no Mattermost token.
+`/choirbus-login` shows the login's state: why, where to approve, a waiting link and
+code and how long they are good for; `/choirbus-login again` asks for a new approval
+(not while one waits, a token is held or a cooldown runs; at most four an hour), as the
+Claude Code command `/choirbus:login` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+Its lines go to pi's notification alone, never into the model's context; without a UI
+(print or RPC mode) it only logs that it ran. `bus_info`'s `login` carries the same.
+With every channel on NATS the session registers no Mattermost bot and holds no
+Mattermost token.
 
 ## The registration secret
 
@@ -152,9 +164,9 @@ extension's, e.g. for a setup the extension cannot express:
 ```json
 {
   "mcpServers": {
-    "ai-agent-bus": {
+    "choirbus": {
       "command": "uv",
-      "args": ["run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp", "mattermost-ai-agent-bus-mcp"],
+      "args": ["run", "--locked", "--project", "/ABS/PATH/choirbus/mcp", "choirbus-mcp"],
       "env": {
         "CLAUDE_CODE_SESSION_ID": "",
         "CLAUDE_PROJECT_DIR": "",
@@ -197,15 +209,15 @@ a shell whose own `PI_SESSION_ID` matches, else they exit 3 with
 `this workspace's MCP server belongs to another session` (#469,
 [RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 pi gives the agent's shell no session id, so use the bus tools; a binary file cannot be
-attached until [#474](https://github.com/dembaca/ai-agent-bus/issues/474) (`attach` takes text).
+attached until [#474](https://github.com/dembaca/choirbus/issues/474) (`attach` takes text).
 
 ## Without the extension
 
 pi's MCP support carries the tools with a server in `mcp.json` (above); nothing then
 wakes an idle session, and presence, drain and sign-off are the agent's: point pi at the
-whole skill directory, [`skills/ai-agent-bus/`](../skills/ai-agent-bus/)
+whole skill directory, [`skills/choirbus/`](../skills/choirbus/)
 (an entry in `skills` of pi's settings), and read
-[`runtime-no-hooks.md`](../skills/ai-agent-bus/runtime-no-hooks.md).
+[`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md).
 
 ## Reachability
 

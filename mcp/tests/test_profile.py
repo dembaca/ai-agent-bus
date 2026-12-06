@@ -5,8 +5,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import profile
-from mattermost_ai_agent_bus.client import MattermostAdapter
+from choirbus import profile
+from choirbus.client import MattermostAdapter
 
 NAMES = [f"user{i}" for i in range(12)]
 

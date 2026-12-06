@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
 import { clock, since } from "../clock"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, askerName, harnessLabel, isOpen, stateClass, tokenCount,
+  NO_AGENT_ROW, NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
+  rowTokensToday, stateClass, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { CrownIcon } from "./icons"
@@ -11,6 +12,13 @@ import { MarkdownInline } from "./markdown"
 import "./Detail.css"
 
 type Fail = (what: string, error: unknown) => void
+
+/** How long the agent's bus has run: from the start its presence states (`since`, #367);
+ * n/a when an older MCP server states none, never a made-up time. */
+const busAge = (at: number | null): string => (at === null ? "n/a" : since(at))
+
+/** The bus-start time as the detail's facts show it: the bus's start (#367), n/a when not stated. */
+const helloFact = (at: number | null): string => (at === null ? "n/a" : `${clock(at)} · ${busAge(at)} ago`)
 
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
  * points 3 and 6): the full card, the task rows it holds, the session's age,
@@ -57,9 +65,9 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
         </div>
         {card && (
           <span className="detail__sub">
-            {harnessLabel(card.harness)} · {card.model || "model n/a"} · for {card.for}
+            {harnessAndModel(card)} · for {card.for}
             {card.autonomous && " (autonomous)"} · {card.version ? `version ${card.version}` : "version n/a"}
-            {" "}· on the bus for {since(card.helloAt)}
+            {" "}· on the bus for {busAge(card.helloAt)}
           </span>
         )}
       </div>
@@ -146,7 +154,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
 }
 
 /** The agent's numbers of the last 24 hours (#201, `GET /v1/agent-stats`):
- * tokens with the split by type, posts, wakes and tool calls. `row`: undefined
+ * tokens (in input-token equivalents, as the stats page counts, and raw) with the split by type, posts, wakes and tool calls. `row`: undefined
  * while none was read, null when the agent has none (another owner's, not
  * running now, or an own one before its first STATS part). A number no part states is n/a, never 0; no share of the
  * overhead is computed here (its sums cover only the parts that state it). */
@@ -154,8 +162,10 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
   const tok = row?.tok24h ?? null
   const n = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : String(v))
   const t = (v: number | null | undefined) => tokenCount(v ?? null)
-  const facts: Array<[string, string]> = row ? [
-    ["tokens", t(tok?.all)],
+  const day = rowTokensToday(row)
+  const facts: Fact[] = row ? [
+    equivalentsFact(day),
+    ["tokens (raw)", t(tok?.all)],
     ["input", t(tok?.in)],
     ["cache read", t(tok?.read)],
     ["cache write 5 m", t(tok?.w5m)],
@@ -169,12 +179,12 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
     <section className="panel detail__facts" aria-label="Today">
       <h2 className="section-title">Today</h2>
       {row === undefined && <p className="muted small">Not read yet.</p>}
-      {row === null && <p className="muted small">{NO_STATS_ROW} {STATS_ROWS_NOTE}</p>}
+      {row === null && <p className="muted small">{NO_AGENT_ROW}</p>}
       {row && (
         <>
           <dl>
-            {facts.map(([k, v]) => (
-              <div key={k} className="detail__fact"><dt>{k}</dt><dd>{v}</dd></div>
+            {facts.map(([k, v, title]) => (
+              <div key={k} className="detail__fact"><dt>{k}</dt><dd title={title}>{v}</dd></div>
             ))}
           </dl>
           <p className="muted small detail__today-note">
@@ -200,7 +210,7 @@ function Facts({ card }: { card: AgentCard }) {
     ["context", card.ctx === null ? "n/a" : `${card.ctx} %`],
     ["limits / cost", card.limits ?? "n/a"],
     ["version", card.version || "n/a"],
-    ["HELLO", `${clock(card.helloAt)} · ${since(card.helloAt)} ago`],
+    ["On the bus since", helloFact(card.helloAt)],
     ["last post", card.lastPostAt === null
       ? <span className="muted small">{NO_LAST_POST}</span>
       : `${clock(card.lastPostAt)} · ${since(card.lastPostAt)} ago`],

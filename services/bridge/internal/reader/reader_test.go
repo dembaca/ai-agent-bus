@@ -2,8 +2,10 @@ package reader
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,8 +13,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/store"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
 type sink struct {
@@ -21,7 +23,12 @@ type sink struct {
 }
 
 func (s *sink) Create(_ context.Context, _, text, root string, props map[string]any) (string, error) {
-	id, _ := props["a2a.nats_id"].(string)
+	id := ""
+	for k, v := range props { // the a2a. or x_ prefix
+		if strings.HasSuffix(k, "nats_id") {
+			id, _ = v.(string)
+		}
+	}
 	s.got <- [3]string{text, root, id}
 	return "mm-" + id, nil
 }
@@ -81,7 +88,7 @@ func start(t *testing.T, nc *nats.Conn, js jetstream.JetStream, kv *store.KV,
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	m := &mirror.Mirror{Home: "home", Prefix: "a2a.", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Sink: s, Store: kv, Links: mirror.LinksNone{}}
+		Sink: s, Store: kv, Links: mirror.LinksNone{}, Owners: noOwners{}, Usernames: noOwners{}, Answers: kv}
 	r := &Reader{Home: "home", Deliver: "deliver.bridge.home", Stream: "BUS", Log: m.Log, Mirror: m,
 		Store: kv, Prefix: "bus", PropsPrefix: "a2a.", Ready: make(chan struct{})}
 	go func() {
@@ -278,5 +285,75 @@ func TestAPersonsEventIsRememberedNeverMirroredBack(t *testing.T) {
 	}
 	if seq, ok, err := kv.Seq(context.Background(), "home", person); err != nil || !ok || seq != 1 {
 		t.Fatalf("the person's post's sequence: %d %v %v", seq, ok, err)
+	}
+}
+
+// noOwners is account records read to their end that bind no anchor: a
+// console answer's note shows the anchor itself.
+type noOwners struct{}
+
+func (noOwners) Owner(string) string                              { return "" }
+func (noOwners) CaughtUp() bool                                   { return true }
+func (noOwners) Username(context.Context, string) (string, error) { return "", nil }
+
+func answerBody(ask int, choice string) []byte {
+	return []byte(fmt.Sprintf(`{"v":1,"kind":"answer","ask":%d,"choice":%q,"card":"%s","name":"Mallory"}`,
+		ask, choice, strings.Repeat("ab", 32)))
+}
+
+// RT-6.42 step 14 (#285, RISK-12): the home's consumer with its third filter
+// delivers a person's answer from the console; the bridge notes it in the
+// ask's thread, once per changed answer, and a bound person's reaction in the
+// chat counts as their last answer until it is taken back.
+func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
+	nc, js := lab(t)
+	if _, err := js.CreateOrUpdateConsumer(context.Background(), "BUS", jetstream.ConsumerConfig{
+		Name: "bridge_home", Durable: "bridge_home",
+		FilterSubjects: []string{"bus.ch.home.*", "bus.hu.home.*", "bus.ans.home.*"},
+		DeliverSubject: "deliver.bridge.home", DeliverPolicy: jetstream.DeliverNewPolicy,
+		AckPolicy: jetstream.AckExplicitPolicy, AckWait: 2 * time.Second, MaxAckPending: 8,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	kv := operatorBucket(t, nc, js)
+	s := &sink{got: make(chan [3]string, 8), react: make(chan string, 4)}
+	cancel, _ := start(t, nc, js, kv, s)
+	defer cancel()
+	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"may I?"}`)
+	until(t, s, mirror.SenderMark+"**agent-a**\n\nmay I?")
+	mustPublish(t, nc, "bus.ans.home.alice~k", string(answerBody(1, "go")))
+	note := until(t, s, "")
+	if !strings.HasPrefix(note[0], "answered in the console by `alice.k`: go at ") || note[1] != "mm-n1:home:1" ||
+		note[2] != "n1:home:2" || strings.Contains(note[0], "Mallory") {
+		t.Fatalf("the note: %+v", note)
+	}
+	// a person's post the bridge carried stands for an ask with a Mattermost id
+	person := "q1w2e3r4t5y6u7i8o9p0a1s2d3"
+	mustPublish(t, nc, "bus.hu.home.alice~k", `{"v":1,"kind":"post","text":"x","name":"alice","mm":"`+person+`","files":0}`)
+	// alice's 👍 on it in the chat, then the console's go: the same answer, no note
+	mustPublish(t, nc, "bus.hu.home.alice~k", `{"v":1,"kind":"reaction","emoji":"+1","name":"alice","mm":"`+person+`","ref":3}`)
+	mustPublish(t, nc, "bus.ans.home.alice~k", string(answerBody(3, "go")))
+	// and the console's no: a note in that post's thread
+	mustPublish(t, nc, "bus.ans.home.alice~k", string(answerBody(3, "no")))
+	note = until(t, s, "")
+	if !strings.HasPrefix(note[0], "answered in the console by `alice.k`: no at ") || note[1] != person {
+		t.Fatalf("the changed answer's note: %+v", note)
+	}
+	// her 👎 in the chat, taken back, then the console's no again: a change
+	mustPublish(t, nc, "bus.hu.home.alice~k", `{"v":1,"kind":"reaction","emoji":"-1","name":"alice","mm":"`+person+`","ref":3}`)
+	mustPublish(t, nc, "bus.hu.home.alice~k", `{"v":1,"kind":"unreaction","emoji":"-1","name":"alice","mm":"`+person+`","ref":3}`)
+	mustPublish(t, nc, "bus.ans.home.alice~k", string(answerBody(3, "no")))
+	note = until(t, s, "")
+	if !strings.HasPrefix(note[0], "answered in the console by `alice.k`: no at ") || note[1] != person {
+		t.Fatalf("the note after a reaction taken back: %+v", note)
+	}
+	select {
+	case again := <-s.got:
+		t.Fatalf("one note too many: %+v", again)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if a, ok, err := kv.Answer(context.Background(), "home", 3, "alice~k"); err != nil || !ok ||
+		a != (mirror.Answer{Post: person, Choice: "no", Noted: true}) {
+		t.Fatalf("the last answer kept: %+v %v %v", a, ok, err)
 	}
 }

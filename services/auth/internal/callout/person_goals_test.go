@@ -8,7 +8,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 )
 
 // RT-6.46 step 4, decision 9 (0.108.0): a person's login makes one goals consumer on GOALS for
@@ -289,12 +289,12 @@ func TestAPersonWhoLosesTheLastChannelIsDeniedAndTheStaleConsumerGoes(t *testing
 // A Consumers that does not offer EnsurePersonGoals gives no login the goals.
 type noGoalsConsumers struct{ m *consumers.Manager }
 
-func (n noGoalsConsumers) ReconcileGoals(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) (bool, error) {
-	return n.m.ReconcileGoals(ctx, agent, owner, anchor, channels, home, since)
+func (n noGoalsConsumers) ReconcileGoals(ctx context.Context, agent, owner string, id consumers.Identity, channels []string, home string, since map[string]uint64) (bool, error) {
+	return n.m.ReconcileGoals(ctx, agent, owner, id, channels, home, since)
 }
 
-func (n noGoalsConsumers) EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error {
-	return n.m.EnsurePerson(ctx, person, anchor, login, channels, maxLogins)
+func (n noGoalsConsumers) EnsurePerson(ctx context.Context, person string, id consumers.Identity, login string, channels []string, maxLogins int) error {
+	return n.m.EnsurePerson(ctx, person, id, login, channels, maxLogins)
 }
 
 func TestAConsumersWithoutTheGoalsMethodGivesNoPersonTheGoals(t *testing.T) {

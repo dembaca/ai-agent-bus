@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from mattermost_ai_agent_bus import config, entry, hookapi, owners, sandbox, session_file, stats
+from choirbus import config, entry, hookapi, owners, sandbox, session_file, stats
 
 SECRET = "s3cret-value-never-shown"
 
@@ -373,7 +373,7 @@ def test_the_endpoint_file_is_read_under_either_name():
 def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
     """A downgrade: the newer version wrote both keys, the older one appends its
     old key later. The last line of either spelling wins, for both twins, as
-    mm_kv in bin/mm-agent-lib.sh reads it (tests/hooks/test_env_names.py)."""
+    cb_kv in bin/choirbus-lib.sh reads it (tests/hooks/test_env_names.py)."""
     p = tmp_path / "s.env"
     p.write_text("CB_SESSION_PID=10\nMM_SESSION_PID=10\nMM_SESSION_PID=20\n")
     data = session_file.parse(p)

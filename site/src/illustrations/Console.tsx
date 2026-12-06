@@ -79,7 +79,6 @@ export default function Console({ theme }: { theme: Theme }) {
             lead={<Views />}
             toolbar={
               <span className="cn-preview">
-                <Badge tone="neutral">Read only</Badge>
                 <Badge tone="warning">Preview</Badge>
               </span>
             }
@@ -92,7 +91,7 @@ export default function Console({ theme }: { theme: Theme }) {
                   align="end"
                   states={{
                     waiting: <Badge tone="warning">Waits on you</Badge>,
-                    answered: <Badge tone="success">Answered in the chat</Badge>,
+                    answered: <Badge tone="success">Answered: go</Badge>,
                   }}
                 />
               </div>

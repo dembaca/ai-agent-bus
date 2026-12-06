@@ -17,8 +17,8 @@ import pytest
 from fakes import FakeBus, FakeRegistrar
 from test_nats_port import _settings
 
-from mattermost_ai_agent_bus import server, session_file, stats
-from mattermost_ai_agent_bus.nats_port import NatsPort
+from choirbus import server, session_file, stats
+from choirbus.nats_port import NatsPort
 
 VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CB_WORKSPACE",
         "OPENCODE_SESSION_ID", "PI_SESSION_ID")

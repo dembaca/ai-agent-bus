@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from mattermost_ai_agent_bus import askroute, asks, channel, gate, lease, mandate, server
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import Channel, ChannelUser
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+from choirbus import askroute, asks, channel, gate, lease, mandate, server
+from choirbus.client import post_of
+from choirbus.model import Channel, ChannelUser
+from choirbus.websocket_inbox import ClassifiedEvent
 
 from fakes import BOT, WORK, FakeChat
 

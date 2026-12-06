@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus.natsbus import encode_claim
+from choirbus.natsbus import encode_claim
 
 from console_server import goals
 from console_server.goals import GoalBook, Refused, decode_record
@@ -198,7 +198,7 @@ def test_only_the_homes_in_view_and_the_scopes_homes_are_shown() -> None:
 def test_a_home_that_drops_out_of_view_drops_off_the_page() -> None:
     """RT-6.43 step 13: shown while the presence consumer delivers the home; once its
     memberships are older than 24 h it is no home in view and its goals go."""
-    from mattermost_ai_agent_bus import natsbus
+    from choirbus import natsbus
     v = view_with(("goals.ops.v1", record("ops", NOW, goal("audit"), by=B)))
     assert keys(answer(v, "dion")) == ["ops/audit"]
     later = NOW + natsbus.MAX_AGE_SEC + 60

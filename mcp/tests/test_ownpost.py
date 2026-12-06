@@ -7,9 +7,9 @@ import json
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import a2a, compose, ownpost, server
-from mattermost_ai_agent_bus.client import MattermostAdapter, post_of
-from mattermost_ai_agent_bus.model import Me
+from choirbus import a2a, compose, ownpost, server
+from choirbus.client import MattermostAdapter, post_of
+from choirbus.model import Me
 
 UID, WORK, DM = "u" * 26, "w" * 26, "d" * 26
 
@@ -69,7 +69,7 @@ def _bye_client(monkeypatch, seen, status=200):
         return httpx.Response(status, json={"id": "bye1", "create_at": 5000, **seen[-1][2]})
 
     real = httpx.Client
-    monkeypatch.setattr("mattermost_ai_agent_bus.client.httpx.Client",
+    monkeypatch.setattr("choirbus.client.httpx.Client",
                         lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     return MattermostAdapter(base_url="https://mm.example", token="tok")
 
@@ -143,7 +143,7 @@ def test_the_exit_handler_says_bye_before_it_unregisters(monkeypatch):
 def test_unregistering_removes_the_file(monkeypatch):
     _file("IDLE")
     real = httpx.Client
-    monkeypatch.setattr("mattermost_ai_agent_bus.client.httpx.Client", lambda **kw: real(
+    monkeypatch.setattr("choirbus.client.httpx.Client", lambda **kw: real(
         transport=httpx.MockTransport(lambda req: httpx.Response(
             200, json={"id": UID, "username": "agent-x"})), **kw))
     c = MattermostAdapter(base_url="https://mm.example", token="tok",
@@ -172,8 +172,8 @@ async def test_an_addressed_delivery_ends_the_sign_off(client, monkeypatch):
     or (with the crown) a human's task handed to the agent means something
     changed on the bus since its IDLE; a gated mention, an agent's fyi post
     or a stall event does not. The next own post clears it."""
-    from mattermost_ai_agent_bus import lease
-    from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+    from choirbus import lease
+    from choirbus.websocket_inbox import ClassifiedEvent
 
     async def my_id(_client):
         return UID
