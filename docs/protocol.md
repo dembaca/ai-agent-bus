@@ -409,13 +409,13 @@ answers `{"state": …}`:
 | 202 | `sent` | Published; no sign from the agent in time, or none possible (an ask without answers of its own records no chosen answer). Whether it counts is the asking server's decision |
 | 400 | `body` | Not the request's form (`why` names the rule) |
 | 403 | `cross_site` | Not the page's own fetch |
-| 403 | `login_stale` | The login is older than 10 minutes; `login` names `/login?fresh=1` |
+| 403 | `login_stale` | The login is older than 10 minutes, the credential's answer right ended (`answer_until`), or NATS refused the publish (#628); `login` names `/login?fresh=1` |
 | 404 | `unknown` | No open ask over NATS the person may answer |
 | 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id) |
 | 410 | `expired` | Older than 24 h |
 | 413, 415 | `body`, `media_type` | Over 512 bytes, not JSON |
 | 429 | `rate` | Over a bound |
-| 503 | `unavailable` | No live connection: nothing was sent |
+| 503 | `unavailable` | No live connection, or NATS refused something the console cannot tell apart from this publish: nothing counts as sent |
 
 `/v1/asks` hands with each card its `sha256` (this hash, over the record's ask), `cut` and
 `console_answer` (whether the console may answer it, a hint the route checks again). An ask
@@ -532,8 +532,8 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 | Connect nkey | A key pair per login, made by the console's server; it signs the server's nonce |
 | Name | `<CB_AUTH_PERSON_PREFIX><anchor>`, default `person-`, the anchor the directory holds for the token's `sub` with `.` written as `~` |
 | `<login>` | The login's whole public key, in lower case (56 characters): no other login's token can be ground |
-| Rights | Publish only `notice.confirm.<anchor>.<login>`, the owner's "Seen" on their own theft notice (RT-6.34), and `<bus>.ans.<home>.<anchor>`, an answer to an ask (#285), for each home of an agent that is the person's or trusts them directly by the login service's trust index, read at every issue; at most 1024 bytes a publish; subscribe only on `deliver.person.<login>.>`; 15 minutes |
-| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …}`, the anchor in its subject form (as an ask's `human`). The console takes the name and anchor from it, never from the token. Only this login's consumer filters on the subject |
+| Rights | Publish only `notice.confirm.<anchor>.<login>`, the owner's "Seen" on their own theft notice (RT-6.34), and `<bus>.ans.<home>.<anchor>`, an answer to an ask (#285), for each home of an agent that is the person's or trusts them directly by the login service's trust index, read at every issue, and only while the token's `auth_time` lies less than 600 s before the issue and at most 60 s after it (#628); at most 1024 bytes a publish; subscribe only on `deliver.person.<login>.>`; 15 minutes, or until `auth_time` + 600 s when it carries an answer subject |
+| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. Only this login's consumer filters on the subject |
 | Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 365 days back; one on the notices bucket `KV_BUS_NOTICES`, delivering to `deliver.person.<login>.notices` the records of the person's own anchor (`$KV.BUS_NOTICES.<anchor in hex>.<key>`), last per notice; their names are the service's own business. All ack none, gone 15 minutes after nobody listens |
 | Renewal | Connect again with the same key and a fresh access token, also on every NATS reconnect (it runs the callout again): the consumers keep their position while the visible channels are the same |
 | Refused | Another client's token, one whose `aud` names both clients, an expired one, one without the operators' group, a `sub` without an anchor in the directory, a new login above `CB_AUTH_PERSON_MAX_LOGINS` (default 8) of one person: no credential, the reason in the login service's log |

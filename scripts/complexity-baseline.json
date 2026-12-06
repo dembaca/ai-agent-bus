@@ -11,8 +11,6 @@
   "console/server/src/console_server/fleet.py::on_notice": [16],
   "console/server/src/console_server/httpd.py::_serve": [22],
   "console/server/src/console_server/metrics_service.py::_run": [17],
-  "console/server/src/console_server/nats_read.py::_loop": [21],
-  "console/server/src/console_server/nats_read.py::decode_record": [20],
   "console/server/src/console_server/notices.py::decode_record": [25],
   "console/server/src/console_server/stats_view.py::_activity": [17],
   "console/server/src/console_server/stats_view.py::_reports": [26],

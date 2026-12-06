@@ -6,7 +6,7 @@ the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
 `GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`, `/v1/goals`,
-`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `POST /v1/asks/answer` (a person's answer to an agent's open ask over NATS, RT-6.43 step 14: the page's own Origin only, JSON of at most 512 bytes, a Keycloak login of at most 10 minutes (the access token's `auth_time`; else 403 `login_stale` and `/login?fresh=1`, which asks for the password again), an ask the person may answer, its card hash and choice, six a minute per person and one per ten seconds per ask; published on `<bus>.ans.<home>.<anchor>` with the login's own connection, 200 once the agent's record shows it, 202 before; **a captured console server can answer as every operator logged in**, RISK-12), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
+`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `POST /v1/asks/answer` (a person's answer to an agent's open ask over NATS, RT-6.43 step 14: the page's own Origin only, JSON of at most 512 bytes, a Keycloak login of at most 10 minutes (the access token's `auth_time`; else 403 `login_stale` and `/login?fresh=1`, which asks for the password again), an ask the person may answer, its card hash and choice, the credential's own answer right, by the `answer_until` of the login's record (else 403 `login_stale`: the login service grants it only within 10 minutes of a Keycloak login and ends it there, #628), six a minute per person and one per ten seconds per ask; published on `<bus>.ans.<home>.<anchor>` with the login's own connection, 200 once the agent's record shows it, 202 before; a publish NATS refuses 403 `login_stale`, never 202; **a captured console server can answer as every operator who logged in with the password within the last 10 minutes**, RISK-12), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
 bounded — no agent, owner or home) — and with it the built browser app.
@@ -42,9 +42,16 @@ name: it subscribes to `deliver.person.<login>.presence`, `.stats` and
 `.notices` by their literal names (`<login>`: the login's whole public key, lower case)
 and learns the name and anchor from the login's own record, which the
 service writes at each issue on `presence.person.<login>.v1`
-(`{"v":1,"name","anchor","iat","exp"}`, the anchor in its subject form)
-and which arrives with the presence lines; its `exp` is that credential's
-end, and the renewal comes five minutes before it at the latest. Until
+(`{"v":1,"name","anchor","iat","exp","answer_until"}`, the anchor in its
+subject form, `answer_until` the end of the credential's answer right, its
+`exp` when it carries one, else 0; a record without it, from a login service
+before 0.111.0, is read too) and which arrives with the presence lines; its
+`exp` is that credential's end, and the renewal comes five minutes before it
+at the latest, never sooner than a minute after the connect. A credential
+whose answer right ends with it (the login service caps it at the end of
+the login's 10 minutes, #628) is renewed at its `exp` instead: inside the
+window every renewal would get the same end; the one at its end gets a
+credential without the right, after a short reconnect. Until
 the record arrives the reading says `waiting: …`, and after 30 s without
 it says so — no
 inbox, no JetStream call, nothing published. Each session has its own

@@ -306,6 +306,40 @@ async def test_an_answer_goes_out_on_the_own_ans_subject_and_is_confirmed(rig) -
     assert len(got) == 1
 
 
+async def test_an_answer_the_server_refuses_is_refused_not_sent(rig) -> None:
+    """#628 through the real server: a credential without the answer right in a home (a
+    stale login's has none at all) publishes there, the server refuses it, and its -ERR
+    reaches the reader before the flush returns: `refused`, never `sent`. The home it may
+    answer in still goes out."""
+    from console_server import answers
+
+    admin: NatsClient = rig["admin"]
+    r: PersonReader = rig["good"]
+    await make_consumers(admin, r)
+    await publish_record(admin, r)
+    r.renew_sec = 600.0
+    r.start()
+    await until(lambda: r.anchor == "dion", what="the own record")
+    got: list[str] = []
+
+    async def seen(msg) -> None:
+        got.append(msg.subject)
+
+    await admin.subscribe("bus.ans.>", cb=seen)
+    await admin.flush()
+
+    def req(home: str) -> answers.Request:
+        return answers.decode_request(json.dumps({"ask": f"n1:{home}:7", "choice": "go",
+                                                  "card": "c" * 64}).encode())
+
+    assert await r.answer(req("ops"), "Dion") == "refused"
+    assert await r.answer(req("dev"), "Dion") == "sent"
+    await until(lambda: got == ["bus.ans.dev.dion"], what="the allowed answer")
+    assert await r.answer(req("ops"), "Dion") == "refused"
+    await asyncio.sleep(0.2)
+    assert got == ["bus.ans.dev.dion"]
+
+
 async def test_a_line_with_hourly_buckets_passes_the_real_stream(rig) -> None:
     """#290, RT-6.43 steps 7 and 8: a part with `post_hours` for a whole day, every bus word
     in every hour, as the MCP server publishes it (stats.nats_body), passes the STATS

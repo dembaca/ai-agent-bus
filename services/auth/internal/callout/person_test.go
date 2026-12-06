@@ -136,10 +136,13 @@ func (c *cl) personPath() *fakePersons {
 	return fp
 }
 
-// consoleToken is an access token of the console's client for owner.
+// consoleToken is an access token of the console's client for owner, from a
+// Keycloak login of this moment (`auth_time` now, #628); edit may change or
+// delete it.
 func (c *cl) consoleToken(owner string, edit func(jwt.MapClaims)) string {
 	return c.realm.Token(owner, func(m jwt.MapClaims) {
 		m["azp"], m["aud"], m["groups"] = consoleClient, []string{consoleClient}, []string{operators}
+		m["auth_time"] = time.Now().Unix()
 		if edit != nil {
 			edit(m)
 		}

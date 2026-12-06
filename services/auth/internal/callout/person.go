@@ -32,13 +32,16 @@ import (
 // the owner's go of 2026-11-29), and on <bus>.ans.<home>.<anchor>, an answer
 // to an ask, for each home where an agent that is the person's or trusts the
 // person directly asks (issue 285, the owner's go of 2026-11-29, ask
-// n1:ai-agent-bus-dev:2341; Persons.Answerable). The asking agent's MCP server
+// n1:ai-agent-bus-dev:2341; Persons.Answerable), but only from a Keycloak
+// login of the last AnswerLoginWindow, and such a credential ends when the
+// window does (#628, answerRight). The asking agent's MCP server
 // checks the answer (RT-6.11, the MCP side in PR #392). No JetStream API, no inbox: what the
 // person reads comes from three push consumers the login service makes for
 // that login (consumers.EnsurePerson), so whoever takes over the console's
 // server can read what the person reads, mark that person's own notices seen
-// and answer, as that person, the asks of agents that trust them, and do
-// nothing else (RISK-12, RISK-14). The console never derives the person's name: at each issue
+// and, for people who signed in again within the window, answer, as that
+// person, the asks of agents that trust them, and do nothing else (RISK-12,
+// RISK-14). The console never derives the person's name: at each issue
 // the service writes the login's own record (PersonRecord) on
 // consumers.PersonRecordSubject, which only that login's consumer delivers.
 
@@ -201,6 +204,44 @@ const RelayToken = "relay"
 // is the larger of the two, the smallest that covers both.
 const MaxAnswer = 1024
 
+// The answer right's window (RT-6.43 step 2, #628, the addition to ADR-015):
+// a person's credential carries an answer subject only while the Keycloak
+// login it comes from (the token's `auth_time`, which a refresh keeps) is
+// less than AnswerLoginWindow old, or at most AnswerLoginSkew ahead of this
+// service's clock, and it ends when the window does. The console's
+// answers.LOGIN_FRESH_SEC and LOGIN_SKEW_SEC are the same numbers (a test
+// reads both sides); the console's check is the friendlier first word, this
+// one the gate.
+const (
+	AnswerLoginWindow = 600 * time.Second
+	AnswerLoginSkew   = 60 * time.Second
+)
+
+// answerRight is what a person's credential may answer: the homes of the
+// directory's answerable ones that are channel tokens, the credential's
+// expiry and the right's end (Unix seconds). With a fresh login and at least
+// one home, the expiry is capped at the window's end and the right ends with
+// the credential; otherwise no home, the expiry Lifetime from now, and 0. A
+// token without `auth_time` never answers (fail closed) and says so in the
+// log, once per issue.
+func (s *Service) answerRight(id token.Identity, homes []string, now time.Time) (granted []string, exp, until int64) {
+	exp = now.Add(Lifetime).Unix()
+	if id.AuthTime.IsZero() {
+		s.log.Warn("auth callout", "event", "console token without auth_time: no answer right", "sub", id.Subject)
+		return nil, exp, 0
+	}
+	end := id.AuthTime.Add(AnswerLoginWindow)
+	if now.Sub(id.AuthTime) < -AnswerLoginSkew || !now.Before(end) {
+		return nil, exp, 0
+	}
+	granted = slices.DeleteFunc(slices.Clone(homes), func(h string) bool { return checkToken(h) != nil })
+	if len(granted) == 0 {
+		return nil, exp, 0
+	}
+	exp = min(exp, end.Unix())
+	return granted, exp, exp
+}
+
 // AnswerSubject is the subject a person with the anchor token tok answers on
 // in home.
 func AnswerSubject(bus, home, tok string) string {
@@ -234,6 +275,10 @@ type PersonRecord struct {
 	Anchor string `json:"anchor"`
 	IAT    int64  `json:"iat"`
 	Exp    int64  `json:"exp"`
+	// AnswerUntil is when the credential's answer right ends (Unix seconds,
+	// RT-6.43 step 2, #628): its Exp when it carries one, else 0. The console
+	// refuses an answer from then on without publishing it.
+	AnswerUntil int64 `json:"answer_until"`
 }
 
 // personConsumers makes the login's consumers and, when this login did not make or check its
@@ -338,13 +383,15 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
 	}
-	who = append(who, "answer_homes", homes)
+	// Only from a fresh Keycloak login, and never past its window (#628).
+	homes, exp, answerUntil := s.answerRight(id, homes, now)
+	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
-	uc.Expires = now.Add(Lifetime).Unix()
+	uc.Expires = exp
 	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes)
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes or an
@@ -374,7 +421,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, err
 	}
 	if at, _ := s.attestHooks(); at != nil {
-		body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: uc.Expires})
+		body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: uc.Expires,
+			AnswerUntil: answerUntil})
 		if err := at.Publish(ctx, consumers.PersonRecordSubject(s.cfg.Subjects.Presence, login), body); err != nil {
 			return "", who, fmt.Errorf("the login's record: %w", err)
 		}

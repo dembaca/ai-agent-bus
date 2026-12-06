@@ -8013,6 +8013,47 @@ What the build decided where the text above left it open:
   without case, so `Agent-Skills` and `claude-official-bus` are refused too. It is checked also without a repository: a
   wrong name stops the start.
 
+**Addition, 2026-12-06: the answer right only from a fresh login** (#628; plan in the
+issue, its shape agreed with the coordinator in n1:ai-agent-bus-dev:10278; built in
+0.111.0). The 2026-12-05 addition's recent login (open question 1) was a check of the
+console's server alone: a captured server skips it, and every credential it held could
+answer for as long as the person stayed logged in.
+
+- **The gate is the login service's.** A person's credential carries an answer subject
+  (`<bus>.ans.<home>.<anchor>`) only while the token's `auth_time` (the Keycloak login,
+  which a refresh keeps) lies less than 600 s before the check and at most 60 s after
+  it (`callout.AnswerLoginWindow`, `AnswerLoginSkew`). Such a credential ends at
+  `auth_time` + 600 s instead of 15 minutes, so the right never outlives the window; a
+  token without `auth_time` never gets it (fail closed, one log line per issue). A
+  credential without the right is issued as before, without any `<bus>.ans` subject.
+- **The console's check stays,** as the first and friendlier word: the same numbers
+  (`answers.LOGIN_FRESH_SEC`, `LOGIN_SKEW_SEC`), pinned equal to the login service's by a
+  test on each side. The login's own record gains `answer_until` (the right's end, its
+  `exp` when it carries one, else 0), and the console refuses from then on before it
+  publishes.
+- **A refused publish is never "sent".** NATS reports a publish it refuses only to the
+  client's error callback; the console tells its own answer's refusal from it and
+  answers 403 `login_stale` (503 when it cannot tell), never 202.
+- **The renewal** of a credential that ends with the window comes at its end, not five
+  minutes before: inside the window every renewal would get the same end. The reading
+  reconnects once there, since no credential issued inside the window outlives it. A
+  connect refused there (a login service restarting, a credential that arrives expired)
+  is retried for 5 minutes past that end, the margin an ordinary credential has before
+  its own.
+- **What it bounds** (RISK-12): a captured console server can answer only as the people
+  whose Keycloak login is less than 10 minutes old, and only until that window ends.
+  `auth_time` is the Keycloak session's: any password login in that Keycloak session,
+  also for another application of the realm, renews it, and the server's refresh tokens
+  then carry the new time. So a captured server that holds a person's refresh token gets
+  the right back whenever that person signs in anywhere in the realm, without touching
+  the console.
+- **Mixed versions, one way only:** the record's new field makes a console server
+  before 0.111.0 drop the login's own record (it decodes exactly five fields) and read
+  the person as without one, while a 0.111.0 console server reads the record with or
+  without `answer_until`. So the console server is updated first, then the login
+  service. The gate holds only once every login service replica runs 0.111.0: an older
+  one still issues 15-minute credentials with the right.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted (2026-11-23) by the owner (ask

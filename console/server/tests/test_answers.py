@@ -8,7 +8,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -106,15 +108,19 @@ class Reader:
         self.view, self.anchor = view, anchor
         self.sent: list[tuple[Request, str]] = []
         self.ok = True
+        self.refused = False         # NATS refuses the publish (#628)
+        self.answer_until: int | None = None
         self.on_send: Any = None
 
-    async def answer(self, r: Request, name: str) -> bool:
+    async def answer(self, r: Request, name: str) -> str:
         if not self.ok:
-            return False
+            return "unavailable"
+        if self.refused:
+            return "refused"
         self.sent.append((r, name))
         if self.on_send is not None:
             self.on_send()
-        return True
+        return "sent"
 
 
 def view_of(fleet: Fleet, anchor: str = "dion") -> tuple[View, Reader]:
@@ -445,6 +451,60 @@ async def test_nothing_sent_is_no_repeat(console, monkeypatch) -> None:
     assert (await post(console, body_of()))[0] == 503
     reader.ok = True
     assert (await post(console, body_of()))[0] == 202 and len(reader.sent) == 1
+
+
+async def test_a_credential_without_the_right_is_refused_before_the_publish(console,
+                                                                          monkeypatch) -> None:
+    """#628, RT-6.43 step 14: a fresh login by the console's own check, but its credential's
+    record says the answer right ended (`answer_until` passed) or never came (0): 403
+    `login_stale` with the fresh login's path, nothing published. Still in it, or a record
+    that names none (a login service before 0.111.0): the answer goes out."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
+    for until in (int(time.time()) - 1, 0):
+        reader.answer_until = until
+        status, doc = await post(console, body_of())
+        assert (status, doc) == (403, {"state": "login_stale", "login": "/login?fresh=1"}), until
+    assert reader.sent == []
+    assert view.answer_right(now=100.0) is False and view.answer_right(now=99.0) is False
+    reader.answer_until = int(time.time()) + 60
+    assert (await post(console, body_of()))[0] == 202 and len(reader.sent) == 1
+    reader.answer_until = None
+    assert (await post(console, body_of(choice="no")))[0] == 202 and len(reader.sent) == 2
+
+
+async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> None:
+    """#628: the publish went out, but NATS refused it (the credential has no right in that
+    home): 403 `login_stale`, never 202 `sent`, and the next try, after a fresh login, is
+    no repeat of it."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
+    reader.refused = True
+    assert await view.answer_ask(req(), (A, go_ask()), "dion", wait=0.05) == "refused"
+    status, doc = await post(console, body_of())
+    assert (status, doc) == (403, {"state": "login_stale", "login": "/login?fresh=1"})
+    reader.refused = False
+    assert (await post(console, body_of()))[0] == 202 and len(reader.sent) == 1
+    assert 'choirbus_console_answers_refused_total{reason="login_stale"} 1' in console.telemetry.render()
+
+
+def test_the_window_is_the_login_services() -> None:
+    """#628: the console's LOGIN_FRESH_SEC and LOGIN_SKEW_SEC are the login service's
+    AnswerLoginWindow and AnswerLoginSkew (services/auth/internal/callout/person.go), which
+    gate the answer right in the credential; its answer_test.go reads ours back."""
+    go = (Path(__file__).resolve().parents[3]
+          / "services/auth/internal/callout/person.go").read_text()
+    window = re.search(r"\n\tAnswerLoginWindow\s*=\s*(\d+) \* time\.Second\n", go)
+    skew = re.search(r"\n\tAnswerLoginSkew\s*=\s*(\d+) \* time\.Second\n", go)
+    assert window and skew, "person.go: AnswerLoginWindow or AnswerLoginSkew not found"
+    assert float(window.group(1)) == answers.LOGIN_FRESH_SEC
+    assert float(skew.group(1)) == answers.LOGIN_SKEW_SEC
 
 
 async def test_a_repeat_of_a_failed_first_try_goes_on_as_a_new_one(console, monkeypatch) -> None:

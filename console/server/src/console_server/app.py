@@ -72,6 +72,7 @@ REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
 # step 14), the console's two writes to the bus.
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer")
 ANSWER_PATH = "/v1/asks/answer"
+FRESH_LOGIN = "/login?fresh=1"      # login_stale's way out: Keycloak asks for the password
 CONFIRM_BURST = 5                   # "Seen" per session within the window
 CONFIRM_WINDOW_SEC = 5.0
 CONFIRM_SESSIONS_MAX = 1024         # sessions whose "Seen" times are kept
@@ -361,11 +362,15 @@ class Console:
         agent that names the operator as owner or trusted (404), within 24 h (410), its
         whole wording in the record, its agent reachable and on a release that reads
         answers, the choice one it offers and the card hash the one the browser showed
-        (409); six answers a minute per person, one per ten seconds per person and ask (429).
+        (409); the login's credential still carrying its answer right, by its own record's
+        `answer_until` (403 `login_stale`: the login service grants the right only from a
+        login of the last 10 minutes and ends it with that window, #628); six answers a
+        minute per person, one per ten seconds per person and ask (429).
         The same answer again within a minute returns the first result and publishes
         nothing. 200 `confirmed` when the agent's ask record shows it within 5 s, else 202
         `sent`: whether it approves is the asking agent's server's decision, never the
-        console's. One INFO line names home, ask, choice and anchor; never the card, a
+        console's. A publish NATS refuses is never `sent`: 403 `login_stale`, or 503 when the
+        refusal cannot be told apart. One INFO line names home, ask, choice and anchor; never the card, a
         token, a cookie or a key."""
         if not self._same_origin(headers):
             return self._answer_refused("cross_site", 403)
@@ -383,7 +388,7 @@ class Console:
         except answers.BadRequest as exc:
             return self._answer_refused("body", 400, {"why": str(exc)})
         if not answers.login_fresh(operator.auth_time):
-            return self._answer_refused("login_stale", 403, {"login": "/login?fresh=1"})
+            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
         who = operator.sub or operator.username
         repeated = await self._repeated(who, req)
         if repeated is not None:
@@ -392,6 +397,9 @@ class Console:
         state, target = view.answer_check(req)
         if target is None:
             return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+        if not view.answer_right():
+            # the credential's own record: its answer right ended, or it has none (#628)
+            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
         slot = self.answer_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
@@ -402,15 +410,26 @@ class Console:
             self.answer_bounds.forget(who, req)
             slot.cancel()
             raise
-        if sent == "unavailable":
-            self.answer_bounds.forget(who, req)
-            slot.set_result(answers.Result(503, {"state": sent}))
-            return self._answer_refused("unavailable", 503)
+        if sent in ("unavailable", "refused"):
+            return self._answer_not_sent(who, req, slot, sent)
         log.info("console answer: home %s ask %s choice %s by %s: %s", req.home, req.ask,
                  req.choice, view.anchor(), sent)
         result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
         slot.set_result(result)
         return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
+    def _answer_not_sent(self, who: str, req: answers.Request,
+                         slot: "asyncio.Future[answers.Result]", sent: str) -> httpd.Response:
+        """Nothing reached the agent: never 202 `sent` (#628). NATS refused the publish (the
+        credential has no answer right there: a stale login) is 403 `login_stale` with the
+        path of a fresh login; no connection, or a refusal that cannot be told apart, 503.
+        The next try is no repeat of this one."""
+        self.answer_bounds.forget(who, req)
+        if sent == "refused":
+            slot.set_result(answers.Result(403, {"state": "login_stale", "login": FRESH_LOGIN}))
+            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
+        slot.set_result(answers.Result(503, {"state": sent}))
+        return self._answer_refused("unavailable", 503)
 
     async def _repeated(self, who: str, req: answers.Request) -> answers.Result | None:
         """The first try's result for the same answer within a minute; None when there is

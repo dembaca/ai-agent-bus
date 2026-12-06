@@ -55,6 +55,33 @@ func TestVerifyRealmTakesTheConsolesTokenWithoutTheChat(t *testing.T) {
 	}
 }
 
+// RT-6.43 step 2, #628: the login's `auth_time` is read for the answer
+// right's window; none, or none as a positive number, is the zero time,
+// which never opens it.
+func TestVerifyRealmReadsTheLoginsAuthTime(t *testing.T) {
+	r := newRealm(t)
+	v := verifier(t, r, brokenChat{}, func(c *Config) { c.ClientID, c.ApproverGroup, c.OtherClients = console, "", []string{client} })
+	at := time.Now().Add(-3 * time.Minute).Unix()
+	id, err := v.VerifyRealm(context.Background(), r.token(func(c jwt.MapClaims) { consoleClaims(c); c["auth_time"] = at }))
+	if err != nil || !id.AuthTime.Equal(time.Unix(at, 0)) {
+		t.Fatalf("auth_time %d: %v, %v", at, id.AuthTime, err)
+	}
+	for name, value := range map[string]any{
+		"none": nil, "a string": "1765000000", "zero": 0, "negative": -5, "a bool": true,
+		"beyond any clock": 1e15, "a list": []int{1765000000},
+	} {
+		id, err := v.VerifyRealm(context.Background(), r.token(func(c jwt.MapClaims) {
+			consoleClaims(c)
+			if value != nil {
+				c["auth_time"] = value
+			}
+		}))
+		if err != nil || !id.AuthTime.IsZero() {
+			t.Errorf("%s: auth_time %v (%v)", name, id.AuthTime, err)
+		}
+	}
+}
+
 func TestTheBusPathRefusesATokenThatAlsoNamesTheConsole(t *testing.T) {
 	r := newRealm(t)
 	v := verifier(t, r, human(nil), func(c *Config) { c.OtherClients = []string{console} })

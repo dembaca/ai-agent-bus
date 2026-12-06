@@ -43,15 +43,35 @@ class FakeConn:
         self.is_closed = False
         self._lost = lost
         self.close_gate: asyncio.Event | None = None
+        # subjects the server refuses (#628): their -ERR reaches the reader's error
+        # callback before the flush returns, as nats-py hands it over
+        self.deny: set[str] = set()
+        self.unreadable: set[str] = set()   # refused with a text that names no subject
+        self.on_error: Any = None
+        self._errors: list[str] = []
+        self.events: list[str] = []          # publish and flush, in their order
+        self.pending_data_size = 0
 
     async def subscribe(self, subject: str, cb: Any = None) -> None:
         self.subs[subject] = cb
 
     async def publish(self, subject: str, payload: bytes = b"", *a: Any, **k: Any) -> None:
+        self.events.append("publish " + subject)
+        if subject in self.unreadable:
+            self._errors.append("nats: permissions violation for publish")
+            return
+        if subject in self.deny:
+            self._errors.append(f'nats: permissions violation for publish to "{subject.lower()}"')
+            return
         self.published.append((subject, payload))
 
     async def flush(self, *a: Any, **k: Any) -> None:
-        return None
+        self.events.append("flush")
+        await asyncio.sleep(0.01)            # the PONG's round trip: others may run
+        errors, self._errors = self._errors, []
+        for e in errors:
+            if self.on_error is not None:
+                self.on_error(e)
 
     async def close(self) -> None:
         if self.close_gate is not None:
@@ -80,6 +100,7 @@ class Dialer:
         if outcome == "down":
             raise OSError("connection refused")
         conn = FakeConn(lost)
+        conn.on_error = reader._note_error
         self.conns.append(conn)
         return conn
 
@@ -248,14 +269,14 @@ async def test_an_answer_publishes_only_on_the_own_anchors_ans_subject() -> None
     try:
         await until(lambda: r.state.startswith("waiting: for the login"))
         conn = dialer.conns[0]
-        assert not await r.answer(req, "Ann")            # no own record yet: no anchor
+        assert await r.answer(req, "Ann") == "unavailable"   # no own record yet: no anchor
         await conn.subs[r.deliver_presence](record(r, 1))
-        assert await r.answer(req, "Ann")
+        assert await r.answer(req, "Ann") == "sent"
         (subject, body), = conn.published
         assert subject == "bus.ans.dev.ann~k"
         assert decode_console_answer(body) == decode_console_answer(answers.body(req, "Ann"))
         r.anchor = "-"
-        assert not await r.answer(req, "Ann") and len(conn.published) == 1
+        assert await r.answer(req, "Ann") == "unavailable" and len(conn.published) == 1
     finally:
         await r.aclose()
 
@@ -398,13 +419,224 @@ def test_the_own_record_is_decoded_strictly() -> None:
     now = 1_800_000_000
     good = {"v": 1, "name": "person-ann", "anchor": "ann", "iat": now, "exp": now + 900}
     assert nats_read.decode_record(json.dumps(good).encode(), now=now) == (
-        "person-ann", "ann", now + 900)
+        "person-ann", "ann", now + 900, None)
+    # answer_until (#628): 0 none, else within iat and exp; absent from an older service
+    capped = {**good, "exp": now + 600, "answer_until": now + 600}
+    assert nats_read.decode_record(json.dumps(capped).encode(), now=now) == (
+        "person-ann", "ann", now + 600, now + 600)
+    assert nats_read.decode_record(json.dumps({**good, "answer_until": 0}).encode(),
+                                   now=now).answer_until == 0  # type: ignore[union-attr]
     for bad in ({**good, "v": True}, {**good, "v": 1.0}, {**good, "iat": float(now)},
                 {k: v for k, v in good.items() if k != "iat"}, {**good, "extra": 1},
                 {**good, "iat": now + 120}, {**good, "exp": now - 1},
                 {**good, "exp": now + 1201}, {**good, "name": 5},
-                {**good, "anchor": "a.b"}):
+                {**good, "anchor": "a.b"}, {**good, "answer_until": None},
+                {**good, "answer_until": True}, {**good, "answer_until": float(now + 60)},
+                {**good, "answer_until": now}, {**good, "answer_until": now + 901},
+                {**good, "answer_until": -1}, {**good, "answer_until": 0, "extra": 1}):
         assert nats_read.decode_record(json.dumps(bad).encode(), now=now) is None, bad
+
+
+def issue(auth_time: int, now: float) -> tuple[int, int]:
+    """The login service's issue (callout.answerRight, #628), for one answerable home: exp
+    and answer_until of the credential a token of that login gets at `now`."""
+    if -60 <= now - auth_time < 600:
+        return auth_time + 600, auth_time + 600
+    return int(now) + 900, 0
+
+
+def test_a_capped_credential_is_renewed_at_its_end_not_in_a_loop() -> None:
+    """#628: a credential from a fresh login ends with the login's window (600 s after
+    auth_time). Renewing it 5 minutes before its end would get the same end again, every
+    minute until the window closes. It is renewed at its end instead, once, and the
+    credential after it (no answer right, 15 minutes) by the usual rhythm."""
+    dialer = Dialer()
+    r, _view = reader_with(dialer, renew=None, renew_sec=600.0)
+    login = 1_800_000_000
+    now, connects = float(login), []
+    while now < login + 1800:
+        connects.append(now - login)
+        r.credential_exp, r.answer_until = issue(login, now)
+        now += min(r.renew_sec, r._renew_after(now))
+    assert connects == [0, 600, 1200]
+    # a reconnect inside the window (the connection was lost) waits for that end too,
+    # never sooner than a minute
+    r.credential_exp, r.answer_until = issue(login, login + 580)
+    assert r._renew_after(login + 580) == 60.0
+    r.credential_exp, r.answer_until = issue(login, login + 200)
+    assert r._renew_after(login + 200) == 400.0
+    # no word from the record: every renew_sec; a credential without the right as before
+    r.credential_exp, r.answer_until = None, None
+    assert r._renew_after(login) == 600.0
+    r.credential_exp, r.answer_until = login + 900, None
+    assert r._renew_after(login) == 600.0
+
+
+async def test_the_renewal_waits_for_the_capped_end() -> None:
+    """#628, through the reader's loop: the record of a capped credential moves the
+    renewal to its end (here 2 s on); the renewed one, without the right, renews no sooner
+    than its own rhythm."""
+    dialer = Dialer()
+    tokens = 0
+
+    async def renew(refresh: str) -> auth.Tokens:
+        nonlocal tokens
+        tokens += 1
+        return auth.Tokens(f"access-{tokens}", f"refresh-{tokens}")
+    r, _view = reader_with(dialer, renew, renew_sec=60.0)
+    floor = mock.patch.object(nats_read, "RENEW_MIN_SEC", 0.05)   # the minute, shortened
+    floor.start()
+    r.start()
+    try:
+        await until(lambda: len(dialer.conns) == 1)
+        now = int(time.time())
+        end = now + 2
+        await dialer.conns[0].subs[r.deliver_presence](record(r, 1, json.dumps(
+            {"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": now, "exp": end,
+             "answer_until": end}).encode()))
+        assert r.answer_until == end and r.view.answer_right()
+        await until(lambda: len(dialer.conns) == 2, timeout=5.0)
+        assert time.time() >= end - 0.05
+        await dialer.conns[1].subs[r.deliver_presence](record(r, 2))
+        await asyncio.sleep(0.5)
+        assert len(dialer.conns) == 2 and r.answer_until is None
+    finally:
+        floor.stop()
+        await r.aclose()
+
+
+async def test_two_answers_at_once_never_take_each_others_refusal() -> None:
+    """#628, the Opus review: one answer at a time per login, from its publish through its
+    flushes to reading the refusals, so an answer whose refusal names no subject (503) does
+    not turn another answer, sent at the same moment, into a 503 too."""
+    from console_server import answers
+    dialer = Dialer()
+    r, _view = reader_with(dialer, renew=None)
+
+    def req(home: str) -> answers.Request:
+        return answers.decode_request(json.dumps({"ask": f"n1:{home}:7", "choice": "go",
+                                                  "card": "c" * 64}).encode())
+    r.start()
+    try:
+        await until(lambda: len(dialer.conns) == 1)
+        conn = dialer.conns[0]
+        await conn.subs[r.deliver_presence](record(r, 1))
+        conn.unreadable = {"bus.ans.ops.ann~k"}
+        conn.events.clear()
+        got = await asyncio.gather(r.answer(req("ops"), "Ann"), r.answer(req("dev"), "Ann"))
+        assert got == ["unavailable", "sent"]
+        first = conn.events.index("publish bus.ans.dev.ann~k")
+        assert conn.events[:first] == ["publish bus.ans.ops.ann~k", "flush", "flush"]
+        assert conn.events[first:] == ["publish bus.ans.dev.ann~k", "flush", "flush"]
+    finally:
+        await r.aclose()
+
+
+async def test_an_answer_still_pending_is_flushed_out_or_unavailable() -> None:
+    """#628, the Opus review: under backpressure the answer may still sit in nats-py's
+    buffer after a flush; the reader flushes until it is out (at most ANSWER_FLUSHES
+    times) and once more, and calls it `unavailable` when it never left."""
+    from console_server import answers
+    dialer = Dialer()
+    r, _view = reader_with(dialer, renew=None)
+    req = answers.decode_request(json.dumps({"ask": "n1:dev:7", "choice": "go",
+                                             "card": "c" * 64}).encode())
+    r.start()
+    try:
+        await until(lambda: len(dialer.conns) == 1)
+        conn = dialer.conns[0]
+        await conn.subs[r.deliver_presence](record(r, 1))
+        flushes = 0
+        plain = conn.flush
+
+        async def slow(*a: Any, **k: Any) -> None:
+            nonlocal flushes
+            flushes += 1
+            conn.pending_data_size = 0 if flushes >= 3 else 10
+            await plain()
+        conn.flush = slow  # type: ignore[method-assign]
+        conn.pending_data_size = 10
+        assert await r.answer(req, "Ann") == "sent" and flushes == 4
+        conn.pending_data_size, flushes = 10, -100   # never drains
+        assert await r.answer(req, "Ann") == "unavailable"
+        assert flushes == -100 + nats_read.ANSWER_FLUSHES + 1
+    finally:
+        await r.aclose()
+
+
+async def test_a_refused_connect_at_the_capped_end_recovers() -> None:
+    """#628, the Fable review: a capped credential renews at its exp, so a connect NATS
+    refuses there (the login service restarting at that moment) must not end the reading
+    because that exp has passed: it is retried for RENEW_BEFORE_SEC past it, as an ordinary
+    credential is retried for that long before its own. Then a credential that arrives
+    already expired (issued in the window's last second, the NATS clock a little ahead):
+    its record is dropped, the server closes it at once, and the reader connects again."""
+    dialer = Dialer("ok", "authz", "ok", "ok")
+    tokens = 0
+
+    async def renew(refresh: str) -> auth.Tokens:
+        nonlocal tokens
+        tokens += 1
+        return auth.Tokens(f"access-{tokens}", f"refresh-{tokens}")
+    r, _view = reader_with(dialer, renew, renew_sec=60.0)
+    with mock.patch.object(nats_read, "RENEW_MIN_SEC", 0.05):
+        r.start()
+        try:
+            await until(lambda: len(dialer.conns) == 1)
+            now = int(time.time())
+            end = now + 1
+            await dialer.conns[0].subs[r.deliver_presence](record(r, 1, json.dumps(
+                {"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": now, "exp": end,
+                 "answer_until": end}).encode()))
+            assert r._capped() and r._retry_until() == end + nats_read.RENEW_BEFORE_SEC
+            await until(lambda: len(dialer.conns) == 2, timeout=6.0)   # after one refusal
+            assert len(dialer.tokens) == 3 and r.running and r.holds_secrets
+            # the next credential arrives expired: its record is dropped, the server closes it
+            stale = int(time.time()) - 1
+            await dialer.conns[1].subs[r.deliver_presence](record(r, 2, json.dumps(
+                {"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": stale - 5,
+                 "exp": stale, "answer_until": stale}).encode()))
+            assert r.credential_exp == end            # dropped, the last good record stays
+            await dialer.conns[1].close()
+            await until(lambda: len(dialer.conns) == 3, timeout=6.0)
+            assert r.running and r.holds_secrets and not r.state.startswith("refused")
+        finally:
+            await r.aclose()
+    # without a record or capped one: the bound is as before
+    r2, _ = reader_with(Dialer(), renew=None)
+    assert r2._retry_until() == r2._started + nats_read.CREDENTIAL_SEC
+    r2.credential_exp, r2.answer_until = 1_800_000_900, 0
+    assert r2._retry_until() == 1_800_000_900
+
+
+async def test_a_publish_nats_refuses_is_refused_not_sent() -> None:
+    """#628: NATS refuses an answer whose home the credential has no right in (a stale
+    login): its -ERR comes before the flush's answer, so the reader says `refused`, never
+    `sent`. Another subject's refusal in between is not this answer's; one whose subject
+    cannot be read is `unavailable`, never `sent`."""
+    from console_server import answers
+    dialer = Dialer()
+    r, _view = reader_with(dialer, renew=None)
+    req = answers.decode_request(json.dumps({"ask": "n1:dev:7", "choice": "go",
+                                             "card": "c" * 64}).encode())
+    r.start()
+    try:
+        await until(lambda: len(dialer.conns) == 1)
+        conn = dialer.conns[0]
+        await conn.subs[r.deliver_presence](record(r, 1))
+        conn.deny = {"bus.ans.dev.ann~k"}
+        assert await r.answer(req, "Ann") == "refused" and conn.published == []
+        conn.deny = set()
+        assert await r.answer(req, "Ann") == "sent"
+        r._note_error('nats: permissions violation for publish to "notice.confirm.x.y"')
+        assert await r.answer(req, "Ann") == "sent"   # an older refusal, another subject
+
+        async def unreadable(subject: str, payload: bytes = b"", *a: Any, **k: Any) -> None:
+            r._note_error("nats: permissions violation for publish")
+        conn.publish = unreadable  # type: ignore[method-assign]
+        assert await r.answer(req, "Ann") == "unavailable"
+    finally:
+        await r.aclose()
 
 
 async def test_a_passing_failure_waits_and_retries() -> None:
