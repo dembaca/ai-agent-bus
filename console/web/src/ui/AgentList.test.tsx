@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
-import type { AgentCard, Ask, GroupBy, GroupsAnswer, Scope } from "../api/types"
+import { describe, expect, it, vi } from "vitest"
+import type { AgentCard, AgentStatsRow, Ask, GroupBy, GroupsAnswer, Scope } from "../api/types"
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
-import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, matches } from "./AgentList"
-import { NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, statsByAgent } from "./agents"
+import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
+import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
+import { sourceText } from "../sourceText"
 
 // The pages render from the API's own shapes: the mock's first snapshot, its
 // asks and its groups, nothing else.
@@ -24,13 +25,14 @@ async function list(opts: {
   cards?: AgentCard[]; asks?: Ask[]; by?: GroupBy; scope?: Scope; prefs?: Partial<Prefs>
   stats?: boolean; query?: string; panelFolded?: boolean; selected?: string
   patch?: (answer: GroupsAnswer) => GroupsAnswer
+  rows?: (rows: AgentStatsRow[]) => AgentStatsRow[]
 } = {}): Promise<string> {
   const base = await fleet()
   const cards = opts.cards ?? base.cards
   const asks = opts.asks ?? base.asks
   const by = opts.by ?? "home"
   const scope = opts.scope ?? "everyone"
-  const rows = await mockApi().agentStats()
+  const rows = (opts.rows ?? ((r) => r))(await mockApi().agentStats())
   const answer = (opts.patch ?? ((a) => a))(mockGroups(cards, asks, rows, by, scope))
   return renderToStaticMarkup(
     <AgentList answer={answer} cards={cards} asks={asks}
@@ -177,17 +179,28 @@ describe("the agents list (#283)", () => {
 
   it("shows the group's tokens, and 'n of m agents' only when the sum leaves agents out", async () => {
     const whole = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
-      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total })) }) })
-    expect(whole).toContain("92.1k tokens today")
+      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total, tokensEq: null, tokensEqAgents: 0, tokensEqRaw: null })) }) })
+    expect(whole).toContain("92.1k raw tokens today")  // no equivalents stated: the raw sum, marked raw
+    expect(whole).toContain("equivalents are n/a")
     expect(whole).not.toContain("group__covers")
     const partial = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
-      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total - 1 })) }) })
-    expect(partial).toContain("92.1k tokens today")
+      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total - 1, tokensEq: null, tokensEqAgents: 0, tokensEqRaw: null })) }) })
+    expect(partial).toContain("92.1k raw tokens today")
     expect(partial).toMatch(/ · \d+ of \d+ agents/)
-    expect(partial).toContain("Tokens of the last 24 hours of the agents you may see numbers of")
+    expect(partial).toContain("summed over the agents you may see numbers of (own or trusted)")
+    const eq = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
+      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total,
+        tokensEq: 14_700, tokensEqAgents: 2, tokensEqRaw: 80_000, tokensSeen: 3 })) }) })
+    expect(eq).toContain("14.7k tokens today")
+    expect(eq).not.toContain("92.1k raw tokens today")
+    expect(eq).toContain("in the last 24 hours (raw: 80k tokens), of the agents you may see")
+    expect(eq).toContain(": 2 of the 3 agents you may see numbers of state the split")
+    expect(eq).toMatch(/ · \d+ of \d+ agents/)  // covers the agents that state equivalents
     const none = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
-      groups: a.groups.map((g) => ({ ...g, tokens: null, tokensAgents: 0 })) }) })
-    expect(none).not.toContain("tokens today")
+      groups: a.groups.map((g) => ({ ...g, tokens: null, tokensAgents: 0, tokensEq: null, tokensEqAgents: 0, tokensEqRaw: null })) }) })
+    expect(none).not.toMatch(/\d\S* (raw )?tokens today</)
+    expect(none).toContain("No agent you may see numbers of (own or trusted) states tokens today")
+    expect(none).not.toContain("raw tokens")
   })
 
   it("shows a search's hits unfolded and writes nothing to the remembered folds", async () => {
@@ -240,7 +253,8 @@ describe("the agents list (#283)", () => {
   it("shows the context bar, the tokens of today and the PR when present", async () => {
     const html = await list({ scope: "mine" })
     expect(html).toContain("ctx__track")
-    expect(html).toContain("92.1k today")
+    expect(html).toContain("14.7k today")
+    expect(html).toContain('title="14.7k input-token equivalents in the last 24 hours (raw: 92.1k tokens)"')
     expect(html).toContain('<span class="chip chip--pr">#84</span>')
   })
 
@@ -263,6 +277,21 @@ describe("the detail", () => {
     expect(detail).toContain('aria-label="Close the detail"')
   })
 
+  it("marks an agent's raw tokens as raw when its version states no split, in the row and the drawer", async () => {
+    const noSplit = (rows: AgentStatsRow[]) => rows.map((r) => r.tok24hEq === null ? r : { ...r, tok24hEq: null })
+    const html = await list({ scope: "mine", rows: noSplit })
+    expect(html).toContain("92.1k raw today")
+    expect(html).toContain("the version states no token split, so input-token equivalents are n/a")
+    const { cards, asks } = await fleet()
+    const stats = statsByAgent(noSplit(await mockApi().agentStats()))
+    const drawer = renderToStaticMarkup(
+      <Detail api={mockApi()} card={cards.find((c) => c.name === "agent-mac-ai-agent-bb8f09")!} ask={null}
+        asks={asks} stats={stats} onClose={noop} onFail={noop} />)
+    expect(drawer).toContain("<dt>tokens (input-token equivalents)</dt>")
+    expect(drawer).toMatch(/<dt>tokens \(input-token equivalents\)<\/dt><dd[^>]*>n\/a<\/dd>/)
+    expect(drawer).toContain("<dt>tokens (raw)</dt><dd>92.1k</dd>")
+  })
+
   it("shows the detail's Today block, or says plainly why there is none (#201)", async () => {
     const { cards, asks } = await fleet()
     const stats = statsByAgent(await mockApi().agentStats())
@@ -270,16 +299,20 @@ describe("the detail", () => {
       <Detail api={mockApi()} card={card} ask={null} asks={asks} stats={s} onClose={noop} onFail={noop} />)
     const own = cards.find((c) => c.name === "agent-mac-ai-agent-bb8f09")!
     const today = detail(own, stats)
-    for (const fact of ["<dt>tokens</dt><dd>92.1k</dd>", "<dt>cache read</dt><dd>90k</dd>",
+    for (const fact of ["<dt>tokens (raw)</dt><dd>92.1k</dd>",
+      '<dt>tokens (input-token equivalents)</dt><dd title="14.7k input-token equivalents in the last 24 hours (raw: 92.1k tokens)">14.7k</dd>', "<dt>cache read</dt><dd>90k</dd>",
       "<dt>cache write 5 m</dt><dd>n/a</dd>", "<dt>posts</dt><dd>12</dd>",
       "<dt>wakes</dt><dd>9</dd>", "<dt>tool calls</dt><dd>61</dd>"]) {
       expect(today).toContain(fact)
     }
     const quiet = detail(cards.find((c) => c.name === "agent-mac-ai-agent-164534")!, stats)
-    expect(quiet).toContain("<dt>tokens</dt><dd>n/a</dd>")
+    expect(quiet).toContain("<dt>tokens (raw)</dt><dd>n/a</dd>")
+    expect(quiet).toContain("<dt>tokens (input-token equivalents)</dt><dd>n/a</dd>")
     expect(quiet).toContain("<dt>posts</dt><dd>21</dd>")
     const other = cards.find((c) => !stats!.has(c.name))!
-    expect(detail(other, stats)).toContain(`${NO_STATS_ROW} ${STATS_ROWS_NOTE}`)
+    // #367: the drawer never says "other owners" of an own agent that has no row yet
+    expect(detail(other, stats)).toContain(NO_AGENT_ROW)
+    expect(detail(other, stats)).not.toContain(NO_STATS_ROW)
     expect(detail(other, null)).toContain("Not read yet.")
   })
 
@@ -314,5 +347,57 @@ describe("the state bar and the waiting pill (ADR-015 point 5)", () => {
     const html = await list({ by: "home", scope: "everyone",
       prefs: { folded: { [`home:${waiting.home}`]: false } } })
     expect(html).toContain('class="pill pill--waiting"')
+  })
+})
+
+describe("the list under the pointer (#367)", () => {
+  const group = (key: string) => ({ key }) as Shown["group"]
+  const card = (name: string) => ({ name }) as AgentCard
+  const items = (order: [string, string[]][]): Shown[] =>
+    order.map(([key, names]) => ({ group: group(key), cards: names.map(card), folded: false }))
+  const names = (shown: Shown[]) => shown.map((s) => `${s.group.key}:${s.cards.map((c) => c.name).join(",")}`)
+
+  it("keeps the order it had when the pointer came, new rows last, gone rows gone", () => {
+    const held = rankOf(items([["h1", ["a", "b"]], ["h2", ["c"]]]))
+    // an ask opened: the server now puts h2 first and b before a; d is new, c left
+    const now = items([["h2", ["d"]], ["h1", ["b", "a"]], ["h3", ["e"]]])
+    expect(names(holdOrder(now, held))).toEqual(["h1:a,b", "h2:d", "h3:e"])
+  })
+
+  it("says one quiet home, two quiet homes", () => {
+    expect(quietLabel(1, "home")).toBe("1 quiet home")
+    expect(quietLabel(2, "owner")).toBe("2 quiet owners")
+    expect(quietLabel(1, "repo")).toBe("1 quiet repo")
+    expect(quietLabel(3, "status")).toBe("3 quiet groups")
+  })
+
+  it("holds while the pointer moves over the list, and lets go when it leaves or rests", () => {
+    vi.useFakeTimers()
+    try {
+      const seen: Array<ReadonlyMap<string, number> | null> = []
+      const rank = new Map([["g:h1", 0]])
+      const h = orderHold((held) => seen.push(held), () => rank)
+      h.onPointerEnter()
+      expect(seen).toEqual([rank])
+      vi.advanceTimersByTime(HOLD_IDLE_MS - 1)
+      h.onPointerMove()  // a move renews the hold, sets nothing new
+      vi.advanceTimersByTime(HOLD_IDLE_MS - 1)
+      expect(seen).toEqual([rank])
+      vi.advanceTimersByTime(1)  // resting: the server's order again
+      expect(seen).toEqual([rank, null])
+      h.onPointerMove()  // moving again holds the order it has now
+      h.onPointerLeave()
+      expect(seen).toEqual([rank, null, rank, null])
+      h.onPointerLeave()  // nothing held: no change
+      expect(seen).toHaveLength(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("is wired to the list's pointer events", () => {
+    const src = sourceText("ui/AgentList.tsx")
+    expect(src).toContain("onPointerEnter={hold.onPointerEnter} onPointerMove={hold.onPointerMove} onPointerLeave={hold.onPointerLeave}")
+    expect(src).toContain("useEffect(() => hold.stop, [hold])")
   })
 })

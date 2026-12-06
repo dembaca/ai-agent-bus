@@ -58,7 +58,9 @@ image.
   - **Agents** (point 6): the panel "At a glance" on the left and the list on
     the right. The list has one row per agent in three columns (left: name,
     coordinator mark, "waits on you", harness and model, the context bar and
-    the tokens of today; middle: the state and "last post …"; right: repo and
+    the tokens of today, in input-token equivalents as the stats page counts
+    them (the raw count in the tooltip; the raw count alone, said so in the
+    tooltip, marked "raw" for an agent whose version states no token split); middle: the state and "last post …"; right: repo and
     branch with the PR chip above the task), grouped by Home, Repo, Owner,
     Status or None, with a header per group (a small bar of its states, "n of m
     reachable", "k working", "n for you", the group's tokens of today with the
@@ -68,9 +70,12 @@ image.
     before). In Everyone the groups start folded except those that need you,
     and, grouped by home, repo or owner, groups with nobody reachable and no
     open ask fold into one row named by the grouping ("22 quiet homes", "22
-    quiet repos", "22 quiet owners"). A search over home, agent and person shows
+    quiet repos", "22 quiet owners", "1 quiet home"). While the pointer is over
+    the list its order holds (a new row comes last); it follows the server again
+    when the pointer leaves or rests 3 s without a move. A search over home, agent and person shows
     its hits unfolded and leaves the remembered folds alone; clearing it brings
-    them back. A group's tokens say "· 6 of 7 agents" only when the sum leaves
+    them back. A group's tokens add up the equivalents of the agents that state
+    them. They say "· 6 of 7 agents" only when the sum leaves
     agents out. **The server counts** (`GET /v1/groups`, `src/api/types.ts`
     `GroupsAnswer`): the browser draws the rows from the stream's cards and
     counts nothing over them. The panel has four tiles (Reachable, Working
@@ -89,7 +94,9 @@ image.
     the sentences, quoted by the server's docs): "No per-agent numbers for
     agents of other owners. Rows are of own or trusted agents running now: one
     has no row until its first STATS part arrives, and loses it when it goes
-    offline." A group's token sum adds up the agents the operator may see
+    offline." The detail of one agent without a row says instead: "No numbers
+    for this agent: it is not yours and does not trust you, or it is offline, or its
+    first STATS part has not arrived yet." A group's token sum adds up the agents the operator may see
     numbers of and says how many that are.
   - **The graph strip** (#353, ADR-015's addition "the graph as a strip on
     the Agents page"; `src/ui/GraphStrip.tsx`): a narrow strip without a label
@@ -136,15 +143,17 @@ image.
     input-token equivalents and raw tokens); counts and seconds only, a missing
     field shows as `n/a`, never as 0.
   - **The detail** of an agent or an ask is a drawer from the right, about
-    half the width (the whole width below 800 px), not modal: the page behind
+    half the width (the whole width below 800 px), below the top bar at its
+    real height (`--topbar-now`, measured by `TopBar`), not modal: the page behind
     stays usable, a click on another agent swaps the content, the cross, Esc or
     a second click on the same row closes it, arrow up and down move to the
     next agent of the list. The open agent is part of the address
     (`?agent=<name>`, an ask `&ask=<id>`, a view other than Agents
     `&view=asks`), so a link or reload opens the same drawer (`src/nav.ts`).
     It shows the full card, the task rows the agent holds, the session's age
-    (since its bus started, `helloAt`; n/a from an older MCP server, #367),
-    the time since its last post, a "Today" block, its HELLO thread and the
+    ("on the bus since", the MCP server's bus start, `helloAt`; n/a from an older
+    MCP server, #367), the time since its last post, a "Today" block (its tokens in input-token
+    equivalents with the raw count in the tooltip, and raw, then the split), its HELLO thread and the
     threads of its open asks.
 
 The app talks to the console server same-origin, as its login needs the

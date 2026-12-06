@@ -831,6 +831,7 @@
         "ovh": 21230,
         "coord": 4460
       },
+      "tok24hEq": 14700,
       "tok7d": {
         "all": 92100,
         "in": 1200,
@@ -870,8 +871,12 @@
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
-        "tokens": null,
-        "tokensAgents": 0
+        "tokens": 92100,
+        "tokensAgents": 1,
+        "tokensSeen": 1,
+        "tokensEq": 14700,
+        "tokensEqAgents": 1,
+        "tokensEqRaw": 92100
       }
     ],
     "glance": {
@@ -890,8 +895,12 @@
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
-        "tokens": null,
-        "tokensAgents": 0
+        "tokens": 92100,
+        "tokensAgents": 1,
+        "tokensSeen": 1,
+        "tokensEq": 14700,
+        "tokensEqAgents": 1,
+        "tokensEqRaw": 92100
       },
       "flock": {
         "total": 1,
@@ -908,8 +917,12 @@
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
-        "tokens": null,
-        "tokensAgents": 0
+        "tokens": 92100,
+        "tokensAgents": 1,
+        "tokensSeen": 1,
+        "tokensEq": 14700,
+        "tokensEqAgents": 1,
+        "tokensEqRaw": 92100
       },
       "asks": {
         "forYou": 0,

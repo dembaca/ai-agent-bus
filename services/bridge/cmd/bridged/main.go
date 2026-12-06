@@ -269,7 +269,10 @@ func run(log *slog.Logger) error {
 			Window: 90 * time.Second, TTL: 30 * time.Second}
 		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
 			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies,
-			PostLinks: postLinks}
+			PostLinks: postLinks,
+			// RT-6.42 step 14: a console answer noted in the ask's thread, naming
+			// the person by the login service's account records.
+			Owners: accounts, Usernames: client, Answers: kv, Notes: client}
 		if bots != nil {
 			mr.Bots = bots
 		}

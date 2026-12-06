@@ -1293,6 +1293,31 @@ async def session_end(name: str = "") -> str:
     return _out("session_end", {"ok": True, "ended": ended})
 
 
+NO_BOT_ATTESTATION = "none (no fresh attestation of this session from the login service over NATS)"
+
+
+async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
+    """bus_info's `trusted_humans` and `attestation` without a bot (#599, SKILL.md). The humans
+    from the same trusted_humans() the events are marked by, without a username lookup (that
+    needs the bot); `attestation` is the login service's record of this session over NATS
+    (RT-6.41), since no registrar attested a bot: `valid (...)` while a fresh one holds."""
+    try:
+        trusted = await client.trusted_humans()
+        source = client.trusted_source
+    except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+        trusted, source = {}, f"not read: {type(exc).__name__}"
+    humans = [{"id": uid, "username": name or None} for uid, name in trusted.items()]
+    port = compose.nats_port_of(client)
+    try:
+        own = port.own_attestation() if port is not None else None
+    except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+        log.info("bus_info: the own attestation was not read (%s)", exc)
+        own = None
+    label = ("valid (the login service's attestation of this session over NATS)" if own is not None
+             else NO_BOT_ATTESTATION)
+    return {"trusted_humans": {"humans": humans, "source": source}, "attestation": label}
+
+
 async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     """bus_info without a Mattermost bot (RT-6.18 step 13): why (nobot.status); decided so
     (identity.bot_less, plan B piece 14c-2b) also the NATS name the session is known by, why its
@@ -1319,6 +1344,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "settings": hostsettings.info(),  # RT-6.48 step 12: the console's served settings
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
+        **await _no_bot_trust(client),
         **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
     }
     if identity.bot_less(client):

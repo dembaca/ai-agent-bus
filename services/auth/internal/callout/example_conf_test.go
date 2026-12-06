@@ -932,7 +932,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			t.Fatalf("a notice kept: %v", err)
 		}
 	}
-	if err := mgr.EnsurePerson(ctx5(t), "person-alice", "alice", loginToken(newHost()), []string{"home"}, 8); err != nil {
+	if err := mgr.EnsurePerson(ctx5(t), "person-alice", consumers.Identity{Anchor: "alice"}, loginToken(newHost()), []string{"home"}, 8); err != nil {
 		t.Fatalf("a console login's consumers: %v", err)
 	}
 	served, stopServe := context.WithCancel(context.Background())

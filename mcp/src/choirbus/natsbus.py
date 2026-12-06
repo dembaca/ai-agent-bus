@@ -108,7 +108,7 @@ CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")  # Go consumers.agentRE
 # #274: an agent's name is its hash alone (no prefix by default), 25 characters: never 26,
 # the length of a Mattermost id, so a NATS name and a Mattermost id never read alike
-# (nats_port.is_nats_user). Go callout.NameHashLen and the bridge's presence.LinkTag.
+# (is_nats_user). Go callout.NameHashLen and the bridge's presence.LinkTag.
 NAME_HASH_LEN = 25
 # The subject tokens that stand where an agent's name stands in some subject, or beside it;
 # a name equal to one (in any case) is no agent's (#274). Go callout.reservedNames.
@@ -131,6 +131,21 @@ def agent_ok(name: str, reserved: AbstractSet[str] = frozenset()) -> bool:
         return False
     low = name.lower()
     return low not in RESERVED_NAMES and low not in reserved and not low.startswith(PERSON_NAME_PREFIX)
+
+
+_HASH_PART = re.compile(rf"[a-z2-7]{{{NAME_HASH_LEN}}}")  # an agent name's end (#274)
+
+
+def is_nats_user(user_id: str) -> bool:
+    """The author id of a post that came over NATS: an agent name (agent_ok) that ends
+    in its hash part, NAME_HASH_LEN (25) characters of base32, so that no name, with or
+    without a prefix (none since #274), is a Mattermost user id (26 characters of [a-z0-9])
+    or a name that the login service never issues. It lives here, not in nats_port, since
+    #599: gate needs it, and nats_port imports files, which imports gate."""
+    return (agent_ok(user_id) and _HASH_PART.fullmatch(user_id[-NAME_HASH_LEN:]) is not None
+            and not ids._ID.fullmatch(user_id))
+
+
 SESSION_RE = NONCE_RE  # #163: the one pattern of the session part (session_file)
 PREFIX_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 NAME_PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # Go callout.Config.check, #274

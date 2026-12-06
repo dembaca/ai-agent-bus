@@ -116,7 +116,11 @@ func (m *Manager) personFilters(login string, channels []string) []string {
 // operator could fill the streams with consumers, each staying 15 minutes.
 // The consumers are kept in memory: a server restart drops them with the
 // connections, and the reconnect's callout makes them again.
-func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error {
+//
+// id is the person's anchor, whose subject token names their own theft
+// notices (RT-6.34), and their Keycloak `sub`: every consumer carries both in
+// its metadata, so the emergency brake's sweep finds them (#336).
+func (m *Manager) EnsurePerson(ctx context.Context, person string, id Identity, login string, channels []string, maxLogins int) error {
 	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
 		return fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
 	}
@@ -135,7 +139,7 @@ func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string
 		return err
 	}
 	meta := func() map[string]string {
-		return map[string]string{metaPerson: person, metaPersonLogin: login}
+		return id.into(map[string]string{metaPerson: person, metaPersonLogin: login})
 	}
 	filters := m.personFilters(login, channels)
 	pres := &nats.ConsumerConfig{
@@ -157,7 +161,7 @@ func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string
 	if err := m.ensurePersonConsumer(ctx, StatsStream, stats, person); err != nil {
 		return err
 	}
-	return m.ensureNotices(ctx, person, anchor, login, meta())
+	return m.ensureNotices(ctx, person, ownerToken(id.Anchor), login, meta())
 }
 
 // PersonGoalsHistory is how far back the goals consumer starts: the whole GOALS stream, the
@@ -182,7 +186,7 @@ const PersonGoalsHistory = GoalsMaxAge
 // renewal, as the presence consumer can. Reading 90 days of the public channels' records is a
 // push without flow control, like the stats consumer's history; the stream holds at most 1000
 // records of 32 KiB per home.
-func (m *Manager) EnsurePersonGoals(ctx context.Context, person, login string, channels []string) (bool, error) {
+func (m *Manager) EnsurePersonGoals(ctx context.Context, person string, id Identity, login string, channels []string) (bool, error) {
 	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
 		return false, fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
 	}
@@ -210,7 +214,7 @@ func (m *Manager) EnsurePersonGoals(ctx context.Context, person, login string, c
 		Durable: PersonGoalsName(person, login), DeliverSubject: PersonDeliver(login, "goals"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
 		FilterSubjects: filters, InactiveThreshold: PersonInactiveThreshold,
-		Metadata:      map[string]string{metaPerson: person, metaPersonLogin: login, metaChannels: strings.Join(channels, ",")},
+		Metadata:      id.into(map[string]string{metaPerson: person, metaPersonLogin: login, metaChannels: strings.Join(channels, ",")}),
 		MemoryStorage: true,
 	}
 	verified := false
@@ -318,8 +322,7 @@ func samePerson(have, want nats.ConsumerConfig) bool {
 		!have.FlowControl && have.Heartbeat == 0 && have.DeliverGroup == "" &&
 		have.InactiveThreshold == want.InactiveThreshold && have.DeliverPolicy == want.DeliverPolicy &&
 		have.MemoryStorage == want.MemoryStorage &&
-		have.Metadata[metaPersonLogin] == want.Metadata[metaPersonLogin] &&
-		have.Metadata[metaChannels] == want.Metadata[metaChannels]
+		sameMeta(have.Metadata, want.Metadata, metaPersonLogin, metaChannels, metaAnchor, metaSub)
 }
 
 // capLogins refuses a new login when the person's other logins on PRESENCE

@@ -268,6 +268,15 @@ export interface GroupNumbers {
   asksMayAnswer: number
   tokens: number | null
   tokensAgents: number
+  /** How many of the group's agents the operator may see numbers of (own or trusted):
+   * what `tokensAgents` and `tokensEqAgents` are "n of". */
+  tokensSeen: number
+  /** The same sum in input-token equivalents, as the stats page counts them, over the
+   * agents that state them (`tokensEqAgents` of them); null when none does. */
+  tokensEq: number | null
+  tokensEqAgents: number
+  /** The raw sum of exactly the agents counted in `tokensEq`; null when `tokensEq` is. */
+  tokensEqRaw: number | null
 }
 
 /** One group of the list: its key and label, the names of its agents (the
@@ -429,6 +438,9 @@ export interface TokenSums {
 export interface AgentStatsRow {
   agent: string
   tok24h: TokenSums | null
+  /** The last 24 hours in input-token equivalents, as the stats page counts them
+   * (the server's `stats.split_summary`); null without the split (n/a, never 0). */
+  tok24hEq: number | null
   tok7d: TokenSums | null
   posts24h: number | null
   wakes24h: number | null
