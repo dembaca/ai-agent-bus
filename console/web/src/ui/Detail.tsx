@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
 import { clock, since } from "../clock"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, askerName, harnessLabel, isOpen, stateClass, tokenCount,
+  NO_AGENT_ROW, NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
+  rowTokensToday, stateClass, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { CrownIcon } from "./icons"
@@ -57,7 +58,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
         </div>
         {card && (
           <span className="detail__sub">
-            {harnessLabel(card.harness)} · {card.model || "model n/a"} · for {card.for}
+            {harnessAndModel(card)} · for {card.for}
             {card.autonomous && " (autonomous)"} · {card.version ? `version ${card.version}` : "version n/a"}
             {" "}· on the bus for {since(card.helloAt)}
           </span>
@@ -146,7 +147,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
 }
 
 /** The agent's numbers of the last 24 hours (#201, `GET /v1/agent-stats`):
- * tokens with the split by type, posts, wakes and tool calls. `row`: undefined
+ * tokens (in input-token equivalents, as the stats page counts, and raw) with the split by type, posts, wakes and tool calls. `row`: undefined
  * while none was read, null when the agent has none (another owner's, not
  * running now, or an own one before its first STATS part). A number no part states is n/a, never 0; no share of the
  * overhead is computed here (its sums cover only the parts that state it). */
@@ -154,8 +155,10 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
   const tok = row?.tok24h ?? null
   const n = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : String(v))
   const t = (v: number | null | undefined) => tokenCount(v ?? null)
-  const facts: Array<[string, string]> = row ? [
-    ["tokens", t(tok?.all)],
+  const day = rowTokensToday(row)
+  const facts: Fact[] = row ? [
+    equivalentsFact(day),
+    ["tokens (raw)", t(tok?.all)],
     ["input", t(tok?.in)],
     ["cache read", t(tok?.read)],
     ["cache write 5 m", t(tok?.w5m)],
@@ -169,12 +172,12 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
     <section className="panel detail__facts" aria-label="Today">
       <h2 className="section-title">Today</h2>
       {row === undefined && <p className="muted small">Not read yet.</p>}
-      {row === null && <p className="muted small">{NO_STATS_ROW} {STATS_ROWS_NOTE}</p>}
+      {row === null && <p className="muted small">{NO_AGENT_ROW}</p>}
       {row && (
         <>
           <dl>
-            {facts.map(([k, v]) => (
-              <div key={k} className="detail__fact"><dt>{k}</dt><dd>{v}</dd></div>
+            {facts.map(([k, v, title]) => (
+              <div key={k} className="detail__fact"><dt>{k}</dt><dd title={title}>{v}</dd></div>
             ))}
           </dl>
           <p className="muted small detail__today-note">

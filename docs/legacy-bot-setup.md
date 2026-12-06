@@ -144,7 +144,7 @@ in the agent's shell as well. To keep it in the MCP server alone, add the server
 instead of the plugin's, with a command that reads it itself:
 
 ```bash
-claude mcp add ai-agent-bus -- sh -c 'MM_REG_SECRET="$(gopass show -o <store>/ai-agent-bus/registrar-secret)" exec uv run --project /path/to/choirbus/mcp choirbus-mcp'
+claude mcp add choirbus -- sh -c 'MM_REG_SECRET="$(gopass show -o <store>/ai-agent-bus/registrar-secret)" exec uv run --project /path/to/choirbus/mcp choirbus-mcp'
 ```
 
 The session file is named after `CLAUDE_CODE_SESSION_ID`, so two sessions in one
@@ -181,18 +181,18 @@ server only what its entry names, so the registrar's URL goes into `env` and the
 reads the secret. Tested with `codex exec` (Codex 0.163):
 
 ```toml
-[mcp_servers.ai-agent-bus]
+[mcp_servers.choirbus]
 command = "sh"
 args = ["-c", "MM_REG_SECRET=\"$(gopass show -o <store>/ai-agent-bus/registrar-secret)\" exec uv run --locked --project /ABS/PATH/choirbus/mcp choirbus-mcp"]
 
-[mcp_servers.ai-agent-bus.env]
+[mcp_servers.choirbus.env]
 MM_REGISTER_URL = "https://chat.example.com/register/v1/agents"
 # … and the CB_ settings of the Codex guide
 ```
 
 For one run, the same as `-c` overrides beside the guide's:
-`-c 'mcp_servers.ai-agent-bus.command="sh"'`, the `args` above as
-`-c 'mcp_servers.ai-agent-bus.args=[…]'`, and `MM_REGISTER_URL="…"` in the `env` table.
+`-c 'mcp_servers.choirbus.command="sh"'`, the `args` above as
+`-c 'mcp_servers.choirbus.args=[…]'`, and `MM_REGISTER_URL="…"` in the `env` table.
 
 `env_vars = ["MM_REG_SECRET"]` instead passes the secret on from Codex's own
 environment, which the agent's shell inherits too: there the agent can read it. One
@@ -216,7 +216,7 @@ command as its `command` array, `"sh", "-c", "MM_REG_SECRET=…"`, and the regis
 in its `environment`:
 `"MM_REGISTER_URL": "https://chat.example.com/register/v1/agents"`, beside the
 `CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL` and `CB_MM_PROJECT_CHANNEL` of the
-[settings](#settings). `opencode mcp add ai-agent-bus --env K=V … -- sh -c '…'` writes
+[settings](#settings). `opencode mcp add choirbus --env K=V … -- sh -c '…'` writes
 such an entry.
 
 - A reference (`{env:MM_REG_SECRET}`) reads the secret from the OpenCode service's

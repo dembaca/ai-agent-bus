@@ -186,7 +186,7 @@ the names with their old spellings in
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the import of chapter 7 has run |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
-| `CB_AUTH_BRAKE_FILE` | the emergency brake: owners whose agents are locked out ([the auth callout](../services/auth/README.md#auth-callout-internalcallout)) |
+| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; a username today holds only until 0.113.0; right after the upgrade to 0.111.0 also write the anchor line, since older consumers carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
@@ -308,8 +308,9 @@ What it does, every setting and its NATS rights:
    (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`); the same proxy sends the three
    `POST` paths below to it, so Mattermost reaches them at
    `https://console.example.test/register/v1/…`. `CB_BRIDGE_TRUSTED_PROXIES` (step 4)
-   covers this listener too: without the proxy's address there, every Mattermost call
-   shares the proxy's per-client limit. In Mattermost, under
+   serves the main listener's read buckets (records and release) only: the command
+   listener is bucketed by Mattermost user and channel, so the proxy does not merge its
+   callers. In Mattermost, under
    *Integrations → Slash Commands*, add one command per route, method `POST`:
 
    | Trigger word | Request URL | The token's file |

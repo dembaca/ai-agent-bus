@@ -48,7 +48,9 @@ rules instead:
   no service account token.
 - **Network rules by pod label.** The namespace denies by default. From outside, only the
   console (HTTPS) and NATS (TLS) are reachable; the login service's admin API only from
-  the VPN. Inside, the login service, the bridge and the console reach NATS, the bridge
+  the VPN. The reverse proxy on 443 also reaches the bridge's two listeners for the
+  `/register/v1/` paths (see the endpoints below): the policy allows proxy to bridge main
+  listener and proxy to bridge command listener. Inside, the login service, the bridge and the console reach NATS, the bridge
   reaches Mattermost, and the login service and the console reach Keycloak.
 
 **Endpoints** (the owner's decision on the endpoints, #355): one host name for both, the
@@ -62,7 +64,8 @@ firewall that lets only port 443 out blocks NATS. Keycloak and Mattermost keep t
 addresses. The bridge's signed records and its slash-command routes go behind the same
 host name, on 443 under their own paths (the owner's answer of 2026-12-06, bus ask
 n1:ai-agent-bus-dev:9709), so the one-host rule holds; the reverse proxy in front of 443
-routes by path prefix:
+matches method and path (`POST /register/v1/debug` goes to the command listener,
+`GET /register/v1/debug/<channel id>` to the main listener):
 
 | Path on `https://<host name>` | Routed to | Read by |
 |---|---|---|
@@ -73,9 +76,10 @@ routes by path prefix:
 Nothing else comes in from outside: the bridge's `/healthz`, the login service's admin API
 and its health answer stay inside (the admin API from the VPN only), and no route of the
 console lies under `/register/`. Behind the proxy the bridge sees the proxy as every
-client: `CB_BRIDGE_TRUSTED_PROXIES` names the proxy's address, so both listeners read the
-client from `X-Forwarded-For` for their per-client limits; unset, every host and every
-Mattermost call share the proxy's bucket.
+client on the main listener: `CB_BRIDGE_TRUSTED_PROXIES` names the proxy's address, so the
+read buckets (the records and the release) take the client from `X-Forwarded-For`; unset,
+every host shares the proxy's bucket. The command listener is bucketed by Mattermost user
+and channel, so the proxy does not merge its callers.
 
 The names of the NATS streams, buckets and subjects, the Keycloak realm and client ids
 and the signed records' types (`mm-agent-*+jwt`) keep their names in this release. The

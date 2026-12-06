@@ -5,6 +5,23 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The emergency brake holds the Keycloak identity, not the username (#336).** A line of
+  `CB_AUTH_BRAKE_FILE` is an anchor or `sub:<sub>`, a Keycloak identity: neither changes when
+  a person is renamed in Keycloak, so a rename no longer takes anyone out of the brake's reach
+  (RT-6.39 step 4). Before the directory's import every anchor is the username, so a file of
+  usernames keeps its meaning. The login checks the `sub`, the anchor the directory holds and,
+  until 0.113.0, today's username (the old key, logged as `held by the username alone` with the
+  line to write instead) before it writes anything. The consumers carry `anchor` and `sub` in
+  their metadata (added in place to existing ones at the next login, keeping their position),
+  and the sweep finds them by either and logs the key; a consumer from before 0.111.0 is still
+  found by its owner, also after 0.113.0 (RT-6.35 step 5). A brake line that is neither key is
+  logged once per reading, with its line number.
+
+- **New: the emergency brake also holds a person's console login (#336, RT-6.43 step 1).**
+  Before, only the brake's global stop `*` did; now a person it holds gets no console
+  credential at the next renewal, and the sweep removes that login's consumers. Since the
+  console can answer asks (#600), a person the brake holds must not keep that right.
+
 - **The bus also finds the names Choirbus will use (#356, first step of the rename).** Every
   reader of another process's files looks in the state folder `choirbus` beside
   `mm-agent-bus` and takes the newer file (the hooks' and scripts' endpoint lookup, the status
@@ -42,6 +59,21 @@ before 0.5.0 are described in the git history.
   per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
+
+- **The console's "tokens today" in input-token equivalents** (#374, RT-6.43 step 8, the
+  owner's decision of 2026-11-29). The agent row, the group row and the drawer show the
+  equivalents, as the stats page counts them, with the raw count in the tooltip; an agent
+  without the split shows its raw count marked "raw". `GET /v1/agent-stats` rows carry
+  `tok24hEq`, `GET /v1/groups` `tokensEq`, `tokensEqAgents`, `tokensEqRaw` (the raw sum of the
+  same agents) and `tokensSeen`; null without the split, never 0.
+
+- **Console: five faults of the live check fixed** (#367, ADR-015). The detail of an own agent
+  before its first STATS part no longer says "no per-agent numbers for agents of other owners":
+  it names every reason an agent has no numbers. The list's order holds while the pointer moves over
+  it (3 s after the last move it lets go), so a row no longer moves under a click when an ask opens or closes. A model text that
+  repeats the harness shows it once ("Claude Code · Opus 5.5"). On a narrow window the drawer
+  starts below the top bar at its real height and keeps its padding on the left. "1 quiet home",
+  not "1 quiet homes".
 
 
 ### Breaking
