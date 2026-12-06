@@ -52,7 +52,8 @@ MAX_VERSIONS = 8
 # the fixed assets; anything with a variable tail is its bucket, anything
 # else "other". Never a name, an id or a file of the app.
 _ROUTES = ("/", "/livez", "/login", "/callback", "/logout", "/metrics",
-           "/v1/me", "/v1/fleet", "/v1/asks", "/v1/notices", "/v1/notices/confirm", "/v1/stats",
+           "/v1/me", "/v1/fleet", "/v1/asks", "/v1/asks/answer", "/v1/notices",
+           "/v1/notices/confirm", "/v1/stats",
            "/v1/agent-stats", "/v1/groups", "/v1/graph", "/v1/goals",
            "/v1/threads", "/settings/v1", "health", "static")
 
@@ -80,6 +81,7 @@ class Telemetry:
         self.build = Build()      # #182: set by the console from the image build
         self.requests: dict[tuple[str, str, int], int] = defaultdict(int)
         self.happens: dict[str, int] = defaultdict(int)    # named events
+        self.answers_refused: dict[str, int] = defaultdict(int)  # by reason
 
     def note(self, route: str, method: str, status: int) -> None:
         """One served request, by its bucket, method and status."""
@@ -90,6 +92,15 @@ class Telemetry:
     # named events of the metrics page.
     EVENTS = ("bus_connect", "credential_renewal", "credential_renewal_failure",
               "stats_line_refused", "fleet_record_refused")
+    # a console answer refused before it was published, by reason (RT-6.43 step 14)
+    ANSWER_REFUSALS = ("cross_site", "no_session", "media_type", "body", "login_stale",
+                       "unknown", "ambiguous", "expired", "cut", "agent_gone", "agent_release",
+                       "choice", "card", "rate", "unavailable")
+
+    def note_answer_refused(self, reason: str) -> None:
+        """One answer refused, by one of ANSWER_REFUSALS."""
+        assert reason in self.ANSWER_REFUSALS
+        self.answers_refused[reason] += 1
 
     def note_event(self, name: str) -> None:
         """One named event (see EVENTS), counted as it happens."""
@@ -100,7 +111,9 @@ class Telemetry:
         """The counter series, one line each, in order."""
         return [f'choirbus_console_http_requests_total{{route="{r}",method="{m}",'
                 f'status="{s}"}} {n}'
-                for (r, m, s), n in sorted(self.requests.items())]
+                for (r, m, s), n in sorted(self.requests.items())] + [
+                f'choirbus_console_answers_refused_total{{reason="{r}"}} {n}'
+                for r, n in sorted(self.answers_refused.items())]
 
 
 def _escape(value: str) -> str:

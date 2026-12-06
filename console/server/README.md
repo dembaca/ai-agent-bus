@@ -6,7 +6,7 @@ the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
 `GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`, `/v1/goals`,
-`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
+`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `POST /v1/asks/answer` (a person's answer to an agent's open ask over NATS, RT-6.43 step 14: the page's own Origin only, JSON of at most 512 bytes, a Keycloak login of at most 10 minutes (the access token's `auth_time`; else 403 `login_stale` and `/login?fresh=1`, which asks for the password again), an ask the person may answer, its card hash and choice, six a minute per person and one per ten seconds per ask; published on `<bus>.ans.<home>.<anchor>` with the login's own connection, 200 once the agent's record shows it, 202 before; **a captured console server can answer as every operator logged in**, RISK-12), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
 bounded — no agent, owner or home) — and with it the built browser app.
@@ -240,6 +240,8 @@ never reads the file.
 | `CB_CONSOLE_NATS_CA_FILE` | the CA for `tls://` |
 | `CB_CONSOLE_PRESENCE_SUBJECT`, `CB_CONSOLE_PRESENCE_STREAM` | defaults `presence`, `PRESENCE` |
 | `CB_CONSOLE_STATS_SUBJECT`, `CB_CONSOLE_STATS_STREAM` | the STATS lines' prefix (the login service's `CB_AUTH_STATS_PREFIX`) and stream, defaults `stats`, `STATS` |
+| (the realm) | the console client's access token must carry `auth_time` (Keycloak 25 and later: the `basic` client scope, a default scope), else nobody can answer an ask from the console (403 `login_stale`, fail closed; RT-6.43 step 14); a login whose token lacks it is logged as a warning that names the person and the scope |
+| `CB_CONSOLE_BUS_SUBJECT` | the bus's subject prefix (the login service's `CB_AUTH_SUBJECT_PREFIX`), default `bus`: a person's answer to an ask goes out on `<it>.ans.<home>.<anchor>` (RT-6.43 step 14); one plain token, none of the presence or stats prefixes, `deliver` or `notice` |
 | `CB_CONSOLE_NAME_PREFIXES` | the bot username prefixes the agent list strips for an agent's short name, comma-separated, the longest first (#467); unset: none, names are shown whole |
 | `CB_CONSOLE_NATS_SEED_FILE` | **gone**: set, it refuses the start (the static account's secret goes with it) |
 | `CB_CONSOLE_WEB_DIR` | the built browser app (`console/web/dist`) |
