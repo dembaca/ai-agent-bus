@@ -7925,8 +7925,9 @@ What the build decided where the text above left it open:
   the usual strip of surrounding blanks, stops the start. `CB_CONSOLE_MARKETPLACE_NAME`:
   default `choirbus`; Claude Code's rule (a letter or digit first, then letters,
   digits, `.`, `_`, `-`, no `..`, at most 64), and neither the prefix `claudeai-` nor
-  one of the 24 names Claude Code keeps for itself, these two compared without case,
-  so `Agent-Skills` is refused too. It is checked also without a repository: a
+  one of the 24 names Claude Code keeps for itself, nor `official` beside `anthropic`
+  or `claude` (Claude Code's "impersonates an official marketplace"), all compared
+  without case, so `Agent-Skills` and `claude-official-bus` are refused too. It is checked also without a repository: a
   wrong name stops the start.
 
 ## ADR-016: The bus without a chat as its source

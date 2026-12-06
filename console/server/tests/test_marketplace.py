@@ -218,7 +218,8 @@ def test_any_other_repository_stops_the_start(monkeypatch: pytest.MonkeyPatch, r
 @pytest.mark.parametrize("name", [
     "-bus", ".bus", "_bus", "team bus", "team/bus", "bus!", "a..b", "a" * 65,
     "claudeai-bus", "ClaudeAI-bus", "claude-plugins-official", "Agent-Skills", "inline",
-    "claude-plugin-test",
+    "claude-plugin-test", "claude-official-bus", "Official_Anthropic", "my-anthropic.official",
+    "official-claude-plugins",
 ])
 def test_a_name_claude_code_refuses_stops_the_start(monkeypatch: pytest.MonkeyPatch,
                                                     name: str) -> None:

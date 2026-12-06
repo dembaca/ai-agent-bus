@@ -339,6 +339,10 @@ MARKETPLACE_REPOSITORIES = ("dembaca/ai-agent-bus",)
 MARKETPLACE_NAME = "choirbus"
 # Claude Code's rule for a marketplace's name, and the names it keeps for itself
 _MARKETPLACE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Claude Code refuses a name that "impersonates an official Anthropic/Claude
+# marketplace" (2.1.332): official next to anthropic or claude, either order
+_MARKETPLACE_OFFICIAL_RE = re.compile(
+    r"official[^a-z0-9]*(anthropic|claude)|(anthropic|claude)[^a-z0-9]*official")
 MARKETPLACE_NAME_MAX = 64
 MARKETPLACE_RESERVED = (
     "claude-code-marketplace", "claude-code-plugins", "claude-plugins-official",
@@ -371,7 +375,8 @@ def marketplace_name_ok(name: str) -> bool:
     low = name.lower()
     return (bool(_MARKETPLACE_NAME_RE.fullmatch(name)) and len(name) <= MARKETPLACE_NAME_MAX
             and ".." not in name and not low.startswith("claudeai-")
-            and low not in MARKETPLACE_RESERVED)
+            and low not in MARKETPLACE_RESERVED
+            and not _MARKETPLACE_OFFICIAL_RE.search(low))
 
 
 def _listed(value: str) -> tuple[str, ...]:
