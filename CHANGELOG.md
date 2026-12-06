@@ -291,6 +291,25 @@ before 0.5.0 are described in the git history.
   cause (`not read (ConnectError: certificate verify failed: unable to get local issuer
   certificate)`) (RT-6.48). Found by walking 0.110.0's quick start.
 
+- **The outbound check catches the login link in its common URL forms, and the code in HTML
+  character references (#586).** While a login waits, a tool call or a hook API body is refused
+  when it holds the plain verification link's host as a whole name and after it, anywhere, the
+  link's path segments in order: so `:443` or any port, user info, a trailing dot, an IPv6 host,
+  backslashes, slash runs and dot segments (`//`, `/./`, `/x/../`, `/../` above the root),
+  blanks, bold, tabs, line breaks and zero-width or bidi characters no longer get the link past
+  it, without the check resolving the link as a browser would. A text naming the host and then
+  `realms/<realm>/…/device` in that order is refused too while the grant waits, on purpose;
+  another host (`notkc.…`, a subdomain) and another page (`…/devices`) pass. The code and the
+  link written with HTML character references (`BCDF&#45;GHJK`, `BCDF&ZeroWidthSpace;GHJK`),
+  which the chat renders, are refused too: **in 0.110.0 they got the code itself past the check**.
+  A text with more than 64 combining marks in a row, counted decomposed (U+0F73 is two marks) and
+  after each decoding round (`&#769;`, `%CC%81`), is refused unread while a grant waits, since
+  Unicode normalisation is quadratic on such a run. A Markdown-escaped dot (`kc\.example`) is
+  read both as a dot and as written. What is not caught, by design (look-alike
+  letters, Markdown between halves, base64 and the like), is listed in RT-6.34 step 11. This
+  closes 0.110.0's "other spellings of the plain link (`:443`, `//`, `/./`) still pass it"; the
+  site says "its common URL forms".
+
 - **The bridge names the taker of a handover the crown holder from the release on (#597).**
   The bridge's 👑 on the agents' own bots, its header line check and the goal record's check
   read the plain claim order, so for up to a crown beat after a handover they showed the 👑
