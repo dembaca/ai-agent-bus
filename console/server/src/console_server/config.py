@@ -129,6 +129,10 @@ class Settings:
     pin_commit: str = ""
     pin_tag_file: str = ""
     release_signers_file: str = ""
+    # Claude Code's marketplace (ADR-015, the addition of 2026-12-06): the
+    # repository its entry names, "" for none, and the marketplace's name
+    marketplace_repo: str = ""
+    marketplace_name: str = "choirbus"
 
 
 def find() -> Settings:
@@ -173,6 +177,7 @@ def find() -> Settings:
         if not mp.isdigit() or not (0 < int(mp) < 65536):
             raise ConfigError("CB_CONSOLE_METRICS_LISTEN_ADDR: host:port")
         mport = int(mp)
+    market_repo, market_name = marketplace(given)
     settings = Settings(
         public_url=_required(given, "CB_CONSOLE_PUBLIC_URL"),
         issuer=given("CB_CONSOLE_ISSUER"),
@@ -202,6 +207,8 @@ def find() -> Settings:
         pin_commit=given("CB_CONSOLE_PIN_COMMIT").lower(),
         pin_tag_file=given("CB_CONSOLE_PIN_TAG_FILE"),
         release_signers_file=given("CB_CONSOLE_RELEASE_SIGNERS_FILE"),
+        marketplace_repo=market_repo,
+        marketplace_name=market_name,
     )
     check_pin(settings)
     if bool(settings.metrics_nkey_file) != bool(settings.metrics_token_file):
@@ -324,6 +331,47 @@ def check_pin(s: Settings) -> None:
         raise ConfigError("CB_CONSOLE_PIN_TAG: v<x.y.z>, no leading zeros")
     if s.pin_commit and not pin.COMMIT_RE.fullmatch(s.pin_commit):
         raise ConfigError("CB_CONSOLE_PIN_COMMIT: the commit's 40 hex characters")
+
+
+# The repositories a marketplace entry may name: a copy of REPOSITORIES in
+# scripts/package-start.py, pinned equal by a test. Compared as written.
+MARKETPLACE_REPOSITORIES = ("dembaca/ai-agent-bus",)
+MARKETPLACE_NAME = "choirbus"
+# Claude Code's rule for a marketplace's name, and the names it keeps for itself
+_MARKETPLACE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+MARKETPLACE_NAME_MAX = 64
+MARKETPLACE_RESERVED = (
+    "claude-code-marketplace", "claude-code-plugins", "claude-plugins-official",
+    "anthropic-marketplace", "anthropic-plugins", "agent-skills", "anthropic-agent-skills",
+    "life-sciences", "knowledge-work-plugins", "claude-for-legal",
+    "claude-for-financial-services", "financial-services-plugins", "first-party-plugins",
+    "claude-tag-plugins", "claude-community", "claude-plugins-community", "healthcare",
+    "anthropic-plugin-directory", "claude-plugin-directory", "inline", "builtin",
+    "skills-dir", "synced", "claude-plugin-test",
+)
+
+
+def marketplace(given: Callable[[str], str]) -> tuple[str, str]:
+    """CB_CONSOLE_MARKETPLACE_REPO, an entry of MARKETPLACE_REPOSITORIES or
+    unset (no marketplace), and CB_CONSOLE_MARKETPLACE_NAME, checked also
+    without a repository: a wrong value stops the start."""
+    repo = given("CB_CONSOLE_MARKETPLACE_REPO")
+    if repo and repo not in MARKETPLACE_REPOSITORIES:
+        raise ConfigError("CB_CONSOLE_MARKETPLACE_REPO: one of "
+                          + ", ".join(MARKETPLACE_REPOSITORIES) + ", as written")
+    name = given("CB_CONSOLE_MARKETPLACE_NAME") or MARKETPLACE_NAME
+    if not marketplace_name_ok(name):
+        raise ConfigError("CB_CONSOLE_MARKETPLACE_NAME: letters, digits, '.', '_', '-',"
+                          f" at most {MARKETPLACE_NAME_MAX}, no '..', none of Claude Code's own")
+    return repo, name
+
+
+def marketplace_name_ok(name: str) -> bool:
+    """Claude Code's rule; its own names and prefix compared without case."""
+    low = name.lower()
+    return (bool(_MARKETPLACE_NAME_RE.fullmatch(name)) and len(name) <= MARKETPLACE_NAME_MAX
+            and ".." not in name and not low.startswith("claudeai-")
+            and low not in MARKETPLACE_RESERVED)
 
 
 def _listed(value: str) -> tuple[str, ...]:
