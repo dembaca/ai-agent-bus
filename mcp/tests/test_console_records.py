@@ -171,7 +171,7 @@ def _bus_with_capture() -> tuple[Any, list[tuple[str, bytes]]]:
     return bus, sent
 
 
-def test_the_bus_publishes_at_a_change_and_renews_while_an_ask_is_open() -> None:
+def test_the_bus_publishes_at_a_change_and_renews_when_an_ask_is_open_or_nothing_is() -> None:
     """RT-6.43 step 5: one subject, `<presence>.ask.<home>.<name>`; a record at each change,
     none while nothing changed, again after ASK_RENEW_SEC; the asked human's name mapped to
     the anchor the own attestation pairs it with, `-` for a name it does not hold."""

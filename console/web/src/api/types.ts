@@ -117,7 +117,7 @@ export interface AgentCard {
    * stated (unknown is never guessed as 0). */
   openAsks: number | null
   asksForOperator: number | null
-  /** Since the agent's bus started (its HELLO time, #367), and its last post
+  /** Since the agent's bus started (the MCP server's bus start, not its HELLO post, #367), and its last post
    * in its home, ms: its presence states each (its clock, never later than
    * that presence); `null` when not stated (an older MCP server, no post yet),
    * never the presence's own time. */
