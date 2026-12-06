@@ -1242,7 +1242,7 @@ async def session_start(
         if why:
             log.info("registration: a bot is needed (%s)", why)
     if nobot.held():
-        return _out("session_start", {"registered": False, "no_bot": nobot.reason()})
+        return _out("session_start", {"registered": False, "no_bot": nobot.STATE})
     if marker:  # a bot is needed, and nothing registers one from inside (client.session_start too)
         return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
     info = await client.session_start(name, display_name or None, unique=unique)
@@ -1398,13 +1398,21 @@ async def _outbox_line(client: Any) -> dict[str, str]:
         return {"outbox": f"none: {exc}"}
 
 
-def _off_how() -> str:
+LOGIN_HOW = ("approve the NATS login: bus_info's login says where and for how long (RT-6.34); "
+             "a session whose every channel runs over NATS needs nothing else, no bot")
+
+
+def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
+    while the no-bot decision waits for the NATS login the login's (#637: not the sandbox's
+    refusal, which read as an error then; once it ruled a bot is needed, the refusal again),
     the sandbox's, else how a session gets on."""
     if STALE:
         return STALE_HOW
     if hostsettings.gate():
         return hostsettings.HOW
+    if client is not None and not nobot.needed() and nobot.deferrable(client):
+        return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
     return ("session_start when MM_REG_SECRET (in this server's environment) and "
@@ -1465,18 +1473,18 @@ async def bus_info() -> str:
     try:
         client = _get_client()
         if identity.bot_less(client):  # no users/me without a bot (plan B piece 14c-2b)
-            return _out("bus_info", await _no_bot_info(client, nobot.status()))
+            return _out("bus_info", await _no_bot_info(client, nobot.state()))
         me = await client.get_me()
     except RuntimeError as exc:
         # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
-        if client is not None and (no_bot := nobot.status()):
+        if client is not None and (no_bot := nobot.state()):
             return _out("bus_info", await _no_bot_info(client, no_bot))
         return _out("bus_info", {
             "version": VERSION,
             "on_bus": False,
             "reason": _off_bus_reason(client, exc),
             "login": login_info(),
-            "how": _off_how(),
+            "how": _off_how(client),
             "release": release.info(VERSION),
             "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
             **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8

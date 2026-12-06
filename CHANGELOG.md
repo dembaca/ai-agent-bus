@@ -310,6 +310,17 @@ before 0.5.0 are described in the git history.
   closes 0.110.0's "other spellings of the plain link (`:443`, `//`, `/./`) still pass it"; the
   site says "its common URL forms".
 
+- **bus_info no longer reads as an error in a healthy session without a bot (#637), and the
+  login lines say the seconds of a grant under a minute (#638).** Once on the bus over NATS,
+  `bus_info` and `session_start` said `no_bot: … this needs Mattermost, so a switch went off …
+  restart the session`, the refusal meant for what still takes the old path; they now say the
+  state, `no Mattermost bot needed: every channel and plan B piece of this session ran over
+  NATS when it started`. While the no-bot decision waits for the NATS login, `bus_info`'s `how` said
+  `self-registration refused: … Tell your human.`; it now points at the login. The login's
+  stderr line, its direct message and the terminal line said "1 min" for a 30 s grant (minutes
+  rounded up); under a minute they say the seconds (RT-6.18 row 1, RT-6.34 step 4). Found by
+  walking 0.110.0's quick start.
+
 - **The bridge names the taker of a handover the crown holder from the release on (#597).**
   The bridge's 👑 on the agents' own bots, its header line check and the goal record's check
   read the plain claim order, so for up to a crown beat after a handover they showed the 👑
