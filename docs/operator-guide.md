@@ -392,7 +392,7 @@ The login service needs `CB_AUTH_CONSOLE_CLIENT_ID` and `CB_AUTH_OPERATOR_GROUP`
 it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
 refuses its start. The unattended metrics page is extra: the metrics user of chapter 2
 and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
-`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-37)).
+`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-39)).
 A home's channel header links to the console's Agents page,
 `<console>/?group=home&open=<home>`: the list grouped by home with that home unfolded.
 The bridge builds the link from `CB_BRIDGE_CONSOLE_URL` (chapter 6, step 6), a session
@@ -685,6 +685,52 @@ The pin informs a host; it installs and blocks nothing.
 
    The console never falls back to the pin it verified before: fix the setting and
    restart.
+
+### Serving Claude Code's marketplace
+
+With a verified pin of v0.111.0 or later, the console can serve Claude Code's
+marketplace at `/marketplace.json`, so Claude Code hosts install the commit you pinned
+and the console verified, not whatever the repository's default branch holds (steps 15
+to 17 of [the console serves a person's settings (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings);
+the risk this adds is RISK-33 in [section 11](arc42/11-risks-and-technical-debt.md)).
+
+1. **Set the repository and, if you like, the name:**
+
+   | Setting | Value |
+   |---|---|
+   | `CB_CONSOLE_MARKETPLACE_REPO` | `dembaca/ai-agent-bus`, the only entry today; the repository's rename adds `dembaca/choirbus`. Exactly as written: no host, no `.git`, no other case. Any other value stops the console's start |
+   | `CB_CONSOLE_MARKETPLACE_NAME` | optional, default `choirbus`, the GitHub marketplace's name, so the plugin's id stays `choirbus@choirbus` and people's permission rules and `enabledPlugins` keep working. Letters, digits, `.`, `_`, `-`, at most 64, none of Claude Code's own names |
+
+2. **Restart the console.** `/healthz` adds `marketplace: served`; without the
+   repository it says `marketplace: off` and the path answers 404.
+3. **What people run,** each in their own Claude Code, never through an agent:
+
+   ```
+   /plugin marketplace add https://console.example.test/marketplace.json
+   /plugin install choirbus@choirbus
+   ```
+
+   **Switching from the GitHub marketplace:** both carry the name `choirbus`, so a
+   person runs `/plugin marketplace remove choirbus` first. It uninstalls the plugin
+   and its options; then the two lines above.
+4. **Team repositories:** in the repository, `claude plugin marketplace add
+   https://console.example.test/marketplace.json --scope project` writes
+   `extraKnownMarketplaces` into `.claude/settings.json`; commit that file (with
+   `enabledPlugins` for `choirbus@choirbus` to turn the plugin on), and Claude Code
+   offers the marketplace to everyone who trusts the repository.
+5. **Auto-update** is off for a marketplace Claude Code does not ship: each person
+   turns it on under `/plugin` → Marketplaces, or managed settings set
+   `"autoUpdate": true` on the `extraKnownMarketplaces` entry. Otherwise
+   `/plugin marketplace update` fetches it.
+
+**Moving the pin** (a new tag file, new tag and commit, a restart, as above) reaches
+people at their next refresh: the entry names the new tag and commit, and the
+`plugin.json` at that commit carries the new version.
+
+**When the console answers 503** (`marketplace: pin not verified` or
+`marketplace: pin before v0.111.0`; `/healthz` says which), a person's refresh fails
+with a readable message and Claude Code keeps the marketplace and the installed plugin
+at its commit: a failed pin stops updates, not sessions. Fix the pin and restart.
 
 ### Withdrawn releases
 

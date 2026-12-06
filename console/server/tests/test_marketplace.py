@@ -1,5 +1,5 @@
 """``GET /marketplace.json``: Claude Code's marketplace from the verified pin
-(ADR-015, the addition of 2026-12-06)."""
+(ADR-015, the addition of 2026-12-06; RT-6.48 steps 15 to 17)."""
 from __future__ import annotations
 
 import ast

@@ -7802,10 +7802,11 @@ changes for a host: an old `MM_` name set alone still refuses the start.
 **Addition, 2026-12-06: the console as marketplace, with the pin** (the rest of
 #192, its first section; the 0.111.0 plan, #584 row 12; plan
 n1:ai-agent-bus-dev:9655 with the coordinator's points n1:ai-agent-bus-dev:9657).
-**Status: proposed.** It waits for the owner's answer whether it belongs in 0.111.0
-(the plan's question 7) and for his answer on the marketplace's name (point 4). It
-touches release and signing and hook trust, so it takes the full way, the security
-read included.
+**Status: decided by the owner on 2026-12-06**: it belongs in 0.111.0 (the plan's
+question 7, ask n1:ai-agent-bus-dev:9726) and the marketplace's name is as point 4
+says (ask n1:ai-agent-bus-dev:9751). It touches release and signing and hook trust, so
+it takes the full way, the security read included. Built in 0.111.0 (*Built
+(0.111.0)* below).
 
 **Context.** The install addition of 2026-12-03 left the console as marketplace
 undecided, with "four unchecked facts about Claude Code", and stated the limit the
@@ -7869,8 +7870,8 @@ version and commit.
    holds the tag object, not the tree); that name is `choirbus` from 0.111.0 on and
    was `ai-agent-bus` in 0.110.0, hence the bound of point 2. The marketplace is named
    `choirbus` by default, the GitHub marketplace's name, and
-   `CB_CONSOLE_MARKETPLACE_NAME` overrides it (*proposed; the owner's answer
-   pending*): with the same name the plugin's id stays `choirbus@choirbus`, so
+   `CB_CONSOLE_MARKETPLACE_NAME` overrides it (the owner's decision of 2026-12-06,
+   ask n1:ai-agent-bus-dev:9751): with the same name the plugin's id stays `choirbus@choirbus`, so
    people's permission rules and `enabledPlugins`, which name the plugin, keep
    working; the price is that a person cannot register both, so the switch is
    `/plugin marketplace remove choirbus` (which uninstalls the plugin and its
@@ -7899,6 +7900,34 @@ channel, the writing console, trust lists set in the console, the default home p
 repository, Cursor and Codex lines.
 
 **Risks created:** the console as a release path for Claude Code hosts (RISK-33).
+
+**Built (0.111.0)** (the console server, `marketplace.py`; RT-6.48 steps 15 to 17).
+What the build decided where the text above left it open:
+
+- **The answers.** `GET /marketplace.json` is built once at the start by
+  `marketplace.answer` from the `Pin` object `served.body` gets. Verified and at
+  v0.111.0 or later (the numbers compared): `200`, `application/json`, the keys
+  `name`, `owner`, `description`, `plugins`, the one entry `choirbus` with source
+  `github`, `repo`, `ref` and `sha`, no `version`. A pin not verified, also no pin
+  at all: `503`, `text/plain`, `marketplace: pin not verified`. A verified pin before
+  v0.111.0: `503`, `marketplace: pin before v0.111.0`. No repository set: `404 not
+  found`, as any unknown path, outside the rate bound. Every answer carries the
+  headers of `/settings/v1`: `no-store`, `nosniff`, `no-referrer`, the CSP, no CORS
+  header; the 503 carries no `Retry-After`.
+- **One rate bound.** Both public paths count against one `served.Bound`, so a
+  flood on either meets the other's 429.
+- **The health answer** gets a third line, `marketplace: served`, `off`,
+  `not served: pin not verified` or `not served: pin before v0.111.0`, after the
+  `pin:` line; the first line stays `ok`.
+- **The settings.** `CB_CONSOLE_MARKETPLACE_REPO`: unset or empty serves no
+  marketplace; anything but an entry of the console's `MARKETPLACE_REPOSITORIES`
+  (a copy of `REPOSITORIES`, pinned equal by a test), compared as written after
+  the usual strip of surrounding blanks, stops the start. `CB_CONSOLE_MARKETPLACE_NAME`:
+  default `choirbus`; Claude Code's rule (a letter or digit first, then letters,
+  digits, `.`, `_`, `-`, no `..`, at most 64), and neither the prefix `claudeai-` nor
+  one of the 24 names Claude Code keeps for itself, these two compared without case,
+  so `Agent-Skills` is refused too. It is checked also without a repository: a
+  wrong name stops the start.
 
 ## ADR-016: The bus without a chat as its source
 

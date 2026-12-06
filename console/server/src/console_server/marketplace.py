@@ -1,5 +1,5 @@
 """``GET /marketplace.json``: Claude Code's marketplace, built from the verified pin
-(ADR-015, the addition of 2026-12-06).
+(ADR-015, the addition of 2026-12-06; RT-6.48 steps 15 to 17).
 
 Public, without a login, beside ``/settings/v1`` and under its rate bound. The
 answer is built once at the start from the one Pin the console holds, the one
