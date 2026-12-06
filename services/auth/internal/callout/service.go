@@ -196,7 +196,13 @@ func (s *Service) braked(ctx context.Context, id token.Identity) error {
 // alike (#336).
 func (s *Service) logHold(by string, id token.Identity, anchor string) {
 	s.log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor)
-	if by == ByName {
+	switch {
+	case by == ByName && anchor == "":
+		// A new identity: its first login takes this name as its anchor when the name is free,
+		// so the line holds it then too; the sub line holds it in any case.
+		s.log.Warn("emergency brake: held by the username alone; a new identity, whose first anchor is this name when it is free",
+			"owner", id.Owner, "line", subPrefix+id.Subject)
+	case by == ByName:
 		s.log.Warn("emergency brake: held by the username alone; from 0.113.0 only the anchor or the sub holds",
 			"owner", id.Owner, "anchor", anchor, "line", subPrefix+id.Subject)
 	}

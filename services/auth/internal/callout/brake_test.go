@@ -175,6 +175,9 @@ func TestABrakedNewIdentityIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	if _, _, ok, err := dir.Identity(ctx5(t), "sub-dave"); err != nil || ok {
 		t.Fatalf("dave's identity written before the refusal: %v %v", ok, err)
 	}
+	if !strings.Contains(l.logs.String(), "a new identity, whose first anchor is this name when it is free") {
+		t.Errorf("the hold of a new identity by its name does not say so: %s", l.logs.String())
+	}
 	byName(t, false)
 	if _, err := l.connect("erin", l.realm.Token("erin", nil), Hello{Home: "home"}, nil); err == nil {
 		t.Fatal("erin connected")
@@ -319,5 +322,20 @@ func TestTheBrakeHoldsAConsoleLogin(t *testing.T) {
 	}
 	if login() == nil {
 		t.Fatal("the console logged in after the sweep")
+	}
+	// A console consumer from before 0.111.0, without an identity: the global stop removes it too.
+	older := "person-ann~k_" + loginToken(newHost()) + "_stats"
+	if _, err := c.js.AddConsumer("STATS", &nats.ConsumerConfig{Durable: older, DeliverSubject: "deliver.person.x.stats",
+		AckPolicy: nats.AckNonePolicy, MemoryStorage: true, InactiveThreshold: consumers.PersonInactiveThreshold,
+		Metadata: map[string]string{"person": "person-ann~k", "person_login": "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	setBrake(t, c.brake, "ann.k\nsub:sub-ann\n")
+	if err := c.mgr.SweepBrake(ctx5(t), NewBrake(c.brake, nil)); err != nil || c.info("STATS", older) == nil {
+		t.Fatalf("an older console consumer swept by a key it does not carry: %v", err)
+	}
+	setBrake(t, c.brake, "*\n")
+	if err := c.mgr.SweepBrake(ctx5(t), NewBrake(c.brake, nil)); err != nil || c.info("STATS", older) != nil {
+		t.Fatalf("the global stop left an older console consumer: %v", err)
 	}
 }

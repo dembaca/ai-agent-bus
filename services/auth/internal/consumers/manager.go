@@ -1118,8 +1118,10 @@ type BrakeCheck interface {
 // consumer made before 0.111.0 carries neither: its owner stands in for the
 // anchor, as it was the anchor before the directory's import, also once the
 // brake no longer compares names, since an agent the brake holds never logs in
-// again to have it written. A console login's consumer without them ends by its
-// inactive threshold (consumers.PersonInactiveThreshold).
+// again to have it written. A console login's consumer without them is made anew
+// with them at the login's next renewal; one of a person the brake holds, who
+// renews no more, is removed only by the global stop, else it ends by its
+// inactive threshold (PersonInactiveThreshold).
 func (m *Manager) SweepBrake(ctx context.Context, b BrakeCheck) error {
 	return m.sweep(ctx, m.sweptStreams(), func(md map[string]string) string {
 		return brakeHolds(b, md)
@@ -1135,7 +1137,7 @@ func brakeHolds(b BrakeCheck, md map[string]string) string {
 			anchor = md[metaOwner]
 		}
 		return b.Holds(sub, anchor, md[metaOwner])
-	case md[metaPerson] != "" && (sub != "" || anchor != ""):
+	case md[metaPerson] != "": // without an identity only the global stop holds it
 		return b.Holds(sub, anchor, "")
 	}
 	return ""
