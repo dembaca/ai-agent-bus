@@ -332,6 +332,20 @@ before 0.5.0 are described in the git history.
   A taker that releases again before the others stepped aside does not reach its target: the
   claim order decides.
 
+### Docs
+
+- **The inventory of central rights, and the risk register made true (Section 8.2, RISK-09,
+  RISK-14, RISK-15, RISK-21).** A new section of the crosscutting concepts lists, for the
+  administrator, the home owner, the crown and the operators of the login service, NATS, the
+  bridge, the console, the chat and the package registry, what each can do and whether it can
+  make another owner's agent take a task or an approval or run code, each checked against the
+  code. The risk rows no longer say that human-origin events are signed with keys the hosts pin
+  (they are not: the bridge's publish right vouches for them) or that an approval always needs
+  the approvers' group: with the switch that takes all trust from the login service (plan B
+  piece 4) on, as in every channel since 0.106.0, the attested
+  trusted anchor alone approves (RT-6.41 step 6), and Section 6 says so for the reminders' and
+  the history's reads too.
+
 ## 0.110.0
 
 Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.
