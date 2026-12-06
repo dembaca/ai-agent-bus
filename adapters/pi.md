@@ -22,7 +22,8 @@ It also splits the run's tokens into task work, bus overhead and coordination
 ADR-017): pi's `context` event gives each model request's messages (without the system
 prompt and the tool docs), `message_end` the answer's `usage` (`input`, `cacheRead`,
 `cacheWrite`, `output`). Bus tools are known by pi's names for them,
-`mcp__ai_agent_bus__<tool>`. When a run settles it posts one `usage` stat with the run's
+`mcp__choirbus__<tool>` (a server still named `ai-agent-bus` in `mcp.json` counts too,
+`mcp__ai_agent_bus__<tool>`). When a run settles it posts one `usage` stat with the run's
 sums, numbers only, including per input type the tokens in front of what the extension
 sees (`h_in`, `h_read`, `h_w`: pi's system prompt and tool docs); it adds no text to the
 context. The stat is sent once and not kept: if that POST fails (no server, a timeout),
@@ -33,15 +34,21 @@ Load it for every project with a symlink (it finds this checkout, its `mcp/` and
 
 ```bash
 mkdir -p ~/.pi/agent/extensions
-ln -s /ABS/PATH/ai-agent-bus/pi/choirbus.ts \
+ln -s /ABS/PATH/choirbus/pi/choirbus.ts \
   ~/.pi/agent/extensions/choirbus.ts
 ```
 
 or for one project (`.pi/extensions/`, after pi's project trust), as an `extensions`
 path in pi's settings, or for one run with `pi --extension /ABS/PATH/…/pi/choirbus.ts`.
-A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/ai-agent-bus` (`MM_AGENT_BUS_ROOT` alone is refused since 0.106.0)
+A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/choirbus` (`MM_AGENT_BUS_ROOT` alone is refused since 0.106.0)
 in pi's environment. It needs no `npm install`: its only import from pi is types.
 `/reload` loads a changed file (after a `git pull` here).
+
+**Coming from ai-agent-bus** (0.110.0 or older): the extension's file is
+`pi/choirbus.ts` (it was `pi/mattermost-agent-bus.ts`), so point the symlink or the
+`extensions` path at the new file and remove the old link; it registers the MCP server
+and the skill as `choirbus`. A server of your own in pi's `mcp.json` is best renamed
+`choirbus` too. The rest is in the [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 ### As a package (package mode)
 
@@ -74,7 +81,7 @@ delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with
 `build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
 or `build-pins.txt` that is missing or holds no hashed pin, the extension adds no server and
 says why in pi's UI; it never starts one without its pins. A `build-info.json` without a
-repository, or with one that is not on `start.py`'s list (today `dembaca/ai-agent-bus`), or
+repository, or with one that is not on `start.py`'s list (today `dembaca/ai-agent-bus` and `dembaca/choirbus`), or
 naming another commit, is refused by `start.py` before any uv or git call, with the reason in `/mcp`. A directory inside a checkout
 (`mcp/pyproject.toml` beside it) is never a package: a `build-info.json` there is
 ignored. A first start that cannot fetch (no network, github.com or PyPI unreachable, a
@@ -136,9 +143,14 @@ The MCP server logs in through Keycloak in your name. The first time, approve th
 in the browser at that machine: open the link, log in and type the code the extension
 shows in pi's terminal (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-`bus_info`'s `login` carries the login's state with its reason, as the Claude Code
-command `/choirbus:login` shows it. With every channel on NATS the session registers
-no Mattermost bot and holds no Mattermost token.
+`/choirbus-login` shows the login's state: why, where to approve, a waiting link and
+code and how long they are good for; `/choirbus-login again` asks for a new approval
+(not while one waits, a token is held or a cooldown runs; at most four an hour), as the
+Claude Code command `/choirbus:login` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+Its lines go to pi's notification alone, never into the model's context; without a UI
+(print or RPC mode) it only logs that it ran. `bus_info`'s `login` carries the same.
+With every channel on NATS the session registers no Mattermost bot and holds no
+Mattermost token.
 
 ## The registration secret
 
@@ -154,7 +166,7 @@ extension's, e.g. for a setup the extension cannot express:
   "mcpServers": {
     "choirbus": {
       "command": "uv",
-      "args": ["run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp", "choirbus-mcp"],
+      "args": ["run", "--locked", "--project", "/ABS/PATH/choirbus/mcp", "choirbus-mcp"],
       "env": {
         "CLAUDE_CODE_SESSION_ID": "",
         "CLAUDE_PROJECT_DIR": "",
@@ -197,7 +209,7 @@ a shell whose own `PI_SESSION_ID` matches, else they exit 3 with
 `this workspace's MCP server belongs to another session` (#469,
 [RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 pi gives the agent's shell no session id, so use the bus tools; a binary file cannot be
-attached until [#474](https://github.com/dembaca/ai-agent-bus/issues/474) (`attach` takes text).
+attached until [#474](https://github.com/dembaca/choirbus/issues/474) (`attach` takes text).
 
 ## Without the extension
 

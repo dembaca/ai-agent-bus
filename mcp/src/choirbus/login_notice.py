@@ -57,12 +57,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STDERR_TEXT = (
-    "ai-agent-bus: login approval for this agent: {opened}open {link}, log in as yourself and "
+    "choirbus: login approval for this agent: {opened}open {link}, log in as yourself and "
     "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused and revoked. So approve only a login you "
     "just started yourself: one started elsewhere would run in your name. Valid for {minutes} min."
 )
 OPENED = "a browser was opened for it; otherwise "
-STDERR_REFUSED = ("ai-agent-bus: login refused: the person who approved is not the responsible "
+STDERR_REFUSED = ("choirbus: login refused: the person who approved is not the responsible "
                   "human; the login was dropped.")
 BROWSER_TIMEOUT_SEC = 10.0
 

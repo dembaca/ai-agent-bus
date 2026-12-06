@@ -16,9 +16,18 @@ before 0.5.0 are described in the git history.
   the cap. The listing for that trim waits at most 2 s or half the caller's time left. The issue asked to log and go on; the directory fails closed, since
   a partial trust index or approvals list is wrong where nobody sees it.
 
+- **New: the login command for OpenCode and pi (#555).** `/choirbus-login` shows this
+  session's NATS login (state, reason, where to approve, a waiting link and code, how long
+  they are good for, when a new approval can start) and `/choirbus-login again` asks for a new
+  approval, as `/choirbus:login` does in Claude Code; the name follows the rename (the issue
+  said `/bus-login`). The lines are the script's, field for field
+  (`tests/vectors/login-lines.json`). pi shows them to the person alone; OpenCode puts them
+  into the session as it does the waiting login's line, so its model reads them too, a known
+  limit (#622) (RT-6.34 step 10).
+
 - **The console serves Claude Code's marketplace from its verified pin** (#192, ADR-015's
   addition of 2026-12-06, decided by the owner; RT-6.48 steps 15 to 17). With
-  `CB_CONSOLE_MARKETPLACE_REPO` set (only `dembaca/ai-agent-bus` today, as written; any other
+  `CB_CONSOLE_MARKETPLACE_REPO` set (`dembaca/ai-agent-bus` or `dembaca/choirbus`, as written; any other
   value stops the start), `GET /marketplace.json` answers one plugin `choirbus` with source
   `github`, the pin's tag as `ref` and its commit as `sha`, no `version`: public, under
   `/settings/v1`'s rate bound, `no-store`, no CORS header, built once from the same pin.
@@ -64,6 +73,27 @@ before 0.5.0 are described in the git history.
   The old names are read until 0.113.0 (the owner's decision, #356). The live NATS tests take `CB_TEST_NATS=1` (`MM_TEST_NATS` still read). No
   behaviour change for today's installs.
 
+- **Choirbus in the texts an agent and a person read, the docs and the site (#356, fourth
+  step of the rename).** The MCP server's instructions start `Choirbus <version>, agent
+  bus; chat: Mattermost.`; the skill's description says what the bus is now
+  (agents over NATS in their human's name, people in Mattermost through a bridge, an MCP
+  server with an inbox and its CLI clients), no longer registrar bots, and its start rules no
+  longer name the host hooks' `MM_REGISTER=always`, gone with the host side in 0.106.0. The hooks', the
+  listener's and the turn plugins' lines say "bus" where they said Mattermost for a message
+  that is the bus's: `You have N unread message(s) on the bus`, the banners `Collecting N
+  unread bus message(s)`, `Answering on the bus`, `Signing off on the bus`, `Listening on
+  the bus`, the wake lines `Bus: N unread mention(s) or DM(s) for you` and `Bus digest: …`;
+  a session that is off says `Choirbus is off in this session`, and the MCP server's and the
+  package start's lines on stderr begin `choirbus:`. The plugin's, the marketplace's, the
+  MCP package's and the npm packages' descriptions say Choirbus, the plugin's homepage is
+  the site. The hash of the texts the model reads (`test_tasks`) is new. The start of an npm
+  package accepts `dembaca/choirbus` beside `dembaca/ai-agent-bus` as its source
+  (`REPOSITORIES` in `scripts/package-start.py`, RISK-37): a package built from the release
+  tag after the repository's rename names the new one, and would otherwise refuse to start.
+  The docs, the README, the adapter guides and the site name Choirbus and the repository
+  `dembaca/choirbus`, and the site is built for `dembaca.github.io/choirbus/`.
+  `scripts/rename-choirbus.py`, the tool of the second and third steps, is removed.
+
 - **CI: a hang in the live-NATS MCP job names its test (#589).** The job runs pytest with a
   per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
@@ -107,12 +137,58 @@ before 0.5.0 are described in the git history.
   not "1 quiet homes".
 
 
+### Added
+
+- **A person's answer from the operator console counts like a reaction, the MCP server's side
+  (#285, RT-6.11 step 8; the owner's go on the design of 2026-11-29).** A person answers an
+  agent's ask over NATS on `<bus>.ans.<home>.<anchor>` under their own NATS credential (the
+  login service's side shipped in 0.106.0) with `{"v":1,"kind":"answer","ask","choice","card",
+  "name"}`, at most 1024 bytes (`docs/protocol.md`). The MCP server decodes it strictly (no
+  unknown key; the author is the subject's anchor, `name` is display only and dropped) and
+  takes it only for an open ask of its own session in its home, with `card` the SHA-256 of
+  the ask's id and whole wording (`natsbus.ask_card_sha256`, compared in constant time; its
+  canonical form is in `docs/protocol.md`, so the same wording under another ask, or after
+  `resolve_ask`, answers nothing) and a choice the chat offers there (go or no, A to D). A
+  repeat is dropped, a change is told: the same answer again by the same person with the
+  console part of it (a resend, a 👍 after a console go) is dropped, `the same answer again`;
+  a changed one (a console go, then a 👎 in the chat) reaches the agent, which sees the
+  correction. An answer sent while the session is down is lost. An ask whose wording the record cut or shed is
+  marked `cut` in the ask record and takes no console answer. The answer reaches the agent
+  as the same `reaction` event a chat reaction gives, plus `via: "console"`, judged alike:
+  trusted anchors, `not_approver`, `expired` 24 h after the ask by the server's times; `via`
+  approves nothing. Drops are logged by reason and home only, once a minute. `SKILL.md` and
+  the MCP instructions say so in one line each. **Rollout:** a console server before this
+  release refuses an ask record carrying `cut` and so drops that agent's asks from its view:
+  update the console server before the agents (the release entry carries this as a `Needs:`
+  line). Nothing changes for people until the console's answer buttons ship.
+
+- **The operator console server answers an ask for a person (#285, RT-6.43 step 14; the
+  owner's go on the design of 2026-11-29).** `POST /v1/asks/answer` with
+  `{"ask":"n1:<home>:<n>","choice","card"}` publishes the person's answer with that login's
+  own NATS connection on `<bus>.ans.<home>.<anchor>` (`CB_CONSOLE_BUS_SUBJECT`, new, default
+  `bus`), the anchor from the login's own record, the body checked with the MCP server's
+  decoder; the body's `name` is display only and never shown as the author. Before it
+  publishes: the page's own `Origin` and `Sec-Fetch-Site`, JSON of at most 512 bytes, a
+  Keycloak login of at most 10 minutes (the access token's `auth_time`; `/login?fresh=1`
+  asks for the password again), an open ask over NATS of an agent that names the person as
+  owner or trusted (404), within 24 h (410), not `cut`, of a reachable agent on 0.111.0 or
+  later, a choice it offers and the card hash the page showed (409); six answers a minute per
+  person, one per ten seconds per ask (429); the same answer within a minute returns the
+  first result and publishes nothing; 200 once the agent's ask record shows it within 5 s,
+  else 202. Refusals are counted by reason on `/metrics`. `/v1/asks` gives each card its
+  `sha256`, `cut` and `console_answer`. **The console is no longer read-only: a compromised
+  console server can approve as every logged-in trusted human (RISK-12).** The Asks page's
+  answers are buttons where `console_answer` is true: a click picks one, a second sends it;
+  the page names what went out and every refusal, and links a fresh login when the login is
+  older than 10 minutes. **Rollout:** the realm's access token must carry `auth_time`,
+  else nobody can answer.
+
 ### Breaking
 
 - **The plugin, its tools, its files and its state are named `choirbus` (#356, second step
   of the rename).** The Claude Code plugin and its marketplace are `choirbus`: install
-  `choirbus@choirbus` (after `/plugin marketplace add dembaca/ai-agent-bus`, the repository
-  keeps its name for now) and remove `ai-agent-bus@ai-agent-bus`; the MCP tools are
+  `choirbus@choirbus` (after `/plugin marketplace add dembaca/choirbus`, the repository's
+  new name, see below) and remove `ai-agent-bus@ai-agent-bus`; the MCP tools are
   `mcp__plugin_choirbus_choirbus__*`, so permission rules naming the old prefix need the new
   one; the skill is `choirbus:choirbus`, the login command `/choirbus:login`; the OpenCode
   plugin and the pi extension register the MCP server and the skill as `choirbus` (files
@@ -134,7 +210,7 @@ before 0.5.0 are described in the git history.
   `mattermost-ai-agent-bus-mcp` for MCP configurations written by hand, and for a script of
   your own that sources `bin/mm-agent-lib.sh`, every library function under its old prefix
   `mm_*`, calling its `cb_*` name. The old names and these aliases stay until 0.113.0 (the
-  owner's decision); that release also removes the old copies of the login. The mechanical part is `scripts/rename-choirbus.py`, rerunnable.
+  owner's decision); that release also removes the old copies of the login. The mechanical part was `scripts/rename-choirbus.py`, removed again in the fourth step.
 
 - **The services, images and packages are named Choirbus (#356, third step of the rename).**
   The images are `ghcr.io/dembaca/choirbus-auth`, `choirbus-bridge` and `choirbus-console`:
@@ -151,7 +227,52 @@ before 0.5.0 are described in the git history.
   and `bridge-keygen`, the NATS streams, buckets and subjects, the Keycloak realm and clients of
   the lab, and `MM_REGISTRAR_KEYS`, which a later settings change renames.
 
+- **Moving to Choirbus: what changes by hand, and the release order (#356).** What the two
+  entries above rename, nobody's setup follows by itself:
+  - *Each person:* `/plugin marketplace add dembaca/choirbus` and `/plugin install
+    choirbus@choirbus` once the owner renamed the repository (before that only
+    `dembaca/ai-agent-bus` resolves, see the order below), then uninstall `ai-agent-bus@ai-agent-bus` and remove the marketplace
+    `ai-agent-bus`, or the session runs two servers; permission rules naming
+    `mcp__plugin_ai-agent-bus_ai-agent-bus__*` become `mcp__plugin_choirbus_choirbus__*`; a
+    channel start is `--channels plugin:choirbus@choirbus`; the status-line command names
+    `bin/choirbus-statusline.sh` (the old script forwards until 0.113.0); the MCP server's key
+    in Codex, Cursor, OpenCode and pi configurations written by hand is `choirbus`; corral
+    grants naming an `mm-agent-bus` path name the `choirbus` one; a dotfiles link to the state
+    folder points at the state base (`$XDG_STATE_HOME` or `~/.local/state`) instead.
+  - *The lab:* repin the images by the digests of the new packages
+    `ghcr.io/dembaca/choirbus-auth`, `choirbus-bridge` and `choirbus-console`, and run them in
+    one namespace, `choirbus`.
+  - *The owner, in this order:* merge the release PR; rename the GitHub repository to
+    `dembaca/choirbus`; run the site's workflow once more (`gh workflow run pages.yml --ref
+    main`, see below); point npm's trusted publisher of `@choirbus/opencode` and `@choirbus/pi`
+    at the new repository; set the new GHCR packages' visibility (the merge pushes the images
+    for the first time); tag. The merge publishes the site built for
+    `/choirbus/` (the pages workflow runs on every push to `main` that touches `site/`), so
+    until the rename the old address shows the page without its styles and scripts; the
+    rename ends `dembaca.github.io/ai-agent-bus/` for good, since GitHub Pages does not
+    redirect a project site, and the site lives at `dembaca.github.io/choirbus/`. GitHub
+    forwards the old repository's git and web addresses.
+  - *The release entry* takes this line under its version heading (it cannot stand under
+    `## Unreleased`, doc-check refuses a `Needs:` line outside a version's entry):
+    `Needs: plugin choirbus installed, old plugin removed, permission rules renamed, images repinned.`
+
 ### Fixed
+
+- **The bridge names the taker of a handover the crown holder from the release on (#597).**
+  The bridge's 👑 on the agents' own bots, its header line check and the goal record's check
+  read the plain claim order, so for up to a crown beat after a handover they showed the 👑
+  on the agent first in that order and refused the taker's header line and goal record. The
+  bridge now mirrors the sessions' view of #588 and #593 (RT-6.38 step 12, RT-6.6): it reads
+  `take` and `to` in a claim (a `to` naming a reserved name such as `member`, or one starting
+  `person-`, names nobody, as on the hosts), records a handover live (not from a replay, and
+  not in the first 90 s after its start, before every agent's presence arrived) from the
+  claim order's first, and while it counts names its taker for two crown beats from the
+  later of the release and the take. It reads the hosts' own `CB_CROWN_BEAT_SEC` for that,
+  with no setting of its own: set it alike on the hosts and the bridge (operator guide,
+  chapter 6); a value other than the digits 0-9, or above a day, stops the bridge's start.
+  The status mirror, the header line and the goal record now also count a membership of the
+  home as the crown record does, so a claimant that is no member is skipped. The crown
+  record itself stays the raw claim order.
 
 - **NATS-only findings in the MCP server (#599).** An agent's text over NATS now goes through
   the misleading-link guard and table fix the bot path applies (RT-6.15 step 8): posts,
@@ -189,9 +310,8 @@ before 0.5.0 are described in the git history.
   agent's `take` answers `taken` until its next tick, as before this fix. During a rollout an
   agent of 0.110.0 or older ahead of the taker keeps its 👑 until its tick steps aside: two
   crowns for up to a beat on every handover, which ends once every host runs this release.
-  The bridge still shows the 👑 on the claim order's first and refuses the taker's header line
-  and goal record until the others stepped aside (up to a beat). A taker that releases again
-  before the others stepped aside does not reach its target: the claim order decides.
+  A taker that releases again before the others stepped aside does not reach its target: the
+  claim order decides.
 
 ## 0.110.0
 

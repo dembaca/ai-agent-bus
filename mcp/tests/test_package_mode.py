@@ -331,4 +331,4 @@ def test_rt_6_20_the_entry_point_refuses_the_start_with_the_reason_first(monkeyp
     with pytest.raises(SystemExit) as stop:
         entry.main([])
     assert stop.value.code == 1
-    assert "ai-agent-bus: installed dependencies differ: httpx" in capsys.readouterr().err
+    assert "choirbus: installed dependencies differ: httpx" in capsys.readouterr().err

@@ -567,12 +567,12 @@ def test_drain_ranks_fyi_posts(mm, run):
             ("can you review #5?", None, OTHER)], strict=True):
         post.update(message=message, props=props, user_id=user)
     r = run(STOP)
-    assert r.blocked and "3 unread message(s) on the AI agent bus, 2 needing action" in r.reason
+    assert r.blocked and "3 unread message(s) on the bus, 2 needing action" in r.reason
     assert "fyi=1" in r.reason
     for post in mm.dm_posts:
         post["props"] = None
     r = run(STOP)
-    assert "3 unread message(s) on the AI agent bus." in r.reason and "fyi" not in r.reason
+    assert "3 unread message(s) on the bus." in r.reason and "fyi" not in r.reason
 
 
 def test_trusted_humans_plain_post_is_for_the_coordinator(mm, run):
@@ -892,7 +892,7 @@ def test_an_unanswered_post_blocks_the_turn_end_once(mm, run):
     r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and f"~proj post {ASKED} by dembaca" in r.reason
     assert "reply_in_thread" in r.reason and "the bus does not see your terminal" in r.reason
-    assert r.banner.startswith("\U0001F4AC Answering on Mattermost: 1 post(s)")
+    assert r.banner.startswith("\U0001F4AC Answering on the bus: 1 post(s)")
     assert run(STOP, CB_LISTEN_SEC="0").passed
     assert " 1\n" in (run.state_dir / f"unanswered-{ME}.env").read_text()  # reminded, still open
 

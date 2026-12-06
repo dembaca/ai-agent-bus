@@ -100,6 +100,7 @@ with_crown = _symbols.with_crown
 ask_head = _symbols.ask_head
 answer_of = _symbols.answer_of
 choice_of = _symbols.choice_of
+console_reaction = _symbols.console_reaction
 clean_answer_mark = _symbols.clean_answer_mark
 answer_marks = _symbols.answer_marks
 status_emoji = _symbols.status_emoji
