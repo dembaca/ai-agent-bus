@@ -398,6 +398,64 @@ def test_an_ordinary_post_passes(text):
     assert not _waiting(mk()).carries(text)
 
 
+HOST, REALM = "kc.example.test", "realms/bus"
+
+
+@pytest.mark.parametrize("text", [
+    f"https://{HOST}:443/{REALM}/device",  # the default port
+    f"https://{HOST}:/{REALM}/device",  # an empty port
+    f"https://{HOST}:8443/{REALM}/device",  # any port: the host and the device path are the link
+    f"https://{HOST}./{REALM}/device", f"https://{HOST}.:443/{REALM}/device",  # a trailing dot
+    f"https://{HOST}/realms//bus//device", f"https:///{HOST}/{REALM}/device",  # slash runs
+    f"https://{HOST}/realms/./bus/./device/.", f"https://{HOST}/{REALM}/x/../device",
+    f"https://{HOST}/{REALM}/a/b/../../device", f"https://{HOST}/realms/bus/x//../device",
+    f"https://{HOST}/realms//bus/x//../device",  # RFC 3986 takes back the empty piece, then a merge
+    f"https://{HOST}/../{REALM}/device", f"https://{HOST}/../../{REALM}/../bus/device",  # above the root
+    f"https:\\\\{HOST}\\realms\\bus\\device", f"{HOST}%5Crealms%5Cbus%5Cdevice",  # backslashes
+    f"https://{HOST}/{REALM}/%2e%2e/bus/device", f"https://{HOST}/{REALM}/%252e/device",  # encoded dots
+    f"https://bot:pw@{HOST}:443/{REALM}/device",  # user info
+    f"HTTPS://{HOST.upper()}.:443/REALMS/./BUS/DEVICE",
+    f"https://kc.exam​ple.test/{REALM}/device", f"https://{HOST}/realms/b⁠us/dev­ice",  # format characters
+    f"https://{HOST}/‮{REALM}/device‬", f"﻿{HOST}/{REALM}/device",
+    f"({HOST}:443/{REALM}/device)", f"{HOST}／realms／bus／device",  # in brackets, full-width slashes
+    f"https://{HOST}:443/{REALM}/device?user_code=x",  # a complete link a model builds
+])
+def test_every_url_form_of_the_link_is_caught(text):
+    """#586, RT-6.34 step 11: the plain link in any URL form, resolved as a browser would
+    (either order of slash runs and dot segments) after the folding, the decoding, format
+    characters dropped and backslashes read as slashes."""
+    assert _waiting(mk()).carries(text), text
+
+
+@pytest.mark.parametrize("text", [
+    f"see {HOST}:443/{REALM}/ and its device page",  # the realm without the device part
+    f"https://{HOST}/{REALM}/x/device", f"https://{HOST}/realms/other/device",
+    "10:30/realms ok ../x ./y", "a/../b/./c//d", f"{HOST}:443 is up",
+])
+def test_other_paths_and_prose_with_dots_and_slashes_pass(text):
+    assert not _waiting(mk()).carries(text), text
+
+
+def test_an_idn_host_is_caught_in_either_form():
+    grant = _grant(verification_uri="https://xn--bcher-kva.example/realms/bus/device",
+                   verification_uri_complete="")
+    assert login.grant_in(grant, "https://bücher.example/realms/bus/device")
+    assert login.grant_in(grant, "https://XN--BCHER-KVA.example:443/realms/bus/device")
+    assert not login.grant_in(grant, "bücher.example is a shop")
+
+
+def test_the_link_check_stays_linear(monkeypatch):
+    """The forms run on every outbound text while a grant waits: 64 KiB of slashes, dots and
+    the host stay fast (no backtracking, one pass per order)."""
+    import time
+    lg = _waiting(mk())
+    for text in (f"{HOST}/" + "./../" * 13_000, "/" * 65_536, f"{HOST}/" * 4_000,
+                 f"{HOST}/" + "a/" * 32_000 + "../" * 100, "​/" * 32_000 + HOST):
+        start = time.perf_counter()
+        assert not lg.carries(text)
+        assert time.perf_counter() - start < 1.0
+
+
 def test_the_plain_link_alone_and_a_built_complete_link_stay_refused():
     """RT-6.34 step 11 with the plain link (the owner's go of 2026-12-04): the code is the secret,
     and the plain link alone is Keycloak's general device page; it stays refused while a grant
@@ -681,6 +739,7 @@ async def test_again_starts_and_answers_starting(api, monkeypatch):
 
 @pytest.mark.parametrize(("path", "body"), [
     ("/v1/post", {"message": f"open {FULL}"}),
+    ("/v1/post", {"message": "open https://kc.example.test:443/realms/bus/./device"}),  # #586
     ("/v1/reply", {"root_id": "r" * 26, "message": "BCDF GHJK"}),
     ("/v1/presence", {"state": "working", "label": "bcdfghjk"}),
 ])

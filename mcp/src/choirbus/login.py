@@ -1211,21 +1211,115 @@ def _spellings(text: str) -> list[str]:
     return out
 
 
-def _link_keys(grant: DeviceGrant) -> list[str]:
-    """The grant's links as host and path without scheme, query or trailing slash; none for a
-    link without a path, since the issuer's host alone would stop ordinary posts."""
-    keys: list[str] = []
+def _host_forms(host: str) -> set[str]:
+    """A link's host folded, without its trailing dot, with its other IDN form (`xn--…` or
+    Unicode) when it has one."""
+    host = unicodedata.normalize("NFKC", host).casefold().rstrip(".")
+    forms = {host} if host else set()
+    try:
+        other = host.encode("idna").decode("ascii") if not host.isascii() else host.encode("ascii").decode("idna")
+    except (UnicodeError, ValueError):
+        other = ""
+    if other:
+        forms.add(unicodedata.normalize("NFKC", other).casefold())
+    return forms
+
+
+def _path_words(path: str) -> list[str]:
+    """A link's path as its segments, dot segments resolved and empty ones dropped."""
+    words: list[str] = []
+    for seg in path.casefold().split("/"):
+        if seg == "..":
+            if words:
+                words.pop()
+        elif seg not in ("", "."):
+            words.append(seg)
+    return words
+
+
+def _link_keys(grant: DeviceGrant) -> set[tuple[str, ...]]:
+    """The grant's links as (host, path segment, …) without scheme, user info, port, query or
+    trailing dot; none for a link without a path, since the issuer's host alone would stop
+    ordinary posts. An IDN host gives one key per form."""
+    keys: set[tuple[str, ...]] = set()
     for link in (grant.verification_uri, grant.verification_uri_complete):
         try:
             parts = urlsplit(link.strip())
         except ValueError:
             continue
-        path = parts.path.rstrip("/").casefold()
-        if not parts.hostname or not path:
+        words = _path_words(parts.path)
+        if not parts.hostname or not words:
             continue
-        for host in {parts.netloc.rpartition("@")[2].casefold(), parts.hostname.casefold()}:
-            keys.append(host + path)
+        keys.update((host, *words) for host in _host_forms(parts.hostname))
     return keys
+
+
+def _host_of(segment: str, hosts: set[str]) -> str:
+    """The one of `hosts` a slash-separated piece of text ends in, read as a link's host
+    without user info, port (an empty one too) or trailing dots; else ''."""
+    if not any(h in segment for h in hosts):
+        return ""
+    bare = segment.rpartition("@")[2]
+    name, colon, port = bare.rpartition(":")
+    if colon and (not port or (port.isascii() and port.isdigit())):
+        bare = name
+    bare = bare.rstrip(".")
+    return next((h for h in hosts if bare.endswith(h)), "")
+
+
+def _ends_in(words: list[str], key: tuple[str, ...]) -> bool:
+    """Whether the resolved words end in `key`, its last segment as a prefix (`device?user_code=`)."""
+    n = len(key)
+    return len(words) >= n and words[-n] == key[0] and words[-1].startswith(key[-1]) \
+        and all(words[i - n] == key[i] for i in range(1, n - 1))
+
+
+def _resolves_to(text: str, keys: set[tuple[str, ...]], hosts: set[str], keep_empty: bool) -> bool:
+    """Whether `text`, read as a link's path is resolved, reaches one of `keys` (RT-6.34 step
+    11, #586): the pieces between slashes left to right, `.` dropped, `..` taking back the piece
+    before it but never a piece ending in a host of `hosts` (the link's root, so `/../` above it
+    is dropped as a browser does), a host piece read without user info, port or trailing dot.
+    `keep_empty` false: empty pieces are dropped first, as a reader that merges slashes does;
+    true: they are pieces `..` takes back, as RFC 3986 says (`auth//../device`). One pass, linear
+    in the text."""
+    out: list[str] = []    # every piece kept; with keep_empty the empty ones too
+    words: list[str] = []  # the non-empty ones, compared with the keys
+    root = 0               # out[:root] ends in a host: `..` never takes it back
+    for seg in text.split("/"):
+        if seg == "." or (not seg and not keep_empty):
+            continue
+        if seg == "..":
+            if len(out) > root and out.pop():
+                words.pop()
+            continue
+        host = _host_of(seg, hosts)
+        out.append(host or seg)
+        root = len(out) if host else root
+        if seg:
+            words.append(out[-1])
+            if any(_ends_in(words, key) for key in keys):
+                return True
+    return False
+
+
+def _link_text(spelled: str) -> str:
+    """A spelling as a link reader sees it: Unicode format characters (zero-width, bidi, soft
+    hyphen: category Cf) dropped and backslashes read as slashes."""
+    if not spelled.isascii():
+        spelled = "".join(c for c in spelled if unicodedata.category(c) != "Cf")
+    return spelled.replace("\\", "/")
+
+
+def _link_in(spelled: str, keys: set[tuple[str, ...]]) -> bool:
+    """Whether one spelling of a text carries one of the grant's links in any URL form: any
+    port, a trailing dot on the host, user info, slash runs, dot segments in either order of
+    resolving them, backslashes, format characters (RT-6.34 step 11, #586)."""
+    text = _link_text(spelled)
+    hosts = {key[0] for key in keys if key[0] in text}
+    if not hosts:
+        return False
+    keys = {key for key in keys if key[0] in hosts}
+    return _resolves_to(text, keys, hosts, False) or _resolves_to(text, keys, hosts, True)
 
 
 def grant_in(grant: DeviceGrant, text: str) -> bool:
@@ -1235,7 +1329,7 @@ def grant_in(grant: DeviceGrant, text: str) -> bool:
     for spelled in _spellings(text):
         if len(code) >= MIN_CODE_CHARS and code in _SEPARATORS.sub("", spelled):
             return True
-        if any(key in spelled for key in links):
+        if links and _link_in(spelled, links):
             return True
     return False
 

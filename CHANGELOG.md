@@ -226,6 +226,16 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The outbound check catches the login link in any URL form (#586).** While a login waits,
+  a tool call or a hook API body carrying the plain verification link is refused in every
+  URL form too: on any port (`:443`, an empty one, and another port of the same host, on
+  purpose), with user info or a trailing dot on the host, with backslashes, with zero-width,
+  bidi or other Unicode format characters inside, and with slash runs and dot segments
+  (`//`, `/./`, `/x/../`, `/../` above the root) resolved in either order. This closes 0.110.0's
+  "other spellings of the plain link (`:443`, `//`, `/./`) still pass it", and the site says
+  again that the bus refuses the link in any spelling. The check reads each spelling's pieces
+  between slashes once, linear in the text (RT-6.34 step 11).
+
 - **The bridge names the taker of a handover the crown holder from the release on (#597).**
   The bridge's 👑 on the agents' own bots, its header line check and the goal record's check
   read the plain claim order, so for up to a crown beat after a handover they showed the 👑
