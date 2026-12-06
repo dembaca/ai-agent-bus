@@ -70,7 +70,9 @@ image.
     before). In Everyone the groups start folded except those that need you,
     and, grouped by home, repo or owner, groups with nobody reachable and no
     open ask fold into one row named by the grouping ("22 quiet homes", "22
-    quiet repos", "22 quiet owners"). A search over home, agent and person shows
+    quiet repos", "22 quiet owners", "1 quiet home"). While the pointer is over
+    the list its order holds (a new row comes last); it follows the server again
+    when the pointer leaves or rests 3 s without a move. A search over home, agent and person shows
     its hits unfolded and leaves the remembered folds alone; clearing it brings
     them back. A group's tokens add up the equivalents of the agents that state
     them. They say "· 6 of 7 agents" only when the sum leaves
@@ -92,7 +94,9 @@ image.
     the sentences, quoted by the server's docs): "No per-agent numbers for
     agents of other owners. Rows are of own or trusted agents running now: one
     has no row until its first STATS part arrives, and loses it when it goes
-    offline." A group's token sum adds up the agents the operator may see
+    offline." The detail of one agent without a row says instead: "No numbers
+    for this agent: it is not yours and does not trust you, or it is offline, or its
+    first STATS part has not arrived yet." A group's token sum adds up the agents the operator may see
     numbers of and says how many that are.
   - **The graph strip** (#353, ADR-015's addition "the graph as a strip on
     the Agents page"; `src/ui/GraphStrip.tsx`): a narrow strip without a label
@@ -139,7 +143,8 @@ image.
     input-token equivalents and raw tokens); counts and seconds only, a missing
     field shows as `n/a`, never as 0.
   - **The detail** of an agent or an ask is a drawer from the right, about
-    half the width (the whole width below 800 px), not modal: the page behind
+    half the width (the whole width below 800 px), below the top bar at its
+    real height (`--topbar-now`, measured by `TopBar`), not modal: the page behind
     stays usable, a click on another agent swaps the content, the cross, Esc or
     a second click on the same row closes it, arrow up and down move to the
     next agent of the list. The open agent is part of the address
