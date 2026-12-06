@@ -299,7 +299,7 @@ if [[ "$pending" -gt 0 && "$DRAINS" -lt "$MAX_DRAIN" ]]; then
                    + (if (.fyi // 0) > 0 then "\tfyi=\(.fyi)" else "" end)' <<<"$CB_BUS_BODY" 2>/dev/null)"
   # Ranked by intent (RT-6.14): an agent's fyi post needs no answer.
   fyi="$(awk -F'fyi=' 'NF > 1 { n += $2 } END { print n + 0 }' <<<"$detail")"
-  reason="You have ${pending} unread message(s) on the AI agent bus"
+  reason="You have ${pending} unread message(s) on the bus"
   if (( fyi > 0 )); then
     reason+=", $(( pending > fyi ? pending - fyi : 0 )) needing action, the rest fyi"
   fi
@@ -310,7 +310,7 @@ if [[ "$pending" -gt 0 && "$DRAINS" -lt "$MAX_DRAIN" ]]; then
     reason+=$'\n\nPending per channel:\n'"$detail"
   fi
   reason+=$'\n\nIf wait_for_events returns nothing, the count is stale — say so and finish.'
-  block "$reason" "$CB_INBOX Collecting ${pending} unread Mattermost message(s)" drain
+  block "$reason" "$CB_INBOX Collecting ${pending} unread bus message(s)" drain
 fi
 
 have_post=0
@@ -347,7 +347,7 @@ if [[ -n "$UNANSWERED" && "$UNANSWERED_N" -gt 0 ]]; then
   answer_reason="A post that reached you over the bus has no answer in its thread: ${UNANSWERED}. Answer it there"
   answer_reason+=" with reply_in_thread (root_id as given); the bus does not see your terminal. If it needs"
   answer_reason+=" no answer, just finish: this check will not block you again for it."
-  answer_banner="$CB_ANSWER Answering on Mattermost: ${UNANSWERED_N} post(s) without a reply in their thread"
+  answer_banner="$CB_ANSWER Answering on the bus: ${UNANSWERED_N} post(s) without a reply in their thread"
 fi
 if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -n "$LAST_MSG" ]] &&
   ! [[ "$BY_BUS" -eq 1 && "$CHANNEL" -eq 1 ]] &&
@@ -364,7 +364,7 @@ if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -
   reason+=" If you coordinate and will be gone for long, hand over first."
   reason+=" You are asked because you posted or were sent something on the bus since your last IDLE; this check will not block you again this turn."
   reason+=" Then end the turn with one sentence in your terminal saying what you posted."
-  banner="$CB_SIGNOFF Signing off on Mattermost before going idle"
+  banner="$CB_SIGNOFF Signing off on the bus before going idle"
   if [[ -n "$answer_reason" ]]; then
     reminded || true  # the sign-off blocks once a turn anyway
     reason="$answer_reason"$'\n\n'"Then: $reason"
@@ -428,7 +428,7 @@ if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! cb_channel_p
     reason+=" as a background command (Bash with run_in_background and timeout ${bg_ms}), then finish your turn without another word."
     reason+=" It waits without using the model and wakes you when a message arrives; its output says what to do."
     reason+=" If you cannot run background commands, just finish; this check will not ask again."
-    banner="$CB_LISTENING Listening on Mattermost until $(cb_epoch_hhmm "$LISTEN_UNTIL") in the background ($(( (remaining + 59) / 60 )) min) · your next prompt ends it"
+    banner="$CB_LISTENING Listening on the bus until $(cb_epoch_hhmm "$LISTEN_UNTIL") in the background ($(( (remaining + 59) / 60 )) min) · your next prompt ends it"
     if note="$(update_note)"; then banner+=$'\n'"$note"; fi
     block "$reason" "$banner" listen
   fi

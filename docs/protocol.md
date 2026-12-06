@@ -552,7 +552,7 @@ reaches every login of that owner
 Built in the login service (the `GOALS` stream and the agents' consumers), the
 bridge (`internal/goal`, the only writer) and the MCP server (`goal` tool,
 `natsbus.decode_goal`). For the console's Progress view
-([#326](https://github.com/dembaca/ai-agent-bus/issues/326),
+([#326](https://github.com/dembaca/choirbus/issues/326),
 [arc42 §6.46](arc42/06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus)).
 
 ```
@@ -572,11 +572,11 @@ left out, the estimates' `by`/`at` the bridge's):
 
 ```json
 {"v": 1, "home": "team-a", "by": "agenta", "at": "2026-11-28T23:00:00Z",
- "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/ai-agent-bus",
+ "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/choirbus",
    "state": "active", "start": "2026-11-20",
    "estimate": {"percent": 64, "end": "2026-12-02", "by": "agenta", "at": "2026-11-28T23:00:00Z"},
    "steps": [{"name": "gate 3", "state": "in-progress", "weight": 2, "who": "b31e42",
-              "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]}]}]}
+              "links": ["https://github.com/dembaca/choirbus/pull/329"]}]}]}
 ```
 
 A goal's state is `proposed`, `active`, `done` or `dropped`; a step's is `open`,

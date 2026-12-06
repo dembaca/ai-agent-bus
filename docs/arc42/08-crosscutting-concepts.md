@@ -17,7 +17,7 @@ byte (`go test ./internal/agentbots ./internal/inbound ./internal/dmrelay
 ./internal/goal ./internal/requests -run HostFixture -update-bridge-records`
 rewrites them). The MCP server's rows
 ([`test_bridge_records_older_hosts.py`](../../mcp/tests/test_bridge_records_older_hosts.py),
-[#566](https://github.com/dembaca/ai-agent-bus/issues/566)) run every fixture
+[#566](https://github.com/dembaca/choirbus/issues/566)) run every fixture
 through today's reader and through the readers of 0.108.0 and 0.109.0, loaded
 from the release tags. A checkout without the tags (CI's shallow one) relies on
 the last run that had them: that run recorded a digest of each reader, covering

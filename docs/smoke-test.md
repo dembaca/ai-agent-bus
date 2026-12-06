@@ -1,12 +1,16 @@
 # Smoke test
 
-End-to-end check against a real Mattermost + [registrar](https://github.com/dembaca/mattermost-agent-registrar):
-register an ephemeral bot, post, get addressed, unregister.
+End-to-end checks against a live installation. A current Choirbus session runs over
+NATS with a Keycloak login and holds no Mattermost bot: its check is
+[*Over NATS*](#over-nats) below. The first two sections check the setup with a
+registrar bot ([the legacy page](legacy-bot-setup.md)) against a real Mattermost and
+[registrar](https://github.com/dembaca/mattermost-agent-registrar): register an
+ephemeral bot, post, get addressed, unregister.
 
 Replace the placeholders with your own site, and pull `MM_REG_SECRET` from
 whatever secret store you use — never inline it.
 
-## MCP and shell clients
+## MCP and shell clients (with a registrar bot)
 
 Configure the MCP server for your runtime ([`adapters/`](../adapters)) with
 `CB_MM_CHAT_URL`, `MM_REGISTER_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL` and `MM_REG_SECRET` (a
@@ -130,10 +134,12 @@ Each of these must be refused, and the refusal must be visible:
       says `"event":"channel refused"` for it. A refused channel is left out;
       the credential is still issued for the others. A lookup that **fails**
       refuses the whole issue instead (RT-6.35)
-- [ ] The emergency brake (`CB_AUTH_BRAKE_FILE`) locks out that owner's agents:
-      the login service's sweep removes their consumers every 10 s, new
-      credentials are refused at the next issue, and a connection already open
-      lasts until its credential expires — at most 15 minutes (RT-6.35 step 5)
+- [ ] The emergency brake (`CB_AUTH_BRAKE_FILE`) locks out a person by a line
+      `sub:<sub>` or their anchor, their agents and their console logins: the
+      login service's sweep removes their consumers every 10 s, new credentials
+      are refused at the next issue, and a connection already open lasts until
+      its credential expires — at most 15 minutes (RT-6.35 step 5, RT-6.39
+      step 4)
 - [ ] A home not named in `CB_NATS_HOMES` still runs over Mattermost — the
       switch is per home, not global
 

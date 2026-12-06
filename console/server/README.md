@@ -130,9 +130,15 @@ agents and for the whole flock. "Mine" is the agents whose fresh attestation
 names the operator's anchor as owner, "trusting" those that name it as owner or
 trusted (so each scope widens the one before), "everyone" all. The panel's ask
 tiles are `glance.asks`: `forYou`, `mayAnswer` and `open`, counted over all open
-asks in view whoever owns the asking agent. The token sum covers only the
+asks in view whoever owns the asking agent. A `/v1/agent-stats` row's `tok24h` is the raw
+tokens of the last 24 hours, `tok24hEq` the same in input-token equivalents, computed with the
+stats page's `stats.split_summary`, null without the split. The token sum covers only the
 agents the operator may see per-agent numbers of (own or trusted) that state a
-count and says how many (`tokensAgents` of `total`); null where none states a count; without the anchor nothing is mine and
+count and says how many (`tokensAgents` of `total`); null where none states a count. `tokensEq`,
+`tokensEqAgents` are the same in input-token equivalents, as the stats page counts them (null where no
+agent states the split, never 0); `tokensEqRaw` is the raw sum of exactly the agents counted in `tokensEq`
+(null with it), and `tokensSeen` how many of the group's agents the operator may see numbers of, what the
+agent counts are "n of"; the console shows these, the raw sum in the tooltip; without the anchor nothing is mine and
 no ask is for you. An unknown `by` or `scope` is a 400.
 `/v1/graph?scope=mine|trusting|everyone` (#353, RT-6.43 step 12; "mine" without
 it) answers the graph strip beside the agents list: the agents of the scope, by
@@ -234,7 +240,7 @@ never reads the file.
 | `CB_CONSOLE_NATS_CA_FILE` | the CA for `tls://` |
 | `CB_CONSOLE_PRESENCE_SUBJECT`, `CB_CONSOLE_PRESENCE_STREAM` | defaults `presence`, `PRESENCE` |
 | `CB_CONSOLE_STATS_SUBJECT`, `CB_CONSOLE_STATS_STREAM` | the STATS lines' prefix (the login service's `CB_AUTH_STATS_PREFIX`) and stream, defaults `stats`, `STATS` |
-| (the realm) | the console client's access token must carry `auth_time` (Keycloak 25 and later: the `basic` client scope, a default scope), else nobody can answer an ask from the console (403 `login_stale`, fail closed; RT-6.43 step 14) |
+| (the realm) | the console client's access token must carry `auth_time` (Keycloak 25 and later: the `basic` client scope, a default scope), else nobody can answer an ask from the console (403 `login_stale`, fail closed; RT-6.43 step 14); a login whose token lacks it is logged as a warning that names the person and the scope |
 | `CB_CONSOLE_BUS_SUBJECT` | the bus's subject prefix (the login service's `CB_AUTH_SUBJECT_PREFIX`), default `bus`: a person's answer to an ask goes out on `<it>.ans.<home>.<anchor>` (RT-6.43 step 14); one plain token, none of the presence or stats prefixes, `deliver` or `notice` |
 | `CB_CONSOLE_NAME_PREFIXES` | the bot username prefixes the agent list strips for an agent's short name, comma-separated, the longest first (#467); unset: none, names are shown whole |
 | `CB_CONSOLE_NATS_SEED_FILE` | **gone**: set, it refuses the start (the static account's secret goes with it) |
@@ -246,11 +252,21 @@ never reads the file.
 | `CB_CONSOLE_PIN_TAG`, `CB_CONSOLE_PIN_COMMIT` | the pinned release, `v<x.y.z>` and its 40-hex commit, both or neither |
 | `CB_CONSOLE_PIN_TAG_FILE` | the tag object's bytes (`git cat-file tag v<x.y.z>`), its SSH signature checked once at the start |
 | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | the release keys, authorized_keys form (`ssh-ed25519` or `sk-ssh-ed25519`, no options); a pin that does not verify is served as `"pin": null` with its reason, never an earlier one |
+| `CB_CONSOLE_MARKETPLACE_REPO` | the repository of Claude Code's marketplace at `GET /marketplace.json`, `owner/repo`, only an entry of `REPOSITORIES` in `scripts/package-start.py` (`dembaca/ai-agent-bus`, `dembaca/choirbus`), compared as written; any other value stops the start; unset: no marketplace, the path answers 404 |
+| `CB_CONSOLE_MARKETPLACE_NAME` | the marketplace's name, default `choirbus`; Claude Code's rule (a letter or digit first, then letters, digits, `.`, `_`, `-`, no `..`, at most 64), not `claudeai-…` and none of Claude Code's own names, nor `official` beside `anthropic` or `claude` (compared without case); another value stops the start |
 
 `console-settings-fingerprint <console address>` (a console script of this package)
 fetches `/settings/v1` as a host will and prints the six fingerprinted values and their
 fingerprint for the operator's hand-out; the values prove nothing alone until compared
 with the services' own configuration ([the operator guide](../../docs/operator-guide.md#served-settings-and-the-fingerprint-hand-out)).
+
+`GET /marketplace.json`, beside `/settings/v1` and under the same rate bound (one
+bucket for both), is Claude Code's marketplace built once at the start from the same
+verified pin: one plugin `choirbus`, source `github` with the pin's tag as `ref` and its
+commit as `sha`, no `version`. A pin not verified, or one before v0.111.0, answers 503
+with a fixed text, never an older pin; without `CB_CONSOLE_MARKETPLACE_REPO` the path
+answers 404 ([RT-6.48](../../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)
+steps 15 to 17; [the operator guide](../../docs/operator-guide.md#serving-claude-codes-marketplace)).
 
 ## The Keycloak client of the console's own (the lab's part)
 
@@ -309,7 +325,10 @@ any other path and `favicon.svg` are `no-cache` (revalidated on each load).
   `tls://`, a TCP connect for loopback `nats://`; asked at most every
   5 s), else 503 "the NATS server does not answer". It waits for no
   fleet: there is no reader before a login, and each login's connection
-  renews and retries on its own. `/livez` answers 200 while the server
+  renews and retries on its own. Its body names the pin's state (`pin: …`)
+  and the marketplace's (`marketplace: served`, `off`, `not served: pin not
+  verified` or `not served: pin before v0.111.0`) after the first line.
+  `/livez` answers 200 while the server
   serves — **a liveness probe on `/healthz` would restart the pod while
   NATS is merely down**.
 

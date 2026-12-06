@@ -315,10 +315,11 @@ def test_the_agent_stats_row_the_fixture_states() -> None:
 
 def test_the_groups_the_fixture_states(fleet_scenario) -> None:
     """#283: `/v1/groups` for the operator's own agent: counted on the server, the keys the
-    browser's types take as they are."""
+    browser's types take as they are; the token sums from the fixture's agent stats row."""
     from console_server import groups
     f = fleet_scenario
-    got = groups.groups(f.cards("dion"), f.asks("dion"), [], by="home", scope="mine",
+    # with the agent's stats row, so the token sums reach the wire filled (#374)
+    got = groups.groups(f.cards("dion"), f.asks("dion"), FIXTURE["agentStats"], by="home", scope="mine",
                         own=f.own("dion"), own_or_trusted=f.own_or_trusted("dion"))
     assert got == FIXTURE["groups"]
 

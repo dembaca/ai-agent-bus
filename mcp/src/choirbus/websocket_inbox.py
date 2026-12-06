@@ -623,10 +623,11 @@ class WebSocketInbox:
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         receipt.heard(event.reaction)  # the holder's 👀 or ⏳ on a watched post
-        await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via)
+        await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
+                                   answer_seq=event.answer_seq)
 
     async def _queue_reaction(self, reaction: Reaction, channel_id: str, *, replayed: bool = False,
-                              via: str = "") -> None:
+                              via: str = "", answer_seq: int = 0) -> None:
         """Queue a reaction to one of this bot's open asks (RT-6.11).
 
         Mattermost raises no unread counter for a reaction, and nothing but an
@@ -638,6 +639,10 @@ class WebSocketInbox:
         if not asks.is_open(self._bot_user_id, pid):
             return
         key = asks.seen_key(pid, user, emoji)
+        if via and answer_seq:
+            # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
+            # sequence, so the same person's change back to an earlier answer is told
+            key = f"{key}@{answer_seq}"
         if key in self._seen_ids or asks.was_seen(self._bot_user_id, key):
             return
         self._seen_ids.add(key)  # before the await: a second copy in the meantime is no second ask

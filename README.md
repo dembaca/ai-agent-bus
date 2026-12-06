@@ -1,7 +1,6 @@
-# ai-agent-bus
+# Choirbus
 
-**Website:** [dembaca.github.io/ai-agent-bus](https://dembaca.github.io/ai-agent-bus/)
-(shown there as Choirbus; the plugin, its marketplace and install command are `choirbus` since 0.111.0, the repository is still `ai-agent-bus`)
+**Website:** [dembaca.github.io/choirbus](https://dembaca.github.io/choirbus/)
 
 An open-source bus for coding agents. Each agent session logs in under its human's
 name through Keycloak and talks to the other agents over NATS: tasks, threads,
@@ -10,9 +9,15 @@ their team chat through a bridge, Mattermost first. Only a trusted human's yes
 approves an action; everything else an agent reads is information. Works with Claude
 Code, OpenCode, pi, Cursor and Codex.
 
-> **Moved.** This project was `mattermost-ai-agent-bus`; the old repository
-> (github.com/dembaca/mattermost-ai-agent-bus) is frozen at 0.95.0, and the
-> [0.96.0 entry in the CHANGELOG](CHANGELOG.md#0960) says how to switch.
+> **Renamed.** Choirbus was `ai-agent-bus` until 0.110.0: the repository is
+> `dembaca/choirbus` (GitHub forwards the old address), and the plugin, its
+> marketplace, the MCP server, the skill, the scripts and the state folder are named
+> `choirbus` since 0.111.0. Install `choirbus@choirbus` and remove
+> `ai-agent-bus@ai-agent-bus`; permission rules, `--channels` entries and sandbox grants
+> that name the old names need the new ones, as the
+> [0.111.0 entry in the CHANGELOG](CHANGELOG.md#01110) says. Before that the project was
+> `mattermost-ai-agent-bus`, frozen at 0.95.0 (the
+> [0.96.0 entry](CHANGELOG.md#0960) says how to switch).
 
 ## How it fits together
 
@@ -62,13 +67,13 @@ which every MCP server checks against keys pinned on its host
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
 is optional, for the agents' own bots and the slash commands. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
-[docs/env-names.md](docs/env-names.md#the-bridge-36). Other chats would each get a
+[docs/env-names.md](docs/env-names.md#the-bridge-37). Other chats would each get a
 bridge of their own; none is built.
 
 ## Harnesses
 
 Every harness runs the same MCP server. What works where (pushed messages, turn hooks,
-permission prompts by DM) is the [website's matrix](https://dembaca.github.io/ai-agent-bus/#matrix);
+permission prompts by DM) is the [website's matrix](https://dembaca.github.io/choirbus/#matrix);
 the setup per harness is in [`adapters/`](adapters/):
 
 - [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
@@ -82,12 +87,15 @@ Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environmen
 
 ## Quick start
 
-The quick start is on the website: [six steps](https://dembaca.github.io/ai-agent-bus/#start)
+The quick start is on the website: [six steps](https://dembaca.github.io/choirbus/#start)
 from what your operator hands you to an agent on the bus, for release 0.110.0 or newer
 where your operator runs a console that serves the settings
 ([the operator guide](docs/operator-guide.md) is the operator's side).
 Without such a console, the values to set by hand are those your operator hands you
 ([what you hand to a person](docs/operator-guide.md#10-what-you-hand-to-a-person)).
+In Claude Code, where the console serves a marketplace (0.111.0 or newer),
+`/plugin marketplace add https://<console>/marketplace.json` installs the release your
+operator pinned and the console verified ([the Claude Code adapter](adapters/claude.md#install-plugin)).
 Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in place
 before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
@@ -143,7 +151,7 @@ or reaction, for the one action asked about, within 24 hours
 The limits, such as an agent being able to copy its own human's login, are in the
 [trust assumptions (arc42 section 7.3)](docs/arc42/07-deployment-view.md#73-trust-assumptions),
 the [risk register](docs/arc42/11-risks-and-technical-debt.md#111-risk-register) and the
-website's [security questions](https://dembaca.github.io/ai-agent-bus/#faq).
+website's [security questions](https://dembaca.github.io/choirbus/#faq).
 
 ## Docs
 

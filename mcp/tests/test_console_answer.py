@@ -13,6 +13,7 @@ import dataclasses
 import json
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -62,6 +63,25 @@ def test_the_protocols_body_decodes_and_drops_the_name() -> None:
     got = decode_console_answer(_body())
     assert got == ConsoleAnswer(SEQ, "go", "a" * 64)
     assert "Ann" not in repr(got) and not hasattr(got, "name")
+
+
+# The vectors the MCP server and the bridge share (#603, `tests/vectors/console-answer.json`):
+# `accepted` is this decoder's verdict; the bridge takes `accepted or rule == "name"`, so a body
+# the agent counts always reaches the bridge's note (RISK-12).
+VECTORS = json.loads((Path(__file__).parents[2] / "tests" / "vectors" / "console-answer.json").read_text())
+
+
+@pytest.mark.parametrize("case", VECTORS, ids=[c["why"] for c in VECTORS])
+def test_the_shared_vectors_hold_for_this_decoder(case: dict[str, Any]) -> None:
+    """RT-6.11 step 8: each shared case decodes or is refused exactly as the file says."""
+    body = bytes.fromhex(case["body_hex"]) if "body_hex" in case else case["body"].encode("utf-8")
+    try:
+        decode_console_answer(body)
+        accepted = True
+    except MessageError:
+        accepted = False
+    assert accepted == case["accepted"], case["why"]
+    assert (case["rule"] == "ok") == case["accepted"], case["why"]
 
 
 @pytest.mark.parametrize("body", [
@@ -591,6 +611,46 @@ async def test_a_console_answer_sent_twice_is_dropped_a_changed_one_told(
         assert await w.items(timeout=0.3) == []
         assert caplog.text.count(f"dropped a console answer in ~home: {REPEAT}") == 1
         assert [r.levelno for r in caplog.records if REPEAT in r.getMessage()] == [logging.INFO]
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_change_back_to_an_earlier_answer_is_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Fable read of #598: the inbox keys a console answer by its stream sequence, so a
+    person's change back to an earlier answer reaches the agent: no, go, no and go, no, go
+    each come whole, the last one the person's answer. A true repeat stays dropped."""
+    w = World(monkeypatch)
+    w.fake.approvers.add("bob")
+    try:
+        await w.inbox.ensure_connected()
+        for choice in ("no", "go", "no"):
+            await w.answer(choice)
+        for choice in ("go", "no", "go", "go"):
+            await w.answer(choice, anchor="bob")
+        got = await w.items()
+        assert [(e.post.user_id, i["answer"]) for e, i in got] == [
+            (person_id("dembaca"), "no"), (person_id("dembaca"), "yes"), (person_id("dembaca"), "no"),
+            (person_id("bob"), "yes"), (person_id("bob"), "no"), (person_id("bob"), "yes")]
+        assert await w.items(timeout=0.3) == []
+    finally:
+        await w.inbox.close()
+
+
+async def test_an_answer_of_no_approver_is_not_remembered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Fable read of #598: a console go of a person whose approver record is not fresh is
+    told (and judged `not_approver`), but not remembered as their answer, so the same go once
+    the record is fresh again is told, not dropped as a repeat; a repeat after that is."""
+    w = World(monkeypatch)
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", anchor="carol")
+        w.fake.approvers.add("carol")
+        await w.answer("go", anchor="carol")
+        await w.answer("go", anchor="carol")
+        got = await w.items()
+        assert [(e.post.user_id, i["answer"]) for e, i in got] == [
+            (person_id("carol"), "yes"), (person_id("carol"), "yes")]
+        assert await w.items(timeout=0.3) == []
     finally:
         await w.inbox.close()
 

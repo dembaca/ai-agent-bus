@@ -44,8 +44,9 @@ from pathlib import Path
 # which pack-packages.sh takes from GitHub at publish time): exactly these, compared as
 # written, no host, no `.git`, no path. This is the one list: pack-packages.sh reads it
 # from the packed commit's own copy of this file, so the repository's rename changes it
-# here only.
-REPOSITORIES = ("dembaca/ai-agent-bus",)
+# here only. `dembaca/choirbus` is the name after the rename (#356, its fourth step): the
+# packages built from the release tag once the owner renamed the repository name it.
+REPOSITORIES = ("dembaca/ai-agent-bus", "dembaca/choirbus")
 GITHUB = "git+https://github.com/"
 BUILD_INFO = "build-info.json"
 DIST = "choirbus"
@@ -71,7 +72,7 @@ class Refused(Exception):
 
 
 def say(text: str) -> None:
-    print(f"ai-agent-bus: {text}", file=sys.stderr, flush=True)
+    print(f"choirbus: {text}", file=sys.stderr, flush=True)
 
 
 # Variables that pick a Python environment: never passed to a uv call.

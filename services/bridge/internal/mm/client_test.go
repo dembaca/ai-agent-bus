@@ -878,3 +878,77 @@ func TestBotOwner(t *testing.T) {
 		t.Fatal("a refused read")
 	}
 }
+
+// RT-6.42 step 14: the console note's username; a gone account (404, or
+// deactivated) is "" (the note shows the anchor), any other failure an error
+// to retry: a broken token (401, 403), a rate limit, a 5xx.
+func TestUsername(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/users/u42":
+			json.NewEncoder(w).Encode(map[string]any{"id": "u42", "username": "alice"})
+		case "/api/v4/users/left":
+			json.NewEncoder(w).Encode(map[string]any{"id": "left", "username": "bob", "delete_at": 17})
+		case "/api/v4/users/busy":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "/api/v4/users/broken":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/api/v4/users/unauth":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/api/v4/users/forbidden":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	ctx := context.Background()
+	if name, err := c.Username(ctx, "u42"); err != nil || name != "alice" {
+		t.Fatalf("u42: %q %v", name, err)
+	}
+	for _, uid := range []string{"gone", "left"} {
+		if name, err := c.Username(ctx, uid); err != nil || name != "" {
+			t.Fatalf("%s: %q %v", uid, name, err)
+		}
+	}
+	for _, uid := range []string{"busy", "broken", "unauth", "forbidden"} {
+		if _, err := c.Username(ctx, uid); err == nil {
+			t.Fatalf("%s: no error", uid)
+		}
+	}
+}
+
+// A note posted before a crash is found by its nats_id prop on the bridge
+// bot's own post; anyone else's post with the prop counts for nothing
+// (RT-6.42 step 14).
+func TestPropPosted(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v4/users/me" {
+			json.NewEncoder(w).Encode(map[string]any{"id": "bridgebot"})
+			return
+		}
+		if r.URL.Path != "/api/v4/channels/ch1/posts" || r.URL.Query().Get("since") != "1000" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"order": []string{"p1", "p2", "p3"}, "posts": map[string]any{
+			"p1": map[string]any{"id": "p1", "user_id": "bridgebot", "create_at": 1001,
+				"props": map[string]any{"x_nats_id": "n1:home:8"}},
+			"p2": map[string]any{"id": "p2", "user_id": "bridgebot", "create_at": 1002,
+				"props": map[string]any{"x_nats_id": "n1:home:9"}},
+			"p3": map[string]any{"id": "p3", "user_id": "mallory", "create_at": 1003,
+				"props": map[string]any{"x_nats_id": "n1:home:11"}},
+		}})
+	})
+	ctx := context.Background()
+	if ok, err := c.PropPosted(ctx, "ch1", "x_nats_id", "n1:home:9", 1000); err != nil || !ok {
+		t.Fatalf("posted: %v %v", ok, err)
+	}
+	for _, id := range []string{"n1:home:10", "n1:home:11"} { // none, and a person's forged prop
+		if ok, err := c.PropPosted(ctx, "ch1", "x_nats_id", id, 1000); err != nil || ok {
+			t.Fatalf("%s not posted by the bot: %v %v", id, ok, err)
+		}
+	}
+	if _, err := c.PropPosted(ctx, "ch2", "x_nats_id", "n1:home:9", 1000); err == nil {
+		t.Fatal("a failed read was no error")
+	}
+}

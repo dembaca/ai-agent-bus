@@ -77,10 +77,10 @@ async def test_turn_end_drains_signs_off_then_goes_idle(api, unread_rows):
     unread_rows[:] = [("dm", 2), ("chan", 1)]
     got = (await h.get("/v1/turn-end?push=1")).json()
     assert got["action"] == "drain" and got["pending"] == 3
-    assert got["reason"].startswith("You have 3 unread message(s) on the AI agent bus, "
+    assert got["reason"].startswith("You have 3 unread message(s) on the bus, "
                                     "2 needing action, the rest fyi. Call wait_for_events")
     assert "Pending per channel:\ndm\tO\tpending=2\nchan\tO\tpending=1\tfyi=1" in got["reason"]
-    assert got["banner"] == "\U0001F4E8 Collecting 3 unread Mattermost message(s)"
+    assert got["banner"] == "\U0001F4E8 Collecting 3 unread bus message(s)"
     # Stale counters: after MAX_DRAIN rounds the drain lets go.
     got = (await h.get(f"/v1/turn-end?push=1&drains={turnend.MAX_DRAIN}")).json()
     assert got["action"] == "signoff"
@@ -119,7 +119,7 @@ async def test_wake_says_what_the_listener_would(api, unread_rows, monkeypatch):
     unread_rows[:] = [("dm", 1)]
     got = (await h.get(f"/v1/wake?since={since}&until={until}")).json()
     assert got["reason"] == "dm" and got["text"].startswith(
-        "Mattermost: 1 unread mention(s) or DM(s) for you. Collect them with wait_for_events")
+        "Bus: 1 unread mention(s) or DM(s) for you. Collect them with wait_for_events")
     unread_rows.clear()
     d = session_file.state_dir()
     d.mkdir(parents=True, exist_ok=True)
