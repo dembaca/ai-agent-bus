@@ -5,11 +5,30 @@ before 0.5.0 are described in the git history.
 
 ## 0.111.0
 
+Needs: images repinned by the digests of the new packages.
 Needs: console server on this release before the login service and the agents.
-Needs: bridge consumer filter for answers, before the console answers asks.
-Needs: plugin choirbus installed, old plugin removed, permission rules renamed, images repinned.
+Needs: bridge on this release with its consumer filter for answers, before the console answers asks.
+Needs: plugin choirbus installed, old plugin removed, permission rules renamed.
 
-**The release of the rename to Choirbus and of answers from the console:** the plugin, its marketplace, its tools, its files and its state, the services' images and the packages are named `choirbus` (#356): each person installs `choirbus@choirbus`, removes the old plugin and renames permission rules that name the old tool prefix, and the lab repins the images by the new packages' digests; the old names are read, and the old scripts and the console script forward, until 0.113.0. The owner's order: merge the release PR, rename the repository to `dembaca/choirbus`, run the site's workflow once more, point npm's trusted publishers at the new repository, set the new GHCR packages' visibility, then tag. A person answers an agent's ask on the console's Asks page under their own NATS credential, and it counts like a reaction in the chat (#285): the console is no longer read-only, and a compromised console server can approve as every trusted human who signed in with their password within the last ten minutes, since the login service grants the answer right only for that window after a fresh Keycloak login (#628). The console server goes first, since an older one drops the login's new record and the asks marked `cut` (the first `Needs:` line); the realm's access token must carry `auth_time`, else nobody can answer, and the window holds once every login service replica runs this release. The bridge notes each console answer in the ask's thread once each home's bridge consumer has the answers filter (the second `Needs:` line), and warns about a home without it once its NATS user has the right `$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, an after-step: until then it logs a warning naming that right and mirrors as before. With `CB_CONSOLE_MARKETPLACE_REPO` set, the console serves Claude Code's marketplace from its verified pin (#192); auto-update stays off, the project's rule (#643). The emergency brake holds the Keycloak identity, across a rename, and a person's console login too (#336): its lines move to anchors or `sub:<sub>` before 0.113.0, which stops reading a username line. OpenCode and pi get `/choirbus-login` (#555); the console shows when an agent came on the bus and its tokens in input-token equivalents (#367, #374). Fixed: the outbound check catches the login link in its common URL forms and the code in HTML character references, which got the code itself past 0.110.0's check (#586); the first start where uv picks Python 3.15 (#635); the texts on `SSL_CERT_FILE` with a private CA (#636); `bus_info` in a healthy session without a bot, and a grant under a minute (#637, #638); the crown's taker over NATS and in the bridge, which now reads the hosts' `CB_CROWN_BEAT_SEC`, so an operator who set it sets it alike on the bridge (#588, #593, #597); NATS-only findings in the MCP server (#599); a short key listing in the login service, which now fails instead (#579). Docs: the inventory of central rights (arc42 Section 8.2) and a risk register made true.
+**The release of the rename to Choirbus and of answers from the console:** the plugin, its marketplace, its tools, its files and its state, the services' images and the packages are named `choirbus` (#356); the old names are read, and the old scripts and the console script forward, until 0.113.0. A person answers an agent's ask on the console's Asks page under their own NATS credential, and it counts like a reaction in the chat (#285): the console is no longer read-only, and a compromised console server can approve as every trusted human who signed in with their password within the last ten minutes, since the login service grants the answer right only for that window after a fresh Keycloak login (#628). The bridge notes each console answer in the ask's thread. With `CB_CONSOLE_MARKETPLACE_REPO` set, the console serves Claude Code's marketplace from its verified pin (#192); auto-update stays off, the project's rule (#643). The emergency brake holds the Keycloak identity, across a rename, and a person's console login too (#336); 0.113.0 stops reading a brake line by username. OpenCode and pi get `/choirbus-login` (#555); the console shows when an agent came on the bus and its tokens in input-token equivalents (#367, #374). Fixed: the outbound check catches the login link in its common URL forms and the code in HTML character references, which got the code itself past 0.110.0's check (#586); the first start where uv picks Python 3.15 (#635); the texts on `SSL_CERT_FILE` with a private CA (#636); `bus_info` in a healthy session without a bot, and a grant under a minute (#637, #638); the crown's taker over NATS and in the bridge, which now reads the hosts' `CB_CROWN_BEAT_SEC` (#588, #593, #597); NATS-only findings in the MCP server (#599); a short key listing in the login service, which now fails instead (#579). Docs: the inventory of central rights (arc42 Section 8.2) and a risk register made true.
+
+- **Before** (the `Needs:` lines, in this order): the lab repins the images by the new
+  packages' digests; the console server on this release, then the login service and the
+  agents, since an older console drops the login's new record and the asks marked `cut`; the
+  bridge on this release, then each home's bridge consumer gets the answers filter, since a
+  0.110.0 bridge skips an answer it reads and never notes it; each person installs
+  `choirbus@choirbus`, removes the old plugin and renames permission rules that name the old
+  tool prefix.
+- **After, nothing breaks without them:** the bridge's NATS user gets
+  `$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>` per home (until then the bridge logs a warning
+  naming it and mirrors as before); the realm's access token carries `auth_time` (else nobody
+  can answer in the console); every login service replica on this release (the ten-minute
+  window holds only then); `CB_CROWN_BEAT_SEC` alike on the bridge where the hosts set it;
+  `CB_CONSOLE_MARKETPLACE_REPO` if the console's marketplace is wanted; the brake's lines
+  moved to anchors or `sub:<sub>` before 0.113.0.
+- **The owner's order:** merge the release PR, rename the repository to `dembaca/choirbus`,
+  run the site's workflow once more, point npm's trusted publishers at the new repository,
+  set the new GHCR packages' visibility, then tag.
 
 ### Added
 
@@ -122,11 +141,6 @@ Needs: plugin choirbus installed, old plugin removed, permission rules renamed, 
   `dembaca/choirbus`, and the site is built for `dembaca.github.io/choirbus/`.
   `scripts/rename-choirbus.py`, the tool of the second and third steps, is removed.
 
-- **CI: a hang in the live-NATS MCP job names its test (#589).** The job runs pytest with a
-  per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
-  so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
-  limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
-
 - **The bridge notes every answer given in the operator console in the ask's thread (#285,
   RISK-12).** A person's answer from the console (`bus.ans.<home>.<anchor>`) reaches only the
   agents; the bridge now copies each into the ask's Mattermost thread as a note of its bot,
@@ -147,7 +161,7 @@ Needs: plugin choirbus installed, old plugin removed, permission rules renamed, 
   answer endpoint is used**, naming all three, since the edit replaces the list:
   `nats consumer edit BUS bridge_<HOME> --filter 'bus.ch.<HOME>.*' --filter 'bus.hu.<HOME>.*' --filter 'bus.ans.<HOME>.*'`
   (no new right: the bridge's delivery and ack rights cover it). This entry's head carries the line
-  `Needs: bridge consumer filter for answers, before the console answers asks.`
+  `Needs: bridge on this release with its consumer filter for answers, before the console answers asks.`
 
 - **The console's "tokens today" in input-token equivalents** (#374, RT-6.43 step 8, the
   owner's decision of 2026-11-29). The agent row, the group row and the drawer show the
@@ -176,8 +190,8 @@ Needs: plugin choirbus installed, old plugin removed, permission rules renamed, 
   approves nothing. Drops are logged by reason and home only, once a minute. `SKILL.md` and
   the MCP instructions say so in one line each. **Rollout:** a console server before this
   release refuses an ask record carrying `cut` and so drops that agent's asks from its view:
-  update the console server before the agents (the release entry carries this as a `Needs:`
-  line). Nothing changes for people until the console's answer buttons ship.
+  update the console server before the agents (this entry's second `Needs:` line). Nothing
+  changes for people until the console server runs this release.
 
 - **The operator console server answers an ask for a person (#285, RT-6.43 step 14; the
   owner's go on the design of 2026-11-29).** `POST /v1/asks/answer` with
@@ -194,7 +208,8 @@ Needs: plugin choirbus installed, old plugin removed, permission rules renamed, 
   first result and publishes nothing; 200 once the agent's ask record shows it within 5 s,
   else 202. Refusals are counted by reason on `/metrics`. `/v1/asks` gives each card its
   `sha256`, `cut` and `console_answer`. **The console is no longer read-only: a compromised
-  console server can approve as every logged-in trusted human (RISK-12).** The Asks page's
+  console server can approve as every trusted human who signed in with their password within
+  the last ten minutes (RISK-12, #628 above).** The Asks page's
   answers are buttons where `console_answer` is true: a click picks one, a second sends it;
   the page names what went out and every refusal, and links a fresh login when the login is
   older than 10 minutes. **Rollout:** the realm's access token must carry `auth_time`,
@@ -428,6 +443,13 @@ Needs: plugin choirbus installed, old plugin removed, permission rules renamed, 
   its own key: the owner's release keys are checked only by the console.
 
 - **Plugin auto-update stays off, also for team repositories (docs, #643).** The operator guide, the risk of the console as release path (RISK-33) and the Claude Code adapter no longer present it as an operator's trade-off: updates come from the console's verified pin, at a person's own `/plugin update`. The guide's team-repository step now has an example with `"autoUpdate": false` on the marketplace entry.
+
+### Development
+
+- **CI: a hang in the live-NATS MCP job names its test (#589).** The job runs pytest with a
+  per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
+  so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
+  limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
 
 ## 0.110.0
 
