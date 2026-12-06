@@ -77,3 +77,37 @@ func TestHealthzNamesTheTeamNearItsLimitButStaysOk(t *testing.T) {
 		t.Fatalf("the note stays after the team is below 80 %%: %q", rec.Body.String())
 	}
 }
+
+// RT-6.42 step 14: a home whose consumer misses the console answers' filter is
+// named in the body, one line each, after the lines before it; never a 503,
+// and gone once a check finds the filter.
+func TestHealthzNamesTheHomesWhoseAnswersAreNotNoted(t *testing.T) {
+	h := &health{}
+	probe := func() (int, string) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		return w.Code, w.Body.String()
+	}
+	h.answersMissing("payments-dev", false)
+	if code, body := probe(); code != http.StatusOK || body != "ok\n" {
+		t.Fatalf("all filters there: %d %q", code, body)
+	}
+	h.answersMissing("payments-dev", true)
+	h.answersMissing("lobby", true)
+	h.teamNote("team 42 of 50 active members (84 %)")
+	want := "ok\nteam 42 of 50 active members (84 %)\nanswers not noted: ~lobby\nanswers not noted: ~payments-dev\n"
+	if code, body := probe(); code != http.StatusOK || body != want {
+		t.Fatalf("two homes without the filter: %d %q, want %q", code, body, want)
+	}
+	h.stuckOn(true)
+	if code, body := probe(); code != http.StatusServiceUnavailable ||
+		!strings.HasPrefix(body, "a home fails or retries; see the log\n") {
+		t.Fatalf("a home retries beside them: %d %q", code, body)
+	}
+	h.stuckOn(false)
+	h.teamNote("")
+	h.answersMissing("lobby", false)
+	if code, body := probe(); code != http.StatusOK || body != "ok\nanswers not noted: ~payments-dev\n" {
+		t.Fatalf("one home fixed: %d %q", code, body)
+	}
+}
