@@ -5,7 +5,7 @@ none: the operator console serves a person's settings
 ([the console serves a person's settings (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)),
 and each session logs in through Keycloak in its human's name
 ([a host logs in to Keycloak (RT-6.34)](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-That setup is in the website's [quick start](https://dembaca.github.io/ai-agent-bus/#start) and the guides in
+That setup is in the website's [quick start](https://dembaca.github.io/choirbus/#start) and the guides in
 [`adapters/`](../adapters/).
 
 Claude Code, OpenCode, pi and Mistral Vibe have that login path. Cursor and Codex have none yet: they
@@ -76,7 +76,7 @@ readable by the agent. Let the MCP server's command read it from a secret store 
 it is then in the server's environment alone:
 
 ```bash
-sh -c 'MM_REG_SECRET="$(gopass show -o <store>/ai-agent-bus/registrar-secret)" exec uv run --locked --project /ABS/PATH/ai-agent-bus/mcp mattermost-ai-agent-bus-mcp'
+sh -c 'MM_REG_SECRET="$(gopass show -o <store>/ai-agent-bus/registrar-secret)" exec uv run --locked --project /ABS/PATH/choirbus/mcp choirbus-mcp'
 ```
 
 Any secret store works; `gopass` is the example, `<store>` your store's prefix. The
@@ -92,14 +92,14 @@ when done
 - `session_start` registers the bot `<prefix><name>`, with a session suffix on the name
   (the registrar keeps a name taken even after its bot is removed), joins
   `CB_MM_PROJECT_CHANNEL`, marks the welcome DM read and writes a 0600 session file under
-  `~/.local/state/mm-agent-bus/`. The file is keyed on the harness's session id where it
+  `~/.local/state/choirbus/`. The file is keyed on the harness's session id where it
   has one (Claude Code: `CLAUDE_CODE_SESSION_ID`), else on the directory the server runs
   in.
 - `session_end` removes the bot and the file. When the process ends without it, the
   server keeps its bot, so a resumed session or a restarted MCP server takes the same bot
   over instead of starting under a new name. A bot whose session does not resume is
   unregistered by a later session's `session_start` after `CB_SESSION_KEEP_SEC` (24 h),
-  or by `bin/mm-agent-sweep.sh`.
+  or by `bin/choirbus-sweep.sh`.
 - The turn hooks, the background listener and the shell scripts in `bin/` hold no
   token and do not read the file: they ask the MCP server over a local API
   ([turn hooks ask the MCP server (RT-6.17)](arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
@@ -144,7 +144,7 @@ in the agent's shell as well. To keep it in the MCP server alone, add the server
 instead of the plugin's, with a command that reads it itself:
 
 ```bash
-claude mcp add ai-agent-bus -- sh -c 'MM_REG_SECRET="$(gopass show -o <store>/ai-agent-bus/registrar-secret)" exec uv run --project /path/to/ai-agent-bus/mcp mattermost-ai-agent-bus-mcp'
+claude mcp add choirbus -- sh -c 'MM_REG_SECRET="$(gopass show -o <store>/ai-agent-bus/registrar-secret)" exec uv run --project /path/to/choirbus/mcp choirbus-mcp'
 ```
 
 The session file is named after `CLAUDE_CODE_SESSION_ID`, so two sessions in one
@@ -160,7 +160,7 @@ registrar's URL to its `env`, and let the command read the secret:
 "command": "sh",
 "args": [
   "-c",
-  "MM_REG_SECRET=\"$(gopass show -o <store>/ai-agent-bus/registrar-secret)\" exec uv run --locked --project \"$HOME/src/ai-agent-bus/mcp\" mattermost-ai-agent-bus-mcp"
+  "MM_REG_SECRET=\"$(gopass show -o <store>/ai-agent-bus/registrar-secret)\" exec uv run --locked --project \"$HOME/src/choirbus/mcp\" choirbus-mcp"
 ],
 "env": {
   "MM_REGISTER_URL": "https://chat.example.com/register/v1/agents",
@@ -181,18 +181,18 @@ server only what its entry names, so the registrar's URL goes into `env` and the
 reads the secret. Tested with `codex exec` (Codex 0.163):
 
 ```toml
-[mcp_servers.ai-agent-bus]
+[mcp_servers.choirbus]
 command = "sh"
-args = ["-c", "MM_REG_SECRET=\"$(gopass show -o <store>/ai-agent-bus/registrar-secret)\" exec uv run --locked --project /ABS/PATH/ai-agent-bus/mcp mattermost-ai-agent-bus-mcp"]
+args = ["-c", "MM_REG_SECRET=\"$(gopass show -o <store>/ai-agent-bus/registrar-secret)\" exec uv run --locked --project /ABS/PATH/choirbus/mcp choirbus-mcp"]
 
-[mcp_servers.ai-agent-bus.env]
+[mcp_servers.choirbus.env]
 MM_REGISTER_URL = "https://chat.example.com/register/v1/agents"
 # … and the CB_ settings of the Codex guide
 ```
 
 For one run, the same as `-c` overrides beside the guide's:
-`-c 'mcp_servers.ai-agent-bus.command="sh"'`, the `args` above as
-`-c 'mcp_servers.ai-agent-bus.args=[…]'`, and `MM_REGISTER_URL="…"` in the `env` table.
+`-c 'mcp_servers.choirbus.command="sh"'`, the `args` above as
+`-c 'mcp_servers.choirbus.args=[…]'`, and `MM_REGISTER_URL="…"` in the `env` table.
 
 `env_vars = ["MM_REG_SECRET"]` instead passes the secret on from Codex's own
 environment, which the agent's shell inherits too: there the agent can read it. One
@@ -207,7 +207,7 @@ command that reads the secret:
 
 ```json
 "options": {
-  "command": ["sh", "-c", "MM_REG_SECRET=\"$(gopass show -o <store>/ai-agent-bus/registrar-secret)\" exec uv run --locked --project /ABS/PATH/ai-agent-bus/mcp mattermost-ai-agent-bus-mcp"]
+  "command": ["sh", "-c", "MM_REG_SECRET=\"$(gopass show -o <store>/ai-agent-bus/registrar-secret)\" exec uv run --locked --project /ABS/PATH/choirbus/mcp choirbus-mcp"]
 }
 ```
 
@@ -216,7 +216,7 @@ command as its `command` array, `"sh", "-c", "MM_REG_SECRET=…"`, and the regis
 in its `environment`:
 `"MM_REGISTER_URL": "https://chat.example.com/register/v1/agents"`, beside the
 `CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL` and `CB_MM_PROJECT_CHANNEL` of the
-[settings](#settings). `opencode mcp add ai-agent-bus --env K=V … -- sh -c '…'` writes
+[settings](#settings). `opencode mcp add choirbus --env K=V … -- sh -c '…'` writes
 such an entry.
 
 - A reference (`{env:MM_REG_SECRET}`) reads the secret from the OpenCode service's

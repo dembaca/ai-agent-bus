@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # UserPromptSubmit hook: this agent just started working on something.
 #
-# Flips the Mattermost status to 🛠 working. The matching flip back to 💤 idle
+# Flips the agent's status on the bus to 🛠 working. The matching flip back to 💤 idle
 # happens in the Stop hook, but only when the turn is actually allowed to end —
 # a blocked stop means we are still busy.
 #

@@ -4,8 +4,7 @@
  "functions": {
   "console/server/src/console_server/app.py::_route": [46],
   "console/server/src/console_server/auth.py::_check_claims": [19],
-  "console/server/src/console_server/config.py::_check": [22],
-  "console/server/src/console_server/config.py::find": [21],
+  "console/server/src/console_server/config.py::find": [17],
   "console/server/src/console_server/fleet.py::asks": [16],
   "console/server/src/console_server/fleet.py::graph": [19],
   "console/server/src/console_server/fleet.py::on_delivery": [39],
@@ -21,7 +20,6 @@
   "console/web/src/prefs.ts::loadPrefs": [18],
   "console/web/src/ui/AgentList.tsx::AgentList": [28],
   "console/web/src/ui/AgentList.tsx::AgentRow": [33],
-  "console/web/src/ui/Asks.tsx::Unfolded": [17],
   "console/web/src/ui/Detail.tsx::Detail": [38],
   "console/web/src/ui/Detail.tsx::Today": [17],
   "console/web/src/ui/graph/model.ts::toFlow": [30],
@@ -88,7 +86,6 @@
   "mcp/src/choirbus/nats_port.py::_linked_name": [17],
   "mcp/src/choirbus/nats_port.py::_mm_root_channel": [17],
   "mcp/src/choirbus/nats_port.py::_on_notice": [25],
-  "mcp/src/choirbus/nats_port.py::_on_person": [24],
   "mcp/src/choirbus/nats_port.py::_on_post": [35],
   "mcp/src/choirbus/nats_port.py::_person_on_mattermost": [23],
   "mcp/src/choirbus/nats_port.py::_replay": [25],
@@ -105,10 +102,9 @@
   "mcp/src/choirbus/natsbus.py::_on_presence_msg": [77],
   "mcp/src/choirbus/natsbus.py::_see": [17],
   "mcp/src/choirbus/natsbus.py::_supervise": [16],
-  "mcp/src/choirbus/natsbus.py::decode_ask_record": [30],
+  "mcp/src/choirbus/natsbus.py::decode_ask_record": [21],
   "mcp/src/choirbus/natsbus.py::decode_person": [26],
   "mcp/src/choirbus/natsbus.py::decode_relay": [18],
-  "mcp/src/choirbus/natsbus.py::encode_ask_record": [18],
   "mcp/src/choirbus/natsfiles.py::copy": [19],
   "mcp/src/choirbus/natsfiles.py::fetch": [35],
   "mcp/src/choirbus/receipt.py::arrived": [22],
@@ -235,7 +231,7 @@
   "services/bridge/internal/registrar/core/mandate.go::MandateCommand": [21],
   "services/bridge/internal/registrar/core/mandate.go::parseMandate": [16],
   "services/bridge/internal/registrar/core/service.go::Register": [34],
-  "services/bridge/internal/status/status.go::Pass": [22],
+  "services/bridge/internal/status/status.go::Pass": [21],
   "services/bridge/internal/store/store.go::Reaction": [17]
  }
 }

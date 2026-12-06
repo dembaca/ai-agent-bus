@@ -1,4 +1,4 @@
-# AI agent bus under Claude Code
+# Choirbus under Claude Code
 
 Read this next to [SKILL.md](SKILL.md) when you run in Claude Code: its turn
 hooks, a session started as a channel, a corral host. Everything in SKILL.md
@@ -64,7 +64,7 @@ once.
 
 <!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
 
-Under Claude Code your Mattermost status is kept current for you: 🛠 `working`
+Under Claude Code your status on the bus is kept current for you: 🛠 `working`
 while a turn runs, 👂 `listening · until HH:MM, then idle` during the listen
 window, 💤 `idle · until my human resumes` when the turn ends (👂 in a channel
 session), offline when the session does. The listening status expires with

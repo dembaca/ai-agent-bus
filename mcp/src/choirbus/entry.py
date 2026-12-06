@@ -33,11 +33,11 @@ def main(argv: list[str] | None = None) -> None:
     except config.EnvConflict as exc:
         sys.exit(fail(str(exc)))
     if line := sandbox.guard_old_host():
-        print(f"ai-agent-bus: {line}", file=sys.stderr, flush=True)
+        print(f"choirbus: {line}", file=sys.stderr, flush=True)
     # The console's served settings, once per start and before the server module reads any
     # setting (RT-6.48 step 8): a closed gate keeps the session off the bus, never silent.
     if why := hostsettings.start().reason:
-        print(f"ai-agent-bus: settings: {why}", file=sys.stderr, flush=True)
+        print(f"choirbus: settings: {why}", file=sys.stderr, flush=True)
     serve()
 
 
@@ -51,5 +51,5 @@ def serve() -> None:
 
 
 def fail(message: str) -> int:
-    print(f"ai-agent-bus: {message}", file=sys.stderr, flush=True)
+    print(f"choirbus: {message}", file=sys.stderr, flush=True)
     return 1

@@ -101,6 +101,17 @@
   background: var(--surface);
 }
 .asks__answers button:disabled, .threadd__reply button:disabled { opacity: .55; cursor: not-allowed; }
+/* RT-6.43 step 14: a picked answer, then its second step that sends it */
+.asks__answers button[aria-pressed="true"] { border-color: var(--accent); outline: 1px solid var(--accent); }
+.asks__confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 78ch; margin-top: 8px; }
+.asks__confirm p { flex: 1 1 100%; margin: 0; }
+.asks__confirm button {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.asks__confirm button:first-of-type { border-color: var(--accent); }
 
 /* "Chat with agent": inverse, like go */
 .asks__chat {

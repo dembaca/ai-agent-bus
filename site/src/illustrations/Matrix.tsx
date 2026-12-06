@@ -14,9 +14,9 @@ import './matrix.css'
 // tint and its Badge settle in. Poster (reduced motion): the full table with
 // the tint.
 //
-// Wide 1010 x 364: card 24px in from each side and the top, off the bottom by
-// its padding; nine harness columns, four feature rows. Compact 358 x 572:
-// transposed, harnesses as rows and the four features as numbered columns,
+// Wide 1010 x 408: card 24px in from each side and the top, off the bottom by
+// its padding; nine harness columns, five feature rows. Compact 358 x 600:
+// transposed, harnesses as rows and the five features as numbered columns,
 // named in a key under the grid.
 
 type S = { lit: boolean }
@@ -46,6 +46,7 @@ const ROWS: { label: string; note?: number; marks: Mark[] }[] = [
   { label: 'Turn hooks', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'n'] },
   { label: 'Permission prompts by DM', marks: [1, 1, 'n', 'n', 'n', 'n', 'n', 'n', 'n'] },
   { label: 'Login without a bot', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'y'] },
+  { label: 'Login command', marks: ['y', 'y', 'n', 6, 6, 'y', 'y', 'n', 'n'] },
 ]
 
 function MarkCell({ m }: { m: Mark }) {
@@ -164,7 +165,7 @@ function Scene({ s, layout }: { s: S; layout: Layout }) {
 
 export default function Matrix({ theme }: { theme: Theme }) {
   return (
-    <Stage<S> width={1010} height={364} compact={{ below: 760, width: 358, height: 572 }} initial={initial} poster={poster} script={script} play="once" theme={theme} className="mx">
+    <Stage<S> width={1010} height={408} compact={{ below: 760, width: 358, height: 600 }} initial={initial} poster={poster} script={script} play="once" theme={theme} className="mx">
       {(s, _rect, layout) => <Scene s={s} layout={layout} />}
     </Stage>
   )

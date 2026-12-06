@@ -97,6 +97,9 @@ class Settings:
     # login's own stats consumer delivers; each line lies on <stats>.<agent>
     stats_subject: str = "stats"
     stats_stream: str = "STATS"
+    # the bus's subject prefix (the login service's CB_AUTH_SUBJECT_PREFIX): a
+    # person's answer to an ask goes out on <bus>.ans.<home>.<anchor> (RT-6.43 step 14)
+    bus_subject: str = "bus"
     # the bot username prefixes the agent list strips for its short names (#467);
     # none by default: names are shown whole
     name_prefixes: tuple[str, ...] = ()
@@ -155,6 +158,9 @@ def find() -> Settings:
                               " placeholder: set it to a value or unset it")
         return value.strip()
 
+    def given_or(name: str, default: str) -> str:
+        return given(name) or default
+
     listen = given("CB_CONSOLE_ADDR")
     host, port = "127.0.0.1", 8747
     if listen:
@@ -191,10 +197,11 @@ def find() -> Settings:
         listen_port=port,
         nats_url=given("CB_CONSOLE_NATS_URL"),
         nats_ca_file=given("CB_CONSOLE_NATS_CA_FILE"),
-        presence_subject=given("CB_CONSOLE_PRESENCE_SUBJECT") or "presence",
-        presence_stream=given("CB_CONSOLE_PRESENCE_STREAM") or "PRESENCE",
-        stats_subject=given("CB_CONSOLE_STATS_SUBJECT") or "stats",
-        stats_stream=given("CB_CONSOLE_STATS_STREAM") or "STATS",
+        presence_subject=given_or("CB_CONSOLE_PRESENCE_SUBJECT", "presence"),
+        presence_stream=given_or("CB_CONSOLE_PRESENCE_STREAM", "PRESENCE"),
+        stats_subject=given_or("CB_CONSOLE_STATS_SUBJECT", "stats"),
+        stats_stream=given_or("CB_CONSOLE_STATS_STREAM", "STATS"),
+        bus_subject=given_or("CB_CONSOLE_BUS_SUBJECT", "bus"),
         name_prefixes=_listed(given("CB_CONSOLE_NAME_PREFIXES")),
         web_dir=given("CB_CONSOLE_WEB_DIR"),
         metrics_nkey_file=given("CB_CONSOLE_METRICS_NKEY_SEED_FILE"),
@@ -335,7 +342,7 @@ def check_pin(s: Settings) -> None:
 
 # The repositories a marketplace entry may name: a copy of REPOSITORIES in
 # scripts/package-start.py, pinned equal by a test. Compared as written.
-MARKETPLACE_REPOSITORIES = ("dembaca/ai-agent-bus",)
+MARKETPLACE_REPOSITORIES = ("dembaca/ai-agent-bus", "dembaca/choirbus")
 MARKETPLACE_NAME = "choirbus"
 # Claude Code's rule for a marketplace's name, and the names it keeps for itself
 _MARKETPLACE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -414,14 +421,22 @@ def _check(s: Settings) -> None:
     if parts.scheme == "nats" and parts.hostname not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_NATS_URL: nats:// only to a loopback host"
                           " (a token to anywhere else would go in the clear); use tls://")
-    for name in (s.presence_subject, s.presence_stream):
-        if not name or any(c in name for c in ". *>"):
-            raise ConfigError("CB_CONSOLE_PRESENCE_SUBJECT/STREAM: one plain token")
-    for name in (s.stats_subject, s.stats_stream):
-        if not name or any(c in name for c in ". *>"):
-            raise ConfigError("CB_CONSOLE_STATS_SUBJECT/STREAM: one plain token")
+    _check_subjects(s)
+
+
+def _check_subjects(s: Settings) -> None:
+    """The subject prefixes and stream names: each one plain token; the STATS and the bus
+    prefixes none of the others (the bus prefix carries a person's answer, RT-6.43 step 14)."""
+    for names, what in (((s.presence_subject, s.presence_stream), "CB_CONSOLE_PRESENCE_SUBJECT/STREAM"),
+                        ((s.stats_subject, s.stats_stream), "CB_CONSOLE_STATS_SUBJECT/STREAM"),
+                        ((s.bus_subject,), "CB_CONSOLE_BUS_SUBJECT")):
+        if any(not name or any(c in name for c in ". *>") for name in names):
+            raise ConfigError(f"{what}: one plain token")
     if s.stats_subject in (s.presence_subject, "deliver"):
         raise ConfigError("CB_CONSOLE_STATS_SUBJECT: not the presence prefix, not deliver")
+    if s.bus_subject in (s.presence_subject, s.stats_subject, "deliver", "notice"):
+        raise ConfigError("CB_CONSOLE_BUS_SUBJECT: not the presence or stats prefix,"
+                          " not deliver or notice")
 
 
 def _https(s: Settings) -> Settings:

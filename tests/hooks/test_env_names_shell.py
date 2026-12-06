@@ -151,7 +151,7 @@ def test_the_session_start_link_hook_says_why_the_bus_is_off(tmp_path):
     assert r.returncode == 0 and r.stderr == ""
     out = json.loads(r.stdout)
     why = "MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead"
-    assert why in out["systemMessage"] and out["systemMessage"].startswith("The AI agent bus is off in this session")
+    assert why in out["systemMessage"] and out["systemMessage"].startswith("Choirbus is off in this session")
     assert out["hookSpecificOutput"]["additionalContext"] == out["systemMessage"]
     assert "alice-secret" not in r.stdout
 

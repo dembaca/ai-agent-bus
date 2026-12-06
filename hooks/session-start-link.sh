@@ -29,7 +29,7 @@ cb_read_hook_input            # drains the payload; only its session id is used
 # that differ (#169): the MCP server refuses to start, so this session has no bus. Say
 # why, to the agent and its human, names only (never a value), then stay out.
 if [[ -n "$CB_ENV_ERR" ]]; then
-  why="The AI agent bus is off in this session: ${CB_ENV_ERR}. Its MCP server refuses to start until the setting is fixed; tell your human."
+  why="Choirbus is off in this session: ${CB_ENV_ERR}. Its MCP server refuses to start until the setting is fixed; tell your human."
   jq -nc --arg m "$why" \
     '{systemMessage: $m, suppressOutput: true,
       hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $m}}' 2>/dev/null || true

@@ -123,7 +123,10 @@
         "go",
         "no-go"
       ],
-      "chosen": null
+      "chosen": null,
+      "sha256": "17cb6bd5aa796ce5e91ce3516c2c0de82c9bba14c526b0155e4f73f63d5d95d5",
+      "cut": false,
+      "console_answer": false
     }
   },
   "askOverNats": {
@@ -151,7 +154,10 @@
         "Tomorrow",
         "Next week"
       ],
-      "chosen": "Tomorrow"
+      "chosen": "Tomorrow",
+      "sha256": "c8f7055426dd4e4c66a698d6ba1dcf749207a61470d124cc32a653ec77bcbac0",
+      "cut": false,
+      "console_answer": false
     }
   },
   "me": {

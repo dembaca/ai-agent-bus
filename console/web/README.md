@@ -14,8 +14,8 @@ image.
   today's bus and it changes on its own, so the agents list visibly lives
   without a backend. It is development only: the production bundle carries
   neither the mock nor its sample data.
-- **Read-only, answering disabled** (ADR-015 stage 1, addition of 2026-11-28,
-  #285): nothing posts but the owner's "Seen" on their own theft notice
+- **Two writes: "Seen" and an answer** (ADR-015 stage 1, additions of 2026-11-28 and
+  2026-12-05, #285): nothing posts but the owner's "Seen" on their own theft notice
   (RT-6.34, the addition of 2026-11-29, #373): a copied notice stays on the
   Asks page, under its heading, as "unconfirmed" (the danger style) until then
   or 30 days, a moved one for its day; every other page shows a one-line
@@ -23,12 +23,16 @@ image.
   bar counts it; "Seen" (`POST /v1/notices/confirm`) takes it off in every
   browser of that owner, and nothing about it is kept in the browser. The Asks view lists the asks, a click unfolds a row
   (the answer box, "Chat with agent"), the thread opens as a drawer with its
-  posts. The answer buttons and the drawer's reply field are visibly disabled
-  ("answer in the chat for now"; for an ask over NATS, plan B piece 6, marked
-  "over NATS" in its row, "answer in Mattermost, where the bridge copies the
-  ask", #380); no write endpoint, publish right or answer
-  binding for asks exists: the human review of the console is done
-  (2026-11-29), and answering comes with its own build (#285). The red count of replies by
+  posts. Where the server says `console_answer` for an ask's card (an ask over NATS,
+  plan B piece 6, of an agent on 0.111.0 or later, whole, open), the answer buttons
+  send (RT-6.43 step 14, `POST /v1/asks/answer` with the ask, the choice and the card
+  hash, nothing about who answers): a click picks an answer, a second click sends
+  it, and the page names what went out, each refusal, and for a login older than 10
+  minutes the link to log in again (`/login?fresh=1`). **A compromised console server
+  can approve as every logged-in trusted human** (RISK-12). Elsewhere the buttons are
+  disabled and say where to answer (a Mattermost ask in the chat; a cut ask, an agent
+  gone or on an older release in Mattermost, #380). The drawer's reply field stays
+  disabled ("answer in the chat for now"): a remark comes later. The red count of replies by
   others (never the ask's own post or the operator's own) uses the read position
   per person and ask, kept in this browser's
   `localStorage` (`src/reads.ts`), since the server has no per-person store. The unfolded ask shows

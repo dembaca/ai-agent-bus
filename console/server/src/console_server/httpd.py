@@ -24,12 +24,13 @@ HEAD_DEADLINE = 10.0     # the whole request head, one deadline
 DRAIN_SEC = 5.0          # one write may not block the server longer
 MAX_CONNECTIONS = 64     # before the login; a stream cap comes per session
 SSE_KEEPALIVE_SEC = 15.0
-MAX_POST_BODY = 4096     # the logout's form is empty; nothing more is read
+MAX_POST_BODY = 4096     # the logout's form is empty; an answer's JSON at most 512 B
 
-REASONS = {200: "OK", 206: "Partial Content", 303: "See Other",
+REASONS = {200: "OK", 202: "Accepted", 206: "Partial Content", 303: "See Other",
            400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
-           404: "Not Found", 405: "Method Not Allowed", 411: "Length Required",
-           413: "Payload Too Large",
+           404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
+           410: "Gone", 411: "Length Required",
+           413: "Payload Too Large", 415: "Unsupported Media Type",
            429: "Too Many Requests", 500: "Internal Server Error",
            502: "Bad Gateway", 503: "Service Unavailable"}
 
@@ -175,7 +176,11 @@ class Httpd:
                         if int(length) > MAX_POST_BODY:
                             raise Refusal(413, "POST body too big")
                         if int(length):
-                            await reader.readexactly(int(length))
+                            # the answer's JSON is the one body a handler reads
+                            # (RT-6.43 step 14), as a pseudo-header out of any
+                            # line's reach; latin-1 keeps every byte as it came
+                            headers[":body"] = (await reader.readexactly(
+                                int(length))).decode("latin-1")
                 # the method as a pseudo-header: no line of the head can
                 # name it (a leading ":" leaves an empty name)
                 headers[":method"] = parts[0]
