@@ -177,7 +177,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
                   </button>
                 </div>
                 {isOpen && <Unfolded api={api} ask={ask} fresh={fresh} onThread={onThread}
-                  onAnswered={onAnswered} />}
+                  onAnswered={onAnswered} who={operator?.username ?? null} />}
               </li>
             )
           })}
@@ -201,12 +201,14 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * markdown.tsx); the decision's wording, which an approval counts for, is plain
  * text exactly as written, white space and line breaks kept. Long texts wrap,
  * never cut. The box's buttons send where the console may answer (AnswerHere). */
-export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {} }: {
+export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who = null }: {
   api: ConsoleApi
   ask: Ask
   fresh: number
   onThread: (ask: Ask) => void
   onAnswered?: () => void
+  /** The operator's username, which an answer goes out as (the server takes it from the login). */
+  who?: string | null
 }) {
   const mine = ask.forMe === true || ask.mayAnswer === true
   const answered = ask.end === "answered"
@@ -223,7 +225,7 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {} }: {
             </div>
           ) : null
         })}
-        {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} />}
+        {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
         {!mine && <p className="muted">This ask is not meant for you; you read it.</p>}
@@ -238,11 +240,12 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {} }: {
 /** The answer box of an ask the operator may answer: the decision's wording an approval
  * counts for, plain text exactly as written; for whom it is meant; the answers as buttons
  * that send (AnswerHere) where the console may answer, else disabled with the reason. */
-function AnswerBox({ api, ask, answers, onAnswered }: {
+function AnswerBox({ api, ask, answers, onAnswered, who }: {
   api: ConsoleApi
   ask: Ask
   answers: string[]
   onAnswered: () => void
+  who: string | null
 }) {
   const expired = ask.end === "expired"
   const decision = ask.decision?.trim() ?? ""
@@ -259,7 +262,7 @@ function AnswerBox({ api, ask, answers, onAnswered }: {
       {!ask.forMe && ask.human &&
         <p className="muted small">Meant for {ask.human}; you may answer because the asking agent trusts you.</p>}
       {!expired && answers.length > 0 && (here
-        ? <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} />
+        ? <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who} />
         : <AnswerButtons answers={answers} why={whyNotHere(ask)} />)}
       {(expired || !here) && <p className="muted small asks__why">
         {expired ? "Expired: older than 24 hours, an answer approves nothing."
@@ -316,38 +319,47 @@ export type Outcome =
   | { kind: "refused"; text: string; login: string | null }
   | { kind: "unsure"; text: string }
 
-/** What the answer buttons hold: the picked answer's position, a send under way, and
- * what the last send came to. */
-export interface AnswerState { picked: number | null; busy: boolean; outcome: Outcome | null }
+/** What the answer buttons hold: the picked answer's position and the card hash it was
+ * picked on, a send under way, and what the last send came to. */
+export interface AnswerState { picked: number | null; card: string | null; busy: boolean; outcome: Outcome | null }
 export type AnswerAction =
-  | { type: "pick"; at: number } | { type: "cancel" } | { type: "sending" }
-  | { type: "done"; outcome: Outcome }
-export const ANSWER_START: AnswerState = { picked: null, busy: false, outcome: null }
+  | { type: "pick"; at: number; card?: string } | { type: "cancel" } | { type: "sending" }
+  | { type: "card"; card: string } | { type: "done"; outcome: Outcome }
+export const ANSWER_START: AnswerState = { picked: null, card: null, busy: false, outcome: null }
 
 const sentAlready = (s: AnswerState): boolean =>
   s.outcome?.kind === "sent" || s.outcome?.kind === "confirmed"
 
-/** The buttons' steps, pure: a pick only marks an answer (nothing is sent), Cancel clears
- * it, Send marks the send under way, its end records the outcome and clears the pick. A
- * pick or a Cancel while a send runs, or a pick after one went out, changes nothing. */
+/** The buttons' steps, pure: a pick only marks an answer and the card it was made on
+ * (nothing is sent), Cancel clears it, Send marks the send under way, its end records the
+ * outcome and clears the pick. A pick or a Cancel while a send runs, or a pick after one
+ * went out, changes nothing. A new card (the ask's wording read again and changed) clears
+ * a pick made on the old one: the person decides again on what is shown now. */
 export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
   switch (a.type) {
-    case "pick": return s.busy || sentAlready(s) ? s : { ...s, picked: a.at, outcome: null }
-    case "cancel": return s.busy ? s : { ...s, picked: null }
+    case "pick": return s.busy || sentAlready(s) ? s : { ...s, picked: a.at, card: a.card ?? null, outcome: null }
+    case "cancel": return s.busy ? s : { ...s, picked: null, card: null }
+    case "card": return s.picked === null || s.busy || s.card === a.card ? s : { ...s, picked: null, card: null }
     case "sending": return s.picked === null || s.busy ? s : { ...s, busy: true }
-    case "done": return { picked: null, busy: false, outcome: a.outcome }
+    case "done": return { picked: null, card: null, busy: false, outcome: a.outcome }
   }
 }
 
-/** Send the answer at position `at` (the choice by position, the card hash the server
- * gave), and say what came of it. A refusal names its reason; a stale login carries the
+/** A held Enter must not pass both steps: focus moves to Send on the pick, and the key's
+ * repeat would click it. A repeated key press on Send does nothing. */
+export function holdKeyRepeat(e: { repeat: boolean; preventDefault: () => void }): void {
+  if (e.repeat) e.preventDefault()
+}
+
+/** Send the answer at position `at` (the choice by position, and the card hash the pick was
+ * made on, else the one the server gave), and say what came of it. A refusal names its reason; a stale login carries the
  * link to log in again; a 401 means the session ended (the page goes to the login); a
  * failure after the request left may or may not have reached the server, and a second
  * try within a minute is never sent twice. */
 export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly string[],
-                                 at: number): Promise<Outcome> {
+                                 at: number, card: string | null = null): Promise<Outcome> {
   try {
-    return { kind: await api.answerAsk(ask, choiceOf(answers, at)) }
+    return { kind: await api.answerAsk(card ? { ...ask, cardSha256: card } : ask, choiceOf(answers, at)) }
   } catch (err) {
     if (err instanceof AnswerRefused) {
       return err.state === "login_stale"
@@ -369,46 +381,56 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
  * refused, is said below the buttons; a login older than 10 minutes gets the link to log
  * in again first. Who answers is never sent: the server takes it from the login. Focus
  * goes to Send once an answer is picked, and back to that answer after Send or Cancel. */
-function AnswerHere({ api, ask, answers, onAnswered }: {
+function AnswerHere({ api, ask, answers, onAnswered, who }: {
   api: ConsoleApi
   ask: Ask
   answers: string[]
   onAnswered: () => void
+  who: string | null
 }) {
   const [state, dispatch] = useReducer(answerStep, ANSWER_START)
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   const sendButton = useRef<HTMLButtonElement | null>(null)
+  const status = useRef<HTMLDivElement | null>(null)
   const last = useRef<number | null>(null)
+  const card = ask.cardSha256 ?? ""
+  useEffect(() => { dispatch({ type: "card", card }) }, [card])
   useEffect(() => {
     if (state.picked !== null) sendButton.current?.focus()
-    else if (!state.busy && last.current !== null) buttons.current[last.current]?.focus()
-  }, [state.picked, state.busy])
-  const send = async (at: number) => {
+    else if (state.busy || last.current === null) return
+    else if (sentAlready(state)) status.current?.focus()   // the buttons are disabled now
+    else buttons.current[last.current]?.focus()
+  }, [state])
+  const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
-    const outcome = await sendAnswer(api, ask, answers, at)
+    const outcome = await sendAnswer(api, ask, answers, at, pickedOn)
     dispatch({ type: "done", outcome })
     if (outcome.kind !== "refused" || outcome.text === REFUSED.card) onAnswered()
   }
   return (
-    <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton}
-      onPick={(at) => { last.current = at; dispatch({ type: "pick", at }) }}
-      onSend={(at) => { void send(at) }}
+    <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
+      onPick={(at) => { last.current = at; dispatch({ type: "pick", at, card }) }}
+      onSend={(at) => { void send(at, state.card) }}
       onCancel={() => dispatch({ type: "cancel" })} />
   )
 }
 
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
-export function AnswerView({ answers, state, buttons, sendButton, onPick, onSend, onCancel }: {
+export function AnswerView({ answers, state, buttons, sendButton, status, who = null, onPick, onSend, onCancel }: {
   answers: readonly string[]
   state: AnswerState
   buttons?: { current: (HTMLButtonElement | null)[] }
   sendButton?: { current: HTMLButtonElement | null }
+  status?: { current: HTMLDivElement | null }
+  /** The operator's username, which the answer goes out as. */
+  who?: string | null
   onPick: (at: number) => void
   onSend: (at: number) => void
   onCancel: () => void
 }) {
   const { picked, busy, outcome } = state
   const sent = sentAlready(state)
+  const as = who ? `as ${who}` : "under your name"
   return (
     <>
       <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
@@ -423,18 +445,22 @@ export function AnswerView({ answers, state, buttons, sendButton, onPick, onSend
       {picked !== null && !sent && (
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
-            Send “{answers[picked]}”? It goes out under your name and counts like your reaction in the
+            Send “{answers[picked]}”? It goes out {as} and counts like your reaction in the
             chat; the agent's server decides whether it approves.
           </p>
           <button type="button" disabled={busy} ref={(el) => { if (sendButton) sendButton.current = el }}
-            onClick={() => onSend(picked)}>Send</button>
+            onKeyDown={holdKeyRepeat} onClick={() => onSend(picked)}>Send</button>
           <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
         </div>
       )}
-      {outcome?.kind === "confirmed" && <p className="small asks__why" role="status">Answered: the agent took it.</p>}
-      {outcome?.kind === "sent" && <p className="small asks__why" role="status">
-        Sent under your name. The agent has not shown it yet; its server decides whether it counts.</p>}
-      {outcome?.kind === "unsure" && <p className="small asks__why" role="status">{outcome.text}</p>}
+      {/* One live region, there from the start, so its new text is announced; focus goes here
+          after a send, since the buttons are disabled then. */}
+      <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
+        {outcome?.kind === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
+        {outcome?.kind === "sent" && <p className="small asks__why">
+          Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}
+        {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
+      </div>
       {outcome?.kind === "refused" && <p className="small asks__why" role="alert">
         {outcome.text}{outcome.login && <> <a className="link" href={outcome.login}>Log in again</a></>}</p>}
     </>

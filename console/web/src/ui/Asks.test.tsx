@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
-import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askKey, Asks, canAnswer, choiceOf,
+import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askKey, Asks, canAnswer, choiceOf, holdKeyRepeat,
   NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
@@ -360,7 +360,7 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
 
   it("a pick only marks the answer; Cancel clears it; nothing is sent by either", () => {
     const picked = answerStep(ANSWER_START, { type: "pick", at: 1 })
-    expect(picked).toEqual({ picked: 1, busy: false, outcome: null })
+    expect(picked).toEqual({ picked: 1, card: null, busy: false, outcome: null })
     expect(answerStep(picked, { type: "cancel" })).toEqual(ANSWER_START)
     const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} state={picked}
       onPick={noop} onSend={noop} onCancel={noop} />)
@@ -418,6 +418,45 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
       state={{ ...ANSWER_START, outcome: lost }} onPick={noop} onSend={noop} onCancel={noop} />)
     expect(html).toContain('role="status"')
     expect(html).toContain("may not have been sent")
+  })
+
+  it("a new card clears a pick made on the old one; Send sends the hash the pick was made on", async () => {
+    const other = "b".repeat(64)
+    const picked = answerStep(ANSWER_START, { type: "pick", at: 0, card })
+    expect(picked).toMatchObject({ picked: 0, card })
+    expect(answerStep(picked, { type: "card", card })).toBe(picked)            // the same card: kept
+    expect(answerStep(picked, { type: "card", card: other })).toEqual(ANSWER_START)   // decide again
+    const busy = answerStep(picked, { type: "sending" })
+    expect(answerStep(busy, { type: "card", card: other })).toBe(busy)        // a send under way stays
+    // The page re-read the ask with new wording before Send: the pick's hash goes out, so the
+    // server refuses the stale card instead of the person approving wording they never saw.
+    const { api, calls } = spyApi(async () => "sent")
+    await sendAnswer(api, { ...ask, cardSha256: other }, ["go", "no-go"], 0, card)
+    expect(calls[0].ask.cardSha256).toBe(card)
+  })
+
+  it("a held Enter does not click Send: its repeat is ignored", () => {
+    const pressed = { repeat: true, prevented: false, preventDefault() { this.prevented = true } }
+    holdKeyRepeat(pressed)
+    expect(pressed.prevented).toBe(true)
+    const once = { repeat: false, prevented: false, preventDefault() { this.prevented = true } }
+    holdKeyRepeat(once)
+    expect(once.prevented).toBe(false)
+    const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]}
+      state={answerStep(ANSWER_START, { type: "pick", at: 0 })} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(html).toContain(">Send<")
+  })
+
+  it("the steps name the operator the answer goes out as; the outcome region is there from the start", () => {
+    const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} who="ann"
+      state={answerStep(ANSWER_START, { type: "pick", at: 0 })} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(html).toContain("It goes out as ann")
+    const sent = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} who="ann"
+      state={{ ...ANSWER_START, outcome: { kind: "sent" } }} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(sent).toContain("Sent as ann.")
+    const empty = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]}
+      state={ANSWER_START} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(empty).toContain('role="status" tabindex="-1"')
   })
 
   it("two answers with the same text are two buttons", () => {
