@@ -373,8 +373,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
-	brake := callout.NewBrake(s.BrakeFile, func(line string) {
-		log.Warn("emergency brake: a line that is no username holds nobody", "line", line)
+	brake := callout.NewBrake(s.BrakeFile, func(n int, line string) {
+		log.Warn("emergency brake: a line that is neither an anchor nor sub:<sub> holds nobody", "line_no", n, "line", line)
 	})
 	connect := func(url, name string, kp nkeys.KeyPair) (*nats.Conn, error) {
 		return nats.Connect(url, connectOptions(s, url, name, kp, log)...)

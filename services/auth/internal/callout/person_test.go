@@ -581,15 +581,15 @@ func TestTheDocumentedMinimalRightsMakeAnOperatorsConsumers(t *testing.T) {
 		t.Fatalf("the login's record: %v", err)
 	}
 	for range 2 { // made, then kept
-		if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", "ann~k", login, []string{"home"}, 8); err != nil {
+		if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", consumers.Identity{Anchor: "ann.k"}, login, []string{"home"}, 8); err != nil {
 			t.Fatalf("EnsurePerson: %v", err)
 		}
 	}
-	if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", "ann~k", login, []string{"home", "lobby"}, 8); err != nil {
+	if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", consumers.Identity{Anchor: "ann.k"}, login, []string{"home", "lobby"}, 8); err != nil {
 		t.Fatalf("EnsurePerson with other channels: %v", err)
 	}
 	for _, bad := range [][2]string{{"person.x", login}, {"person-x", strings.ToUpper(login)}, {"person-x", login[:26]}, {"person-*", login}} {
-		if mgr.EnsurePerson(ctx5(t), bad[0], "ann~k", bad[1], nil, 8) == nil {
+		if mgr.EnsurePerson(ctx5(t), bad[0], consumers.Identity{Anchor: "ann.k"}, bad[1], nil, 8) == nil {
 			t.Errorf("EnsurePerson(%q, %q) accepted", bad[0], bad[1])
 		}
 	}

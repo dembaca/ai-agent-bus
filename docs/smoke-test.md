@@ -130,10 +130,12 @@ Each of these must be refused, and the refusal must be visible:
       says `"event":"channel refused"` for it. A refused channel is left out;
       the credential is still issued for the others. A lookup that **fails**
       refuses the whole issue instead (RT-6.35)
-- [ ] The emergency brake (`CB_AUTH_BRAKE_FILE`) locks out that owner's agents:
-      the login service's sweep removes their consumers every 10 s, new
-      credentials are refused at the next issue, and a connection already open
-      lasts until its credential expires — at most 15 minutes (RT-6.35 step 5)
+- [ ] The emergency brake (`CB_AUTH_BRAKE_FILE`) locks out a person by a line
+      `sub:<sub>` or their anchor, their agents and their console logins: the
+      login service's sweep removes their consumers every 10 s, new credentials
+      are refused at the next issue, and a connection already open lasts until
+      its credential expires — at most 15 minutes (RT-6.35 step 5, RT-6.39
+      step 4)
 - [ ] A home not named in `CB_NATS_HOMES` still runs over Mattermost — the
       switch is per home, not global
 
