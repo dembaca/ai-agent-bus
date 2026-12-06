@@ -89,7 +89,7 @@ async def console() -> Console:
 async def test_healthz(console: Console) -> None:
     status, headers, body = await get(console, "/healthz")
     assert status == 200
-    assert body == b"ok\npin: no pin"   # the pin's state is named (RT-6.48)
+    assert body == b"ok\npin: no pin\nmarketplace: off"   # the pin's state is named (RT-6.48)
 
 
 async def test_me_answers_the_stand_in_operator(console: Console) -> None:
