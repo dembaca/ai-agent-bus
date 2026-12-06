@@ -267,7 +267,9 @@ before 0.5.0 are described in the git history.
   the Python for their package start with the same range (`uv python find … '>=3.11,<3.15'`),
   since there a newer system Python failed the same way. A test reads the lock's wheels against
   the range and holds both lookups to it, and the site's quick start names Python 3.11 to 3.14
-  among what the machine needs. Found by walking 0.110.0's quick start.
+  among what the machine needs (OpenCode and pi need it installed). The console server's range
+  is capped the same way (`>=3.12,<3.15`) and checked against its lock alike. Found by walking
+  0.110.0's quick start.
 
 - **The bridge names the taker of a handover the crown holder from the release on (#597).**
   The bridge's 👑 on the agents' own bots, its header line check and the goal record's check

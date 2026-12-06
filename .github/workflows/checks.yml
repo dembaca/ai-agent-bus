@@ -423,6 +423,8 @@ jobs:
                 hooks/*|adapters/*|tests/*|scripts/*|pyproject*|uv.lock) py=true ;;
                 # tests read these as text (Go sources, the NATS configuration example)
                 services/*) py=true ;;
+                # a Python test reads the quick start's Python range
+                site/index.html) py=true; site=true ;;
                 site/*) site=true ;;
                 # an MCP test reads the console's type file
                 console/web/src/api/types.ts) py=true; con=true ;;

@@ -4,13 +4,19 @@
 (RT-6.17). A Python the range admits but a compiled package of the lock has no wheel for makes
 uv build that package from source, which needs Rust and fails on most machines: so it happened
 with Python 3.15 and pydantic-core in the walk of 0.110.0's quick start. The upper bound keeps
-uv to a Python the lock covers (an installed one, else one it downloads)."""
+uv to a Python the lock covers (an installed one, else one it downloads). The console server's
+range and lock are checked the same way.
+
+Limits, left to #642: an abi3 wheel counts for every version (its floor is not read), and
+`cpXY-none` wheels and compressed tags (`cp311.cp312-…`) are not parsed."""
 
 from __future__ import annotations
 
 import re
 import tomllib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 MCP = ROOT / "mcp"
@@ -44,9 +50,10 @@ def _covered(lock: dict) -> tuple[set[int], dict[str, set[int]]]:
     return covered, each
 
 
-def test_the_python_range_is_what_the_lock_has_wheels_for():
-    spec = tomllib.loads((MCP / "pyproject.toml").read_text())["project"]["requires-python"]
-    lock = tomllib.loads((MCP / "uv.lock").read_text())
+@pytest.mark.parametrize("project", [MCP, ROOT / "console" / "server"], ids=["mcp", "console"])
+def test_the_python_range_is_what_the_lock_has_wheels_for(project):
+    spec = tomllib.loads((project / "pyproject.toml").read_text())["project"]["requires-python"]
+    lock = tomllib.loads((project / "uv.lock").read_text())
     assert lock["requires-python"].replace(" ", "") == spec.replace(" ", ""), "uv lock after a range change"
     covered, each = _covered(lock)
     missing = {f"3.{v}": sorted(n for n, m in each.items() if v not in m) for v in _range(spec) if v not in covered}
