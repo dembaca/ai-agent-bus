@@ -65,6 +65,8 @@ let dropped = 0 // held requests the client aborted
 // An answer of { [LATER]: ms, body } goes out after ms; `done` lists the calls
 // in the order their answers went out (a real server applies a state then).
 const LATER = Symbol("later")
+// An answer of { [STATUS]: code, body } goes out with that status (a 503 with a body).
+const STATUS = Symbol("status")
 let done: Call[] = []
 const answerWake = (body: any) => {
   const h = held.shift()
@@ -130,6 +132,10 @@ before(async () => {
         const ok = path.includes("until=")
         res.writeHead(ok ? 200 : 400, { "Content-Type": "application/json" })
           .end(JSON.stringify(ok ? { wake: false } : { error: "until: epoch s" }))
+        return
+      }
+      if (answer?.[STATUS]) {
+        res.writeHead(answer[STATUS], { "Content-Type": "application/json" }).end(JSON.stringify(answer.body))
         return
       }
       if (answer === undefined) res.writeHead(503).end('{"error":"no bus session"}')
@@ -1568,6 +1574,11 @@ test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new ap
   assert.equal(fx.sent.at(-1).text, "Login state: starting\nReason: a new approval starts")
   await cmd.execute({ sessionID: "s1", prompt: { text: "now" }, delivery: "queue" })
   assert.equal(fx.sent.at(-1).text, LOGIN_USAGE)
+  // Without a NATS login the server answers 503 with the state: shown, not "no server".
+  const none = LOGIN_CASES.find((c: any) => c.status === 503)
+  answers["/v1/login/again"] = { [STATUS]: 503, body: none.body }
+  await cmd.execute({ sessionID: "s1", prompt: { text: "again" }, delivery: "queue" })
+  assert.equal(fx.sent.at(-1).text, none.lines.join("\n"))
   // A session that does not carry the bus is told so, and nothing is asked.
   calls = []
   await cmd.execute({ sessionID: "other", prompt: { text: "" }, delivery: "queue" })

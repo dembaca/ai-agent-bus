@@ -347,8 +347,10 @@ export function hookApi(env: Env, directory: string, missing: () => void = () =>
       if (res.status === 403 && (await res.json().catch(() => null))?.client_session === "refused") client.forbidden?.()
       if (res.status !== 200) {
         // A turn end without a bus session still carries the login line (#198, plan B):
-        // the caller reads `login` and treats `error` as the failed check it is.
-        if (res.status === 503 && path.startsWith("/v1/turn-end"))
+        // the caller reads `login` and treats `error` as the failed check it is. The login
+        // routes answer 503 without a NATS login in this session, with its state `none` and
+        // the reason (RT-6.34 step 10): the login command shows them, not "no server".
+        if (res.status === 503 && /^\/v1\/(turn-end|login\/(state|again))(\?|$)/.test(path))
           return (await res.json().catch(() => null)) as Json | null
         return null
       }

@@ -38,6 +38,8 @@ let dropped = 0
 // An answer of { [LATER]: ms, body } goes out after ms; `done` lists the calls
 // in the order their answers went out (a real server applies a state then).
 const LATER = Symbol("later")
+// An answer of { [STATUS]: code, body } goes out with that status (a 503 with a body).
+const STATUS = Symbol("status")
 let done: Call[] = []
 
 const until = async (cond: () => boolean, what: string, ms = 3000) => {
@@ -91,6 +93,10 @@ before(async () => {
             dropped += 1
           }
         })
+        return
+      }
+      if (answer?.[STATUS]) {
+        res.writeHead(answer[STATUS], { "Content-Type": "application/json" }).end(JSON.stringify(answer.body))
         return
       }
       if (answer === undefined) res.writeHead(503).end('{"error":"no bus session"}')
@@ -1148,6 +1154,12 @@ test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new ap
   assert.equal(f.box.notes.at(-1), "Login state: starting\nReason: a new approval starts")
   await cmd.handler("now", f.ctx)
   assert.equal(f.box.notes.at(-1), LOGIN_USAGE)
+  // Without a NATS login the server answers 503 with the state: shown, not "no server".
+  const none = LOGIN_CASES.find((c: any) => c.status === 503)
+  answers["/v1/login/again"] = { [STATUS]: 503, body: none.body }
+  await cmd.handler("again", f.ctx)
+  assert.equal(f.box.notes.at(-1), none.lines.join("\n"))
+  answers["/v1/login/state"] = answers["/v1/login/again"] = undefined
   // Nothing of it reaches the model: no message, no user message.
   assert.equal(f.sent.length, 0)
   assert.ok(f.messages.every((m) => !JSON.stringify(m).includes("BCDF-GHJK")))
@@ -1165,5 +1177,5 @@ test("RT-6.34 step 10, #555: /choirbus-login without a server or a UI", async ()
   } finally {
     warn.mock.restore()
   }
-  assert.ok(warned.some((m) => m.includes(LOGIN_USAGE)), warned.join("|"))
+  assert.ok(warned.some((m) => m.includes(`/${LOGIN_COMMAND} ran`)), warned.join("|"))
 })

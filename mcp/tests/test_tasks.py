@@ -545,7 +545,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the code shown there, instead of "the page shows the code, approve only if it matches".
 # The rename to Choirbus, second step (#356): the scripts, the plugin, the skill and the tools
 # under their new names in the texts the model reads.
-_MODEL_TEXT_SHA256 = "25b245392f6050347c76e7a6242486f7717bbab9167e637c4c09ab65a045720e"
+# The login command for OpenCode and pi (#555): the skill names `/choirbus-login` beside
+# `/choirbus:login` as the person's alone.
+_MODEL_TEXT_SHA256 = "f74c5c43e735958b7ab1f5203b0fdbd9ff3d1c543890557e5f56ae22857dd3fa"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

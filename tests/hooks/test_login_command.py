@@ -160,9 +160,11 @@ CASES = json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]
 def test_the_script_prints_the_shared_lines(tmp_path, case):
     """RT-6.34 step 10, #555: the script, the OpenCode plugin and the pi extension print the
     same lines for the same answer (tests/vectors/login-lines.json)."""
-    p, _seen = _with(tmp_path, {("GET", "/v1/login/state"): (200, case["body"])})
+    status = case.get("status", 200)
+    p, _seen = _with(tmp_path, {("GET", "/v1/login/state"): (status, case["body"])})
     if case["lines"] is None:
         assert p.returncode == 1 and p.stdout == "", (p.stdout, p.stderr)
     else:
-        assert p.returncode == 0, p.stderr
+        # A 503 prints the state all the same and exits 1, as the server has no login running.
+        assert p.returncode == (0 if status == 200 else 1), p.stderr
         assert p.stdout.splitlines() == case["lines"]
