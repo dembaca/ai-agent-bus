@@ -312,7 +312,8 @@ xkey, is signed by a server key that is the `server_id` it names, is meant for
 `nats-authorization-request` and has not expired (otherwise it is not
 answered); the host's signature over the nonce belongs to the nkey it names;
 the emergency brake does not hold everyone; the token check (above),
-including the name binding; the brake does not hold this owner. Then it grants
+including the name binding; the brake does not hold this identity (its `sub`,
+its anchor, and until 0.113.0 its username). Then it grants
 the channels: the home and up to 16 guest channels the human is a member of in
 Mattermost (one user lookup per request, channel ids kept for a minute), and
 the lobby (`CB_AUTH_LOBBY`), asked for by the flag or by its name, by the same
@@ -419,14 +420,37 @@ ADR-014 point 7): every issue checks the Keycloak token and the person again,
 and nothing issued can be used without the host's nkey seed. A Keycloak
 session that ends therefore takes effect within 15 minutes at the latest.
 
-**Emergency brake.** `CB_AUTH_BRAKE_FILE` names a file with one owner per line,
-or `*` for everyone; `#` starts a comment; names compare in lower case, and a
-line that is no valid username is logged and holds nobody. It is read again
+**Emergency brake.** `CB_AUTH_BRAKE_FILE` names a file with one key per line,
+or `*` for everyone; `#` starts a comment. It holds a person by their Keycloak
+identity (#336, RT-6.39 step 4), which a rename in Keycloak does not change:
+
+- `sub:<sub>` holds the Keycloak identity with that `sub` (Keycloak's admin
+  console shows it as the user's ID; every `issued` and `refused` log line
+  names it), compared as it is.
+- Any other line holds the identity whose **anchor** it is, compared in lower
+  case. An identity's anchor is fixed at its first login: its username then
+  when that was free, else its `sub` in lower case, with a suffix `.1` to
+  `.8` when another identity already held that value. Before the directory's
+  import every anchor is the username, so a file of usernames keeps its
+  meaning. A person renamed later keeps the anchor of their old name, and a
+  new person who takes a name another identity held gets a different anchor:
+  hold the anchor (or the `sub`), never the name the person shows today.
+  An agent's `issued` log line names the `anchor` where it differs from the
+  username (`owner`); otherwise the username is the anchor.
+- Until 0.113.0 a line also holds whoever logs in with that username today,
+  the brake's old key, so nobody it held before 0.111.0 escapes while the
+  keys switch. Such a hold is logged as `held by the username alone` with the
+  identity's anchor and the `sub:` line to write instead.
+
+The brake holds the person's agents and, from 0.111.0, their console logins
+(RT-6.43 step 1). A line that is neither key is logged once when the file is
+read, with its line number (`line_no`), and holds nobody. It is read again
 when it changes, without a restart, and takes effect at the next issue, so
-within 15 minutes. Replace it atomically (write a new file, rename it over the
-old one). A configured brake file that cannot be read stops everyone. Ending a
-connection at once needs a disconnect through the server's system account;
-that is an open point, not this service's job.
+within 15 minutes; the sweep removes the consumers every 10 s, by the anchor
+and the `sub` they carry (RT-6.35 step 5). Replace it atomically (write a new
+file, rename it over the old one). A configured brake file that cannot be read
+stops everyone. Ending a connection at once needs a disconnect through the
+server's system account; that is an open point, not this service's job.
 
 **Audit.** One JSON log line per issue and per refusal (`event` `issued` or
 `refused`) with the server id, the client's address, the connection's user
