@@ -12,16 +12,20 @@ derives the person's name: it subscribes by the login alone —
 ``deliver.person.<login>.presence``, ``.stats`` and ``.notices``, ``<login>``
 the login's whole public key in lower case — and learns its NATS name and
 anchor from the login's own record, which the service writes at each issue on
-``<presence>.person.<login>.v1`` (``{"v":1,"name","anchor","iat","exp"}``)
-and only this login's presence consumer delivers, with the rest. Its
-``exp`` is that credential's end. No inbox, no JetStream API; the two
+``<presence>.person.<login>.v1`` (``{"v":1,"name","anchor","iat","exp",
+"answer_until"}``) and only this login's presence consumer delivers, with the
+rest. Its ``exp`` is that credential's end, ``answer_until`` the end of its
+answer right (0: none; the login service grants it only within 10 minutes of a
+Keycloak login and caps the credential there, #628). No inbox, no JetStream API; the two
 publishes are ``notice.confirm.<anchor>.<login>`` (``confirm``) and
 ``<bus>.ans.<home>.<anchor>`` (``answer``), the only subjects the credential
 allows, with the anchor from that own record.
 
-Every ``RENEW_SEC`` (10 minutes) the reader refreshes the access token with
+Every ``RENEW_SEC`` (10 minutes), or 5 minutes before the credential's
+``exp`` when that comes sooner, the reader refreshes the access token with
 the refresh token of the operator's ordinary Keycloak session and connects
-again with the same key: the consumers keep their position. The new
+again with the same key: the consumers keep their position. A credential
+capped at the login's window is renewed at its ``exp`` instead (``_renew_after``). The new
 connection subscribes while the old one still stands, then the old one
 closes; a delivery seen on both is dropped the second time, so no repeat
 reads as a consumer made anew. A refresh the realm refuses, a refreshed
@@ -42,11 +46,12 @@ import base64
 import json
 import logging
 import os
+import re
 import ssl
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 from urllib.parse import urlsplit
 
 import nkeys  # type: ignore[import-untyped]
@@ -66,6 +71,9 @@ from .stats_view import StatsBook
 log = logging.getLogger("console.nats")
 
 RENEW_SEC = 600.0          # the credential lives 15 minutes; renewed every 10
+RENEW_BEFORE_SEC = 300.0   # ... or this long before its record's exp
+RENEW_MIN_SEC = 60.0       # never sooner after a connect (a skewed clock must not hammer)
+DENIALS_MAX = 64           # publish refusals NATS reported, kept to tell an answer's own
 BACKOFF_MAX_SEC = 60.0
 CONNECT_TIMEOUT_SEC = 5.0
 REACH_TIMEOUT_SEC = 3.0
@@ -77,6 +85,10 @@ RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
 SEEN_MAX = 512             # deliveries remembered to drop a renewal's repeats
 CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed record
+
+
+# nats-py's text of the server's -ERR, lower-cased (#628)
+_PUB_DENIED = re.compile(r'permissions violation for publish to "([^"]*)"')
 
 
 class Ended(Exception):
@@ -136,11 +148,40 @@ def _int(value: object) -> bool:
     return type(value) is int          # not a bool, not a float
 
 
-def decode_record(data: bytes, now: float | None = None) -> tuple[str, str, int] | None:
+class OwnRecord(NamedTuple):
+    """The login's own record, decoded."""
+    name: str
+    anchor: str            # its subject form
+    exp: int               # the credential's end (Unix seconds)
+    answer_until: int | None   # the answer right's end; 0 none; None: the record names none
+
+
+_RECORD_KEYS = frozenset({"v", "name", "anchor", "iat", "exp"})
+
+
+def _names_ok(name: object, anchor: object) -> bool:
+    return (isinstance(name, str) and isinstance(anchor, str)
+            and 0 < len(name) <= 128 and 0 < len(anchor) <= 128
+            and all(c.isprintable() and c not in ". *>" for c in name + anchor))
+
+
+def _until_ok(doc: dict[str, Any], iat: int, exp: int) -> bool:
+    """``answer_until`` (#628): absent (a login service before 0.111.0), 0 (no answer
+    right), or an integer after ``iat`` and not after ``exp`` (the right ends with the
+    credential at the latest)."""
+    if "answer_until" not in doc:
+        return True
+    until = doc["answer_until"]
+    return _int(until) and (until == 0 or iat < until <= exp)
+
+
+def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     """The login's own record (``callout.PersonRecord``): name, anchor (its
-    subject form) and ``exp``, the credential's end. Strict: exactly the
-    five fields, ``v`` the integer 1, ``iat`` not ahead (a minute's
-    leeway), ``exp`` still ahead and at most 20 minutes after ``iat``;
+    subject form), ``exp``, the credential's end, and ``answer_until``, the
+    end of its answer right (RT-6.43 step 2, #628). Strict: exactly the five
+    fields, or those and ``answer_until``, ``v`` the integer 1, ``iat`` not
+    ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
+    after ``iat``, ``answer_until`` 0 or within ``iat`` and ``exp``;
     anything else is None and dropped."""
     if len(data) > RECORD_MAX:
         return None
@@ -148,19 +189,16 @@ def decode_record(data: bytes, now: float | None = None) -> tuple[str, str, int]
         doc = json.loads(data)
     except ValueError:
         return None
-    if not isinstance(doc, dict) or set(doc) != {"v", "name", "anchor", "iat", "exp"}:
+    if not isinstance(doc, dict) or set(doc) - {"answer_until"} != _RECORD_KEYS:
         return None
     v, name, anchor = doc["v"], doc["name"], doc["anchor"]
-    iat, exp = doc["iat"], doc["exp"]
+    iat, exp, until = doc["iat"], doc["exp"], doc.get("answer_until")
     at = time.time() if now is None else now
-    if not (_int(v) and v == 1 and _int(iat) and _int(exp)
-            and isinstance(name, str) and isinstance(anchor, str)
-            and 0 < len(name) <= 128 and 0 < len(anchor) <= 128
-            and all(c.isprintable() and c not in ". *>" for c in name + anchor)
+    if not (_int(v) and v == 1 and _int(iat) and _int(exp) and _names_ok(name, anchor)
             and iat <= at + RECORD_LEEWAY_SEC and exp > at
-            and iat < exp <= iat + RECORD_SPAN_MAX_SEC):
+            and iat < exp <= iat + RECORD_SPAN_MAX_SEC and _until_ok(doc, iat, exp)):
         return None
-    return name, anchor, exp
+    return OwnRecord(name, anchor, exp, until)
 
 
 class Dedupe:
@@ -305,6 +343,15 @@ class View:
             return "card", None
         return "ok", (agent, ask)
 
+    def answer_right(self, now: float | None = None) -> bool:
+        """Whether this login's credential still carries its answer right (RT-6.43 step 2,
+        #628): False from its own record's ``answer_until`` on (0: none at all). True with no
+        reader or no word on it (no record yet, or one from a login service before
+        0.111.0): the publish tells then."""
+        r = self.reader
+        until = None if r is None else r.answer_until
+        return until is None or (time.time() if now is None else now) < until
+
     async def answer_ask(self, req: answers.Request, target: tuple[str, natsbus.OpenAsk],
                          name: str, wait: float | None = None) -> str:
         """Publish the operator's answer to the asking agent's ask `target` (checked by
@@ -312,8 +359,10 @@ class View:
         agent's own record to show it: `confirmed` (answered, its `chosen` the answer this
         choice stands for), `sent` (no sign in time, or none possible: an ask without
         answers of its own, whose record names no `chosen`, so a 👎 would look the same; the
-        agent's server decides whether it counts, never the console), or `unavailable` (no
-        live connection or no own record: nothing was sent)."""
+        agent's server decides whether it counts, never the console), `refused` (NATS refused
+        the publish: this credential has no answer right in that home, #628) or `unavailable`
+        (no live connection or no own record, or a refusal that cannot be told apart:
+        nothing counts as sent)."""
         wait = answers.CONFIRM_WAIT_SEC if wait is None else wait
         agent, ask = target
         want = answers.chosen_text(ask.answers, req.choice)
@@ -323,8 +372,11 @@ class View:
             return now is not None and now.answered and now.chosen == want
 
         before = shown()
-        if self.reader is None or not await self.reader.answer(req, name):
+        if self.reader is None:
             return "unavailable"
+        out = await self.reader.answer(req, name)
+        if out != "sent":
+            return out   # refused (403 login_stale) or unavailable: nothing reached the agent
         if before or not want:
             return "sent"   # shown already, or the record cannot tell this answer apart
         loop = asyncio.get_running_loop()
@@ -444,7 +496,13 @@ class PersonReader:
         self.name: str | None = None            # from the login's own record
         self.anchor: str | None = None
         self.credential_exp: int | None = None  # the record's exp (Unix seconds)
+        # the record's answer_until (#628): 0 no answer right, None the record names none
+        self.answer_until: int | None = None
         self._record = asyncio.Event()
+        self._issued = asyncio.Event()          # the current connection's own record came
+        # publishes NATS refused, as (sequence, subject): an answer's own is told by them
+        self._denials: deque[tuple[int, str]] = deque(maxlen=DENIALS_MAX)
+        self._denial_seq = 0
         self.state = "connecting"
         self.connects = 0
         self._nc: Conn | None = None
@@ -469,6 +527,7 @@ class PersonReader:
             return base64.b64encode(key.sign(nonce.encode()))
 
         async def error(exc: Exception) -> None:
+            self._note_error(str(exc))
             log.warning("console: NATS %s", connect_reason(exc))
 
         kw: dict[str, Any] = {}
@@ -568,6 +627,8 @@ class PersonReader:
                 if not closed.done():
                     closed.set_result(None)
 
+            self._issued.clear()
+            dialed = time.time()
             try:
                 nc = await self.dial(access, lost)
             except asyncio.CancelledError:
@@ -615,31 +676,52 @@ class PersonReader:
             backoff = 1.0
             self.connects += 1
             self.view.count("bus_connect")
-            started = time.monotonic()
             if self._record.is_set():
                 self.state = "reading"
             else:
                 self.state = "waiting: for the login's own record"
-            wait = max(0.0, min(self.renew_sec, self.until - time.time()))
-            if self.credential_exp is not None:
-                # renew five minutes before the credential's own end, never
-                # more often than a minute (a skewed clock must not hammer)
-                wait = min(wait, max(60.0, self.credential_exp - 300 - time.time()))
+            await self._hold(closed, dialed)
+
+    async def _hold(self, closed: "asyncio.Future[None]", dialed: float) -> None:
+        """Hold one connection until its renewal or its end. When it renews comes from
+        this connection's own record (``_renew_after``), awaited up to RECORD_WAIT_SEC;
+        without it, every ``renew_sec``."""
+        started = time.monotonic()
+        wait = max(0.0, min(self.renew_sec, self.until - time.time()))
+        if not self._issued.is_set():
+            issued: asyncio.Future[Any] = asyncio.ensure_future(self._issued.wait())
+            either: set[asyncio.Future[Any]] = {issued, closed}
             try:
-                if not self._record.is_set():
-                    try:
-                        await asyncio.wait_for(asyncio.shield(self._record.wait()),
-                                               min(RECORD_WAIT_SEC, wait))
-                    except asyncio.TimeoutError:
-                        if not self._record.is_set() and not closed.done():
-                            self.state = ("waiting: no record from the login service"
-                                          f" after {RECORD_WAIT_SEC:.0f} s")
-                rest = max(0.0, wait - (time.monotonic() - started))
-                await asyncio.wait_for(asyncio.shield(closed), rest)
-                self.state = "waiting: reconnecting"
-                log.info("console: login %.10s…: connection ended; again", self.login)
-            except asyncio.TimeoutError:
-                pass   # the renewal: a fresh token, the same key
+                await asyncio.wait(either, timeout=min(RECORD_WAIT_SEC, wait),
+                                   return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                issued.cancel()
+            if not self._record.is_set() and not closed.done():
+                self.state = ("waiting: no record from the login service"
+                              f" after {RECORD_WAIT_SEC:.0f} s")
+        if self._issued.is_set():
+            wait = min(wait, self._renew_after(dialed))
+        rest = max(0.0, wait - (time.monotonic() - started))
+        try:
+            await asyncio.wait_for(asyncio.shield(closed), rest)
+            self.state = "waiting: reconnecting"
+            log.info("console: login %.10s…: connection ended; again", self.login)
+        except asyncio.TimeoutError:
+            pass   # the renewal: a fresh token, the same key
+
+    def _renew_after(self, dialed: float) -> float:
+        """Seconds after the connect at `dialed` until this credential's renewal, by its
+        own record: RENEW_BEFORE_SEC before its ``exp``, never sooner than RENEW_MIN_SEC.
+        A credential whose answer right ends with it (capped at the end of the login's
+        window, #628) is renewed at its end, not before: a renewal inside the window
+        gets the same end again, and every minute until then would be a loop; the one at
+        its end gets a credential without the right, for the usual 15 minutes."""
+        exp = self.credential_exp
+        if exp is None:
+            return self.renew_sec
+        capped = bool(self.answer_until) and exp <= (self.answer_until or 0)
+        end = exp if capped else exp - RENEW_BEFORE_SEC
+        return max(RENEW_MIN_SEC, end - dialed)
 
     async def _fresh(self, backoff: float) -> str | None:
         """A fresh access token, or None after a passing failure (waited
@@ -675,8 +757,9 @@ class PersonReader:
                 if record is None:
                     log.warning("console: login %.10s…: an unreadable own record", login)
                 else:
-                    self.name, self.anchor, self.credential_exp = record
+                    self.name, self.anchor, self.credential_exp, self.answer_until = record
                     self._record.set()
+                    self._issued.set()
                     if self.state.startswith("waiting: no record") or \
                             self.state.startswith("waiting: for the login"):
                         self.state = "reading"
@@ -730,22 +813,57 @@ class PersonReader:
             return False
         return True
 
-    async def answer(self, req: answers.Request, name: str) -> bool:
+    def _note_error(self, text: str) -> None:
+        """A publish NATS refused (its -ERR, which nats-py hands to the error callback
+        before the flush's PONG, #628): kept with a sequence number, the subject "" when
+        the text names none it can be read from."""
+        low = text.lower()
+        if "permissions violation" not in low or "publish" not in low:
+            return
+        m = _PUB_DENIED.search(low)
+        self._denial_seq += 1
+        self._denials.append((self._denial_seq, m.group(1) if m else ""))
+
+    def _refusal(self, mark: int, subject: str) -> str:
+        """What NATS said of the publishes since `mark`: "refused" (this subject),
+        "unclear" (a refusal whose subject cannot be read, or more than were kept), or ""."""
+        if self._denial_seq - mark > DENIALS_MAX:
+            return "unclear"
+        seen = [s for n, s in self._denials if n > mark]
+        if subject.lower() in seen:
+            return "refused"
+        return "unclear" if "" in seen else ""
+
+    async def answer(self, req: answers.Request, name: str) -> str:
         """Publish the operator's answer (RT-6.43 step 14, RT-6.11 step 8) on
         ``<bus>.ans.<home>.<anchor>``, the anchor from the login's own record, never from the
         browser, the home the ask's own; the body checked with the MCP server's decoder.
-        False with no live connection or no record yet: nothing was sent."""
+        ``sent``; ``refused`` when NATS refused that publish (the credential has no answer
+        right there: a stale login, #628, or a trust newer than the credential), told by the
+        refusal NATS reports before the flush returns; ``unavailable`` with no live
+        connection or no record yet, when the publish or flush fails, or when a refusal
+        came that cannot be told apart. Only ``sent`` may have reached an agent."""
         nc = self._nc
         anchor = self.anchor or ""
         if (nc is None or nc.is_closed or anchor == NO_OWNER
                 or not notices.TOKEN_RE.fullmatch(anchor)):
-            return False
+            return "unavailable"
         subject = f"{self.settings.bus_subject}.ans.{req.home}.{anchor}"
+        mark = self._denial_seq
         try:
             await nc.publish(subject, answers.body(req, name))
+            # nats-py writes a flush's PING straight to the socket, ahead of publishes still
+            # pending, so the first PONG can come before the server read the answer; the
+            # second PING goes out after it, and the server's -ERR for it before that PONG
+            await nc.flush(timeout=2)
             await nc.flush(timeout=2)
         except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
             log.warning("console: login %.10s…: the answer was not sent (%s)",
                         self.login, connect_reason(exc))
-            return False
-        return True
+            return "unavailable"
+        said = self._refusal(mark, subject)
+        if said:
+            log.warning("console: login %.10s…: NATS refused the answer on %s (%s)",
+                        self.login, subject, said)
+            return "refused" if said == "refused" else "unavailable"
+        return "sent"

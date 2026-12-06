@@ -97,6 +97,12 @@ type Identity struct {
 	// IssuedAt is the token's `iat` (zero when it has none): the account
 	// record carries it, and never goes back to an older one (RT-6.42).
 	IssuedAt time.Time
+	// AuthTime is the token's `auth_time`, when the person last signed in at
+	// Keycloak (a refresh keeps it); zero when the token has none, or none as
+	// a positive number. Set by VerifyRealm only: a person's credential carries
+	// the answer right only within callout.AnswerLoginWindow of it (RT-6.43
+	// step 2, #628), and a zero one never does.
+	AuthTime time.Time
 }
 
 // Verifier checks tokens. It is safe for concurrent use.
@@ -368,6 +374,20 @@ func empty(v any) bool {
 func sid(claims jwt.MapClaims) string {
 	s, _ := claims["sid"].(string)
 	return s
+}
+
+// maxAuthTime bounds `auth_time` before it becomes an int64: far beyond any
+// real clock, so no float converts out of range.
+const maxAuthTime = 1 << 40
+
+// authTime is the token's `auth_time` (RT-6.43 step 2, #628): a number of
+// seconds of at least 1, else the zero time.
+func authTime(claims jwt.MapClaims) time.Time {
+	v, ok := claims["auth_time"].(float64)
+	if !ok || !(v >= 1 && v < maxAuthTime) {
+		return time.Time{}
+	}
+	return time.Unix(int64(v), 0)
 }
 
 func jti(claims jwt.MapClaims) string {

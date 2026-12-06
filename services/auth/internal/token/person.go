@@ -61,6 +61,7 @@ func (v *Verifier) VerifyRealm(ctx context.Context, raw string) (Identity, error
 	if t, _ := claims.GetIssuedAt(); t != nil {
 		id.IssuedAt = t.Time
 	}
+	id.AuthTime = authTime(claims) // the answer right's window (RT-6.43 step 2, #628)
 	if name == "" {
 		return id, nil
 	}
