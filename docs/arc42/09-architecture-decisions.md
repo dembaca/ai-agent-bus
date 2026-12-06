@@ -7789,6 +7789,107 @@ only in the lists of refused old names (the rename maps in `config.py` and
 decision on updates from a signed release (ADR-011) and of ADR-014 keeps them. Nothing
 changes for a host: an old `MM_` name set alone still refuses the start.
 
+**Addition, 2026-12-06: the console as marketplace, with the pin** (the rest of
+#192, its first section; the 0.111.0 plan, #584 row 12; plan
+n1:ai-agent-bus-dev:9655 with the coordinator's points n1:ai-agent-bus-dev:9657).
+**Status: proposed.** It waits for the owner's answer whether it belongs in 0.111.0
+(the plan's question 7) and for his answer on the marketplace's name (point 4). It
+touches release and signing and hook trust, so it takes the full way, the security
+read included.
+
+**Context.** The install addition of 2026-12-03 left the console as marketplace
+undecided, with "four unchecked facts about Claude Code", and stated the limit the
+pin leaves: Claude Code's marketplace follows the repository's default branch
+unchecked, so a Claude Code host runs what that branch holds and the console's
+verified pin (its point 4, RT-6.48 step 5) only shows the difference. Claude Code's
+documentation as of 2026-12-06 settles the facts (code.claude.com, *Create a
+marketplace*, *Marketplace reference*, *Host and maintain a marketplace*):
+
+- a marketplace can be a single `marketplace.json` fetched by URL
+  (`/plugin marketplace add https://<console>/marketplace.json`, at most 5 MiB in
+  10 s); only that file is fetched, so its entries need a source of their own, not a
+  path inside the marketplace;
+- a `github` plugin source takes `ref` (a branch or tag) and `sha` (a full
+  40-character lower-case commit), and with both Claude Code checks out the `sha`;
+- an update reaches a person when the plugin's computed version changes,
+  `plugin.json`'s `version` first, which every release of this repository bumps;
+  background auto-update is off until the person turns it on in `/plugin` or managed
+  settings set `autoUpdate`, else `/plugin marketplace update` fetches it;
+- a repository registers a marketplace for its team in `.claude/settings.json`
+  (`claude plugin marketplace add <url> --scope project` writes
+  `extraKnownMarketplaces`), and `enabledPlugins` turns the plugin on;
+- an agent can install a plugin itself: `claude plugin install` is a shell command.
+
+Checked by running, on 2026-12-06 with Claude Code 2.1.332 and a configuration
+directory of its own: a URL marketplace whose one entry is `github` with `ref`
+`v0.110.0` and that tag's commit as `sha` passes `claude plugin validate`, installs,
+and records that commit as the one installed (`gitCommitSha`); a later refresh that
+gets a 503 fails with a readable message ("HTTP 503 error while downloading
+marketplace") and keeps the registered marketplace and the installed plugin at its
+version and commit.
+
+**Decision.**
+
+1. **The console serves a marketplace built from its verified pin.**
+   `GET /marketplace.json`, public, without a login, beside `/settings/v1` and under
+   its rate bound, `Cache-Control: no-store`, no CORS header, built once at the start
+   from the same verified pin object that `/settings/v1` serves, so the two cannot
+   differ (a test pins it). One plugin entry, source `github`: `repo` from the
+   setting of point 3, `ref` the pin's tag, `sha` the pin's commit, the commit the
+   tag object names and the console verified. No `version` field: the `plugin.json`
+   at that commit decides, so moving the pin to the next release is an update for
+   Claude Code.
+2. **No verified pin, no catalog.** When the pin does not verify, or names a release
+   before v0.111.0 (point 4), the endpoint answers 503 with a fixed short text, never
+   an older verified pin (the reasons of the install addition's point 4) and never an
+   entry without `sha`; the health answer's `pin:` line says why. As checked above, a
+   person's refresh then fails readably and the installed plugin stays at its commit:
+   a failed pin stops updates, not sessions. With no repository set the console
+   serves no marketplace (404).
+3. **The repository is a setting checked against the packages' list.**
+   `CB_CONSOLE_MARKETPLACE_REPO`, `owner/repo`, taken only when it is an entry of
+   `REPOSITORIES` in `scripts/package-start.py` (today exactly
+   `dembaca/ai-agent-bus`; the repository rename adds `dembaca/choirbus` there),
+   compared as written; any other value stops the console's start, as a malformed pin
+   setting does. The console carries its own copy of that list, and a test pins the
+   two equal. An operator's typo so never points hosts at a stranger's repository,
+   and the rename (plan row 2) changes nothing here beyond the list.
+4. **The names.** The plugin entry is named `choirbus`, fixed: it must equal the
+   `name` in `plugin.json` at the pinned commit, which the console cannot read (it
+   holds the tag object, not the tree); that name is `choirbus` from 0.111.0 on and
+   was `ai-agent-bus` in 0.110.0, hence the bound of point 2. The marketplace is named
+   `choirbus` by default, the GitHub marketplace's name, and
+   `CB_CONSOLE_MARKETPLACE_NAME` overrides it (*proposed; the owner's answer
+   pending*): with the same name the plugin's id stays `choirbus@choirbus`, so
+   people's permission rules and `enabledPlugins`, which name the plugin, keep
+   working; the price is that a person cannot register both, so the switch is
+   `/plugin marketplace remove choirbus` (which uninstalls the plugin and its
+   options) and then the console's `add` and `install`.
+5. **Commands for the person, never a prompt.** The operator guide and
+   `adapters/claude.md` give the two lines (`/plugin marketplace add
+   https://<console>/marketplace.json`, `/plugin install choirbus@choirbus`), the team
+   repository's `claude plugin marketplace add <url> --scope project`, and
+   auto-update through `/plugin` or managed settings. The skill says an agent
+   proposes and runs none of them, as it proposes no fingerprint (RT-6.48). A page in
+   the console that shows the lines is a later change.
+6. **Other harnesses unchanged.** OpenCode and pi install their packages, which carry
+   their commit; `/settings/v1` keeps serving the pin, and `bus_info` keeps comparing
+   it, for every harness.
+
+**Consequences.** A Claude Code host that adds the console's marketplace runs the
+commit the administrator pinned and the console verified, not the default branch; the
+install addition's stated limit stays only for hosts on the GitHub marketplace. Moving
+the pin (a new tag file and a restart of the console, as today) reaches people at their
+next refresh. The console's word now picks the code Claude Code hosts install, not only
+a comparison, and the marketplace's address is under no fingerprint, since Claude Code
+fetches it itself, outside the MCP server: RISK-33.
+
+**Not decided here:** the console page with the lines, a checksum per package
+channel, the writing console, trust lists set in the console, the default home per
+repository, Cursor and Codex lines.
+
+**Risks created:** the console as a release path for Claude Code hosts (RISK-33).
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted (2026-11-23) by the owner (ask
