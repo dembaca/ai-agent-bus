@@ -44,6 +44,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"golang.org/x/time/rate"
+
+	"github.com/dembaca/choirbus/services/auth/internal/kvlist"
 )
 
 const (
@@ -321,16 +323,31 @@ func (s *Store) keep(ctx context.Context, anchor, kind, verdict, agent string, a
 	return "", false, errors.New("notices: no free key")
 }
 
+// listWait bounds trim's listing of an owner's records. A listing that
+// stalls (#579: flow control the connection may not answer) ends here and
+// counts as short, while the caller's context still has time to write.
+var listWait = 2 * time.Second
+
 // trim makes room for one more record of the owner.
 func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
-	lister, err := s.kv.ListKeysFiltered(ctx, AnchorKey(anchor)+".*")
+	// a listing that stalls ends at its own deadline, before the caller's,
+	// so the notice can still be written below
+	lc, cancel := context.WithTimeout(ctx, listWait)
+	defer cancel()
+	keys, err := kvlist.Keys(lc, s.kv, AnchorKey(anchor)+".*")
 	if errors.Is(err, jetstream.ErrNoKeysFound) {
+		return nil
+	}
+	if errors.Is(err, kvlist.ErrShortListing) && ctx.Err() == nil {
+		// a theft notice lost is worse than one over the cap: no trim, the
+		// notice is written all the same (#579)
+		s.log.Warn("notices", "event", "short key listing", "anchor", strings.ReplaceAll(anchor, ".", "~"),
+			"error", err.Error())
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lister.Stop() }()
 	type held struct {
 		key  string
 		rank int // the order they go in
@@ -342,7 +359,7 @@ func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
 		copied        // open, the copy: the last to go
 	)
 	var all []held
-	for k := range lister.Keys() {
+	for _, k := range keys {
 		e, err := s.kv.Get(ctx, k)
 		if errors.Is(err, jetstream.ErrKeyNotFound) {
 			continue
@@ -363,9 +380,6 @@ func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
 			h.rank = moved
 		}
 		all = append(all, h)
-	}
-	if err := ctx.Err(); err != nil {
-		return err // the listing may have stopped short
 	}
 	if len(all) < PerAnchor {
 		return nil

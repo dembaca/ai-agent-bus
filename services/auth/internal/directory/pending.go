@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/dembaca/choirbus/services/auth/internal/kvlist"
 )
 
 const pendingPrefix = "pending."
@@ -55,10 +58,17 @@ func (s *Store) ListChannels(ctx context.Context) ([]Channel, error) {
 	return out, nil
 }
 
+// keysWith lists the keys that start with prefix. A listing that ends short
+// fails (kvlist.ErrShortListing, #579, RT-6.39): part of the channels, the
+// approvals, the bindings or the trust index would be wrong where nobody sees
+// it, an error the caller retries is not.
 func (s *Store) keysWith(ctx context.Context, prefix string) ([]string, error) {
-	keys, err := s.kv.Keys(ctx)
+	keys, err := kvlist.Keys(ctx, s.kv)
 	if errors.Is(err, jetstream.ErrNoKeysFound) {
 		return nil, nil
+	}
+	if errors.Is(err, kvlist.ErrShortListing) {
+		slog.Default().Warn("directory", "event", "short key listing", "prefix", prefix, "error", err.Error())
 	}
 	if err != nil {
 		return nil, err

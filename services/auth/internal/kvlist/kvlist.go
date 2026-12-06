@@ -1,0 +1,61 @@
+// Package kvlist lists a key-value bucket's keys and says when the listing
+// ended short (#579, RT-6.39).
+//
+// nats.go's own listings (KeyValue.Keys, ListKeys, ListKeysFiltered) read a
+// watcher's Updates channel up to the first nil. The watcher sends that nil
+// once every initial value has arrived; but when the ordered consumer's
+// subscription closes on the way, its closed handler closes the channel, and a
+// receive from a closed channel is nil too. So a listing cut off that way
+// (probed: flow-control replies the connection may not publish, 16,056 of
+// 30,000 keys) returns as complete, with no error. Keys here tells the two
+// apart and fails with ErrShortListing instead of handing on part of a bucket.
+package kvlist
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+// ErrShortListing is a listing that ended before the watcher's end marker:
+// its subscription closed or the context ended. What it read is not the
+// bucket's keys, so a caller must not use it as such.
+var ErrShortListing = errors.New("kvlist: the key listing ended short")
+
+// Keys lists the keys of kv that match filters (every key with none), as
+// KeyValue.Keys does: deleted and purged keys left out, sorted, each once,
+// jetstream.ErrNoKeysFound for none. Unlike it, a listing that ends before
+// the end marker fails with ErrShortListing, naming the keys read so far. The
+// watcher is stopped on every path.
+func Keys(ctx context.Context, kv jetstream.KeyValue, filters ...string) ([]string, error) {
+	// WatchFiltered writes the bucket's prefix into the slice it is given
+	w, err := kv.WatchFiltered(ctx, slices.Clone(filters), jetstream.IgnoreDeletes(), jetstream.MetaOnly())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = w.Stop() }()
+	var keys []string
+	for {
+		select {
+		case e, open := <-w.Updates():
+			if !open {
+				return nil, fmt.Errorf("%w: the watcher closed after %d keys", ErrShortListing, len(keys))
+			}
+			if e != nil {
+				keys = append(keys, e.Key())
+				continue
+			}
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: %w after %d keys", ErrShortListing, ctx.Err(), len(keys))
+		}
+		break // the end marker: every initial value is in
+	}
+	if len(keys) == 0 {
+		return nil, jetstream.ErrNoKeysFound
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys), nil
+}

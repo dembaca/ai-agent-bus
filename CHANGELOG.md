@@ -5,6 +5,15 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
+  RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when
+  the listing's subscription closes before its end marker, as when its flow control cannot be
+  answered (probed: 17,092 of 30,000 keys). The directory's listings (the channels, the pending
+  approvals, the bindings, the trust index) now fail instead and log `short key listing`; an
+  owner's theft notices skip making room under the cap and the notice is written all the same,
+  one over the cap at most. The issue asked to log and go on; the directory fails closed, since
+  a partial trust index or approvals list is wrong where nobody sees it.
+
 - **The bus also finds the names Choirbus will use (#356, first step of the rename).** Every
   reader of another process's files looks in the state folder `choirbus` beside
   `mm-agent-bus` and takes the newer file (the hooks' and scripts' endpoint lookup, the status
