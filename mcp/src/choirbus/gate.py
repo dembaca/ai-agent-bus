@@ -34,7 +34,6 @@ from typing import TYPE_CHECKING
 
 from . import a2a, channel, identity, lease, owners, session_file, tasks
 from .model import Mark, Post
-from .natsbus import is_nats_user
 
 log = logging.getLogger(__name__)
 
@@ -324,6 +323,7 @@ async def mentioned_agent_trusts(client: ChatPort, post: Post, author: str, me: 
     counts by the registrar's prefix or as a NATS name, which has none since #274 (#599);
     a NATS row matches by its username or its NATS name. Only the notice depends on it:
     the trust is the mentioned agent's own circle, read below."""
+    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
     prefix = session_file.agent_prefix().lower()
     named = {n for m in re.findall(r"@([\w.-]*\w)", post.message)
              if (n := m.lower()).startswith(prefix) or is_nats_user(n)}
