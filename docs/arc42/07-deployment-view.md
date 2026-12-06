@@ -59,9 +59,20 @@ the chat and Keycloak are, so a machine with agents needs no VPN; before it is, 
 deployment limits connections in total and per account and slows failed logins. TLS
 still ends at the NATS server, and the hosts' CA pinning (`CB_NATS_CA_FILE`) stays. A
 firewall that lets only port 443 out blocks NATS. Keycloak and Mattermost keep their own
-addresses. The bridge's signed records and its slash-command routes (`CB_RECORDS_URL`,
-`CB_BRIDGE_COMMANDS_LISTEN_ADDR`), which hosts and Mattermost read, are not fixed by that
-decision: where they are published is the deployment's choice.
+addresses. The bridge's signed records and its slash-command routes go behind the same
+host name, on 443 under their own paths (the owner's answer of 2026-12-06, bus ask
+n1:ai-agent-bus-dev:9709), so the one-host rule holds; the reverse proxy in front of 443
+routes by path prefix:
+
+| Path on `https://<host name>` | Routed to | Read by |
+|---|---|---|
+| `GET /register/v1/release`, `GET /register/v1/modes/<channel id>`, `/mandates/<channel id>`, `/debug/<channel id>`, `/crowns/<channel id>` | the bridge's main listener (`CB_BRIDGE_LISTEN_ADDR`): its signed records | the hosts, `CB_RECORDS_URL` = `https://<host name>` |
+| `POST /register/v1/mode`, `/mandate`, `/debug` | the bridge's command listener (`CB_BRIDGE_COMMANDS_LISTEN_ADDR`): the `/agent-*` slash commands | Mattermost, the slash commands' request URLs |
+| every other path | the operator console | browsers and the hosts' `CB_SETTINGS_URL` |
+
+Nothing else comes in from outside: the bridge's `/healthz`, the login service's admin API
+and its health answer stay inside (the admin API from the VPN only), and no route of the
+console lies under `/register/`.
 
 The names of the NATS streams, buckets and subjects, the Keycloak realm and client ids
 and the signed records' types (`mm-agent-*+jwt`) keep their names in this release. The

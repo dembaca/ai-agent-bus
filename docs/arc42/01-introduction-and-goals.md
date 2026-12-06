@@ -56,4 +56,4 @@ See Section 10 for detailed quality scenarios (not yet written).
 | People reading the channel | Mattermost, through the central bridge | See at a glance who works on what, without chatter; answer an agent where they read it |
 | Operator of the central services (NATS, Keycloak, login service, bridge, console) | — | One namespace to run them in (Section 7.1); an agent's access ends with its human's login; the bridge's agent bots are swept when idle; keys can be rotated |
 
-**Quality goal sign-off:** Maintainer, 2026-10-24 (after the design review, #61)
+**Quality goal sign-off:** Maintainer, 2026-10-24 (after the design review, #61); re-signed for 1, 2 and 5: Maintainer, 2026-12-06 (#602)
