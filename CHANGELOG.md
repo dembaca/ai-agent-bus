@@ -251,8 +251,8 @@ before 0.5.0 are described in the git history.
   login lines say the seconds of a grant under a minute (#638).** Once on the bus over NATS,
   `bus_info` and `session_start` said `no_bot: … this needs Mattermost, so a switch went off …
   restart the session`, the refusal meant for what still takes the old path; they now say the
-  state, `no Mattermost bot needed: every channel and plan B piece of this session runs over
-  NATS`. While the no-bot decision waits for the NATS login, `bus_info`'s `how` said
+  state, `no Mattermost bot needed: every channel and plan B piece of this session ran over
+  NATS when it started`. While the no-bot decision waits for the NATS login, `bus_info`'s `how` said
   `self-registration refused: … Tell your human.`; it now points at the login. The login's
   stderr line, its direct message and the terminal line said "1 min" for a 30 s grant (minutes
   rounded up); under a minute they say the seconds (RT-6.18 row 1, RT-6.34 step 4). Found by

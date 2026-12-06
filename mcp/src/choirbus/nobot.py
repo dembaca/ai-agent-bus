@@ -47,8 +47,8 @@ POLL_SEC = 0.1
 _held = ""
 # What bus_info and session_start say of a session decided without a bot (#637): its state,
 # not the refusal above, which is for what still takes the old path.
-STATE = ("no Mattermost bot needed: every channel and plan B piece of this session runs over "
-         "NATS (plan B piece 14, RT-6.18 step 13)")
+STATE = ("no Mattermost bot needed: every channel and plan B piece of this session ran over "
+         "NATS when it started (plan B piece 14, RT-6.18 step 13)")
 # Why a bot is needed, once the decision said so: bus_info names it (#427).
 _needed = ""
 def reason() -> str:

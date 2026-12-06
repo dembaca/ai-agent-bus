@@ -1396,12 +1396,13 @@ LOGIN_HOW = ("approve the NATS login: bus_info's login says where and for how lo
 def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
     while the no-bot decision waits for the NATS login the login's (#637: not the sandbox's
-    refusal, which read as an error then), the sandbox's, else how a session gets on."""
+    refusal, which read as an error then; once it ruled a bot is needed, the refusal again),
+    the sandbox's, else how a session gets on."""
     if STALE:
         return STALE_HOW
     if hostsettings.gate():
         return hostsettings.HOW
-    if client is not None and not nobot.has_bot(client) and nobot.deferrable(client):
+    if client is not None and not nobot.needed() and nobot.deferrable(client):
         return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)

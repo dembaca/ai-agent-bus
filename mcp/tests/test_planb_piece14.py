@@ -551,10 +551,12 @@ def test_bus_info_says_how_to_get_on_while_the_login_waits(monkeypatch) -> None:
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     monkeypatch.setattr(server, "STALE", "")
     monkeypatch.setattr(server.hostsettings, "gate", lambda: "")
-    monkeypatch.setattr(nobot, "has_bot", lambda client: False)
     monkeypatch.setattr(nobot, "deferrable", lambda client, environ=None: True)
     assert server._off_how(object()) == server.LOGIN_HOW
     assert "refused" not in server.LOGIN_HOW and "Tell your human" not in server.LOGIN_HOW
+    monkeypatch.setattr(nobot, "_needed", "plan B piece 7 is off in ~proj")  # decided: a bot is needed
+    assert server._off_how(object()).startswith("self-registration refused")  # its refusal, deferrable or not
+    monkeypatch.setattr(nobot, "_needed", "")
     monkeypatch.setattr(nobot, "deferrable", lambda client, environ=None: False)
-    assert server._off_how(object()).startswith("self-registration refused")  # decided: a bot is needed
+    assert server._off_how(object()).startswith("self-registration refused")
     assert nobot.STATE.startswith("no Mattermost bot") and "restart" not in nobot.STATE
