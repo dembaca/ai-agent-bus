@@ -181,7 +181,7 @@ the names with their old spellings in
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the import of chapter 7 has run |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
-| `CB_AUTH_BRAKE_FILE` | the emergency brake: owners whose agents are locked out ([the auth callout](../services/auth/README.md#auth-callout-internalcallout)) |
+| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; a username today holds only until 0.113.0; right after the upgrade to 0.111.0 also write the anchor line, since older consumers carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
@@ -265,13 +265,26 @@ What it does, every setting and its NATS rights:
    # for each home of CB_BRIDGE_HOMES:
    nats consumer add BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
+       --filter 'bus.ans.payments-dev.*' \
        --target 'deliver.bridge.payments-dev' --deliver new --ack explicit --wait 5m \
        --heartbeat=-1 --defaults
    nats consumer add PRESENCE bridge_presence --filter 'presence.*.*' \
        --target 'deliver.bridge.presence' --deliver last_per_subject --ack none --defaults
    ```
 
-   Its other consumers it makes itself at every start.
+   Its other consumers it makes itself at every start. The third filter,
+   `bus.ans`, carries a person's answers from the console: the bridge copies each
+   into the ask's thread as a note that mentions the person, so they see every
+   answer given in their name (at most 5 notes a minute per person, the rest listed
+   once the minute is over, every ask by name, ten a note). A home's consumer made before it gets the filter, before the console's
+   answer endpoint is used, with all three filters named again (the edit replaces
+   the list):
+
+   ```bash
+   nats consumer edit BUS bridge_payments-dev \
+       --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
+       --filter 'bus.ans.payments-dev.*'
+   ```
 3. **Its signing key**, made with the bridge's own tool, which writes the seed to a
    file (mode 0600) and never to the terminal:
 

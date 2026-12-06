@@ -16,6 +16,23 @@ before 0.5.0 are described in the git history.
   the cap. The listing for that trim waits at most 2 s or half the caller's time left. The issue asked to log and go on; the directory fails closed, since
   a partial trust index or approvals list is wrong where nobody sees it.
 
+- **The emergency brake holds the Keycloak identity, not the username (#336).** A line of
+  `CB_AUTH_BRAKE_FILE` is an anchor or `sub:<sub>`, a Keycloak identity: neither changes when
+  a person is renamed in Keycloak, so a rename no longer takes anyone out of the brake's reach
+  (RT-6.39 step 4). Before the directory's import every anchor is the username, so a file of
+  usernames keeps its meaning. The login checks the `sub`, the anchor the directory holds and,
+  until 0.113.0, today's username (the old key, logged as `held by the username alone` with the
+  line to write instead) before it writes anything. The consumers carry `anchor` and `sub` in
+  their metadata (added in place to existing ones at the next login, keeping their position),
+  and the sweep finds them by either and logs the key; a consumer from before 0.111.0 is still
+  found by its owner, also after 0.113.0 (RT-6.35 step 5). A brake line that is neither key is
+  logged once per reading, with its line number.
+
+- **New: the emergency brake also holds a person's console login (#336, RT-6.43 step 1).**
+  Before, only the brake's global stop `*` did; now a person it holds gets no console
+  credential at the next renewal, and the sweep removes that login's consumers. Since the
+  console can answer asks (#600), a person the brake holds must not keep that right.
+
 - **The bus also finds the names Choirbus will use (#356, first step of the rename).** Every
   reader of another process's files looks in the state folder `choirbus` beside
   `mm-agent-bus` and takes the newer file (the hooks' and scripts' endpoint lookup, the status
@@ -32,6 +49,28 @@ before 0.5.0 are described in the git history.
   per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
+
+- **The bridge notes every answer given in the operator console in the ask's thread (#285,
+  RISK-12).** A person's answer from the console (`bus.ans.<home>.<anchor>`) reaches only the
+  agents; the bridge now copies each into the ask's Mattermost thread as a note of its bot,
+  `answered in the console by @<username>: <choice> at <time> UTC`, the person taken from the
+  subject's anchor through the login service's account records, never from the body's name,
+  as a live mention on their first note per ask (an unbound anchor shown itself, an unknown ask's
+  thread a root post naming `n1:<home>:<ask>`). The same answer again by the same person,
+  from the console or as a reaction in the chat (one taken back clears it), makes no second
+  note; a changed one makes a new note. At most 5 notes a minute per person and home; the
+  rest of the minute is kept in the bridge's bucket and listed once the minute is over, every
+  ask named with its choice, ten a note, also across a restart (the home's lists kept under
+  64 KiB, each person's list at most an eighth of it, so no person's flood drops another's
+  list: an ask beyond a person's share is counted in their own list and logged by its id); a note Mattermost refuses for good makes the next answer to
+  that ask no repeat; a name not looked up within a minute (account records
+  not read, Mattermost failing) is shown as the anchor, so one answer never holds the home.
+  The bridge takes every body the MCP server takes, checked by shared cases in
+  `tests/vectors/console-answer.json` (RT-6.42 step 14). **Operators must add the filter to each home's bridge consumer before the console's
+  answer endpoint is used**, naming all three, since the edit replaces the list:
+  `nats consumer edit BUS bridge_<HOME> --filter 'bus.ch.<HOME>.*' --filter 'bus.hu.<HOME>.*' --filter 'bus.ans.<HOME>.*'`
+  (no new right: the bridge's delivery and ack rights cover it). For the 0.111.0 entry's head:
+  `Needs: bridge consumer filter for answers.`
 
 - **The console's "tokens today" in input-token equivalents** (#374, RT-6.43 step 8, the
   owner's decision of 2026-11-29). The agent row, the group row and the drawer show the
@@ -94,6 +133,22 @@ before 0.5.0 are described in the git history.
   the lab, and `MM_REGISTRAR_KEYS`, which a later settings change renames.
 
 ### Fixed
+
+- **NATS-only findings in the MCP server (#599).** An agent's text over NATS now goes through
+  the misleading-link guard and table fix the bot path applies (RT-6.15 step 8): posts,
+  replies, posts with files, DMs and their bridge relay, permission prompts and an ask's card
+  texts, so `[github.com/x](https://evil)` reaches people as `github.com/x (https://evil)`; post
+  ids stay as written. An ask's answer buttons stay as written on purpose: their labels are
+  plain text, never shown as markdown, as on the bot path. A session without a bot no longer tries the Mattermost catch-up of a
+  channel every 10 s, refused before any request: it skips it and logs once (RT-6.42 step 9).
+  `bus_info` without a bot carries `trusted_humans` and `attestation` (the login service's
+  record of the session over NATS), as SKILL.md promises (RT-6.18 step 13). `over_nats` says
+  where asks and agent DMs go by the home's plan B switches instead of "over Mattermost", and
+  the NATS port's docstring no longer says roster and people stay on Mattermost. The "not
+  here" answer names a NATS agent's home from its attestation (RT-6.21 step 3), and a mention
+  of a NATS name, which has no registrar prefix, suppresses a needless "Not woken" notice when
+  that agent trusts the author; nothing more is granted (RT-6.16 step 3). The release banner's
+  code cites RT-6.30 steps 3 and 6, which exist.
 
 - **Over NATS the taker holds the crown from the release on (#588).** When the holder released
   to an agent whose take was pending, every view kept the plain claim order until the agents
