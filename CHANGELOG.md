@@ -5,6 +5,17 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
+  RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when
+  the listing's subscription closes before its end marker, as when its flow control cannot be
+  answered (probed: the listing stalls, and when its context ends about half of 30,000 keys come
+  back). The directory's listings (the channels, the pending
+  approvals, the bindings, the trust index) now fail instead and log `short key listing`; an
+  owner's theft notices skip making room under the cap and the notice is written all the same:
+  each short listing in a row lets one more through, and the next complete one trims back to
+  the cap. The listing for that trim waits at most 2 s or half the caller's time left. The issue asked to log and go on; the directory fails closed, since
+  a partial trust index or approvals list is wrong where nobody sees it.
+
 - **New: the login command for OpenCode and pi (#555).** `/choirbus-login` shows this
   session's NATS login (state, reason, where to approve, a waiting link and code, how long
   they are good for, when a new approval can start) and `/choirbus-login again` asks for a new
@@ -87,6 +98,15 @@ before 0.5.0 are described in the git history.
   per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
+
+- **The console's "on the bus since" time and an idle agent's home hold (#367, RT-6.37, RT-6.43).** The
+  presence card states `since`, when the MCP server's NATS bus started (epoch seconds, bounded
+  as `last_post`); the console's drawer shows it as "on the bus since" (the MCP server's bus start, not the HELLO post) and "on the bus for", and
+  `n/a` for an older MCP server, instead of the newest presence's time, which every heartbeat
+  moved (`helloAt` is null then). The MCP server renews its ask record every 10 minutes when
+  no ask is open too, so an idle agent's home, which the console reads from that record's
+  subject, no longer falls back to its first membership, maybe a guest, after 30 minutes.
+  Older readers ignore the new key.
 
 - **The bridge notes every answer given in the operator console in the ask's thread (#285,
   RISK-12).** A person's answer from the console (`bus.ans.<home>.<anchor>`) reaches only the
@@ -246,6 +266,16 @@ before 0.5.0 are described in the git history.
     `Needs: plugin choirbus installed, old plugin removed, permission rules renamed, images repinned.`
 
 ### Fixed
+
+- **A console with a private CA: the texts say `SSL_CERT_FILE` needs the system CAs too (#636).**
+  The quick start and the operator guide said `SSL_CERT_FILE` holds "a file with its CA, which
+  replaces the default trust store for that fetch". The variable reaches the whole process tree
+  and uv reads it too, so with only the private CA in it the plugin's first `uv sync` failed at
+  PyPI (`invalid peer certificate: UnknownIssuer`). The texts now say it names a bundle of the
+  system's CAs plus the private one; the worked `.corral.yml` passes and grants it; the operator
+  guide says the fingerprint command needs it too; and that command's failure names the TLS
+  cause (`not read (ConnectError: certificate verify failed: unable to get local issuer
+  certificate)`) (RT-6.48). Found by walking 0.110.0's quick start.
 
 - **The outbound check catches the login link in its common URL forms, and the code in HTML
   character references (#586).** While a login waits, a tool call or a hook API body is refused

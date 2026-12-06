@@ -469,6 +469,50 @@ def test_the_last_post_is_the_presences_word_bounded_by_its_time() -> None:
     assert last_post_at(None, 1e9) is None and last_post_at(1_600_000_000, 1.7e9) == 1_600_000_000_000
 
 
+def test_the_hello_time_is_the_stated_bus_start_not_the_presences_time() -> None:
+    """RT-6.37 step 6, RT-6.43 (#367): `helloAt` is the `since` the presence states (when the
+    agent's bus started), in ms, and stays put while newer presences come; a presence that
+    states none (an older MCP server) gives null, never the presence's own time; one beyond
+    the skew past its presence is null too."""
+    f = Fleet()
+    feed(f, (*presence(AGENT_A), ack("PRESENCE", "console", 1, 1, 1763980760.0)))
+    c = f.card(AGENT_A)
+    assert c is not None and c["helloAt"] is None
+    feed(f, (*presence_with(AGENT_A, PresenceCard(since=1763980000)),
+             ack("PRESENCE", "console", 2, 2, 1763980770.0)))
+    feed(f, (*presence_with(AGENT_A, PresenceCard(since=1763980000)),
+             ack("PRESENCE", "console", 3, 3, 1763981900.0)))
+    c = f.card(AGENT_A)
+    assert c is not None and c["helloAt"] == 1763980000_000
+    feed(f, (*presence_with(AGENT_A, PresenceCard(since=1763981910 + LAST_POST_SKEW_SEC + 1)),
+             ack("PRESENCE", "console", 4, 4, 1763981910.0)))
+    c = f.card(AGENT_A)
+    assert c is not None and c["helloAt"] is None
+
+
+def test_an_idle_agents_renewed_empty_record_keeps_its_home() -> None:
+    """RT-6.43 step 5 (#367): an idle agent renews its empty ask record every ASK_RENEW_SEC;
+    the record's subject keeps naming its home past ASK_VALID_SEC, though a guest channel
+    sorts first. Without the renewal the record runs out and the first membership answers."""
+    from choirbus.natsbus import ASK_RENEW_SEC, ASK_VALID_SEC, encode_ask_record, encode_claim
+
+    f = Fleet()
+    feed(f,
+         (*presence(AGENT_A), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (f"presence.member.alpha.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (f"presence.member.zeta.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 3, 3, 1002.0)))
+    seq, at = 4, 1003.0
+    while at < 1003.0 + 2 * ASK_VALID_SEC:
+        assert f.on_delivery(f"presence.ask.zeta.{AGENT_A}", encode_ask_record([], int(at)),
+                             ack("PRESENCE", "console", seq, seq, at), "PRESENCE", "console")
+        feed(f, (*presence(AGENT_A), ack("PRESENCE", "console", seq + 1, seq + 1, at + 1)))
+        assert (f.home_of(AGENT_A), f.guests_of(AGENT_A)) == ("zeta", ["alpha"]), at
+        seq, at = seq + 2, at + ASK_RENEW_SEC
+    # no renewal any more (an MCP server before #367 renewed none while idle): it runs out
+    feed(f, (*presence(AGENT_A), ack("PRESENCE", "console", seq, seq, at - ASK_RENEW_SEC + ASK_VALID_SEC + 1)))
+    assert f.home_of(AGENT_A) == "alpha"
+
+
 def test_the_last_post_shows_only_on_own_or_trusted_cards() -> None:
     """RT-6.37 step 6, ADR-015 point 6 (the owner's decision of 2026-11-27, #201): the
     presence carries the last post for every reader, but the console puts it only on the
