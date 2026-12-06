@@ -27,6 +27,7 @@ import hashlib
 import ipaddress
 import json
 import re
+import ssl
 import time
 import unicodedata
 from collections.abc import Mapping
@@ -278,6 +279,21 @@ def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy:
     return bytes(body)
 
 
+def _tls_cause(exc: BaseException | None) -> str:
+    """The TLS reason down an exception's cause chain, bounded, '' for none: a certificate
+    the trust store does not know says so (RT-6.48), never a URL or a header."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            text = exc.verify_message or exc.reason or ""
+            return " ".join(f"certificate verify failed: {text}".split())[:100]
+        if isinstance(exc, ssl.SSLError):
+            return " ".join(str(exc.reason or "").split())[:100]
+        exc = exc.__cause__ or exc.__context__
+    return ""
+
+
 def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport | None = None,
           environ: Mapping[str, str] | None = None) -> bytes:
     """The answer's bytes from ``url`` (settings_url()): https only, no
@@ -299,6 +315,7 @@ def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport
     except concurrent.futures.TimeoutError:
         raise Refused(f"not read within {timeout:g} s") from None
     except httpx.HTTPError as exc:
-        raise Refused(f"not read ({type(exc).__name__})") from None
+        why = _tls_cause(exc)
+        raise Refused(f"not read ({type(exc).__name__}{': ' + why if why else ''})") from None
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

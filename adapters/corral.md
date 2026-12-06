@@ -99,9 +99,11 @@ providers:
       - CB_SETTINGS_FINGERPRINT  # from your operator, never from the console or bus_info
       - CB_TRUSTED_HUMANS        # who may approve
       - CB_NATS_CA_FILE          # only where the bus uses a private CA
+      - SSL_CERT_FILE            # only where the console's certificate comes from a private CA
   paths:
     ro:
       - ~/.config/choirbus/nats-ca.pem   # the file CB_NATS_CA_FILE names
+      - ~/.config/choirbus/ca-bundle.pem # the file SSL_CERT_FILE names: the system's CAs plus the private one
 ```
 
 **Coming from ai-agent-bus** (0.110.0 or older): a grant you wrote that names an old path

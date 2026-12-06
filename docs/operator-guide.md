@@ -507,10 +507,11 @@ authd dir members rm payments-dev --sub <sub>         # someone who left, by id
 
 Where a console serves the settings (the next section), two values: the console's
 address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
-`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a file with
-its CA) where the console's certificate comes from a private CA, since the host fetches the
-served settings with that trust store and no other (it replaces the default one for that
-fetch), the person's own
+`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a bundle of
+the system's CAs plus your private CA, never the private CA alone: the variable reaches
+everything the session starts, so uv fetching packages and git read it too, and with only
+the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
+console's certificate comes from a private CA, the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
 the installation's default. Without a console, twelve values, by hand, out of band:
 
@@ -582,7 +583,12 @@ the console leaves out.
 
    It prints the six values under the fingerprint (the issuer, the client id, the NATS
    address, the records address, the chat's address and the bridge's keys), the
-   fingerprint, 64 hex characters, and the pin.
+   fingerprint, 64 hex characters, and the pin. For a console whose certificate comes
+   from a private CA the command needs `SSL_CERT_FILE` set to a bundle of the system's
+   CAs plus that CA (on macOS the system bundle is `/etc/ssl/cert.pem`, on Debian and
+   Ubuntu `/etc/ssl/certs/ca-certificates.crt`; append the private CA's PEM to a copy);
+   without it the command stops with `not read (ConnectError: certificate verify
+   failed: …)`.
 4. **Compare the six with the services themselves,** not with the console's
    settings: the realm's address and the bus's client in Keycloak (chapter 3), the
    NATS server's address and certificate (chapter 2), the bridge's records address and
@@ -593,7 +599,7 @@ the console leaves out.
    console**: this guide's hand-out, a chat message to the person. Never copy the
    fingerprint from a page the console shows; it shows none. The person sets them as
    `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` (under corral both as grants, with
-   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` and its
+   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` (the bundle of the system's CAs plus the private one) and its
    file read-only where the console's certificate comes from a private CA, and the
    console's host reachable from the sandbox). A host that is off the bus shows the fingerprint
    it computed beside the one it was given: that value is what the console serves, so
