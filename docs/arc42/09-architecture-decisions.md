@@ -7835,8 +7835,12 @@ longer read-only.
   asks for the password again (`prompt=login`, `max_age=0`). The design said "per
   login" for the rates; they count per person (the token's `sub`) over all their
   logins, the stricter reading.
-- **What is not here:** the page's buttons (shown only on asks over NATS of a release
-  that reads answers, by `card.console_answer` of `/v1/asks`), a remark from the
+- **The page's buttons** (`console/web/src/ui/Asks.tsx`): only where `card.console_answer`
+  of `/v1/asks` is true (an ask over NATS of a release that reads answers, whole, open,
+  of a reachable agent); a click picks an answer, a second sends it; the outcome and
+  each refusal in words, a stale login with the link to log in again. Elsewhere they
+  stay disabled and say where to answer.
+- **What is not here:** a remark from the
   thread drawer (open question 3: a later PR), and the bridge's note "answered in
   the console by <name>" under the ask's Mattermost copy (open question 2, yes),
   which RISK-12 asks for before the endpoint ships, since no person sees an answer

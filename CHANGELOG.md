@@ -166,8 +166,10 @@ before 0.5.0 are described in the git history.
   first result and publishes nothing; 200 once the agent's ask record shows it within 5 s,
   else 202. Refusals are counted by reason on `/metrics`. `/v1/asks` gives each card its
   `sha256`, `cut` and `console_answer`. **The console is no longer read-only: a compromised
-  console server can approve as every logged-in trusted human (RISK-12).** The page's buttons
-  come in their own change. **Rollout:** the realm's access token must carry `auth_time`,
+  console server can approve as every logged-in trusted human (RISK-12).** The Asks page's
+  answers are buttons where `console_answer` is true: a click picks one, a second sends it;
+  the page names what went out and every refusal, and links a fresh login when the login is
+  older than 10 minutes. **Rollout:** the realm's access token must carry `auth_time`,
   else nobody can answer.
 
 ### Breaking
