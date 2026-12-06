@@ -3,9 +3,34 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.111.0
 
-- **Plugin auto-update stays off, also for team repositories (docs, #643).** The operator guide, the risk of the console as release path (RISK-33) and the Claude Code adapter no longer present it as an operator's trade-off: updates come from the console's verified pin, at a person's own `/plugin update`. The guide's team-repository step now has an example with `"autoUpdate": false` on the marketplace entry.
+Needs: images repinned by the digests of the new packages.
+Needs: console server on this release before the login service and the agents.
+Needs: bridge on this release with its consumer filter for answers, before the console answers asks.
+Needs: plugin choirbus installed, old plugin removed, permission rules renamed.
+
+**The release of the rename to Choirbus and of answers from the console:** the plugin, its marketplace, its tools, its files and its state, the services' images and the packages are named `choirbus` (#356); the old names are read, and the old scripts and the console script forward, until 0.113.0. A person answers an agent's ask on the console's Asks page under their own NATS credential, and it counts like a reaction in the chat (#285): the console is no longer read-only, and a compromised console server can approve as every trusted human who signed in with their password within the last ten minutes, since the login service grants the answer right only for that window after a fresh Keycloak login (#628). The bridge notes each console answer in the ask's thread. With `CB_CONSOLE_MARKETPLACE_REPO` set, the console serves Claude Code's marketplace from its verified pin (#192); auto-update stays off, the project's rule (#643). The emergency brake holds the Keycloak identity, across a rename, and a person's console login too (#336); 0.113.0 stops reading a brake line by username. OpenCode and pi get `/choirbus-login` (#555); the console shows when an agent came on the bus and its tokens in input-token equivalents (#367, #374). Fixed: the outbound check catches the login link in its common URL forms and the code in HTML character references, which got the code itself past 0.110.0's check (#586); the first start where uv picks Python 3.15 (#635); the texts on `SSL_CERT_FILE` with a private CA (#636); `bus_info` in a healthy session without a bot, and a grant under a minute (#637, #638); the crown's taker over NATS and in the bridge, which now reads the hosts' `CB_CROWN_BEAT_SEC` (#588, #593, #597); NATS-only findings in the MCP server (#599); a short key listing in the login service, which now fails instead (#579). Docs: the inventory of central rights (arc42 Section 8.2) and a risk register made true.
+
+- **Before** (the `Needs:` lines, in this order): the lab repins the images by the new
+  packages' digests; the console server on this release, then the login service and the
+  agents, since an older console drops the login's new record and the asks marked `cut`; the
+  bridge on this release, then each home's bridge consumer gets the answers filter, since a
+  0.110.0 bridge skips an answer it reads and never notes it; each person installs
+  `choirbus@choirbus`, removes the old plugin and renames permission rules that name the old
+  tool prefix.
+- **After, nothing breaks without them:** the bridge's NATS user gets
+  `$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>` per home (until then the bridge logs a warning
+  naming it and mirrors as before); the realm's access token carries `auth_time` (else nobody
+  can answer in the console); every login service replica on this release (the ten-minute
+  window holds only then); `CB_CROWN_BEAT_SEC` alike on the bridge where the hosts set it;
+  `CB_CONSOLE_MARKETPLACE_REPO` if the console's marketplace is wanted; the brake's lines
+  moved to anchors or `sub:<sub>` before 0.113.0.
+- **The owner's order:** merge the release PR, rename the repository to `dembaca/choirbus`,
+  run the site's workflow once more, point npm's trusted publishers at the new repository,
+  set the new GHCR packages' visibility, then tag.
+
+### Added
 
 - **The bridge warns about a home whose consumer misses the console answers' filter**
   (RT-6.42 step 14, RISK-12). At its start and hourly it reads the info of each home's
@@ -37,17 +62,6 @@ before 0.5.0 are described in the git history.
   login service replica runs 0.111.0: an older one still issues 15-minute credentials with the
   right. `auth_time` is the Keycloak session's, so any password login in it, also for another
   application, opens the window again.
-
-- **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
-  RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when
-  the listing's subscription closes before its end marker, as when its flow control cannot be
-  answered (probed: the listing stalls, and when its context ends about half of 30,000 keys come
-  back). The directory's listings (the channels, the pending
-  approvals, the bindings, the trust index) now fail instead and log `short key listing`; an
-  owner's theft notices skip making room under the cap and the notice is written all the same:
-  each short listing in a row lets one more through, and the next complete one trims back to
-  the cap. The listing for that trim waits at most 2 s or half the caller's time left. The issue asked to log and go on; the directory fails closed, since
-  a partial trust index or approvals list is wrong where nobody sees it.
 
 - **New: the login command for OpenCode and pi (#555).** `/choirbus-login` shows this
   session's NATS login (state, reason, where to approve, a waiting link and code, how long
@@ -127,20 +141,6 @@ before 0.5.0 are described in the git history.
   `dembaca/choirbus`, and the site is built for `dembaca.github.io/choirbus/`.
   `scripts/rename-choirbus.py`, the tool of the second and third steps, is removed.
 
-- **CI: a hang in the live-NATS MCP job names its test (#589).** The job runs pytest with a
-  per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
-  so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
-  limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
-
-- **The console's "on the bus since" time and an idle agent's home hold (#367, RT-6.37, RT-6.43).** The
-  presence card states `since`, when the MCP server's NATS bus started (epoch seconds, bounded
-  as `last_post`); the console's drawer shows it as "on the bus since" (the MCP server's bus start, not the HELLO post) and "on the bus for", and
-  `n/a` for an older MCP server, instead of the newest presence's time, which every heartbeat
-  moved (`helloAt` is null then). The MCP server renews its ask record every 10 minutes when
-  no ask is open too, so an idle agent's home, which the console reads from that record's
-  subject, no longer falls back to its first membership, maybe a guest, after 30 minutes.
-  Older readers ignore the new key.
-
 - **The bridge notes every answer given in the operator console in the ask's thread (#285,
   RISK-12).** A person's answer from the console (`bus.ans.<home>.<anchor>`) reaches only the
   agents; the bridge now copies each into the ask's Mattermost thread as a note of its bot,
@@ -160,8 +160,8 @@ before 0.5.0 are described in the git history.
   `tests/vectors/console-answer.json` (RT-6.42 step 14). **Operators must add the filter to each home's bridge consumer before the console's
   answer endpoint is used**, naming all three, since the edit replaces the list:
   `nats consumer edit BUS bridge_<HOME> --filter 'bus.ch.<HOME>.*' --filter 'bus.hu.<HOME>.*' --filter 'bus.ans.<HOME>.*'`
-  (no new right: the bridge's delivery and ack rights cover it). For the 0.111.0 entry's head:
-  `Needs: bridge consumer filter for answers.`
+  (no new right: the bridge's delivery and ack rights cover it). This entry's head carries the line
+  `Needs: bridge on this release with its consumer filter for answers, before the console answers asks.`
 
 - **The console's "tokens today" in input-token equivalents** (#374, RT-6.43 step 8, the
   owner's decision of 2026-11-29). The agent row, the group row and the drawer show the
@@ -169,17 +169,6 @@ before 0.5.0 are described in the git history.
   without the split shows its raw count marked "raw". `GET /v1/agent-stats` rows carry
   `tok24hEq`, `GET /v1/groups` `tokensEq`, `tokensEqAgents`, `tokensEqRaw` (the raw sum of the
   same agents) and `tokensSeen`; null without the split, never 0.
-
-- **Console: five faults of the live check fixed** (#367, ADR-015). The detail of an own agent
-  before its first STATS part no longer says "no per-agent numbers for agents of other owners":
-  it names every reason an agent has no numbers. The list's order holds while the pointer moves over
-  it (3 s after the last move it lets go), so a row no longer moves under a click when an ask opens or closes. A model text that
-  repeats the harness shows it once ("Claude Code · Opus 5.5"). On a narrow window the drawer
-  starts below the top bar at its real height and keeps its padding on the left. "1 quiet home",
-  not "1 quiet homes".
-
-
-### Added
 
 - **A person's answer from the operator console counts like a reaction, the MCP server's side
   (#285, RT-6.11 step 8; the owner's go on the design of 2026-11-29).** A person answers an
@@ -201,8 +190,8 @@ before 0.5.0 are described in the git history.
   approves nothing. Drops are logged by reason and home only, once a minute. `SKILL.md` and
   the MCP instructions say so in one line each. **Rollout:** a console server before this
   release refuses an ask record carrying `cut` and so drops that agent's asks from its view:
-  update the console server before the agents (the release entry carries this as a `Needs:`
-  line). Nothing changes for people until the console's answer buttons ship.
+  update the console server before the agents (this entry's second `Needs:` line). Nothing
+  changes for people until the console server runs this release.
 
 - **The operator console server answers an ask for a person (#285, RT-6.43 step 14; the
   owner's go on the design of 2026-11-29).** `POST /v1/asks/answer` with
@@ -219,7 +208,8 @@ before 0.5.0 are described in the git history.
   first result and publishes nothing; 200 once the agent's ask record shows it within 5 s,
   else 202. Refusals are counted by reason on `/metrics`. `/v1/asks` gives each card its
   `sha256`, `cut` and `console_answer`. **The console is no longer read-only: a compromised
-  console server can approve as every logged-in trusted human (RISK-12).** The Asks page's
+  console server can approve as every trusted human who signed in with their password within
+  the last ten minutes (RISK-12, #628 above).** The Asks page's
   answers are buttons where `console_answer` is true: a click picks one, a second sends it;
   the page names what went out and every refusal, and links a fresh login when the login is
   older than 10 minutes. **Rollout:** the realm's access token must carry `auth_time`,
@@ -294,11 +284,38 @@ before 0.5.0 are described in the git history.
     rename ends `dembaca.github.io/ai-agent-bus/` for good, since GitHub Pages does not
     redirect a project site, and the site lives at `dembaca.github.io/choirbus/`. GitHub
     forwards the old repository's git and web addresses.
-  - *The release entry* takes this line under its version heading (it cannot stand under
-    `## Unreleased`, doc-check refuses a `Needs:` line outside a version's entry):
+  - *This entry's head* carries the line
     `Needs: plugin choirbus installed, old plugin removed, permission rules renamed, images repinned.`
 
 ### Fixed
+
+- **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
+  RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when
+  the listing's subscription closes before its end marker, as when its flow control cannot be
+  answered (probed: the listing stalls, and when its context ends about half of 30,000 keys come
+  back). The directory's listings (the channels, the pending
+  approvals, the bindings, the trust index) now fail instead and log `short key listing`; an
+  owner's theft notices skip making room under the cap and the notice is written all the same:
+  each short listing in a row lets one more through, and the next complete one trims back to
+  the cap. The listing for that trim waits at most 2 s or half the caller's time left. The issue asked to log and go on; the directory fails closed, since
+  a partial trust index or approvals list is wrong where nobody sees it.
+
+- **The console's "on the bus since" time and an idle agent's home hold (#367, RT-6.37, RT-6.43).** The
+  presence card states `since`, when the MCP server's NATS bus started (epoch seconds, bounded
+  as `last_post`); the console's drawer shows it as "on the bus since" (the MCP server's bus start, not the HELLO post) and "on the bus for", and
+  `n/a` for an older MCP server, instead of the newest presence's time, which every heartbeat
+  moved (`helloAt` is null then). The MCP server renews its ask record every 10 minutes when
+  no ask is open too, so an idle agent's home, which the console reads from that record's
+  subject, no longer falls back to its first membership, maybe a guest, after 30 minutes.
+  Older readers ignore the new key.
+
+- **Console: five faults of the live check fixed** (#367, ADR-015). The detail of an own agent
+  before its first STATS part no longer says "no per-agent numbers for agents of other owners":
+  it names every reason an agent has no numbers. The list's order holds while the pointer moves over
+  it (3 s after the last move it lets go), so a row no longer moves under a click when an ask opens or closes. A model text that
+  repeats the harness shows it once ("Claude Code · Opus 5.5"). On a narrow window the drawer
+  starts below the top bar at its real height and keeps its padding on the left. "1 quiet home",
+  not "1 quiet homes".
 
 - **A console with a private CA: the texts say `SSL_CERT_FILE` needs the system CAs too (#636).**
   The quick start and the operator guide said `SSL_CERT_FILE` holds "a file with its CA, which
@@ -424,6 +441,15 @@ before 0.5.0 are described in the git history.
   Keycloak and the writers of the source repository. The emergency brake's risk (RISK-28) says
   that the brake holds the Keycloak identity since #336. The bridge signs the release record with
   its own key: the owner's release keys are checked only by the console.
+
+- **Plugin auto-update stays off, also for team repositories (docs, #643).** The operator guide, the risk of the console as release path (RISK-33) and the Claude Code adapter no longer present it as an operator's trade-off: updates come from the console's verified pin, at a person's own `/plugin update`. The guide's team-repository step now has an example with `"autoUpdate": false` on the marketplace entry.
+
+### Development
+
+- **CI: a hang in the live-NATS MCP job names its test (#589).** The job runs pytest with a
+  per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
+  so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
+  limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
 
 ## 0.110.0
 
