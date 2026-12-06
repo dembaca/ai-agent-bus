@@ -135,7 +135,7 @@ and the directory's command line log in with it.
 
 | Group | Who is in it | Named in |
 |---|---|---|
-| Approvers | people whose yes may approve an agent's login and action | `CB_AUTH_APPROVER_GROUP` |
+| Approvers | people whose yes may approve an agent's login and action; with the switch that takes all trust from the login service (plan B piece 4) on, as in every channel since 0.106.0, an agent's trusted humans approve without it | `CB_AUTH_APPROVER_GROUP` |
 | Directory administrators | people who import the channel directory, create channels and switch their functions to NATS (chapter 7) | `CB_AUTH_DIRECTORY_ADMIN_GROUP` |
 | Console operators | people who may log in to the console (chapter 8) | `CB_AUTH_OPERATOR_GROUP` and `CB_CONSOLE_OPERATOR_GROUP`, as a full path such as `/ops` |
 
@@ -528,7 +528,7 @@ the installation's default. Without a console, twelve values, by hand, out of ba
 | `CB_MM_BRIDGE_BOT` | the bridge's bot, `bus-bridge` |
 | `CB_RECORDS_URL` | `https://console.example.test` |
 | `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed (chapter 6, step 3) |
-| `CB_TRUSTED_HUMANS` | whose yes counts for their agents: theirs to choose, the operator only says who is in the approvers' group |
+| `CB_TRUSTED_HUMANS` | whose yes counts for their agents: theirs to choose; the approvers' group counts only where the switch that takes all trust from the login service (plan B piece 4) is off |
 
 Plus `CB_NATS_CA_FILE`, the CA file, when your NATS certificate needs one. The keys in
 `MM_REGISTRAR_KEYS` decide which records a host believes: hand them over by a way you

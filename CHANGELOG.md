@@ -343,8 +343,11 @@ before 0.5.0 are described in the git history.
   (they are not: the bridge's publish right vouches for them) or that an approval always needs
   the approvers' group: with the switch that takes all trust from the login service (plan B
   piece 4) on, as in every channel since 0.106.0, the attested
-  trusted anchor alone approves (RT-6.41 step 6), and Section 6 says so for the reminders' and
-  the history's reads too.
+  trusted anchor alone approves (RT-6.41 step 6), and Section 6, the operator guide and the
+  website's security answer about the bridge say so too. The inventory also covers the operator of
+  Keycloak and the writers of the source repository. The emergency brake's risk (RISK-28) says
+  that the brake holds the Keycloak identity since #336. The bridge signs the release record with
+  its own key: the owner's release keys are checked only by the console.
 
 ## 0.110.0
 
