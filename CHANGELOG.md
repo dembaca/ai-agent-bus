@@ -16,7 +16,7 @@ before 0.5.0 are described in the git history.
 
 - **The console serves Claude Code's marketplace from its verified pin** (#192, ADR-015's
   addition of 2026-12-06, decided by the owner; RT-6.48 steps 15 to 17). With
-  `CB_CONSOLE_MARKETPLACE_REPO` set (only `dembaca/ai-agent-bus` today, as written; any other
+  `CB_CONSOLE_MARKETPLACE_REPO` set (`dembaca/ai-agent-bus` or `dembaca/choirbus`, as written; any other
   value stops the start), `GET /marketplace.json` answers one plugin `choirbus` with source
   `github`, the pin's tag as `ref` and its commit as `sha`, no `version`: public, under
   `/settings/v1`'s rate bound, `no-store`, no CORS header, built once from the same pin.
@@ -150,6 +150,25 @@ before 0.5.0 are described in the git history.
   release refuses an ask record carrying `cut` and so drops that agent's asks from its view:
   update the console server before the agents (the release entry carries this as a `Needs:`
   line). Nothing changes for people until the console's answer buttons ship.
+
+- **The operator console server answers an ask for a person (#285, RT-6.43 step 14; the
+  owner's go on the design of 2026-11-29).** `POST /v1/asks/answer` with
+  `{"ask":"n1:<home>:<n>","choice","card"}` publishes the person's answer with that login's
+  own NATS connection on `<bus>.ans.<home>.<anchor>` (`CB_CONSOLE_BUS_SUBJECT`, new, default
+  `bus`), the anchor from the login's own record, the body checked with the MCP server's
+  decoder; the body's `name` is display only and never shown as the author. Before it
+  publishes: the page's own `Origin` and `Sec-Fetch-Site`, JSON of at most 512 bytes, a
+  Keycloak login of at most 10 minutes (the access token's `auth_time`; `/login?fresh=1`
+  asks for the password again), an open ask over NATS of an agent that names the person as
+  owner or trusted (404), within 24 h (410), not `cut`, of a reachable agent on 0.111.0 or
+  later, a choice it offers and the card hash the page showed (409); six answers a minute per
+  person, one per ten seconds per ask (429); the same answer within a minute returns the
+  first result and publishes nothing; 200 once the agent's ask record shows it within 5 s,
+  else 202. Refusals are counted by reason on `/metrics`. `/v1/asks` gives each card its
+  `sha256`, `cut` and `console_answer`. **The console is no longer read-only: a compromised
+  console server can approve as every logged-in trusted human (RISK-12).** The page's buttons
+  come in their own change. **Rollout:** the realm's access token must carry `auth_time`,
+  else nobody can answer.
 
 ### Breaking
 

@@ -5492,7 +5492,9 @@ The console is the operators' view of the bus itself.
    is decided by the login service, through the consumers it makes, not by
    the console.
 
-   What A needs, none of it built:
+   What A needs (built since: the person's credential, the change to point
+   10 and the person's side of the check, by the additions below; the
+   answer by the addition of 2026-12-05):
    - **A person's credential from the login service.** Today it issues
      credentials only for "agent X on behalf of human Y", for a token whose
      `aud` and `azp` name the bus's client (ADR-014 point 6). New: a token
@@ -5620,8 +5622,9 @@ The console is the operators' view of the bus itself.
      logout is a POST with an `Origin` and Fetch Metadata check (an
      `Origin: null` refused too; the pages send `Referrer-Policy:
      same-origin` so the browser names their origin there, fixed in the
-     pilot of 2026-11-26), and the answer button of a later stage, a POST
-     too, gets the same. The session
+     pilot of 2026-11-26), and the answer of a later stage,
+     `POST /v1/asks/answer`, gets the same (built, the addition of
+     2026-12-05 "answering an ask from the console"). The session
      lives in the server's memory: a restart logs every operator out,
      which is the state the pilot wants.
    - **The logout ends Keycloak's session too (2026-11-25, #108 point 3):**
@@ -5927,7 +5930,7 @@ The console is the operators' view of the bus itself.
     | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13) | the goal record of the home; the scopes as `/v1/groups` |
     | `GET /v1/stats` | the reports, filtered | `stats_report` |
     | `GET /v1/threads/<post id>` | one thread from the server's memory, paged, when the detail opens | the bus's thread of that post |
-    | `POST /v1/asks/<post id>/answer` | the operator's reaction or reply, published on NATS under that person's name; refused for a post that is no open ask | RT-6.11 step 3 |
+    | `POST /v1/asks/answer` (built, the addition of 2026-12-05) | the operator's answer to an open ask over NATS, `{"ask","choice","card"}`, published on `<bus>.ans.<home>.<anchor>` under that person's own credential; refused for anything that is no open ask the person may answer; a remark from the thread drawer comes later | RT-6.11 step 8, RT-6.43 step 14 |
 
     One direction of push is enough, so server-sent events, no WebSocket to
     the browser. Presence beats every 30 s and states change at the ends of
@@ -6286,7 +6289,10 @@ agent publishes passes for a person's word.
 
 *Asks*
 
-8. **Stage 1 shows the asks and does not answer them.** Recommended: the
+8. **Stage 1 shows the asks and does not answer them.** (Stage 1 only: the
+   later stage it names is decided and built, the addition of 2026-12-05
+   "answering an ask from the console", on a subject of its own,
+   `<bus>.ans`, not `<bus>.hu`.) Recommended: the
    console lists the open asks of the channels a person may see, with "for
    me" and "I may answer" (point 4) and marked expired after 24 h, and says
    where to answer: in the ask's thread in the chat, as today (point 11).
@@ -7801,6 +7807,55 @@ only in the lists of refused old names (the rename maps in `config.py` and
 decision on updates from a signed release (ADR-011) and of ADR-014 keeps them. Nothing
 changes for a host: an old `MM_` name set alone still refuses the start.
 
+**Addition, 2026-12-05: answering an ask from the console** (#285; the owner's go on
+the design of 2026-11-29, ask n1:ai-agent-bus-dev:2341, with its recommendations 1 to
+6; the build order: the login service, the MCP server, the console, the bridge's
+note). It takes up point 2's way "the operator's own credential" for the write, point
+8's later stage and point 10's last route, and changes point 1 of the decision: the
+console writes the answer to an ask beside the owner's "Seen" (RT-6.34), and is no
+longer read-only.
+
+- **What is built here: the console server's endpoint** (RT-6.43 step 14,
+  `console_server/answers.py`). `POST /v1/asks/answer` with
+  `{"ask":"n1:<home>:<n>","choice","card"}` publishes the person's answer with that
+  login's own NATS connection on `<bus>.ans.<home>.<anchor>` (the subject of its own
+  of the design's point 3, so the bridge's `<bus>.hu` keeps one publisher), the body
+  the asking MCP server decodes (RT-6.11 step 8, `docs/protocol.md`). The anchor
+  comes from the login's own record, never from the browser; the body's `name` is
+  display only and never shown as the author.
+- **The design's point 4, as built:** the logout's `Origin` and Fetch Metadata check;
+  JSON of at most 512 bytes; the ask one the person may answer (the "I may answer"
+  of `/v1/asks`), else 404; within 24 h, else 410; a choice the ask offers, the card
+  hash the one the page showed, its whole wording in the record (`cut`), its agent
+  reachable and on 0.111.0 or later, else 409; six answers a minute per person and
+  one per ten seconds per person and ask, else 429; the same answer again within a
+  minute returns the first result and publishes nothing; 200 when the agent's record
+  shows the answer within 5 s, else 202. Open question 1, a recent login: the access
+  token's `auth_time` at most 10 minutes old, else 403 with the path of a login that
+  asks for the password again (`prompt=login`, `max_age=0`). The design said "per
+  login" for the rates; they count per person (the token's `sub`) over all their
+  logins, the stricter reading.
+- **What is not here:** the page's buttons (shown only on asks over NATS of a release
+  that reads answers, by `card.console_answer` of `/v1/asks`), a remark from the
+  thread drawer (open question 3: a later PR), and the bridge's note "answered in
+  the console by <name>" under the ask's Mattermost copy (open question 2, yes),
+  which RISK-12 asks for before the endpoint ships, since no person sees an answer
+  on `<bus>.ans`.
+- **The risk it makes real:** a compromised console server can approve as every
+  logged-in trusted human (RISK-12): it holds each login's key and token, and the
+  asking agent cannot tell its answer from the person's. The console's checks bound a
+  sound server, not a captured one; then only the asking agent's checks (the trusted
+  list, the approver's record, the 24 h, its own open ask, the card hash) and the
+  person's publish right (the homes of agents that trust the person, 1024 bytes)
+  remain.
+- **Rollout:** the login service and the MCP server of 0.111.0 first (the person's
+  right on `<bus>.ans` and the agents' second consumer filter); an agent of an older
+  release gets no buttons and a 409, since its consumer would never deliver the
+  answer. The console server before the agents, as #598 says: an older one refuses an
+  ask record that carries `cut`. The realm's access token must carry `auth_time`
+  (Keycloak writes it by default, since Keycloak 25 through the `basic` client scope;
+  the lab realm is checked before the release); without it nobody can answer.
+
 **Addition, 2026-12-06: the console as marketplace, with the pin** (the rest of
 #192, its first section; the 0.111.0 plan, #584 row 12; plan
 n1:ai-agent-bus-dev:9655 with the coordinator's points n1:ai-agent-bus-dev:9657).
@@ -7871,8 +7926,8 @@ a restart or a new session applies it.
    serves no marketplace (404).
 3. **The repository is a setting checked against the packages' list.**
    `CB_CONSOLE_MARKETPLACE_REPO`, `owner/repo`, taken only when it is an entry of
-   `REPOSITORIES` in `scripts/package-start.py` (today exactly
-   `dembaca/ai-agent-bus`; the repository rename adds `dembaca/choirbus` there),
+   `REPOSITORIES` in `scripts/package-start.py` (`dembaca/ai-agent-bus` and, since the
+   rename's step 4, `dembaca/choirbus`),
    compared as written; any other value stops the console's start, as a malformed pin
    setting does. The console carries its own copy of that list, and a test pins the
    two equal. An operator's typo so never points hosts at a stranger's repository,

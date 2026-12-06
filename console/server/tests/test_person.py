@@ -234,6 +234,32 @@ async def test_seen_publishes_only_the_own_confirmation_subject() -> None:
         await r.aclose()
 
 
+async def test_an_answer_publishes_only_on_the_own_anchors_ans_subject() -> None:
+    """RT-6.43 step 14: the answer goes out on <bus>.ans.<the ask's home>.<the anchor of the
+    login's own record>, the body the asking MCP server decodes; nothing before that record
+    and nothing for the anchor "-"."""
+    from choirbus.natsbus import decode_console_answer
+    from console_server import answers
+    dialer = Dialer()
+    r, _view = reader_with(dialer, renew=None)
+    req = answers.decode_request(json.dumps({"ask": "n1:dev:7", "choice": "no",
+                                             "card": "c" * 64}).encode())
+    r.start()
+    try:
+        await until(lambda: r.state.startswith("waiting: for the login"))
+        conn = dialer.conns[0]
+        assert not await r.answer(req, "Ann")            # no own record yet: no anchor
+        await conn.subs[r.deliver_presence](record(r, 1))
+        assert await r.answer(req, "Ann")
+        (subject, body), = conn.published
+        assert subject == "bus.ans.dev.ann~k"
+        assert decode_console_answer(body) == decode_console_answer(answers.body(req, "Ann"))
+        r.anchor = "-"
+        assert not await r.answer(req, "Ann") and len(conn.published) == 1
+    finally:
+        await r.aclose()
+
+
 async def test_no_record_in_time_is_shown() -> None:
     dialer = Dialer()
     r, view = reader_with(dialer, renew=None)

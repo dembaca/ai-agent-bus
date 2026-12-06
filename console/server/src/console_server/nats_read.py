@@ -1,7 +1,8 @@
 """The console's NATS side: one connection per logged-in operator (RT-6.43
 steps 1 to 4, the console decision's addition of 2026-11-25 to ADR-015,
-points 1 and 5 to 7). No static account any more. It reads, and writes one
-thing only: the owner's "Seen" on their own theft notice (RT-6.34).
+points 1 and 5 to 7). No static account any more. It reads, and writes two
+things only: the owner's "Seen" on their own theft notice (RT-6.34), and the
+person's answer to an agent's open ask (RT-6.43 step 14, #285).
 
 At a login the server makes a key pair for that login, kept in memory
 only, and connects with the operator's Keycloak access token, bare, as the
@@ -13,9 +14,10 @@ the login's whole public key in lower case — and learns its NATS name and
 anchor from the login's own record, which the service writes at each issue on
 ``<presence>.person.<login>.v1`` (``{"v":1,"name","anchor","iat","exp"}``)
 and only this login's presence consumer delivers, with the rest. Its
-``exp`` is that credential's end. No inbox, no JetStream API; the one
-publish is ``notice.confirm.<anchor>.<login>`` (``confirm``), the only
-subject the credential allows, with the anchor from that own record.
+``exp`` is that credential's end. No inbox, no JetStream API; the two
+publishes are ``notice.confirm.<anchor>.<login>`` (``confirm``) and
+``<bus>.ans.<home>.<anchor>`` (``answer``), the only subjects the credential
+allows, with the anchor from that own record.
 
 Every ``RENEW_SEC`` (10 minutes) the reader refreshes the access token with
 the refresh token of the operator's ordinary Keycloak session and connects
@@ -50,11 +52,14 @@ from urllib.parse import urlsplit
 import nkeys  # type: ignore[import-untyped]
 from nats.aio.client import Client as NatsClient
 
+import hmac
+
+from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER, connect_reason, parse_ack
 
-from . import config, goals, groups, notices
+from . import answers, config, goals, groups, notices
 from .auth import Refused, Tokens
-from .fleet import Fleet
+from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
 
 
@@ -259,6 +264,75 @@ class View:
         self.wakes.add(wake)
         try:
             while self.fleet.notice_open(anchor, key):
+                left = deadline - loop.time()
+                if left <= 0:
+                    return "sent"
+                wake.clear()
+                try:
+                    await asyncio.wait_for(wake.wait(), left)
+                except asyncio.TimeoutError:
+                    pass
+            return "confirmed"
+        finally:
+            self.wakes.discard(wake)
+
+    def answer_check(self, req: answers.Request
+                     ) -> tuple[str, tuple[str, natsbus.OpenAsk] | None]:
+        """Whether this login may answer `req` now (RT-6.43 step 14), from this session's own
+        reading: ("ok", (the asking agent, its ask)), or a refusal: `unknown` (no open ask
+        over NATS of an agent that names the operator's anchor as owner or trusted),
+        `ambiguous` (another agent's record lists the same id), `expired` (24 h, by the
+        stream's time), `cut` (the record does not carry the whole wording), `agent_gone`,
+        `agent_release` (its release reads no console answer), `choice` (not one the ask
+        offers) or `card` (the wording changed since the browser showed it)."""
+        target = self.fleet.answer_target(self.anchor(), req.ask)
+        if target is None:
+            return "unknown", None
+        agent, ask = target
+        if self.fleet.holders(req.ask) != [agent]:
+            return "ambiguous", None   # another record claims the same ask id
+        if self.fleet.server_now - ask.asked >= ASK_EXPIRED_SEC:
+            return "expired", None
+        if ask.cut:
+            return "cut", None
+        if self.fleet.state_of(agent) == "offline":
+            return "agent_gone", None
+        if not answers.release_answers(self.fleet.release_of(agent)):
+            return "agent_release", None
+        if req.choice not in answers.choices(ask.answers):
+            return "choice", None
+        if not hmac.compare_digest(natsbus.ask_card_sha256(ask), req.card):
+            return "card", None
+        return "ok", (agent, ask)
+
+    async def answer_ask(self, req: answers.Request, target: tuple[str, natsbus.OpenAsk],
+                         name: str, wait: float | None = None) -> str:
+        """Publish the operator's answer to the asking agent's ask `target` (checked by
+        answer_check) and wait up to `wait` seconds (answers.CONFIRM_WAIT_SEC) for that
+        agent's own record to show it: `confirmed` (answered, its `chosen` the answer this
+        choice stands for), `sent` (no sign in time, or none possible: an ask without
+        answers of its own, whose record names no `chosen`, so a 👎 would look the same; the
+        agent's server decides whether it counts, never the console), or `unavailable` (no
+        live connection or no own record: nothing was sent)."""
+        wait = answers.CONFIRM_WAIT_SEC if wait is None else wait
+        agent, ask = target
+        want = answers.chosen_text(ask.answers, req.choice)
+
+        def shown() -> bool:
+            now = self.fleet.open_ask(agent, req.ask)
+            return now is not None and now.answered and now.chosen == want
+
+        before = shown()
+        if self.reader is None or not await self.reader.answer(req, name):
+            return "unavailable"
+        if before or not want:
+            return "sent"   # shown already, or the record cannot tell this answer apart
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait
+        wake = asyncio.Event()
+        self.wakes.add(wake)
+        try:
+            while not shown():
                 left = deadline - loop.time()
                 if left <= 0:
                     return "sent"
@@ -652,6 +726,26 @@ class PersonReader:
             await nc.flush(timeout=2)
         except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
             log.warning("console: login %.10s…: the confirmation was not sent (%s)",
+                        self.login, connect_reason(exc))
+            return False
+        return True
+
+    async def answer(self, req: answers.Request, name: str) -> bool:
+        """Publish the operator's answer (RT-6.43 step 14, RT-6.11 step 8) on
+        ``<bus>.ans.<home>.<anchor>``, the anchor from the login's own record, never from the
+        browser, the home the ask's own; the body checked with the MCP server's decoder.
+        False with no live connection or no record yet: nothing was sent."""
+        nc = self._nc
+        anchor = self.anchor or ""
+        if (nc is None or nc.is_closed or anchor == NO_OWNER
+                or not notices.TOKEN_RE.fullmatch(anchor)):
+            return False
+        subject = f"{self.settings.bus_subject}.ans.{req.home}.{anchor}"
+        try:
+            await nc.publish(subject, answers.body(req, name))
+            await nc.flush(timeout=2)
+        except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
+            log.warning("console: login %.10s…: the answer was not sent (%s)",
                         self.login, connect_reason(exc))
             return False
         return True

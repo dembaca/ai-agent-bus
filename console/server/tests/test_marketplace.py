@@ -205,7 +205,12 @@ def test_the_allow_listed_repository_and_a_name(monkeypatch: pytest.MonkeyPatch)
     assert (s.marketplace_repo, s.marketplace_name) == (REPO, "Team.bus_1")
 
 
-@pytest.mark.parametrize("repo", ["dembaca/choirbus", "Dembaca/ai-agent-bus",
+def test_the_renamed_repository_is_on_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = find(monkeypatch, CB_CONSOLE_MARKETPLACE_REPO="dembaca/choirbus")
+    assert s.marketplace_repo == "dembaca/choirbus"
+
+
+@pytest.mark.parametrize("repo", ["Dembaca/choirbus", "dembaca/choirbus.git", "Dembaca/ai-agent-bus",
                                   "github.com/dembaca/ai-agent-bus",
                                   "https://github.com/dembaca/ai-agent-bus",
                                   "dembaca/ai-agent-bus.git", "dembaca/ai-agent-bus/",
