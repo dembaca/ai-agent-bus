@@ -235,7 +235,7 @@
   "services/bridge/internal/registrar/core/mandate.go::MandateCommand": [21],
   "services/bridge/internal/registrar/core/mandate.go::parseMandate": [16],
   "services/bridge/internal/registrar/core/service.go::Register": [34],
-  "services/bridge/internal/status/status.go::Pass": [22],
+  "services/bridge/internal/status/status.go::Pass": [21],
   "services/bridge/internal/store/store.go::Reaction": [17]
  }
 }

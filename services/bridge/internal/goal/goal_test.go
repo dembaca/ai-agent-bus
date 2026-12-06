@@ -408,3 +408,42 @@ func TestARefusalDoesNotOutliveTheGrant(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.38 step 12, RT-6.46 (#597): right after the holder released to a taker
+// whose take is pending, the taker's record is accepted, the claim order's
+// first refused.
+func TestTheTakersRecordIsAcceptedRightAfterTheRelease(t *testing.T) {
+	e := newEnv(t)
+	e.w.Claims.Presence = e.snap
+	e.w.Claims.Observed("home", "agent-c", 3, now.Add(-30*time.Minute))
+	e.w.Claims.ObservedClaim("home", "agent-b", 4, now.Add(-30*time.Second), presence.Claim{Take: true})
+	e.snap.Observed("agent-b", "o", "", presence.Online, now)
+	e.snap.Observed("agent-c", "o", "", presence.Online, now)
+	e.w.Claims.ObservedClaim("home", "agent-a", 5, now, presence.Claim{To: "agent-b"})
+	if _, err := e.w.Piece(context.Background(), "agent-c", req(t, payload(validGoals()))); err == nil ||
+		!strings.Contains(err.Error(), "crown holder") {
+		t.Fatalf("the claim order's first: %v", err)
+	}
+	if _, err := e.w.Piece(context.Background(), "agent-b", req(t, payload(validGoals()))); err != nil {
+		t.Fatal(err)
+	}
+	if e.pub.calls != 1 {
+		t.Fatalf("%d calls", e.pub.calls)
+	}
+}
+
+// #597: before the memberships were read a record is refused as not read yet,
+// never as "not the crown holder".
+func TestARecordBeforeTheMembershipsWereReadIsRetried(t *testing.T) {
+	e := newEnv(t)
+	read := false
+	e.w.MembersRead = func() bool { return read }
+	_, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(validGoals())))
+	if err == nil || !strings.Contains(err.Error(), "not read yet; try again") || e.pub.calls != 0 {
+		t.Fatalf("before the memberships: %v, %d calls", err, e.pub.calls)
+	}
+	read = true
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(validGoals()))); err != nil {
+		t.Fatal(err)
+	}
+}
