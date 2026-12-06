@@ -1317,10 +1317,13 @@ _URL_BLANKS = str.maketrans("", "", "\t\n\r")  # a browser drops them inside a l
 def _link_texts(spelled: str) -> set[str]:
     """A spelling as a link reader sees it: the unseen characters dropped (`_unmarked`), the
     ideographic dots read as dots; once with tabs and line breaks kept (they may end a link)
-    and once without them (a browser drops them inside one). A backslash before a dot is
-    dropped: a Markdown escape (`kc\\.example\\.test`) renders as the plain dot."""
-    text = _unmarked(spelled).translate(_LINK_CHARS).replace("\\.", ".")
-    return {text, text.translate(_URL_BLANKS)}
+    and once without them (a browser drops them inside one). A backslash before a dot is read
+    both ways: as a Markdown escape that renders the plain dot (`kc\\.example\\.test`), and as
+    written, a separator, as a browser reads `\\` in a link (`…/bus\\.x/../device`), so neither
+    reading gets a link past (the Fable read of 35990652)."""
+    text = _unmarked(spelled).translate(_LINK_CHARS)
+    texts = {text, text.replace("\\.", ".")}
+    return texts | {t.translate(_URL_BLANKS) for t in texts}
 
 
 def _in_order(text: str, keys: set[tuple[str, ...]]) -> bool:

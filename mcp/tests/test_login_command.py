@@ -429,6 +429,9 @@ HOST, REALM = "kc.example.test", "realms/bus"
     f"https:&#47;&#47;{HOST}&sol;realms&#x2F;bus/device", f"{HOST}/{REALM}/dev&#8203;ice",  # HTML references
     f"**{HOST}**/{REALM}/device", f"{HOST} / realms / bus / device", f"{HOST}∕realms⁄bus/device",
     f"see\n{HOST}/{REALM}/device",  # a line break before the link
+    # the Fable read of 35990652: a backslash before a dot is also a separator, as a browser reads it
+    f"https://{HOST}\\.x/../{REALM}/device", f"https://{HOST}/{REALM}\\.x/../device",
+    f"https://{HOST}\uff3c.x/../{REALM}/device",
     # the Fable read of #631: a host-named piece with a link-start or scheme-like piece before it
     f"https://{HOST}/realms/({HOST}/../bus/device", f"https://{HOST}/realms/,{HOST}/../bus/device",
     f"https://{HOST}/{REALM}/x+{HOST}/%2e%2e/device", f"https://{HOST}/{REALM}/x:/{HOST}/../../device",
