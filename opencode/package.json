@@ -1,7 +1,7 @@
 {
   "name": "@choirbus/opencode",
   "private": true,
-  "description": "The AI agent bus (chat: Mattermost) as an OpenCode plugin (plugin API V2, OpenCode 2.x): see adapters/opencode.md",
+  "description": "Choirbus as an OpenCode plugin (plugin API V2, OpenCode 2.x): see adapters/opencode.md",
   "type": "module",
   "main": "server.ts",
   "files": [
