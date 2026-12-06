@@ -5,6 +5,25 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The console serves Claude Code's marketplace from its verified pin** (#192, ADR-015's
+  addition of 2026-12-06, decided by the owner; RT-6.48 steps 15 to 17). With
+  `CB_CONSOLE_MARKETPLACE_REPO` set (only `dembaca/ai-agent-bus` today, as written; any other
+  value stops the start), `GET /marketplace.json` answers one plugin `choirbus` with source
+  `github`, the pin's tag as `ref` and its commit as `sha`, no `version`: public, under
+  `/settings/v1`'s rate bound, `no-store`, no CORS header, built once from the same pin.
+  `CB_CONSOLE_MARKETPLACE_NAME` overrides the name `choirbus`, within Claude Code's rule for a
+  marketplace's name. People run `/plugin marketplace add https://<console>/marketplace.json`
+  and `/plugin install choirbus@choirbus` (from the GitHub marketplace,
+  `/plugin marketplace remove choirbus` first); a team repository registers it with
+  `claude plugin marketplace add <url> --scope project`. A pin not verified, or one before
+  v0.111.0, answers 503 with a fixed text and never an older pin: a refresh fails and the
+  installed plugin stays at its commit. `/healthz` adds a `marketplace:` line; without the
+  repository the path is 404. The console now picks the code Claude Code hosts install, and
+  the marketplace's address is under no fingerprint: RISK-33. The operator guide leaves
+  auto-update off by default, as the operator's trade-off, and pins the console's URL on managed
+  hosts with Claude Code's `strictKnownMarketplaces`; a pin moved back takes hosts back at
+  their next plugin update.
+
 - **The emergency brake holds the Keycloak identity, not the username (#336).** A line of
   `CB_AUTH_BRAKE_FILE` is an anchor or `sub:<sub>`, a Keycloak identity: neither changes when
   a person is renamed in Keycloak, so a rename no longer takes anyone out of the brake's reach
