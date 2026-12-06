@@ -300,7 +300,11 @@ What it does, every setting and its NATS rights:
    The bridge checks the filter at its start and hourly: a home's consumer without it
    is an error line in its log naming the home and this command, and a line
    `answers not noted: ~<home>` on `/healthz` (its status stays) until the next hourly
-   check after your edit, or restart the bridge. The check reads the
+   check after your edit, or restart the bridge. `/healthz` stays 200 on purpose (a 503
+   could get a working bridge restarted), so a monitor on its status code sees nothing:
+   alert on that error line in the log or on the body line `answers not noted:`. The
+   answers that passed while the filter was missing are not noted after your edit: the
+   consumer's position is past them, and the edit does not rewind it. The check reads the
    consumer's info with the bridge user's line
    `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (step 1); a server configuration
    without it only gets a warning naming that right (beside the connection's own error

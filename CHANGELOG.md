@@ -11,7 +11,9 @@ before 0.5.0 are described in the git history.
   an error naming the home and the operator guide's `nats consumer edit` command (all
   three filters, as the edit replaces the list), and `/healthz` gains the body line
   `answers not noted: ~<home>` (its status unchanged). It never alters a consumer or
-  stops a home. After the update, give the bridge's NATS user the line
+  stops a home. The gap narrows, it does not close: without the right below there is no
+  error line and no `/healthz` line, and answers that passed while the filter was missing
+  are not noted after the fix (the consumer's position is past them). After the update, give the bridge's NATS user the line
   `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (once per home, like its other `<HOME>`
   lines, `services/auth/nats-server.example.conf`) and reload the server; until then the
   bridge logs a warning naming that right (beside the connection's own error line
