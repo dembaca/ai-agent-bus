@@ -10,7 +10,7 @@ import logging
 import pytest
 
 from choirbus import stats
-from choirbus.natsbus import OpenAsk, agent_name, encode_ask_record, encode_presence
+from choirbus.natsbus import OpenAsk, agent_name, ask_card_sha256, encode_ask_record, encode_presence
 
 from console_server.fleet import ASK_EXPIRED_SEC, Fleet
 from console_server.stats_view import StatsBook
@@ -111,13 +111,18 @@ def test_the_asked_human_and_a_trusted_person_get_the_card() -> None:
     the people the asking agent trusts, as plain text, its answers in order."""
     f = _card_fleet()
     mine = {r["id"]: r for r in f.asks("dion")}[mm(1)]
+    hashed = {k: mine["card"].pop(k) for k in ("sha256", "cut", "console_answer")}
+    # RT-6.43 step 14: the card's hash; a Mattermost ask is never answered from the console
+    assert hashed == {"sha256": ask_card_sha256(OpenAsk(mm(1), "approval", "dion", "Merge?",
+                                                        int(NOW) - 60, **CARD)),
+                      "cut": False, "console_answer": False}
     assert mine["for_me"] is True and mine["card"] == {
         "context": "Two PRs touch the same file.\nMine is smaller.", "recommendation": "Merge mine first.",
         "where": "PR 118", "decision": "Merge PR 118 into main", "answers": ["go", "no-go"],
         "chosen": "go"}
     trusted = {r["id"]: r for r in f.asks("carol~x")}
     assert trusted[mm(1)]["for_me"] is False and trusted[mm(1)]["may_answer"] is True
-    assert trusted[mm(1)]["card"] == mine["card"]
+    assert trusted[mm(1)]["card"] == mine["card"] | hashed
     # B is carol's own agent: she may answer its ask to eve, so she reads its card too
     assert trusted[mm(2)]["card"]["answers"] == ["A", "B", "C"] and trusted[mm(2)]["card"]["chosen"] is None
     assert trusted[mm(2)]["card"]["decision"] == "" and trusted[mm(2)]["card"]["where"] == ""
@@ -159,9 +164,14 @@ def test_an_ask_over_nats_is_listed_by_its_nats_id_under_the_mattermost_asks_rul
     """RT-6.43 step 6, #380: an ask over NATS is a row like a Mattermost ask, keyed by its
     NATS post id (`id` and `thread_id`); for every reader — the asked owner, a trusted
     person, a stranger, an asked human the agent does not name, no anchor yet — the row is
-    exactly the one the same ask over Mattermost gives, the card included or left out alike."""
+    exactly the one the same ask over Mattermost gives, the card included or left out alike
+    (but its hash, which binds the ask's id, RT-6.43 step 14)."""
     def without_ids(rows: list[dict]) -> list[dict]:
-        return [{k: v for k, v in r.items() if k not in ("id", "thread_id")} for r in rows]
+        out = [{k: v for k, v in r.items() if k not in ("id", "thread_id")} for r in rows]
+        for r in out:
+            if "card" in r:
+                r["card"] = {k: v for k, v in r["card"].items() if k != "sha256"}
+        return out
 
     for reader in ("dion", "carol~x", "mallory", "eve", None):
         over_nats = _both_fleet(NATS_A, NATS_B).asks(reader)

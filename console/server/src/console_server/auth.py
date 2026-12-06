@@ -54,6 +54,10 @@ class Operator:
     # the token's `sub`: who the person is (a username may pass to someone
     # else); a renewal must name the same one
     sub: str = ""
+    # when the person last signed in at Keycloak (the token's `auth_time`, Unix
+    # seconds; 0 when it names none): an answer needs it at most 10 minutes old
+    # (RT-6.43 step 14); the session keeps the login's, a refresh changes nothing
+    auth_time: float = 0.0
 
 
 @dataclass
@@ -157,9 +161,13 @@ def _unb64u(data: str) -> bytes:
 
 
 def login_url(endpoints: Endpoints, client_id: str, redirect_uri: str,
-              scopes: str = "openid") -> tuple[str, str, str]:
+              scopes: str = "openid", fresh: bool = False) -> tuple[str, str, str]:
     """The authorization URL for a session, with PKCE S256: returns
-    (url, state, code_verifier) — the verifier never leaves the server."""
+    (url, state, code_verifier) — the verifier never leaves the server.
+    ``fresh``: the realm asks for the password again even with its single
+    sign-on open (``prompt=login``, ``max_age=0``), so the token's
+    ``auth_time`` is now: an answer needs a login of at most 10 minutes
+    (RT-6.43 step 14)."""
     from urllib.parse import quote
     verifier = _b64u(secrets.token_bytes(48))
     challenge = _b64u(hashlib.sha256(verifier.encode()).digest())
@@ -170,6 +178,8 @@ def login_url(endpoints: Endpoints, client_id: str, redirect_uri: str,
            f"&redirect_uri={quote(redirect_uri, safe='')}"
            f"&scope={quote(scopes, safe='')}&state={state}"
            f"&code_challenge={challenge}&code_challenge_method=S256")
+    if fresh:
+        url += "&prompt=login&max_age=0"
     return url, state, verifier
 
 
@@ -337,7 +347,16 @@ def _check_claims(settings: config.Settings, endpoints: Endpoints,
     display = payload.get("name")
     return Operator(username=username,
                     display=display if isinstance(display, str) and display else username,
-                    groups=tuple(groups), sub=sub)
+                    groups=tuple(groups), sub=sub, auth_time=_auth_time(payload))
+
+
+def _auth_time(payload: dict[str, Any]) -> float:
+    """The token's ``auth_time`` (when the person last signed in, Unix seconds); 0 for none
+    or one that is no number, and 0 is never a fresh login (RT-6.43 step 14)."""
+    value = payload.get("auth_time")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value)
 
 
 @dataclass

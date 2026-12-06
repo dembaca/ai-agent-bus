@@ -1,5 +1,6 @@
 """The console's NATS side against a real nats-server (2.15.3, as the mcp
-transport tests: ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``MM_NATS_SERVER``;
+transport tests: ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``CB_NATS_SERVER``
+(``MM_NATS_SERVER``, its old name);
 CI downloads it).
 
 The lab in miniature, without the login service: an admin makes the
@@ -7,7 +8,8 @@ PRESENCE and STATS streams and, as the login service does at a person's
 first issue (RT-6.43 step 3), the login's two push consumers; the server
 holds the login's public key as an nkey user with the rights the login
 service writes into a person's credential (publish only the own
-``notice.confirm.<anchor>.<login>``, RT-6.34; subscribe only
+``notice.confirm.<anchor>.<login>``, RT-6.34, and ``bus.ans.<home>.<anchor>`` for a
+home whose agent trusts the person, RT-6.43 step 14; subscribe only
 ``deliver.<name>.<login>.>``). The console's reader connects with that
 login's key and an access token (the token rides along as with the auth
 callout; a static nkey user ignores it), reads the fleet, renews with the
@@ -37,7 +39,8 @@ from choirbus.natsbus import decode_presence, encode_presence
 
 pytestmark = pytest.mark.skipif(
     (os.environ.get("CB_TEST_NATS") or os.environ.get("MM_TEST_NATS")) != "1" or not (
-        os.environ.get("MM_NATS_SERVER") or shutil.which("nats-server")),
+        os.environ.get("CB_NATS_SERVER") or os.environ.get("MM_NATS_SERVER")
+        or shutil.which("nats-server")),
     reason="needs CB_TEST_NATS=1 and a nats-server binary")
 
 PRESENCE_STREAM = {
@@ -85,8 +88,11 @@ def person_user(public_key: str, grant: str, anchor: str = "dion") -> str:
     """The rights the login service writes into a person's user JWT
     (``callout.personPermissions``), as a static nkey user: publish only the
     login's own confirmation subject (RT-6.34), subscribe only ``grant``."""
-    return ('{ nkey: "%s", permissions: { publish: { allow: ["notice.confirm.%s.%s"] },'
-            ' subscribe: { allow: ["%s"] } } }' % (public_key, anchor, public_key.lower(), grant))
+    # and an answer to an ask (#285), on <bus>.ans.<home>.<own anchor>, here for the one
+    # home dev, as the login service grants it for the homes of agents that trust the person
+    return ('{ nkey: "%s", permissions: { publish: { allow: ["notice.confirm.%s.%s",'
+            ' "bus.ans.dev.%s"] }, subscribe: { allow: ["%s"] } } }'
+            % (public_key, anchor, public_key.lower(), anchor, grant))
 
 
 async def make_consumers(admin: NatsClient, r: PersonReader) -> None:
@@ -119,7 +125,8 @@ async def publish_record(admin: NatsClient, r: PersonReader) -> None:
 
 @pytest.fixture
 async def rig(tmp_path):
-    binary = os.environ.get("MM_NATS_SERVER") or shutil.which("nats-server")
+    binary = (os.environ.get("CB_NATS_SERVER") or os.environ.get("MM_NATS_SERVER")
+              or shutil.which("nats-server"))
     port = free_port()
     url = "nats://127.0.0.1:%d" % port
     # the readers first: each login's key exists before the server knows it
@@ -243,6 +250,60 @@ async def test_seen_goes_out_on_the_own_subject_and_comes_back_confirmed(rig) ->
     await nc.flush()
     await asyncio.sleep(0.3)
     assert len(seen) == 1
+
+
+async def test_an_answer_goes_out_on_the_own_ans_subject_and_is_confirmed(rig) -> None:
+    """RT-6.43 step 14, #285: the console's answer to an own agent's open ask over NATS goes
+    out on bus.ans.<home>.<anchor> (the anchor of the login's own record, never the
+    browser's) with the body the asking MCP server decodes, and is `confirmed` once the
+    agent's ask record comes back answered with that choice. The same credential's publish
+    under another anchor or into another home is refused by the server."""
+    from choirbus.natsbus import (OpenAsk, PresenceCard, agent_name, ask_card_sha256,
+                                  decode_console_answer, encode_ask_record)
+    from console_server import answers
+
+    admin: NatsClient = rig["admin"]
+    r: PersonReader = rig["good"]
+    agent = agent_name("dion", "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4")
+    now = int(time.time())
+    ask = OpenAsk("n1:dev:2105", "approval", "dion", "Merge #118?", now - 60,
+                  decision="Merge PR 118 into main", answers=("go", "no-go"))
+    await admin.publish(f"presence.dion.{agent}", encode_presence(
+        "online", "", "agent-a", PresenceCard(release="v0.111.0")))
+    await admin.publish(f"presence.attest.{agent}.v1", json.dumps(
+        {"v": 1, "agent": agent, "owner": {"anchor": "dion", "name": "dion"}, "trusted": [],
+         "cut": False, "iat": now, "exp": now + 900}).encode())
+    await admin.publish(f"presence.ask.dev.{agent}", encode_ask_record([ask], now, home="dev"))
+    await admin.flush()
+    await make_consumers(admin, r)
+    await publish_record(admin, r)
+    r.renew_sec = 600.0
+    r.start()
+    await until(lambda: [a["id"] for a in r.view.asks()] == ["n1:dev:2105"], what="the ask")
+    got: list[tuple[str, bytes]] = []
+
+    async def agent_side(msg) -> None:  # the asking agent's part: its record shows the answer
+        got.append((msg.subject, msg.data))
+        await admin.publish(f"presence.ask.dev.{agent}", encode_ask_record(
+            [OpenAsk(**{**ask.__dict__, "answered": True, "chosen": "go"})], now, home="dev"))
+
+    await admin.subscribe("bus.ans.>", cb=agent_side)
+    await admin.flush()
+    req = answers.decode_request(json.dumps({"ask": "n1:dev:2105", "choice": "go",
+                                             "card": ask_card_sha256(ask)}).encode())
+    state, target = r.view.answer_check(req)
+    assert state == "ok" and target is not None
+    assert await r.view.answer_ask(req, target, "Dion Example") == "confirmed"
+    assert [s for s, _b in got] == ["bus.ans.dev.dion"]
+    assert decode_console_answer(got[0][1]).card == ask_card_sha256(ask)
+    # another anchor, another home: no right of this credential
+    nc = r._nc
+    assert nc is not None
+    await nc.publish("bus.ans.dev.bob", b"{}")
+    await nc.publish("bus.ans.ops.dion", b"{}")
+    await nc.flush()
+    await asyncio.sleep(0.3)
+    assert len(got) == 1
 
 
 async def test_a_line_with_hourly_buckets_passes_the_real_stream(rig) -> None:
