@@ -61,6 +61,11 @@ anchor as for `/v1/agent-stats`, null on every other card and before the
 login's own record arrived), and the version (`version`, on every card) and the context (`ctx`, in percent, on the cards of own or trusted agents only like `lastPostAt`, else null) the presence's `release` and `usage` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
 never trusted); everything the bus does not carry today, and those fields
 from an older MCP server, arrive as unknown (`null`/empty), never guessed as zero — the app shows `n/a`.
+"On the bus since" (`helloAt`; the MCP server's bus start, not the HELLO post) is when the agent's bus started as its presence
+states it (`since`, RT-6.37 step 6), bounded as `lastPostAt`; `null` from an
+older MCP server, never the presence's own time (#367). The home is the
+channel of the agent's ask record, which an idle agent renews too (RT-6.43
+step 5).
 
 **Renewal.** Every 10 minutes the server refreshes the operator's access
 token with the refresh token of the ordinary Keycloak session (the
