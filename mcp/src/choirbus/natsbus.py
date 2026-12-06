@@ -468,7 +468,8 @@ class PresenceCard:
     """The card's data a presence carries; None: not stated (an older MCP server, or not
     announced yet). harness: one of HARNESSES; asks: this session's own asks to a human
     still waiting (asks.waiting); last_post: when the agent last posted in its home, epoch
-    seconds (ownpost.py's AT: a time only, never the post's text)."""
+    seconds (ownpost.py's AT: a time only, never the post's text); since: when this MCP
+    server's bus started, epoch seconds (the console's HELLO time, #367)."""
 
     harness: str | None = None
     model: str | None = None
@@ -489,6 +490,10 @@ class PresenceCard:
     # The repository the agent's HELLO named (a bare name or `owner/repo`), for the console's
     # grouping (#473): the agent's own statement like `task` and `branch`, bounded, as text.
     project: str | None = None
+    # When this MCP server's NATS bus started (wire_nats), epoch seconds: the console's HELLO
+    # time and "on the bus for" (#367, RT-6.37 step 6), bounded as last_post; None for an
+    # older server, which states none (the console then shows n/a, never the presence's time).
+    since: int | None = None
 
 
 CARD_USAGE_MAX = 80
@@ -586,13 +591,14 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         task=card_text(card.task, CARD_TASK_MAX), branch=card_branch(card.branch),
                         project=card_project(card.project),
                         asks=card_asks(card.asks), last_post=card_epoch(card.last_post),
+                        since=card_epoch(card.since),
                         usage=card_text(card.usage, CARD_USAGE_MAX) or None,
                         release=card_text(card.release, CARD_RELEASE_MAX) or None,
                         state=card_state(card.state))
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project")
+              "state", "project", "since")
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
@@ -602,7 +608,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
-    (harness, model, task, branch, open asks) and the last post's time, bounded by clean_card;
+    (harness, model, task, branch, open asks), the last post's time and the bus's start
+    (`since`), bounded by clean_card;
     a field it does not state (None) is left out. `dm`: this session's home runs plan B's
     agent DMs over NATS (piece 3), so a DM addressed to the agent goes over NATS; left out when
     False, which every sender reads as "stay on Mattermost". `shown`: the status the bridge
@@ -938,7 +945,7 @@ ASK_RECORD_MAX = 4096  # bytes, the whole record: what a reader accepts (protoco
 # too; this bus sends none, the margin keeps a record valid if a client library adds one.
 ASK_BODY_MAX = 3840
 ASK_VALID_SEC = 1800  # `exp` - `iat`: a record not renewed runs out after 30 min
-ASK_RENEW_SEC = 600.0  # renewed this often while an ask is open
+ASK_RENEW_SEC = 600.0  # renewed this often, an empty record too: it states the home (#367)
 ASK_KINDS = ("approval", "question")
 # The ask's card, each part optional and sent only when the ask has it (protocol.md).
 # Bounded so that one ask with a full card fits a record (about 3.5 KB in ASCII); a record
@@ -2885,8 +2892,8 @@ class NatsBus:
             loop.call_soon_threadsafe(self._ask_now.set)
 
     async def _announce_asks(self) -> None:
-        """Publish the ask record at each change and every ASK_RENEW_SEC while an ask is open;
-        checked every heartbeat, at once after asks_changed."""
+        """Publish the ask record at each change and every ASK_RENEW_SEC, an empty one too (it
+        states the home, #367); checked every heartbeat, at once after asks_changed."""
         while not self._stopping:
             try:
                 await asyncio.wait_for(self._ask_now.wait(), self._heartbeat_sec)
@@ -2904,14 +2911,15 @@ class NatsBus:
 
     async def publish_asks(self) -> bool:
         """The ask record, when the asks changed since the last one (the first check after start
-        counts as a change) or it is due for renewal; True when one went out. A refused publish
-        is tried again after a minute or a change."""
+        counts as a change) or it is due for renewal, an empty one too: its subject states the
+        home, which the console forgets with a record past ASK_VALID_SEC (#367, RT-6.43 step 5);
+        True when one went out. A refused publish is tried again after a minute or a change."""
         source = self.ask_source
         if source is None:
             return False
         asks = tuple(dataclasses.replace(a, human=self.human_token(a.human)) for a in source())
         now = time.monotonic()
-        due = bool(asks) and now - self._ask_sent_at >= ASK_RENEW_SEC
+        due = now - self._ask_sent_at >= ASK_RENEW_SEC
         # The first check publishes even an empty list: it replaces a record a predecessor of
         # this agent left (a crash), which would otherwise stand until its exp.
         if asks == self._ask_sent and not due:

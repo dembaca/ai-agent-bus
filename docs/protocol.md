@@ -669,8 +669,9 @@ the owner's decision of 2026-11-28).
 The whole record is at most 4 KiB; the MCP server's encoder stops at 3840
 bytes, since the stream's limit counts headers too (it sends none). No
 other key, no `props`, no duplicate key; a record that breaks a rule is
-dropped whole. The server publishes it at each change, every 10 minutes
-while an ask is open, and an empty list at its bye; a refused publish is
+dropped whole. The server publishes it at each change and every 10 minutes,
+an empty list too (its subject states the agent's home, which the console
+reads from it, #367), and an empty list at its bye; a refused publish is
 tried again after a minute or the next change. A `STATS` part on NATS
 is the same JSON object the stats channel's line carries after `STATS `
 ([arc42 §6.9](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)),
