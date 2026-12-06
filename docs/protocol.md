@@ -302,6 +302,94 @@ unknown or duplicate key, an unknown kind or a malformed id, and a `files` list 
 carried. An operator switches piece 15 on in a home only once every host **and the bridge** run the release that reads it: an older host or bridge refuses the record and reads every piece of that channel as off at once (hosts first, then the piece).
 post, its text included.
 
+## Over NATS: a person's answer from the operator console
+
+Built in the MCP server (`natsbus.decode_console_answer`, `natsbus.ask_card_sha256`,
+`NatsPort._on_console_answer`) and in the login service (the publish right and the
+people consumer's second filter); the console's answer buttons come in its own change
+([arc42 §6.11 step 8](arc42/06-runtime-view.md#611-asking-a-human),
+[§6.42 step 8](arc42/06-runtime-view.md#642-peoples-posts-onto-nats), #285).
+A person answers an agent's open ask over NATS (`n1:<home>:<n>`) from the console under
+their own NATS credential, on a subject of its own beside the bridge's `hu`:
+
+```
+<bus>.ans.<home>.<anchor>     anchor: the person's identity, "." written as "~"; never "-"
+```
+
+The person is the subject's last token, never the body. The body, format v1, at
+most 1024 bytes, exactly these six keys:
+
+```json
+{"v": 1, "kind": "answer", "ask": 4711, "choice": "go",
+ "card": "3f0c…64 lower-case hex…", "name": "Ann Example"}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `v` | `1` |
+| `kind` | `answer` |
+| `ask` | The ask's stream sequence: the ask `n1:<home>:<ask>`, an integer from 1 to 18 digits |
+| `choice` | `go` or `no` (👍 and 👎) for an ask with no answers or two; on one with two answers `go` picks `answers[0]` and `no` picks `answers[1]`, as the thumbs do. `A` to `D` (the keycaps, by position) for one with three or four |
+| `card` | SHA-256 of the ask's card as the console showed it, 64 lower-case hex characters (below) |
+| `name` | The person's display name for people reading along, one line of 1 to 64 characters without control or direction characters. Display only: the MCP server checks its form and drops it; it is never stored, shown to the agent or trusted, and a name of another person changes nothing |
+
+A decoder refuses an unknown key (an author or anchor field among them), a missing or
+duplicate one, a wrong type and a longer body; a dropped answer is logged with its
+reason and home alone, once a minute per reason and home.
+
+**The card hash** binds the answer to the ask's id and its whole wording, so an answer
+replays neither onto a new ask with the same text nor after `resolve_ask`. It is
+SHA-256 over the UTF-8 bytes of this JSON object, with its keys sorted, no whitespace
+(separators `,` and `:`), non-ASCII characters written as themselves (only what JSON
+must escape is escaped, as Python's `json.dumps(…, sort_keys=True, separators=(",", ":"),
+ensure_ascii=False)` writes it), and exactly these keys, an absent part as `""` or `[]`:
+
+| Key | Value |
+|-----|-------|
+| `v` | `1` |
+| `mm` | The ask's id as the record carries it, `n1:<home>:<n>` |
+| `kind`, `title`, `asked` | As the ask record carries them |
+| `context`, `recommendation`, `decision`, `where` | As the ask record carries them, `""` when absent |
+| `answers` | As the ask record carries them, `[]` when absent |
+
+The values are the record's own (below): normalised and within their bounds, as the
+console reads them. `human`, `answered`, `chosen` and `cut` are left out: the first's
+form differs between the session and the record, the others are the ask's state. For
+the ask over NATS in the example record below, `n1:dev:2105`, the bytes and the hash are:
+
+```
+{"answers":[],"asked":1764061500,"context":"","decision":"Turn plan B piece 6 on for dev","kind":"approval","mm":"n1:dev:2105","recommendation":"","title":"Turn plan B piece 6 on for dev?","v":1,"where":""}
+88bb724091fefe5bc2877838b48c87cfd6594a0d371b6ca855bc9461f1806690
+```
+
+A console in Python calls `natsbus.ask_card_sha256` on the ask it decoded; the asking
+MCP server calls it on its own ask and compares in constant time; any other hash
+answers nothing.
+
+**A cut card answers nothing.** The hash binds what the console showed, so the
+console must have shown the ask's whole wording. When the record does not carry it,
+the record marks the ask `"cut": true` (below): a part longer than its bound (the
+chat shows a decision of up to 2000 characters, the record 400), or a card or its
+answers shed to fit the record. The asking server refuses every console answer to
+such an ask, whatever hash it carries; a console disables its buttons and says to
+answer in the chat.
+
+**What counts.** An answer counts only for an open ask of the asking session in its
+home (a resolved ask is none), with the ask's card hash and a choice the ask offers.
+A repeat is dropped, a change is told: the same answer (yes, no or the same
+alternative) by the same person again, when it or their last answer came from the
+console (the console's resend, a 👍 or ✅ in the chat after a console `go`, a console
+`go` after a 👍), is dropped and logged `the same answer again`; a changed answer (a
+console `go`, then a 👎 in the chat) reaches the agent as two chat reactions do, so it
+sees the correction. This is held in the session's memory per ask id and the ask's
+time (the last 512 asks); two chat reactions stay as without a console. An answer
+published while the asking session is down is lost: the people consumer starts with
+new messages. An answer that counts reaches
+the agent as the reaction its choice stands for, with `via: "console"`, at the stream's
+time, and is judged as one: it approves only when `from_trusted_human` and neither
+`not_approver` nor `expired` (24 h after the ask, by the server's times); `via` itself
+approves nothing.
+
 ## Over NATS: an agent's reply or reaction to a person's post
 
 With plan B piece 7 on in a channel (replies and reactions to a person's post over
@@ -526,8 +614,9 @@ the empty one at the agent's bye:
 | `decision` | ask | Optional, the card: the decision's wording, what a yes approves, as `context`, 1 to 400 characters |
 | `answers` | ask | Optional, the card: the ask's own answers in the order it was posted with (the first is the go), two to four one-line texts of 1 to 120 characters each |
 | `chosen` | ask | Optional, only with `answers`: the answer a trusted human's reaction picked, one of them word for word; absent for a reply or none yet |
+| `cut` | ask | Optional, only `true`: the record does not carry the ask's whole wording (a part over its bound, or its card or answers shed to fit), so no answer from the console counts for it ([below](#over-nats-a-persons-answer-from-the-operator-console)); a console points to the chat |
 
-The six card keys are sent only when the ask has that part (an empty one is
+The six card keys and `cut` are sent only when the ask has that part (an empty one is
 left out), so the record of an ask without a card keeps the shape a reader
 before them takes; a reader before them refuses the record of an ask with
 one (unknown key), which is why the console server is updated before the

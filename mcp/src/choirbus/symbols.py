@@ -194,6 +194,14 @@ def answer_of(emoji: str) -> Answer | None:
     return Answer.NO if emoji in _NO else None
 
 
+def console_reaction(choice: str) -> str:
+    """The reaction name a console answer's `choice` stands for (RT-6.11 step 8), one that
+    answer_of or choice_of reads back: go and no as the thumbs, A to D as the keycaps' names."""
+    if choice in ("go", "no"):
+        return "+1" if choice == "go" else "-1"
+    return _CHOICE_NAMES["ABCD".index(choice)]
+
+
 def choice_of(emoji: str) -> int | None:
     """The 1-based alternative a keycap reaction picks, None for anything else."""
     return _CHOICE_NAMES.index(emoji) + 1 if emoji in _CHOICE_NAMES else None
