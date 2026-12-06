@@ -290,7 +290,8 @@ func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identi
 	if !ok || tok == "-" {
 		return anchor, "", ErrUnbound
 	}
-	if s.brake.Holds(id.Subject, anchor, id.Owner) != "" {
+	if by := s.brake.Holds(id.Subject, anchor, id.Owner); by != "" {
+		s.logHold(by, id, anchor)
 		return anchor, "", ErrStopped
 	}
 	return anchor, tok, nil
@@ -321,10 +322,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	anchor, tok, err := s.personAnchor(ctx, h.dir, id)
 	if err != nil {
-		if errors.Is(err, ErrStopped) {
-			who = append(who, "anchor", anchor, "brake", s.brake.Holds(id.Subject, anchor, id.Owner))
-		}
-		return "", who, err
+		return "", append(who, "anchor", anchor), err
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
 	who = append(who, "person", person, "login", login)

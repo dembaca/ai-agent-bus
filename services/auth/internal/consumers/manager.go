@@ -489,23 +489,24 @@ func sameMeta(have, want map[string]string, keys ...string) bool {
 }
 
 // onlyFilters says whether an existing consumer would be the one wanted but
-// for its filters and its identity (#336: a consumer made before 0.111.0
-// carries none), both of which an update changes in place.
+// for its filters and a missing identity (#336: a consumer made before 0.111.0
+// carries none), both of which an update changes in place. A different
+// identity is no update: that consumer is made anew.
 func onlyFilters(have, want nats.ConsumerConfig) bool {
 	have.FilterSubject, have.FilterSubjects = want.FilterSubject, want.FilterSubjects
 	have.Metadata = withIdentity(have.Metadata, want.Metadata)
 	return same(have, want)
 }
 
-// withIdentity is md with the identity of want's metadata, a copy.
+// withIdentity is md, a copy, with the identity of want's metadata where md
+// has none; an identity md has is kept, so same() sees a different one.
 func withIdentity(md, want map[string]string) map[string]string {
 	out := make(map[string]string, len(md)+2)
 	for k, v := range md {
 		out[k] = v
 	}
 	for _, k := range []string{metaAnchor, metaSub} {
-		delete(out, k)
-		if v, ok := want[k]; ok {
+		if v, ok := want[k]; ok && out[k] == "" {
 			out[k] = v
 		}
 	}

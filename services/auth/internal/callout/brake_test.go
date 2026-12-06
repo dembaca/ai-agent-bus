@@ -255,6 +255,21 @@ func TestAnOlderConsumerGetsItsIdentityInPlace(t *testing.T) {
 	if !strings.Contains(c.logs.String(), "identity added") {
 		t.Errorf("no update in the log: %s", c.logs.String())
 	}
+	// Another identity is no update in place: the consumer is made anew with bob's. (The
+	// presence consumer is updated in place at every login, its metadata with it, as before.)
+	cfg := c.info("BUS", durable).Config
+	cfg.Metadata = map[string]string{"agent": agent, "owner": "bob", "anchor": "someone", "sub": "sub-someone"}
+	if _, err := c.js.UpdateConsumer("BUS", &cfg); err != nil {
+		t.Fatal(err)
+	}
+	before = c.info("BUS", durable).Created
+	if _, err := c.login("bob", host, Hello{Home: "home"}); err != nil {
+		t.Fatal(err)
+	}
+	if ci := c.info("BUS", durable); ci == nil || ci.Created.Equal(before) || ci.Config.Metadata["anchor"] != "bob" ||
+		ci.Config.Metadata["sub"] != "sub-bob" {
+		t.Fatalf("a consumer of another identity kept in place: %+v", ci)
+	}
 }
 
 // RT-6.43 step 1: the brake holds a person's console login by the `sub` and
@@ -284,6 +299,10 @@ func TestTheBrakeHoldsAConsoleLogin(t *testing.T) {
 	byName(t, true)
 	if login() == nil {
 		t.Fatal("not held by today's username while the old key counts")
+	}
+	if logs := c.logs.String(); !strings.Contains(logs, "held by the username alone") ||
+		!strings.Contains(logs, `"anchor":"ann.k","line":"sub:sub-ann"`) {
+		t.Errorf("the console's hold by name alone is not logged with the anchor and the line: %s", logs)
 	}
 	byName(t, false)
 	for _, line := range []string{"ann.k\n", "sub:sub-ann\n"} {

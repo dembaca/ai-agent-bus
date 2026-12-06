@@ -443,7 +443,11 @@ identity (#336, RT-6.39 step 4), which a rename in Keycloak does not change:
   identity's anchor and the `sub:` line to write instead.
 
 The brake holds the person's agents and, from 0.111.0, their console logins
-(RT-6.43 step 1). A line that is neither key is logged once when the file is
+(RT-6.43 step 1). **During the switch to 0.111.0**, write the anchor line too, not
+`sub:` alone: a consumer made before 0.111.0 carries no `sub` until its agent's
+next login, which a held agent never has, so the sweep finds it only by its
+owner, the anchor line; an agent already connected keeps reading until its
+credential runs out otherwise (at most 15 minutes). A line that is neither key is logged once when the file is
 read, with its line number (`line_no`), and holds nobody. It is read again
 when it changes, without a restart, and takes effect at the next issue, so
 within 15 minutes; the sweep removes the consumers every 10 s, by the anchor

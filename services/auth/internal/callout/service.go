@@ -154,7 +154,7 @@ func (s *Service) anchorOf(ctx context.Context, id token.Identity) (string, erro
 		}
 	}
 	if by := s.brake.Holds("", anchor, ""); by != "" {
-		s.log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor)
+		s.logHold(by, id, anchor)
 		return anchor, ErrStopped
 	}
 	return anchor, nil
@@ -186,12 +186,20 @@ func (s *Service) braked(ctx context.Context, id token.Identity) error {
 	if by == "" {
 		return nil
 	}
-	s.log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", known)
+	s.logHold(by, id, known)
+	return ErrStopped
+}
+
+// logHold logs a hold of the brake with the key that matched; a hold by the
+// username alone also with the identity's anchor and the line that keeps
+// holding it once the name match is gone (0.113.0). Agent and console logins
+// alike (#336).
+func (s *Service) logHold(by string, id token.Identity, anchor string) {
+	s.log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor)
 	if by == ByName {
 		s.log.Warn("emergency brake: held by the username alone; from 0.113.0 only the anchor or the sub holds",
-			"owner", id.Owner, "anchor", known, "line", subPrefix+id.Subject)
+			"owner", id.Owner, "anchor", anchor, "line", subPrefix+id.Subject)
 	}
-	return ErrStopped
 }
 
 // reconcile makes the agent's consumers and, when this login did not make or check its goals
