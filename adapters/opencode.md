@@ -88,7 +88,7 @@ options; a directory laid out by hand is named as `file:///…/out/opencode`.
 A plugin whose directory carries `build-info.json` and no option `root` or
 `CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
 <package> <environment> choirbus-mcp`, where `<python>` is what
-`uv python find --no-config --no-project --system '>=3.11'` names (never a virtual
+`uv python find --no-config --no-project --system '>=3.11,<3.15'` names (never a virtual
 environment of the workspace): `start.py` makes the commit's own
 environment once (`uv venv`; the dependencies with `uv pip install --require-hashes`;
 the MCP server itself with `--no-deps` from
@@ -100,7 +100,7 @@ check holds to the installed one) and takes the skill from the package.
 
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
 --require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
-with it), a Python 3.11 or later that `uv python find --system` finds outside a virtual
+with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a virtual
 environment (`uv python install 3.13` installs one), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
 environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to

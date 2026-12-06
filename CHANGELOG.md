@@ -321,6 +321,19 @@ before 0.5.0 are described in the git history.
   rounded up); under a minute they say the seconds (RT-6.18 row 1, RT-6.34 step 4). Found by
   walking 0.110.0's quick start.
 
+- **The first start no longer fails where uv picks Python 3.15 (#635).** The MCP server's
+  package said only `requires-python = ">=3.11"`, so on a machine whose default Python is 3.15
+  `uv run --locked` took it and, finding no pydantic-core wheel for it in the lock, tried to
+  build that package from source with Rust, which failed. The range is now `>=3.11,<3.15`, what
+  the lock has wheels for: uv takes an installed Python in it or downloads one, and replaces an
+  environment a failed first start left on 3.15. OpenCode's plugin and pi's extension look up
+  the Python for their package start with the same range (`uv python find … '>=3.11,<3.15'`),
+  since there a newer system Python failed the same way. A test reads the lock's wheels against
+  the range and holds both lookups to it, and the site's quick start names Python 3.11 to 3.14
+  among what the machine needs (OpenCode and pi need it installed). The console server's range
+  is capped the same way (`>=3.12,<3.15`) and checked against its lock alike. Found by walking
+  0.110.0's quick start.
+
 - **The bridge names the taker of a handover the crown holder from the release on (#597).**
   The bridge's 👑 on the agents' own bots, its header line check and the goal record's check
   read the plain claim order, so for up to a crown beat after a handover they showed the 👑

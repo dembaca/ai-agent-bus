@@ -656,7 +656,7 @@ test("RT-6.27 step 1: a refused package build, no uv or no git: the reason in pi
     finder.run = () => { throw new Error("No interpreter found") }
     const nopy = await run(dir, both)
     assert.deepEqual(nopy.f.registered, [])
-    assert.ok(nopy.f.box.notes.some((n) => n.includes("uv finds no Python 3.11 or later outside a virtual environment")))
+    assert.ok(nopy.f.box.notes.some((n) => n.includes("uv finds no Python 3.11 to 3.14 outside a virtual environment")))
   } finally {
     finder.run = old
   }
