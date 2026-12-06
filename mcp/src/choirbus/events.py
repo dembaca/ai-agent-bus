@@ -38,6 +38,9 @@ class ReactionEvent:
     channel_id: str
     replayed: bool = False  # RT-6.42 step 12: read back after an outage, not live
     via: str = ""  # RT-6.11 step 8: "console" for an answer from the operator console
+    # RT-6.11 step 8: a console answer's stream sequence, which keys its seen check, so a change
+    # back to an earlier answer (no, go, no) is told; a true repeat NatsPort already dropped
+    answer_seq: int = 0
 
 
 @dataclass(frozen=True)

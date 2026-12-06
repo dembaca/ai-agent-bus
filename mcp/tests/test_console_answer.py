@@ -615,6 +615,46 @@ async def test_a_console_answer_sent_twice_is_dropped_a_changed_one_told(
         await w.inbox.close()
 
 
+async def test_a_change_back_to_an_earlier_answer_is_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Fable read of #598: the inbox keys a console answer by its stream sequence, so a
+    person's change back to an earlier answer reaches the agent: no, go, no and go, no, go
+    each come whole, the last one the person's answer. A true repeat stays dropped."""
+    w = World(monkeypatch)
+    w.fake.approvers.add("bob")
+    try:
+        await w.inbox.ensure_connected()
+        for choice in ("no", "go", "no"):
+            await w.answer(choice)
+        for choice in ("go", "no", "go", "go"):
+            await w.answer(choice, anchor="bob")
+        got = await w.items()
+        assert [(e.post.user_id, i["answer"]) for e, i in got] == [
+            (person_id("dembaca"), "no"), (person_id("dembaca"), "yes"), (person_id("dembaca"), "no"),
+            (person_id("bob"), "yes"), (person_id("bob"), "no"), (person_id("bob"), "yes")]
+        assert await w.items(timeout=0.3) == []
+    finally:
+        await w.inbox.close()
+
+
+async def test_an_answer_of_no_approver_is_not_remembered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Fable read of #598: a console go of a person whose approver record is not fresh is
+    told (and judged `not_approver`), but not remembered as their answer, so the same go once
+    the record is fresh again is told, not dropped as a repeat; a repeat after that is."""
+    w = World(monkeypatch)
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", anchor="carol")
+        w.fake.approvers.add("carol")
+        await w.answer("go", anchor="carol")
+        await w.answer("go", anchor="carol")
+        got = await w.items()
+        assert [(e.post.user_id, i["answer"]) for e, i in got] == [
+            (person_id("carol"), "yes"), (person_id("carol"), "yes")]
+        assert await w.items(timeout=0.3) == []
+    finally:
+        await w.inbox.close()
+
+
 async def test_a_console_go_corrected_by_a_thumbs_down_in_the_chat_is_told(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """The review's row: a mistaken console go, then the same person's 👎 in the chat on the

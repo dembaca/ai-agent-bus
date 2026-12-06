@@ -3394,14 +3394,19 @@ class NatsPort:
             return ask
         return ask if self._own_at(ch, seq, ask) else None
 
-    def _new_answer(self, ask: natsbus.OpenAsk, anchor: str, emoji: str, via: str) -> bool:
+    def _new_answer(self, ask: natsbus.OpenAsk, anchor: str, emoji: str, via: str,
+                    approves: bool = True) -> bool:
         """RT-6.11 step 8: whether a person's answer to an open ask is told. A repeat of that
         person's last answer to it (the same yes, no or alternative, asks.answer_of and
         choice_of), when it or the last one came from the console, is not (False): the console's
         resend, or a 👍 in the chat after a console go. A changed answer is told, as two chat
         reactions are, so the agent sees a correction; chat after chat stays as without a
         console. Remembered per ask id and the ask's time, so a new ask under a reused number
-        starts afresh."""
+        starts afresh. An answer of a person who does not approve now (`approves` False: it is
+        told and judged `not_approver`) is not remembered, so the same answer once their approver
+        record is fresh again is told, not dropped as a repeat."""
+        if not approves:
+            return True
         answer = _answer_key(emoji)
         key = (ask.mm, int(ask.asked))
         held = self._answered.get(key)
@@ -3427,7 +3432,7 @@ class NatsPort:
         except Exception as exc:  # noqa: BLE001 — unknown: told, as without a console
             log.info("nats: the open asks were not read (%s)", type(exc).__name__)
             return True
-        if ask is None or self._new_answer(ask, anchor, emoji, CHAT):
+        if ask is None or self._new_answer(ask, anchor, emoji, CHAT, self._person_approves(anchor)):
             return True
         self._answer_drops.warn(REPEAT, ch, "nats: dropped a reaction on an ask in ~%s: %s", ch, REPEAT,
                                 level=logging.INFO)
@@ -3477,7 +3482,7 @@ class NatsPort:
         emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"
-        if not self._new_answer(ask, ev.anchor, emoji, CONSOLE):
+        if not self._new_answer(ask, ev.anchor, emoji, CONSOLE, self._person_approves(ev.anchor)):
             return REPEAT
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
@@ -3485,7 +3490,7 @@ class NatsPort:
         self._judge(("reaction", target, emoji, ev.anchor), ev.anchor)
         self._keep_reaction(ch, got.ask, emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
-                                        cid, via=CONSOLE))
+                                        cid, via=CONSOLE, answer_seq=ev.stream_seq))
         return ""
 
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
