@@ -1191,6 +1191,13 @@ def _parse_mark(raw: str) -> tuple[float, str, int]:
     return until, why, count
 
 
+def span_text(seconds: int) -> str:
+    """How long a grant is good for, as the login lines say it: whole minutes, or the seconds
+    under a minute (a realm's short device-code lifespan, #638), never "1 min" for 30 s."""
+    seconds = max(0, int(seconds))
+    return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min"
+
+
 # --- the outbound check (RT-6.34 step 11) ---
 
 _SEPARATORS = re.compile(r"[\W_]+")

@@ -308,7 +308,7 @@ async def test_without_the_mirror_nothing_runs_and_bus_info_says_why(
     monkeypatch.setattr(server, "_get_client", lambda: b.port)
     import json
     info = json.loads(await server.bus_info())
-    assert info["bot"] is None and info["no_bot"] == nobot.reason()
+    assert info["bot"] is None and info["no_bot"] == nobot.STATE  # #637: the state, not the refusal
     assert info["nats_name"] == NAME_ME and info["heartbeat_off"] == lease.beat_off()
     assert b.calls == []
 

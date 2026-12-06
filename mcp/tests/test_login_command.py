@@ -756,3 +756,10 @@ def test_a_code_shorter_than_eight_is_not_checked() -> None:
     eight = login.DeviceGrant(verification_uri=LINK, verification_uri_complete="", user_code=CODE,
                               expires_in=600)
     assert login.grant_in(eight, "the code is bcdf ghjk")
+
+
+@pytest.mark.parametrize(("seconds", "text"), [(30, "30 s"), (59, "59 s"), (60, "1 min"), (119, "1 min"), (600, "10 min"), (0, "0 s")])
+def test_a_grant_under_a_minute_says_its_seconds(seconds, text):
+    """#638: the login lines said "1 min" for a 30 s grant (`max(1, s // 60)`)."""
+    assert login.span_text(seconds) == text
+    assert hookapi._line_text("https://kc.example.test/device", CODE, seconds).endswith(f"good for {text}.")
