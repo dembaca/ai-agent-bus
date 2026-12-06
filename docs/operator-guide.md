@@ -762,16 +762,27 @@ the risk this adds is RISK-33 in [section 11](arc42/11-risks-and-technical-debt.
    offers the marketplace to everyone who trusts the repository. That file is one an
    agent working in the repository can write: an address changed there is a
    marketplace every contributor may add. Review its changes as code, and on managed
-   hosts pin the address (step 6).
-5. **Auto-update is your trade-off, off by default.** Claude Code leaves it off for a
-   marketplace it does not ship; then a person's `/plugin marketplace update` (or
-   turning it on under `/plugin` → Marketplaces) fetches a moved pin, and a person
-   stands between the console and their host. With `"autoUpdate": true` on the
-   managed `extraKnownMarketplaces` entry a fix reaches every host without anyone
-   acting, and so does the commit of a console taken over: nobody stands between
-   it and every host (RISK-33). Turn it on only where a faster fix is worth that;
-   `"autoUpdate": false` on the managed entry keeps it off, and Claude Code then
-   refuses the person's own toggle.
+   hosts pin the address (step 6). Give the entry in `.claude/settings.json` an
+   explicit `"autoUpdate": false`, so that copying it never switches auto-update on:
+
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "choirbus": {
+         "source": { "source": "url", "url": "https://console.example.test/marketplace.json" },
+         "autoUpdate": false
+       }
+     },
+     "enabledPlugins": { "choirbus@choirbus": true }
+   }
+   ```
+5. **Auto-update stays off: the project's rule.** Claude Code checks no signature
+   before a new plugin version loads, so an update would run whatever the
+   marketplace serves, also the commit of a console taken over (RISK-33). Updates go
+   through the console's verified pin or a deliberate reinstall: a person's
+   `/plugin marketplace update` fetches a moved pin, and a person stands between the
+   console and their host. `"autoUpdate": false` on the managed entry keeps it off,
+   and Claude Code then refuses the person's own toggle.
 6. **Pin the console's address on managed hosts.** Claude Code's managed setting
    `strictKnownMarketplaces` is an allow list of marketplace sources, set where no
    agent can write it (server-managed settings, an MDM policy or
