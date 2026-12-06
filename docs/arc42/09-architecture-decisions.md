@@ -7926,8 +7926,8 @@ a restart or a new session applies it.
    serves no marketplace (404).
 3. **The repository is a setting checked against the packages' list.**
    `CB_CONSOLE_MARKETPLACE_REPO`, `owner/repo`, taken only when it is an entry of
-   `REPOSITORIES` in `scripts/package-start.py` (today exactly
-   `dembaca/ai-agent-bus`; the repository rename adds `dembaca/choirbus` there),
+   `REPOSITORIES` in `scripts/package-start.py` (`dembaca/ai-agent-bus` and, since the
+   rename's step 4, `dembaca/choirbus`),
    compared as written; any other value stops the console's start, as a malformed pin
    setting does. The console carries its own copy of that list, and a test pins the
    two equal. An operator's typo so never points hosts at a stranger's repository,
