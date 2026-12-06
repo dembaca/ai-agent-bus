@@ -782,16 +782,30 @@ the risk this adds is RISK-33 in [section 11](arc42/11-risks-and-technical-debt.
    offers the marketplace to everyone who trusts the repository. That file is one an
    agent working in the repository can write: an address changed there is a
    marketplace every contributor may add. Review its changes as code, and on managed
-   hosts pin the address (step 6).
-5. **Auto-update is your trade-off, off by default.** Claude Code leaves it off for a
-   marketplace it does not ship; then a person's `/plugin marketplace update` (or
-   turning it on under `/plugin` → Marketplaces) fetches a moved pin, and a person
-   stands between the console and their host. With `"autoUpdate": true` on the
-   managed `extraKnownMarketplaces` entry a fix reaches every host without anyone
-   acting, and so does the commit of a console taken over: nobody stands between
-   it and every host (RISK-33). Turn it on only where a faster fix is worth that;
-   `"autoUpdate": false` on the managed entry keeps it off, and Claude Code then
-   refuses the person's own toggle.
+   hosts pin the address (step 6). A change of `autoUpdate` there to `true` is one to
+   refuse in review. Give the entry (with the default marketplace name) an explicit
+   `"autoUpdate": false`: Claude Code's default for a third-party marketplace is off
+   already, the explicit value states the rule in the file that review checks; only
+   the managed entry (step 6) locks it against a person's own toggle:
+
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "choirbus": {
+         "source": { "source": "url", "url": "https://console.example.test/marketplace.json" },
+         "autoUpdate": false
+       }
+     },
+     "enabledPlugins": { "choirbus@choirbus": true }
+   }
+   ```
+5. **Auto-update stays off: the project's rule.** Claude Code checks no signature
+   before a new plugin version loads, so an update would run whatever the
+   marketplace serves, also the commit of a console taken over (RISK-33). Updates come
+   from the console's verified pin, at a person's own update: `/plugin marketplace
+   update` fetches the moved pin, `/plugin update` installs it, and a person stands
+   between the console and their host. `"autoUpdate": false` on the managed entry keeps it off,
+   and Claude Code then refuses the person's own toggle.
 6. **Pin the console's address on managed hosts.** Claude Code's managed setting
    `strictKnownMarketplaces` is an allow list of marketplace sources, set where no
    agent can write it (server-managed settings, an MDM policy or
@@ -826,8 +840,8 @@ the risk this adds is RISK-33 in [section 11](arc42/11-risks-and-technical-debt.
 **Moving the pin** (a new tag file, new tag and commit, a restart, as above) works
 forward and back, to an older release too (one withdrawn, say). A refresh of the
 marketplace (`/plugin marketplace update`) fetches the new catalog only; the plugin's
-update, by the person (`/plugin update`, `claude plugin update choirbus@choirbus`) or
-by auto-update, installs the pinned commit, and a restart or a new session applies it.
+update, by the person (`/plugin update`, `claude plugin update choirbus@choirbus`;
+auto-update stays off, step 5), installs the pinned commit, and a restart or a new session applies it.
 
 **When the console answers 503** (`marketplace: pin not verified` or
 `marketplace: pin before v0.111.0`; `/healthz` says which), a person's refresh fails
