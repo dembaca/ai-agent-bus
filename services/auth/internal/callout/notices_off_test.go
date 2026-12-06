@@ -221,7 +221,7 @@ func TestAPersonsLoginGoesOnWithoutItsNoticesConsumer(t *testing.T) {
 	for i, login := range []string{loginToken(newHost()), loginToken(newHost())} {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		began := time.Now()
-		err := mgr.EnsurePerson(ctx, "person-ann~k", "ann~k", login, []string{"home"}, 8)
+		err := mgr.EnsurePerson(ctx, "person-ann~k", consumers.Identity{Anchor: "ann.k"}, login, []string{"home"}, 8)
 		left := ctx.Err() == nil
 		cancel()
 		if err != nil {
