@@ -99,6 +99,10 @@ others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.
 the ask's thread as a note mentioning the person, at most 5 a minute per person and the rest listed after the
 minute, every ask by name, ten a note, so
 everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
+It checks that filter at its start and hourly with the info of its own home's consumer
+(`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, its one consumer-info right): a consumer
+without it is an error in the log with the `nats consumer edit` command and a line
+`answers not noted: ~<home>` on `/healthz`; without the right, a warning naming it.
 
 ## How it starts
 

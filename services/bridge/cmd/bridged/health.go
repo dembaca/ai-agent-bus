@@ -2,7 +2,9 @@ package main
 
 import (
 	"net/http"
+	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -23,6 +25,42 @@ type health struct {
 	stuck    atomic.Int32
 	requests failing                // nil while the request scaffold is off
 	team     atomic.Pointer[string] // the team's near-limit note (#505), "" or nil while there is none
+	// the homes whose consumer is known to miss the console answers' filter
+	// (RT-6.42 step 14): named in the body, never a reason for a 503
+	mu      sync.Mutex
+	unnoted map[string]bool
+}
+
+// answersMissing is a home's FilterCheck's callback: whether its consumer
+// misses the console answers' filter, as its last check that read it found.
+func (h *health) answersMissing(home string, missing bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.unnoted == nil {
+		h.unnoted = map[string]bool{}
+	}
+	if missing {
+		h.unnoted[home] = true
+	} else {
+		delete(h.unnoted, home)
+	}
+}
+
+// unnotedLines is one line per home whose console answers are not noted,
+// sorted by name.
+func (h *health) unnotedLines() string {
+	h.mu.Lock()
+	homes := make([]string, 0, len(h.unnoted))
+	for home := range h.unnoted {
+		homes = append(homes, home)
+	}
+	h.mu.Unlock()
+	sort.Strings(homes)
+	var b strings.Builder
+	for _, home := range homes {
+		b.WriteString("answers not noted: ~" + home + "\n")
+	}
+	return b.String()
 }
 
 // teamNote is the agentbots' watch's callback: the team's usage when it is near its limit.
@@ -56,6 +94,9 @@ func (h *health) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	if s := h.team.Load(); s != nil && *s != "" {
 		b.WriteString(*s + "\n")
 	}
+	// A home's consumer without the answers' filter leaves its console answers
+	// unnoted; the home's posts still go through, so never a 503.
+	b.WriteString(h.unnotedLines())
 	status := http.StatusOK
 	if h.failed.Load() || h.stuck.Load() > 0 {
 		status = http.StatusServiceUnavailable
