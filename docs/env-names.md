@@ -539,7 +539,7 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (52)
+### The login service and authd (53)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
@@ -576,6 +576,7 @@ same rule for its STATS import (RT-6.45).
 | `CB_AUTH_CALLOUT_BURST` | `CB_AUTH_CALLOUT_BURST` | no | `internal/app/callout.go`, `internal/callout/limit.go` | new with #652: no old spelling; the most requests one source may make at once in the auth callout's limit per source, default 30 |
 | `CB_AUTH_CALLOUT_GATEWAYS` | `CB_AUTH_CALLOUT_GATEWAYS` | no | `internal/app/callout.go`, `internal/callout/limit.go` | new with #652: no old spelling; IPs and CIDRs that carry many clients (the HTTPS gateway in front of the NATS WebSocket listener, a known NAT), with 20 times the rate and burst; a wrong entry refuses the start |
 | `CB_AUTH_CALLOUT_RATE` | `CB_AUTH_CALLOUT_RATE` | no | `internal/app/callout.go`, `internal/callout/limit.go` | new with #652: no old spelling; the auth callout's requests per second and source (an IPv4 address, an IPv6 /64), default 1; `0` turns the limit off |
+| `CB_AUTH_ASKCARDS_PREFIX` | `CB_AUTH_ASKCARDS_PREFIX` | no | `internal/app/callout.go`, `internal/callout/perms.go`, `internal/consumers/streams.go` | new with #667: no old spelling; the ask cards' subject prefix (stream `ASKCARDS`, `<askcards>.<home>.<agent>.<ask seq>`), default `askcards`; must differ from the subject, presence, stats, goals and request prefixes |
 | `AUTH_LISTEN_ADDR` | `CB_AUTH_LISTEN_ADDR` | no | `internal/config/config.go` | |
 | `AUTH_LOBBY` | `CB_AUTH_LOBBY` | no | `internal/app/callout.go`; a comment in `natsbus.py` | the lobby on NATS; must equal the sessions' `CB_MM_CHANNEL`. A session without a bot gets the lobby only from here: unset, the hello's lobby is not granted, the login service logs `CB_AUTH_LOBBY is unset` (or `names another lobby`), and the session's no-bot reason names the ungranted lobby (#428) |
 | `AUTH_LOG_LEVEL` | `CB_AUTH_LOG_LEVEL` | no | `internal/config/config.go` | |

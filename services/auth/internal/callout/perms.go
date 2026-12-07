@@ -21,6 +21,7 @@ import (
 //	bot record        <presence>.bot.<agent>.v1              (the bridge's alone, RT-6.44 step 3: no agent may publish it)
 //	stats line        <stats>.<sender>                       (a part of its STATS line, stream STATS; RT-6.43)
 //	goal record       <goals>.<home>.v1                       (its home's, stream GOALS, read only; RT-6.46)
+//	ask card          <askcards>.<home>.<sender>.<ask seq>    (its open asks' full cards, only in its home, stream ASKCARDS; #667)
 //	request           <req>.<kind>.<agent>                    (history, file or header; never kept; ADR-014 phase 5)
 //	console answer    <prefix>.ans.<home>.<anchor>            (a person's answer to an ask, issue 285: no agent may publish it)
 //	reading           deliver.<agent>.<...>, only from push consumers the login
@@ -31,7 +32,10 @@ import (
 // owner named "crown", "member" or "ask" still gives a presence; the claim, the
 // membership and the ask record have 4 tokens. The ask record is one subject
 // per agent, never one per ask: an agent cannot fill the PRESENCE stream with
-// subjects of its own and push out presence, claims or account records.
+// subjects of its own and push out presence, claims or account records. The
+// ask cards are one subject per ask, so on a stream of their own (ASKCARDS,
+// #667): its own max_bytes with the oldest discarded, so a flood by one agent
+// pushes out only cards, never a presence; the agent reads none of them.
 //
 // The owner token of a presence subject is the owner from the Keycloak token's
 // preferred_username, with "." written as "~" (a NATS token holds no dot, a
@@ -54,6 +58,12 @@ type Subjects struct {
 	// <goals>.<home>.v1 for the home's crown holder, and an agent reads its
 	// home's record through the goals consumer's deliver subject.
 	Goals string
+	// AskCards is the ask cards' subject prefix (CB_AUTH_ASKCARDS_PREFIX,
+	// #667), a setting like Prefix: an agent publishes the full card of each
+	// of its open asks on <askcards>.<home>.<agent>.<ask seq>, in its home
+	// alone, and reads none; the console reads them through a person's
+	// askcards consumer.
+	AskCards string
 }
 
 // token is a NATS subject token the bus uses: no wildcards, no dots, no
@@ -88,7 +98,7 @@ func checkToken(s string) error {
 // subjects, plus presence (under its owner), memberships in every granted channel and crown
 // claims only in its home (the hello's Home, when it is granted): a guest could otherwise
 // claim the crown of a channel it only visits and block that home (RT-6.38); its one ask
-// record, in that home alone, its STATS line (RT-6.43) and its requests, which the
+// record and its ask cards (#667), in that home alone, its STATS line (RT-6.43) and its requests, which the
 // bridge answers on deliver (ADR-014 phase 5); subscribe only to its own
 // deliver subjects. Nothing else. The console's answers (<prefix>.ans.>, issue
 // 285) are denied outright besides: no allow above can match them (every
@@ -104,6 +114,7 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 		if ch == home {
 			p.Pub.Allow.Add(s.Presence + ".crown." + ch + "." + agent)
 			p.Pub.Allow.Add(s.Presence + ".ask." + ch + "." + agent)
+			p.Pub.Allow.Add(s.AskCards + "." + ch + "." + agent + ".*")
 		}
 		p.Pub.Allow.Add(s.Presence + ".member." + ch + "." + agent)
 	}

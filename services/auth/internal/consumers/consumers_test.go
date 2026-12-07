@@ -36,6 +36,10 @@ func safe(name string) map[string]any {
 		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(GoalsMaxAge), float64(1000), []any{"goals.>"}
 		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(1<<30), float64(32768), "file"
 	}
+	if name == AskCardsStream {
+		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(AskCardsMaxAge), float64(1), []any{"askcards.>"}
+		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(64<<20), float64(20480), "file"
+	}
 	return g
 }
 
@@ -46,7 +50,8 @@ func with(name string, edit func(map[string]any)) map[string]any {
 }
 
 func TestCheckStream(t *testing.T) {
-	subject := map[string]string{BusStream: "bus.>", PresenceStream: "presence.>", StatsStream: "stats.>", GoalsStream: "goals.>"}
+	subject := map[string]string{BusStream: "bus.>", PresenceStream: "presence.>", StatsStream: "stats.>", GoalsStream: "goals.>",
+		AskCardsStream: "askcards.>"}
 	for name, c := range map[string]struct {
 		stream string
 		got    map[string]any
@@ -119,6 +124,21 @@ func TestCheckStream(t *testing.T) {
 		"GOALS larger messages":   {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_msg_size"] = float64(65536) }), true},
 		"GOALS smaller messages":  {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_msg_size"] = float64(8192) }), true},
 		"GOALS in memory":         {GoalsStream, with(GoalsStream, func(g map[string]any) { g["storage"] = "memory" }), true},
+		// The ask cards (#667): a day, one card per subject, pinned as created.
+		"ASKCARDS safe":             {AskCardsStream, safe(AskCardsStream), false},
+		"ASKCARDS max_age 1 hour":   {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["max_age"] = float64(time.Hour) }), false},
+		"ASKCARDS max_age 25 hours": {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["max_age"] = float64(25 * time.Hour) }), true},
+		"ASKCARDS max_age none":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["max_age"] = float64(0) }), true},
+		"ASKCARDS keeps 2":          {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(2) }), true},
+		"ASKCARDS keeps all":        {AskCardsStream, with(AskCardsStream, func(g map[string]any) { delete(g, "max_msgs_per_subject") }), true},
+		"ASKCARDS larger messages":  {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["max_msg_size"] = float64(32768) }), true},
+		"ASKCARDS smaller messages": {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["max_msg_size"] = float64(4096) }), true},
+		"ASKCARDS in memory":        {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["storage"] = "memory" }), true},
+		"ASKCARDS no max_bytes":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["max_bytes"] = float64(-1) }), true},
+		"ASKCARDS other subject":    {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["subjects"] = []any{"presence.>"} }), true},
+		"ASKCARDS acknowledges":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["no_ack"] = false }), true},
+		"ASKCARDS allows purges":    {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["deny_purge"] = false }), true},
+		"ASKCARDS discards new":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["discard"] = "new" }), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := checkStream(c.stream, subject[c.stream], c.got)
@@ -136,6 +156,7 @@ func TestTheCreationRequestsPassTheCheck(t *testing.T) {
 		PresenceStream: {PresenceStreamJSON("presence", 0), "presence.>"},
 		StatsStream:    {StatsStreamJSON("stats", 0), "stats.>"},
 		GoalsStream:    {GoalsStreamJSON("goals", 0), "goals.>"},
+		AskCardsStream: {AskCardsStreamJSON("askcards", 0), "askcards.>"},
 	} {
 		var got map[string]any
 		if err := json.Unmarshal([]byte(c.json), &got); err != nil {
@@ -275,6 +296,45 @@ func TestTheGoalsStreamDefinition(t *testing.T) {
 	}
 	if subs, _ := got["subjects"].([]any); len(subs) != 1 || subs[0] != "gl.>" {
 		t.Errorf("subjects %v", got["subjects"])
+	}
+}
+
+// The ASKCARDS stream's creation request says what #667 says: its own subjects,
+// file storage, a day, 64 MiB with the oldest discarded (a flood by one agent
+// evicts only cards), 20 KiB per message, one card per subject.
+func TestTheAskCardsStreamDefinition(t *testing.T) {
+	var got map[string]any
+	if err := json.Unmarshal([]byte(AskCardsStreamJSON("ac", 0)), &got); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{
+		"name": "ASKCARDS", "storage": "file", "retention": "limits", "discard": "old", "no_ack": true,
+		"max_age": float64(24 * time.Hour), "max_bytes": float64(64 << 20), "max_msg_size": float64(20480),
+		"max_msgs_per_subject": float64(1), "num_replicas": float64(1), "deny_delete": true, "deny_purge": true,
+	} {
+		if got[k] != want {
+			t.Errorf("%s = %v, want %v", k, got[k], want)
+		}
+	}
+	if subs, _ := got["subjects"].([]any); len(subs) != 1 || subs[0] != "ac.>" {
+		t.Errorf("subjects %v", got["subjects"])
+	}
+	if err := json.Unmarshal([]byte(AskCardsStreamJSON("ac", 1<<20)), &got); err != nil || got["max_bytes"] != float64(1<<20) {
+		t.Errorf("max_bytes %v, %v", got["max_bytes"], err)
+	}
+}
+
+// The ASKCARDS prefix must differ from every other one (#667).
+func TestTheAskCardsPrefixMustDiffer(t *testing.T) {
+	for _, cards := range []string{"bus", "presence", "stats", "goals", "req", DeliverPrefix, "a.b", "a*"} {
+		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals", Req: "req", AskCards: cards}); err == nil {
+			t.Errorf("askcards prefix %q accepted", cards)
+		}
+	}
+	cfg := Config{Bus: "bus", Presence: "presence"}
+	cfg.defaults()
+	if cfg.AskCards != DefaultAskCardsPrefix || cfg.checkPrefixes() != nil {
+		t.Errorf("the default askcards prefix %q: %v", cfg.AskCards, cfg.checkPrefixes())
 	}
 }
 

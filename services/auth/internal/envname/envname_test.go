@@ -247,9 +247,9 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (52)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (53)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The login service and authd (52)\"")
+		t.Fatal("docs/env-names.md has no section \"The login service and authd (53)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
