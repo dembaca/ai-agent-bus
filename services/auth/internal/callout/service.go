@@ -7,6 +7,7 @@
 package callout
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
@@ -245,6 +246,7 @@ type Service struct {
 	log      *slog.Logger
 	now      func() time.Time
 	pending  chan struct{}
+	limit    *sources // the requests per source (#652, limit.go)
 
 	subMu    sync.Mutex          // guards subLocks
 	subLocks map[string]*subLock // one lock per identity while its account record is written
@@ -304,7 +306,7 @@ func (s *Service) consumerHook() Consumers {
 // may be nil only when the server sends requests unencrypted, which the
 // caller allows explicitly; brake may be nil.
 func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake *Brake, log *slog.Logger) (*Service, error) {
-	if err := cfg.check(); err != nil {
+	if err := cmp.Or(cfg.check(), cfg.Limit.check()); err != nil {
 		return nil, err
 	}
 	if pub, err := issuer.PublicKey(); err != nil || !nkeys.IsValidPublicAccountKey(pub) {
@@ -318,9 +320,13 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 	if v == nil || ch == nil || log == nil {
 		return nil, errors.New("callout: verifier, channels and logger must be set")
 	}
+	if cfg.Limit.Off {
+		log.Warn("auth callout", "event", "no limit per source",
+			"reason", "CB_AUTH_CALLOUT_RATE=0: every request reaches the token check (#652)")
+	}
 	return &Service{cfg: cfg, issuer: issuer, xkey: xkey, verifier: v, channels: ch, brake: brake,
 		log: log, now: time.Now, pending: make(chan struct{}, MaxPending),
-		aliasMu: make(chan struct{}, 1)}, nil
+		limit: newSources(cfg.Limit, log), aliasMu: make(chan struct{}, 1)}, nil
 }
 
 // Subject is where the NATS server sends auth callout requests.
@@ -385,16 +391,19 @@ func (s *Service) handle(ctx context.Context, m *nats.Msg) {
 	// What may follow the answer (plan B's records) runs with its own short
 	// context once it is sent, whatever way handle ends.
 	defer later.run(serve, &s.bg)
-	userJWT, more, err := s.authorize(ctx, req, now)
+	userJWT, more, err := s.answer(ctx, req, now)
 	who = append(who, more...)
 
 	resp := jwt.NewAuthorizationResponseClaims(req.UserNkey)
 	resp.Audience = req.Server.ID
 	resp.IssuedAt = now.Unix()
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrTooMany):
+		resp.Error = err.Error() // logged by the limit, not once per request
+	case err != nil:
 		resp.Error = err.Error()
 		s.log.Info("auth callout", append([]any{"event", "refused"}, append(who, "reason", err.Error())...)...)
-	} else {
+	default:
 		resp.Jwt = userJWT
 		s.log.Info("auth callout", append([]any{"event", "issued"}, who...)...)
 	}
@@ -413,6 +422,21 @@ func (s *Service) handle(ctx context.Context, m *nats.Msg) {
 		return
 	}
 	_ = m.Respond([]byte(out))
+}
+
+// answer is authorize behind the limit per source (#652): a source over its
+// limit is refused before the token is checked, and a refused login weighs
+// FailureWeight requests.
+func (s *Service) answer(ctx context.Context, req *jwt.AuthorizationRequestClaims, now time.Time) (string, []any, error) {
+	host := req.ClientInformation.Host
+	if !s.limit.admit(host, now) {
+		return "", nil, ErrTooMany
+	}
+	userJWT, more, err := s.authorize(ctx, req, now)
+	if err != nil {
+		s.limit.failed(host, now)
+	}
+	return userJWT, more, err
 }
 
 type afterAnswerKey struct{}

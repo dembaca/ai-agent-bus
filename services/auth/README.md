@@ -95,6 +95,29 @@ NATS hands the callout the gateway's address as the client's (the TCP peer;
 sees every WebSocket login from that one network (RISK-26, the operator guide's
 chapter 2).
 
+**The limit per source** (#652, `internal/callout/limit.go`). NATS turns every
+connect into a callout request, so once NATS faces the internet a flood of bad
+connects could fill the callout's slots (`MaxPending`) and keep real agents
+out (RISK-11). Each request first takes a token from its source's bucket: the
+client's address as NATS hands it (`client_info.host`), an IPv4 address alone,
+an IPv6 address by its /64. A source over its limit is refused with "too many
+logins from this address, try again later" before the host's signature, the
+token, the chat or the directory is touched; a refusal costs the request's
+decryption and its server signature only. A refused login takes 9 tokens more,
+so a source that only fails gets about one try per 10 s once its burst is
+spent (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`: 1/s, 30 by default; a
+host with a few dozen sessions renews each every 15 minutes, far below). At
+most 10,000 buckets are kept; when that is reached the tenth with the most
+tokens go, the full ones first, so a source in debt is the last to go and a
+spray of new addresses never resets a flooder. A refusal is logged at info once
+per source and minute, with the number refused since, else at debug. Behind
+an HTTPS gateway every WebSocket login has the gateway's address, so all
+cloud agents share one bucket: name the gateway in `CB_AUTH_CALLOUT_GATEWAYS`,
+which gives it 20 times the rate and burst and a bucket that is never evicted,
+and let the gateway limit per source itself, since only it sees the clients'
+addresses (RISK-26). The limit holds per process, like the theft guard: a
+restart forgets it.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CB_AUTH_NATS_URL` | — | the NATS server, `tls://` (plain `nats://` only on a loopback host; websockets are refused, see above); unset: no callout, health only |
@@ -109,6 +132,9 @@ chapter 2).
 | `CB_AUTH_JS_SEED_FILE`, `CB_AUTH_JS_URL` | —, `CB_AUTH_NATS_URL` | file with the user nkey seed of the service's own user in the tenant account, the only one with JetStream API rights, and its server; required with `CB_AUTH_NATS_URL`: the service makes the streams and every agent's consumers (RT-6.35) and does not start without them. That user needs only (`TestTheDocumentedMinimalRightsSuffice`): publish `$JS.API.STREAM.CREATE.<S>`, `$JS.API.STREAM.INFO.<S>`, `$JS.API.CONSUMER.*.<S>` and `$JS.API.CONSUMER.*.<S>.>` for `<S>` = `BUS`, `PRESENCE`; `$JS.FC.PRESENCE.*.*` and `$JS.FC.*.*.PRESENCE.*.*` (the bye watcher's ordered consumer answers flow control there; without it the server logs a `Publish Violation` every few seconds and the watcher stalls; the second is the form a server with the feature flag `js_ack_fc_v2` uses, `$JS.FC.<domain>.<account hash>.<stream>.…`, off in nats-server 2.15 and granted ahead of a server default that has not arrived yet); `$JS.API.STREAM.CREATE.STATS` and `$JS.API.STREAM.INFO.STATS` for the `STATS` lines (RT-6.43), and `$JS.API.CONSUMER.*.STATS` and `$JS.API.CONSUMER.*.STATS.>` for the operators' consumers on them, and `<presence>.person.*.v1` for each console login's own record (RT-6.43); for the channel directory (RT-6.39), which also holds the trust index an operator's consumers are filtered by (RT-6.43), `$JS.API.INFO`, `$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY`, `$JS.API.STREAM.INFO.KV_BUS_DIRECTORY`, `$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>`, `$KV.BUS_DIRECTORY.>`, and for its key listings `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>` and `$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*` and, for that ordered consumer's flow control, `$JS.FC.KV_BUS_DIRECTORY.*.*` and `$JS.FC.*.*.KV_BUS_DIRECTORY.*.*` (with another `CB_AUTH_DIRECTORY_BUCKET`, its name in place of `BUS_DIRECTORY`); for the attestations (RT-6.41) `$JS.API.STREAM.MSG.GET.PRESENCE` and `<presence>.attest.*.v1`; for the account records of people (RT-6.42) `<presence>.account.mattermost.*.v1`; for plan B's switches per channel (RT-6.39 step 5) `<presence>.planb.*.v1`, without which every piece stays off on the hosts (the login is not refused); for the homes' goal records (RT-6.46) `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`, `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` (without them the service starts with the goal records off, one throttled line, and makes the stream once a reload grants them); for the STATS history (RT-6.45) `$JS.API.STREAM.UPDATE.STATS` (the in-place update of an existing stream's limits) and `<stats>.import.*` (the import's lines on `<stats>.import.<bot>`), granted before an upgrade starts the service, or the start stops with an error that names the update right; for the theft notices the console shows until their owner confirms them (RT-6.34) `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`, `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`, `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>` (its bucket and each console login's consumer on it) and `$JS.FC.KV_BUS_NOTICES.*.*` and `$JS.FC.*.*.KV_BUS_NOTICES.*.*` (the flow control of the listing that keeps an owner under the cap), granted before an upgrade starts the service; without them, or without an answer from JetStream, the service starts with the console's theft notices off, logs `theft notices for the console are off: <reason>; trying again` at most every five minutes, tries again in the background, at the latest every minute, and takes the bucket once they are granted, without a restart; meanwhile the agents' notices on PRESENCE go on, the skipped writes are counted, and a person logs in without the notices consumer, which their next login makes (RT-6.35 step 6); an existing bucket with unsafe settings found at the first try still stops the start, while one found only by a later try (JetStream gave the first no answer within five seconds) keeps the console's theft notices off, is never opened and is logged as an error, at once and then at most every five minutes; subscribe `_INBOX.>` and `notice.confirm.*.*` (the owners' "Seen", which the service takes and answers none; a subscription the server refuses keeps the console's theft notices off as a missing bucket right does, since no "Seen" would be taken). The service opens a third connection, `authd-notices`, as this user for those confirmations, beside `authd` (the callout's user) and `authd-js` (this user): a NATS server that limits connections per user or account must allow one more; no new right is needed |
 | `CB_MM_STATS_CHANNEL` (also `MM_STATS_CHANNEL`) | `agents-stats` | the stats channel the STATS import reads (`authd dir stats-import`, RT-6.45), the sessions' own setting read the same way: `off`, `none`, `0`, `false` or empty turn the import off |
 | `CB_AUTH_REQUEST_TIMEOUT` | `1.5s` | bound of one request (token check, chat lookups, answer), at most 10 s; keep it below the server's callout timeout |
+| `CB_AUTH_CALLOUT_RATE` | `1` | the auth callout's requests per second and source (an IPv4 address, an IPv6 /64), 0 to 1000; `0` turns the limit off, logged as a warning at the start (see "The limit per source") |
+| `CB_AUTH_CALLOUT_BURST` | `30` | the most requests a source may make at once, 1 to 10000 |
+| `CB_AUTH_CALLOUT_GATEWAYS` | — | IP addresses and CIDR prefixes, comma-separated, that carry many clients: the HTTPS gateway in front of the NATS WebSocket listener, a known NAT. Each gets 20 times the rate and burst, keyed by its own address; a wrong entry refuses the start |
 | `CB_AUTH_BRAKE_FILE` | unset | the emergency brake (below) |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | — | the realm and the bus's client |
 | `CB_AUTH_KEYCLOAK_AUDIENCE`, `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_APPROVER_CLAIM`, `CB_AUTH_TOKEN_LEEWAY` | client id, unset, `groups`, `30s` | see the token check |
@@ -318,7 +344,8 @@ server's nonce). It needs no inbox: agents have no `_INBOX` right.
 never past the server's request's own `exp`: the request decrypts with the
 xkey, is signed by a server key that is the `server_id` it names, is meant for
 `nats-authorization-request` and has not expired (otherwise it is not
-answered); the host's signature over the nonce belongs to the nkey it names;
+answered); its source is within its limit (below; otherwise refused, before
+anything else is checked); the host's signature over the nonce belongs to the nkey it names;
 the emergency brake does not hold everyone; the token check (above),
 including the name binding; the brake does not hold this identity (its `sub`,
 its anchor, and until 0.113.0 its username). Then it grants
