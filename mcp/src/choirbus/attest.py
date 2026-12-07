@@ -188,13 +188,13 @@ def _setting(value: str | None) -> str:
 
 
 def pinned(value: str | None = None) -> Mapping[str, Ed25519PublicKey]:
-    """The pinned registrar keys by kid: MM_REGISTRAR_KEYS (or `value`);
+    """The pinned registrar keys by kid: CB_RECORD_SIGNERS (or `value`);
     entries that are no key are left out, with a warning."""
     return _parse(_setting(value))[0]
 
 
 def configured(value: str | None = None) -> bool:
-    """Whether MM_REGISTRAR_KEYS (or `value`) names any entry, a key or not.
+    """Whether CB_RECORD_SIGNERS (or `value`) names any entry, a key or not.
     A setting whose entries are all broken is pinned but not checkable: the
     signed-record paths ask this, never `pinned()`, so they fail closed, as
     with a pinned key that verifies nothing (RT-6.24 step 4)."""
@@ -202,7 +202,7 @@ def configured(value: str | None = None) -> bool:
 
 
 def keys_warning(value: str | None = None) -> str:
-    """bus_info's warning about entries of MM_REGISTRAR_KEYS that are no key;
+    """bus_info's warning about entries of CB_RECORD_SIGNERS that are no key;
     names the setting, never its value. '' when every entry is one."""
     text = _setting(value)
     if text == _CONFLICT:
