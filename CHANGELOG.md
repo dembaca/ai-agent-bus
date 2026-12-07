@@ -42,6 +42,12 @@ with "Show all asks".
 
 ### Fixed
 
+- **The outbox no longer shows in `git status`** (#648, RT-6.33, ADR-012). The directory an agent's
+  shell copies a file into for `attach` is now `.choirbus-outbox/` in the workspace, and that folder
+  brings its own `.gitignore` holding `*`, so neither a copied file nor a leftover of an older session
+  shows as untracked. The server writes into no ignore file of the repository's own. An old
+  `.mm-outbox/` is left as it is: delete it, and its line in a global gitignore can go.
+
 - **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
   #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone
   but the human: no wake for the 👑, nor for the task thread's starter, and no stop-hook

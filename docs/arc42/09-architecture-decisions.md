@@ -2783,7 +2783,8 @@ inside a tree the agent can rearrange is the hard problem, not a patch
 away. The owner decided the outbox instead.
 
 **Amendment (decided):** the server reads a file the agent names **only
-from its own outbox** — `<workspace>/.mm-outbox/<session>.<random>/`, a
+from its own outbox** — `<workspace>/.choirbus-outbox/<session>.<random>/`
+(`.mm-outbox/` before 0.113.0, #648; its parent has an ignore file of its own), a
 directory the server itself makes at its first use (an `attach` with a
 path, or `bus_info` naming it), mode 0700, **never adopted** (a fresh one per server start, opened
 `O_DIRECTORY|O_NOFOLLOW` and proven a directory of this uid and empty; a
