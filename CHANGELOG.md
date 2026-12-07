@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Changed
+
+- **The console's Asks page, three fixes from the owner's read of 2026-12-07.** An ask
+  card's Markdown headings (`#` to `######` and a space) render, also right after a line
+  of text, as in CommonMark; `#566 is open` stays text. "Chat with agent" sits below the
+  card at its left edge. While the login is too old to answer an ask (a Keycloak login of
+  at most ten minutes), "Log in again" stands in place of the answer buttons: `/v1/me`
+  says how long the login stays fresh (`login_fresh_sec`, `fresh_login`), and a
+  `login_stale` refusal turns every answer box on the page the same way. The ten-minute
+  rule is unchanged (#628).
+
 ## 0.111.0
 
 Needs: images repinned by the digests of the new packages.
