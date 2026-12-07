@@ -216,11 +216,13 @@ def _mismatch(state: State) -> str:
 
 
 def _apply(values: Mapping[str, str], env: MutableMapping[str, str]) -> None:
-    """The served values fill only the names not set by hand: a value set by hand wins."""
+    """The served values fill only the names not set by hand: a value set by hand wins. A
+    label is applied under its host setting's name (served.HOST_NAME, #671)."""
     for name in served.SERVED:
         value = values.get(name, "")
-        if value and not config.env(name, environ=env):
-            config.put(name, value, env)
+        host = served.HOST_NAME.get(name, name)
+        if value and not config.env(host, environ=env):
+            config.put(host, value, env)
 
 
 def _followed(got: _Got, corral: bool) -> tuple[str, ...]:

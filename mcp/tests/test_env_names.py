@@ -272,9 +272,65 @@ def test_no_module_reads_a_renamed_setting_past_config():
 
 def test_the_registrar_names_are_not_renamed():
     for name in ("MM_REG_SECRET", "MM_REG_SECRET_GOPASS", "MM_REGISTER_URL", "MM_REG_BOT_NAME",
-                 "MM_AGENT_PREFIX", "MM_BOT_ATTESTATION", "MM_REGISTRAR_KEYS"):
+                 "MM_AGENT_PREFIX", "MM_BOT_ATTESTATION"):
         assert config.spellings(name) == (name,)
         assert name not in config.NEW_NAME
+
+
+# --- #671: MM_REGISTRAR_KEYS became CB_RECORD_SIGNERS, its old name read for one release --
+
+KEYS_A, KEYS_B = "kid1.AAAA", "kid2.BBBB"
+
+
+def test_record_signers_is_the_new_name_of_the_registrar_keys():
+    assert config.spellings("CB_RECORD_SIGNERS") == ("CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS")
+    assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
+    assert config.GRACE == {"CB_RECORD_SIGNERS"} and config.GRACE_UNTIL == "0.114.0"
+
+
+def test_the_new_name_alone_is_read_without_a_word(monkeypatch, caplog):
+    monkeypatch.setenv("CB_RECORD_SIGNERS", KEYS_A)
+    monkeypatch.setattr(config, "_warned", set())
+    assert config.env("CB_RECORD_SIGNERS") == KEYS_A
+    assert not caplog.records
+
+
+def test_the_old_name_alone_is_read_with_one_notice_naming_the_refusing_release(monkeypatch, caplog):
+    """#671: read for one release, never refused yet; the notice says which release refuses
+    it, once per process, and never holds the value."""
+    monkeypatch.setenv("MM_REGISTRAR_KEYS", KEYS_A)
+    monkeypatch.setattr(config, "_warned", set())
+    config.check()  # the start is not refused
+    assert config.env("CB_RECORD_SIGNERS") == KEYS_A
+    assert config.env("CB_RECORD_SIGNERS") == KEYS_A
+    notes = [r.getMessage() for r in caplog.records]
+    assert notes == ["MM_REGISTRAR_KEYS is read only until 0.114.0, which refuses it: set CB_RECORD_SIGNERS instead"]
+
+
+def test_both_names_equal_say_the_old_one_can_go(monkeypatch, caplog):
+    monkeypatch.setenv("CB_RECORD_SIGNERS", KEYS_A)
+    monkeypatch.setenv("MM_REGISTRAR_KEYS", KEYS_A)
+    monkeypatch.setattr(config, "_warned", set())
+    assert config.env("CB_RECORD_SIGNERS") == KEYS_A
+    assert [r.getMessage() for r in caplog.records] == [
+        "MM_REGISTRAR_KEYS is read only until 0.114.0 and holds the same value as CB_RECORD_SIGNERS:"
+        " remove MM_REGISTRAR_KEYS"]
+
+
+def test_both_names_different_refuse_the_start_naming_no_value(monkeypatch, capsys):
+    """#671: two different key lists would leave it open whose signatures count: refused,
+    as every renamed setting's names that differ."""
+    monkeypatch.setenv("CB_RECORD_SIGNERS", KEYS_A)
+    monkeypatch.setenv("MM_REGISTRAR_KEYS", KEYS_B)
+    with pytest.raises(config.EnvConflict) as exc:
+        config.check()
+    assert str(exc.value) == ("CB_RECORD_SIGNERS, MM_REGISTRAR_KEYS are set to different values;"
+                              " set only CB_RECORD_SIGNERS")
+    with pytest.raises(SystemExit) as stop:
+        entry.main([])
+    assert stop.value.code == 1
+    err = capsys.readouterr().err
+    assert "set only CB_RECORD_SIGNERS" in err and KEYS_A not in err and KEYS_B not in err
 
 
 # --- the two settings whose emptiness means something ----------------------------------

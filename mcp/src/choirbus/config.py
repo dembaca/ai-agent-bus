@@ -14,9 +14,11 @@ as set; an unexpanded placeholder counts as unset. A value the bus writes for
 itself (INTERNAL) is still read under its old name, without a word: no person
 set it. A file the bus wrote is read by ``value``: the last line of either
 spelling wins, never a refusal. ``RENAMED`` stays as the list of the refused
-old names. The registrar's names (``MM_REG_*``, ``MM_REGISTER_URL``,
-``MM_REGISTRAR_KEYS``, ``MM_AGENT_PREFIX``, ``MM_BOT_ATTESTATION``) are not
-renamed and read as they are.
+old names. A setting renamed later (GRACE: ``MM_REGISTRAR_KEYS`` became
+``CB_RECORD_SIGNERS`` in 0.113.0, #671) is still read under its old name for
+one release, with a notice, and refused from GRACE_UNTIL on. The registrar's
+other names (``MM_REG_*``, ``MM_REGISTER_URL``, ``MM_AGENT_PREFIX``,
+``MM_BOT_ATTESTATION``) are not renamed and read as they are.
 """
 
 from __future__ import annotations
@@ -118,12 +120,22 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_KEPT_WORKDIR": ("MM_KEPT_WORKDIR",),
     "CB_SERVER_ENDED": ("MM_SERVER_ENDED",),
     "CB_SESSION_PID": ("MM_SESSION_PID",),
+    # Renamed later, its old name still read for one release (GRACE, #671).
+    "CB_RECORD_SIGNERS": ("MM_REGISTRAR_KEYS",),
 }
 # Old name -> new name.
 NEW_NAME: dict[str, str] = {old: new for new, olds in RENAMED.items() for old in olds}
 
 # Since 0.106.0 an old name of these is refused (EnvRefused), never read, except
-# for INTERNAL (docs/env-names.md, "After the fallbacks go: refuse, never ignore").
+# for INTERNAL (docs/env-names.md, "After the fallbacks go: refuse, never ignore")
+# and GRACE.
+
+# Settings renamed after 0.106.0 (docs/env-names.md, "Renamed with a grace release"): the
+# old name set alone is still read, with a notice once per process that names the release
+# that refuses it (GRACE_UNTIL); names that differ refuse as for every renamed setting.
+# CB_ENV_GRACE in cli/choirbus-lib.sh is the same set; a test holds both to it.
+GRACE = frozenset({"CB_RECORD_SIGNERS"})
+GRACE_UNTIL = "0.114.0"
 
 # Values the bus sets for itself (docs/env-names.md, "Values the bus writes for
 # itself"): an older writer of the bus may still hand them over under the old
@@ -288,17 +300,32 @@ def lookup(name: str, environ: Mapping[str, str] | None = None, *, quiet: bool =
         raise EnvConflict(f"{listed} are set to different values; set only {new}")
     first, value = found[0]
     if first != new:
-        if quiet or new in INTERNAL:
-            return value
-        raise EnvRefused(refusal(first, new, env))
+        return _old_alone(first, new, value, env, quiet)
     if quiet or new in INTERNAL or keyless_sandbox(env):
         return value
     for old, _ in found[1:]:
-        if old not in _warned:
-            _warned.add(old)
-            log.warning("%s is no longer read since %s and holds the same value as %s: remove %s",
-                        old, REMOVED_IN, new, old)
+        _warn_once(old, (f"{old} is read only until {GRACE_UNTIL} and holds the same value as {new}: remove {old}"
+                         if new in GRACE else
+                         f"{old} is no longer read since {REMOVED_IN} and holds the same value as {new}: remove {old}"))
     return value
+
+
+def _old_alone(old: str, new: str, value: str, env: Mapping[str, str], quiet: bool) -> str:
+    """lookup for an old name set without its new one: read quietly (a file of the bus's own,
+    INTERNAL), read with a notice (GRACE, #671), else refused (EnvRefused)."""
+    if quiet or new in INTERNAL:
+        return value
+    if new in GRACE:
+        _warn_once(old, f"{old} is read only until {GRACE_UNTIL}, which refuses it: set {new} instead")
+        return value
+    raise EnvRefused(refusal(old, new, env))
+
+
+def _warn_once(old: str, text: str) -> None:
+    """One warning per old name and process (names only, never a value)."""
+    if old not in _warned:
+        _warned.add(old)
+        log.warning("%s", text)
 
 
 def env(name: str, default: str = "", environ: Mapping[str, str] | None = None) -> str:

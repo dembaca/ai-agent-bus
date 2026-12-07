@@ -148,7 +148,7 @@ async def test_without_pinned_keys_the_post_holds_and_no_record_is_read(monkeypa
 
 
 async def test_a_broken_setting_mandates_nothing(monkeypatch):
-    """RT-6.26 step 8: MM_REGISTRAR_KEYS set but without a valid key is pinned but not
+    """RT-6.26 step 8: CB_RECORD_SIGNERS set but without a valid key is pinned but not
     checkable: neither the pinned post nor the record mandates, and no post is read."""
     monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
     assert mandate.signed()

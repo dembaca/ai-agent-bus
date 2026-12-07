@@ -140,6 +140,6 @@ passed; deploy it by digest.
 ## Its keys for the hosts
 
 `bridge-keygen -out <file>` writes the seed to a new file (0600) and prints the public
-key, its key id and the `MM_REGISTRAR_KEYS` entry every host pins. The seed is never
+key, its key id and the `CB_RECORD_SIGNERS` entry every host pins. The seed is never
 printed. Handing the entry out, and rotating it:
 [the operator guide](../../docs/operator-guide.md#10-what-you-hand-to-a-person).

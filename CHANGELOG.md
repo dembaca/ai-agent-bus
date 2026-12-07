@@ -27,6 +27,17 @@ before 0.5.0 are described in the git history.
   without them it starts as before, with the cards off, and tries again. Nothing publishes or
   reads the cards yet: the MCP server and the console follow in the second part of #667.
 
+### Changed
+
+- **`MM_REGISTRAR_KEYS` is now `CB_RECORD_SIGNERS`** (#671, RT-6.24, RT-6.48). The setting holds the
+  public keys a host checks the bridge's signed records against (release, ask mode, mandate, debug,
+  attestations), and its old name still named the registrar, gone since 0.106.0. The old name is still
+  read until 0.114.0, which refuses it, with a notice at each start; both names set to different values
+  refuse the start. The console's own setting is now `CB_CONSOLE_SERVE_RECORD_SIGNERS` under the same
+  rule. The console still serves the keys under the label `MM_REGISTRAR_KEYS`, which the host applies as
+  `CB_RECORD_SIGNERS`, so no host's `CB_SETTINGS_FINGERPRINT` changes. `bridge-keygen` prints a
+  `CB_RECORD_SIGNERS entry:`.
+
 ### Breaking
 
 - **The plugin's shell clients moved from `bin/` to `cli/`** (#673, ADR-019): claude.ai refuses a
@@ -52,6 +63,12 @@ with "Show all asks".
 
 ### Fixed
 
+- **The login link in a cloud session reaches the human** (#670, RT-6.34). Where the person
+  sees only the agent's replies (Claude Code on the web, OpenCode without its TUI), the skill,
+  the MCP instructions and `bus_info.login`'s new `tell_human` say to show a waiting login's
+  link and code in the agent's own reply, never on the bus. In a Claude Code cloud session
+  (`CLAUDE_CODE_REMOTE=true`), where a hook's line does not reach the person, the hooks hand
+  the line to the model to show, once per login. Elsewhere it still goes to the person alone.
 - **An ask's copy in Mattermost never loses its question** (#621). The bridge left a card out
   whole when it broke a rule, and three more ways left it out without a log line, so the copy
   showed only `🙋 @<person>`. Now a card over 16 000 characters is fitted (the debug card after
@@ -87,6 +104,12 @@ with "Show all asks".
   brings its own `.gitignore` holding `*`, so neither a copied file nor a leftover of an older session
   shows as untracked. The server writes into no ignore file of the repository's own. An old
   `.mm-outbox/` is left as it is: delete it, and its line in a global gitignore can go.
+
+- **Hooks and plugins find the running server by its file first** (#610, RT-6.17, RT-6.20, RT-6.27).
+  The turn hooks, the shell scripts and the OpenCode and pi plugins take the endpoint and key from the
+  file the session's MCP server writes, and `CB_BUS_ENDPOINT`/`CB_BUS_KEY` from the environment only
+  without one. An old corral host hook left installed set those to a dead endpoint, and the hooks
+  then reached no server and failed open.
 
 - **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
   #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone

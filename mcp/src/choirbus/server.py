@@ -1520,7 +1520,7 @@ async def bus_info() -> str:
     whose posts are marked from_trusted_human and where that came from; if the
     list is empty, approvals over the bus are off. Off the bus (no chat URL, no
     bot yet, stale copy) it says so in on_bus/reason instead of failing.
-    login: RT-6.34; never post its link or code.
+    login: RT-6.34; its link and code: in your reply if your human sees only that, never on the bus.
     """
     client: BusClient | None = None
     try:

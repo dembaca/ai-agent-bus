@@ -145,7 +145,8 @@ THEFT = ("Bus warning: Login of your agent agent-b: its Keycloak session was use
          "turn, so the bus refuses it now.")
 
 
-def _stubbed(tmp_path, script: str, login: dict, me: dict | None = None):
+def _stubbed(tmp_path, script: str, login: dict, me: dict | None = None,
+             env_extra: dict | None = None, stdin: str = "{}"):
     """Run `script` against a stub hook API whose GET /v1/login answers `login`, /v1/me `me`
     and every other GET {}; returns (output, the GET paths, the POSTs as (path, body))."""
     import os
@@ -184,9 +185,10 @@ def _stubbed(tmp_path, script: str, login: dict, me: dict | None = None):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
            "CB_MM_CHAT_URL": "http://127.0.0.1:9", "CB_MM_BOT_TOKEN": "t", "CB_MM_BOT_USER_ID": "u",
            "CB_MM_TEAM_ID": "t", "CB_MM_CHANNEL_ID": "c",
-           "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32}
+           "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32,
+           **(env_extra or {})}
     try:
-        p = subprocess.run(["bash", str(root / script)], input="{}", env=env,
+        p = subprocess.run(["bash", str(root / script)], input=stdin, env=env,
                            capture_output=True, text=True, timeout=60)
     finally:
         srv.shutdown()
@@ -218,3 +220,55 @@ def test_the_theft_warning_is_shown_at_a_turn_end(tmp_path, me):
     assert THEFT not in out.get("reason", "")
     assert "/v1/login" in gets
     assert ("/v1/notice/shown", '{"keys":["0123456789abcdef"]}') in posts
+
+
+WAITING = {"link": "https://kc.example/realms/r/device", "user_code": "ABCD-EFGH", "expires_in": 600,
+           "line": "Bus login: open https://kc.example/realms/r/device, log in and type the code ABCD-EFGH."}
+REMOTE = {"CLAUDE_CODE_REMOTE": "true"}
+
+
+@pytest.mark.parametrize("remote", [True, False], ids=["cloud", "local"])
+def test_a_cloud_sessions_start_hands_the_model_the_login_line(tmp_path, remote):
+    """#670 (RT-6.34 step 4): in a Claude Code cloud session the person sees only the agent's
+    replies, so the session start hands the model the line to show (additionalContext) beside
+    the person's systemMessage; elsewhere the model never gets it (#622)."""
+    p, _gets, posts = _stubbed(tmp_path, LINK, WAITING, env_extra=REMOTE if remote else None)
+    out = json.loads(p.stdout)
+    assert WAITING["line"] in out["systemMessage"]
+    ctx = out.get("hookSpecificOutput", {}).get("additionalContext", "")
+    if remote:
+        assert WAITING["line"] in ctx and "in your reply" in ctx and "never on the bus" in ctx
+    else:
+        assert ctx == ""
+    assert ("/v1/login/shown", "{}") in posts
+
+
+@pytest.mark.parametrize("me", [{"user_id": "u" * 26, "username": "bot"}, {}], ids=["bot", "no-bot"])
+def test_a_cloud_sessions_turn_end_hands_the_model_the_login_line(tmp_path, me):
+    """#670: the Stop hook blocks once with the line in the reason the model reads, and marks it
+    shown only after printing; in a stop its own block caused (no bot) or a second time in a turn
+    (bot) it does not block for it again, so a failing mark never loops."""
+    p, _gets, posts = _stubbed(tmp_path, "hooks/stop-inbox-check.sh", WAITING, me, env_extra=REMOTE)
+    assert p.returncode == 0, p.stderr[:300]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out.get("decision") == "block" and WAITING["line"] in out["reason"], out
+    assert "never on the bus" in out["reason"]
+    assert ("/v1/login/shown", "{}") in posts
+    if not me:
+        p, _gets, _posts = _stubbed(tmp_path, "hooks/stop-inbox-check.sh", WAITING, me, env_extra=REMOTE,
+                                    stdin='{"stop_hook_active": true}')
+        out = json.loads(p.stdout.strip().splitlines()[-1])
+        assert "decision" not in out and WAITING["line"] in out["systemMessage"]
+    else:
+        # the same turn again (the shown mark failed): the turn state holds LOGIN_HANDED
+        p, _gets, _posts = _stubbed(tmp_path, "hooks/stop-inbox-check.sh", WAITING, me, env_extra=REMOTE)
+        last = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {}
+        assert WAITING["line"] not in last.get("reason", "")
+
+
+def test_a_local_sessions_turn_end_keeps_the_line_from_the_model(tmp_path):
+    """#622 stays: outside a cloud session the line goes to the person alone."""
+    p, _gets, posts = _stubbed(tmp_path, "hooks/stop-inbox-check.sh", WAITING, {})
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert "decision" not in out and WAITING["line"] in out["systemMessage"]
+    assert ("/v1/login/shown", "{}") in posts

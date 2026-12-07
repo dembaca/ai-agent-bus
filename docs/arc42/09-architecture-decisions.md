@@ -7325,7 +7325,7 @@ serve and change.
      | `CB_LOGIN_CLIENT_ID` | the bus's client in that realm | a public client without a secret; the device login shows it anyway |
      | `CB_NATS_URL` | the NATS server's address | connecting needs a credential the login service issues after the approval, bound to the host's key |
      | `CB_RECORDS_URL` | the bridge's address for its signed records | the records are public and count only when a confirmed key verifies them |
-     | `MM_REGISTRAR_KEYS` | the bridge's public keys, which sign its records | public keys; they count only when the fingerprint of point 2 matches |
+     | `MM_REGISTRAR_KEYS` | the bridge's public keys, which sign its records (the form's label; the host applies them as `CB_RECORD_SIGNERS` since 0.113.0, #671, so the label and every fingerprint stayed) | public keys; they count only when the fingerprint of point 2 matches |
      | `CB_MM_CHAT_URL` | the Mattermost server's address | the address every member opens in a browser |
      | `CB_MM_TEAM`, `CB_MM_CHANNEL` | the names of the team and the lobby | names, no right: membership is the channel directory's |
      | `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES` | the default home and the channels that run over NATS | names again; served as the installation's default, a project's own value is set by hand |

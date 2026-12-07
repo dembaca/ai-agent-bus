@@ -117,7 +117,7 @@ def test_a_match_fills_the_names_not_set_by_hand(store):
     env = given(" " + FP.upper() + " ")  # trimmed and lowercased, as a person pastes it
     state = run(env, store, answering())
     assert state.reason == "" and hostsettings.gate() == "" and state.source == "console"
-    assert {n: env[n] for n in ALL} == ALL
+    assert {n: env[served.HOST_NAME.get(n, n)] for n in ALL} == ALL
     assert state.differs is None and state.changed == ()  # the first start: nothing confirmed before
     for name in (hostsettings.ANSWER_ENTRY, hostsettings.CONFIRMED_ENTRY):
         mode = stat.S_IMODE(os.stat(store.directory / name).st_mode)
@@ -181,7 +181,7 @@ def test_no_answer_and_a_cache_for_the_same_address_puts_the_session_on_from_the
     env = given(CB_SETTINGS_URL="https://Console.Example.org//")  # the same address, normalised
     state = run(env, store, transport)
     assert state.reason == "" and state.source == "cache" and state.unanswered
-    assert {n: env[n] for n in ALL} == ALL  # outside corral the cache holds all eleven
+    assert {n: env[served.HOST_NAME.get(n, n)] for n in ALL} == ALL  # outside corral the cache holds all eleven
     info = hostsettings.info()
     assert info["source"] == "cache" and info["cached_at"] > 0 and info["unanswered"]
 
@@ -215,7 +215,7 @@ def test_under_corral_the_cache_holds_only_the_six(store):
     env = given(CB_MM_TEAM="by-hand", **corral)
     state = run(env, store, silent())
     assert state.reason == "" and state.source == "cache"
-    assert {n: env[n] for n in SIX} == SIX
+    assert {n: env[served.HOST_NAME.get(n, n)] for n in SIX} == SIX
     assert env["CB_MM_TEAM"] == "by-hand" and not {"CB_MM_CHANNEL", "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT",
                                                     "CB_MM_PROJECT_CHANNEL"} & set(env)
     assert state.changed == ()  # a cache without the five says nothing about them
@@ -444,3 +444,33 @@ def test_the_instructions_name_the_rule_only_where_a_console_serves(monkeypatch)
     monkeypatch.setenv("CB_SETTINGS_URL", URL)
     text = server._instructions()
     assert "propose no change to CB_SETTINGS_FINGERPRINT" in text and "tell your human (RT-6.48)" in text
+
+
+# --- #671: the label MM_REGISTRAR_KEYS fills the host's CB_RECORD_SIGNERS ----------------
+
+# served.fingerprint(SIX) as release/0.113.0 computed it before the rename (ecb93774): the
+# rename keeps the form's label, so no host's CB_SETTINGS_FINGERPRINT moves.
+PINNED_FINGERPRINT = "3bc7aa512368f182ecb0205e4c44271f73316cd0e5d198fa8a27b6cd810f6092"
+
+def test_the_served_keys_fill_the_new_host_name_and_the_fingerprint_stays(tmp_path, monkeypatch):
+    """#671: the form keeps its label, so the fingerprint over today's values is the one it
+    was before the rename (pinned here); the host applies the value as CB_RECORD_SIGNERS and
+    never under the old name."""
+    assert served.KEYS == "MM_REGISTRAR_KEYS" and served.HOST_NAME == {"MM_REGISTRAR_KEYS": "CB_RECORD_SIGNERS"}
+    assert served.canonical(SIX).endswith(f"MM_REGISTRAR_KEYS={KEY}\n".encode())
+    assert served.fingerprint(SIX) == PINNED_FINGERPRINT
+    env: dict[str, str] = {}
+    hostsettings._apply(SIX, env)
+    assert env["CB_RECORD_SIGNERS"] == KEY and "MM_REGISTRAR_KEYS" not in env
+
+
+@pytest.mark.parametrize("by_hand", ["CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS"])
+def test_keys_set_by_hand_under_either_name_win(monkeypatch, caplog, by_hand):
+    """#671: a value the person set wins over the served one, under the new name or the old
+    one (read until 0.114.0)."""
+    from choirbus import config
+
+    monkeypatch.setattr(config, "_warned", set())
+    env = {by_hand: "mine"}
+    hostsettings._apply(SIX, env)
+    assert env == {by_hand: "mine", **{n: v for n, v in SIX.items() if n != "MM_REGISTRAR_KEYS"}}

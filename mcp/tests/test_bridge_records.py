@@ -12,7 +12,7 @@ from pathlib import Path
 from choirbus import attest, natsbus
 
 # The Go test's fixed seed is bytes(range(32)); this is its Ed25519 public key and
-# kid, the value a host puts into MM_REGISTRAR_KEYS.
+# kid, the value a host puts into CB_RECORD_SIGNERS.
 PUBLIC = "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
 KID = "Vkdap1RjR0wChd9d"
 # The fixed clock both sides use: 2027-01-15T08:00:00Z.

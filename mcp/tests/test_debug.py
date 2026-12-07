@@ -247,7 +247,7 @@ async def test_without_pinned_keys_nothing_is_read_and_debug_is_off(chat, monkey
     """RT-6.31 step 3: no keys, no read; bus_info says why."""
     monkeypatch.delenv(attest.KEYS_ENV)
     info = json.loads(await server.bus_info())["debug"]
-    assert info["categories"] == [] and "MM_REGISTRAR_KEYS" in info["why"]
+    assert info["categories"] == [] and "CB_RECORD_SIGNERS" in info["why"]
     assert chat.fetched_debug == []
     await _items(_event(_post(HUMAN, "hello"), "mention"))
     await server.post_message("STATUS · x")

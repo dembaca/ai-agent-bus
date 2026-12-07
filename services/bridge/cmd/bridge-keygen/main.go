@@ -1,6 +1,6 @@
 // bridge-keygen makes the bridge's own Ed25519 signing key (issue #151 step 3):
 // the seed for CB_BRIDGE_SIGNING_KEY_FILE and the public key for every host's
-// MM_REGISTRAR_KEYS.
+// CB_RECORD_SIGNERS (MM_REGISTRAR_KEYS before 0.113.0).
 //
 //	bridge-keygen -out /run/secrets/bridge-signing-key
 //
@@ -36,7 +36,7 @@ func main() {
 
 // run makes a key, writes the seed to out (which must not exist) and prints
 // what the operator needs: the public key, its kid, the file, and the
-// MM_REGISTRAR_KEYS entry. The seed is never printed.
+// CB_RECORD_SIGNERS entry. The seed is never printed.
 func run(out string, w io.Writer) error {
 	if out == "" {
 		return fmt.Errorf("-out <file> is required: the seed never goes to stdout")
@@ -58,7 +58,7 @@ func run(out string, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "file %s\n", out)
 	// The form a host pins: base64url raw public keys, comma-separated.
-	fmt.Fprintf(w, "MM_REGISTRAR_KEYS entry: %s\n", pub)
+	fmt.Fprintf(w, "CB_RECORD_SIGNERS entry: %s\n", pub)
 	return nil
 }
 

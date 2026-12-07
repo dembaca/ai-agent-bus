@@ -1506,11 +1506,30 @@ test("RT-6.20: a conflict is reported once and leaves the plugin without a bus",
   const warned: string[] = []
   const orig = console.warn
   console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(" ")) }
+  // a workspace without a file of its server: only then is the environment read (#610)
+  const bare = join(tmp, "no-server-here")
+  mkdirSync(bare, { recursive: true })
   try {
-    assert.equal(await hookApi(env, ws)("GET", "/v1/me"), null)
-    assert.equal(await hookApi(env, ws)("GET", "/v1/me"), null)
+    assert.equal(await hookApi(env, bare)("GET", "/v1/me"), null)
+    assert.equal(await hookApi(env, bare)("GET", "/v1/me"), null)
   } finally { console.warn = orig }
   assert.equal(warned.filter((m) => m.includes("CB_BUS_ENDPOINT, MM_BUS_ENDPOINT")).length, 1)
+})
+
+test("RT-6.17, #610: the server's file wins over a stale endpoint in the environment", async () => {
+  answers["/v1/me"] = { username: "live" }
+  const before = calls.length
+  // an old corral host hook's values: a dead endpoint and another key
+  const stale = { CB_BUS_ENDPOINT: "http://127.0.0.1:9", CB_BUS_KEY: "stale-key",
+                  XDG_STATE_HOME: process.env.XDG_STATE_HOME }
+  assert.deepEqual(await hookApi(stale, ws)("GET", "/v1/me"), { username: "live" })
+  assert.ok(calls.length > before)
+  // no file: the environment alone still reaches a server
+  const bare = join(tmp, "no-server-here")
+  mkdirSync(bare, { recursive: true })
+  assert.deepEqual(await hookApi({ CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY,
+                                   XDG_STATE_HOME: process.env.XDG_STATE_HOME }, bare)("GET", "/v1/me"),
+                   { username: "live" })
 })
 
 test("RT-6.20: the old relay names work end to end, and a keyless sandbox stays quiet", async () => {

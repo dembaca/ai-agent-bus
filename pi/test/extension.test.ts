@@ -528,6 +528,9 @@ test("RT-6.27 step 2: the server is found like the OpenCode plugin finds it", as
   assert.equal(busFile(env, ws), join(dir, `endpoint-${sha16(ws)}.env`))
   assert.equal(busFile(env, ws), ocBusFile(env, ws), "the same file as the OpenCode plugin's")
   assert.deepEqual(await hookApi(env, join(ws, "."))("GET", "/v1/handoff"), { context: "" })
+  // #610: the file wins over an old corral host hook's endpoint in the environment
+  const stale = { ...env, CB_BUS_ENDPOINT: "http://127.0.0.1:9", CB_BUS_KEY: "stale-key" }
+  assert.deepEqual(await hookApi(stale, ws)("GET", "/v1/handoff"), { context: "" })
   assert.equal(busRoot({}, join(REPO, "pi", "choirbus.ts")), REPO)
   assert.equal(busRoot({ CB_AGENT_BUS_ROOT: REPO }, "/nowhere/x.ts"), REPO)
   assert.equal(waitSec(), 50)

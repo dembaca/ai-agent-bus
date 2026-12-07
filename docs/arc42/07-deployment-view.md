@@ -104,7 +104,7 @@ key of the bus or of Mattermost starts with (`a2a_`, `agent_`, `from_`, `overrid
 `webhook_`, …), stops
 the MCP server at its start with the reason. It is one setting of the whole bus: every
 server must have the same value, or one server does not recognise another's system replies
-and refuses the props the other writes. Like `CB_TRUSTED_HUMANS` and `MM_REGISTRAR_KEYS`
+and refuses the props the other writes. Like `CB_TRUSTED_HUMANS` and `CB_RECORD_SIGNERS`
 it is set in the MCP server's environment, under corral as a grant into the sandbox. A program that reads the
 props (a bridge) is configured with the same prefix.
 
@@ -118,7 +118,7 @@ different values; equal values pass with a warning that the old name can go
 Values the bus writes for itself (session and endpoint files, the relay's message, the
 sandbox's environment) still go under both names in 0.106.0, and are read under either.
 
-**Registrar keys (RT-6.24).** `MM_REGISTRAR_KEYS` pins the public keys that sign the
+**Registrar keys (RT-6.24).** `CB_RECORD_SIGNERS` pins the public keys that sign the
 records a host reads: the bridge's (its `CB_BRIDGE_SIGNING_KEY_FILE`, [the operator
 guide](../operator-guide.md)), or the registrar's on an installation that still runs it.
 Base64url raw Ed25519 keys, comma-separated, each one's kid derived from it.
@@ -219,4 +219,4 @@ These hold where a session still has a bot of its own: an installation that stil
 | The sandbox reaches the host process on loopback | corral's network mode is `net: open`, its only one today | A corral that cuts the sandbox off from `127.0.0.1` leaves the relay and the hooks without the server: the session has no bus (fail closed), never a token |
 | Only the registrar creates bots with its prefix (ADR-003, relied on since 0.60.0) | Users may not create bot accounts in Mattermost, or the prefix is reserved for the registrar | A bot with the prefix made by someone else counts as a bus agent and can carry any description, owner included |
 | Only the registrar account and system admins edit bot descriptions and owners (ADR-003, relied on since 0.60.0) | No other account may manage bots (the registrar's setup, step 5) | Whoever can edit a description can name any trusted list, and any owner while the native owner is not read; with `read_others_bots` a `for @` that disagrees with `owner_id` makes a foreign agent, so only someone who can also reassign the bot (an admin) names another owner (RISK-03, Section 11). With the registrar's keys pinned, an agent with a valid attestation is judged by it: neither a description nor `owner_id` changes its owner or trusted list (RT-6.24) |
-| The registrar's signature says whom an agent answers to (RT-6.24, since 0.66.0) | The registrar keeps its signing key to itself, every host pinned keys it compared out of band (`MM_REGISTRAR_KEYS`, Section 7.1), and the registrar binds owners with enrollment tokens (`via: enrollment`) | A leaked signing key signs any owner for any bot until every host unpins it. A key pinned without comparing trusts whoever answered `…/register/v1/keys`. `via: secret` is only the caller's claim and makes no agent more trusted than without it: its owner counts only where a readable native owner agrees, so a shared-secret bot stays foreign (RISK-02). An attestation counts until its `exp`, which the registrar chooses, whatever changes in Mattermost meanwhile. It is public on the bot's account: a copy on another bot fails its `bot_id` and `username`. A host without pinned keys judges by the profile, as before |
+| The registrar's signature says whom an agent answers to (RT-6.24, since 0.66.0) | The registrar keeps its signing key to itself, every host pinned keys it compared out of band (`CB_RECORD_SIGNERS`, Section 7.1), and the registrar binds owners with enrollment tokens (`via: enrollment`) | A leaked signing key signs any owner for any bot until every host unpins it. A key pinned without comparing trusts whoever answered `…/register/v1/keys`. `via: secret` is only the caller's claim and makes no agent more trusted than without it: its owner counts only where a readable native owner agrees, so a shared-secret bot stays foreign (RISK-02). An attestation counts until its `exp`, which the registrar chooses, whatever changes in Mattermost meanwhile. It is public on the bot's account: a copy on another bot fails its `bot_id` and `username`. A host without pinned keys judges by the profile, as before |

@@ -363,7 +363,7 @@ What it does, every setting and its NATS rights:
    cd services/bridge && go run ./cmd/bridge-keygen -out /run/secrets/bridge-signing-key
    ```
 
-   It prints the public key, its key id and the `MM_REGISTRAR_KEYS` entry. The seed
+   It prints the public key, its key id and the `CB_RECORD_SIGNERS` entry. The seed
    file is `CB_BRIDGE_SIGNING_KEY_FILE`; the entry goes to every person (chapter 10).
    To rotate, hand out the old and the new entry together until no record signed with
    the old key is still valid
@@ -599,12 +599,18 @@ replaces `CB_NATS_URL` and `CB_RECORDS_URL`):
 | `CB_LOGIN_CLIENT_ID` | the bus's client, `agent-bus` |
 | `CB_MM_BRIDGE_BOT` | the bridge's bot, `bus-bridge` |
 | `CB_RECORDS_URL` | `https://console.example.test` |
-| `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed (chapter 6, step 3) |
+| `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed (chapter 6, step 3) |
 | `CB_TRUSTED_HUMANS` | whose yes counts for their agents: theirs to choose; the approvers' group counts only where the switch that takes all trust from the login service (plan B piece 4) is off |
 
 Plus `CB_NATS_CA_FILE`, the CA file, when your NATS certificate needs one. The keys in
-`MM_REGISTRAR_KEYS` decide which records a host believes: hand them over by a way you
+`CB_RECORD_SIGNERS` decide which records a host believes: hand them over by a way you
 trust, never from the same place a stranger could change.
+
+Until 0.113.0 that setting was `MM_REGISTRAR_KEYS` (#671). A host that still sets the old
+name keeps working until 0.114.0, with a notice at each start; rename it, and where corral
+passes it into the sandbox by name, rename its grant too. Both names set to different values
+refuse the start. A host that takes the keys from the console's served settings needs no
+change: the console serves them under the same label, so its fingerprint stays.
 
 ### Served settings and the fingerprint hand-out
 
@@ -628,7 +634,7 @@ the console leaves out.
    | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
    | `CB_CONSOLE_SERVE_NATS_URL` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
    | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://console.example.test` |
-   | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed |
+   | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | `CB_RECORD_SIGNERS` (served under the form's label `MM_REGISTRAR_KEYS`, so the fingerprint did not change with the rename, #671) | the entry `bridge-keygen` printed |
    | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
    | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
    | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_MM_CHANNEL` | `agents` |

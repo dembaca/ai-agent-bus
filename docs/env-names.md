@@ -63,7 +63,7 @@ The removal, in 0.106.0, by component (what each one shows:
   team, channel names, bots, features only Mattermost has) becomes
   `CB_MM_<rest>`.
 - The registrar's settings are not renamed: they go with the registrar
-  (see [Goes with the registrar](#goes-with-the-registrar-10)).
+  (see [Goes with the registrar](#goes-with-the-registrar-9)).
 - Every other `MM_` variable becomes `CB_<rest>`: NATS, the Keycloak login,
   the host, the bus itself, release keys, timings.
 - `AUTH_X` (the login service) becomes `CB_AUTH_X`, `AUTHD_X` (its command
@@ -168,7 +168,26 @@ value:
 With both names set, rule 3 of the reading rule still holds: different
 values refuse, equal values pass with one warning per process that the old
 name can go. The names of
-[Goes with the registrar](#goes-with-the-registrar-10) are not touched.
+[Goes with the registrar](#goes-with-the-registrar-9) are not touched.
+
+### Renamed with a grace release
+
+A setting renamed after the removal release keeps its old name readable for
+one release, so no host loses it on the update (#671). The old name set alone
+is read, with one notice per process that names the release that refuses it;
+both names set with different values refuse the start, as in rule 3; equal
+values pass with a notice that the old name can go. Never a value in a notice.
+
+    <OLD> is read only until 0.114.0, which refuses it: set <NEW> instead
+
+The set is `config.GRACE` (and `GRACE_UNTIL`) in the MCP server, the same as
+`CB_ENV_GRACE` and `CB_ENV_GRACE_UNTIL` in `cli/choirbus-lib.sh`, and
+`GRACE` in the console's `config.py`; tests hold them to one another. Today it
+holds one setting: `MM_REGISTRAR_KEYS` became `CB_RECORD_SIGNERS` in 0.113.0,
+the console's `CB_CONSOLE_SERVE_REGISTRAR_KEYS` became
+`CB_CONSOLE_SERVE_RECORD_SIGNERS`. The console still serves the keys under the
+form's label `MM_REGISTRAR_KEYS` (RT-6.48), which the host applies as
+`CB_RECORD_SIGNERS`, so no settings fingerprint changed with the rename.
 
 Where each component shows it (built in 0.106.0):
 
@@ -266,9 +285,9 @@ behaviour silently when ignored without weakening a protection, for example
 ephemeral key, and the session loses its name across a restart (#163). A
 session without a bot keeps `host` by default since #412. The refusal catches those too.
 
-`MM_REGISTRAR_KEYS` (the pinned registrar keys) is not on the list: it keeps
-its name and goes with the registrar (see
-[Goes with the registrar](#goes-with-the-registrar-10)).
+`MM_REGISTRAR_KEYS` (the pinned keys) is not on the list: it became
+`CB_RECORD_SIGNERS` in 0.113.0, its old name read for one release (see
+[Renamed with a grace release](#renamed-with-a-grace-release)).
 
 ### Lists of names
 
@@ -305,7 +324,7 @@ The lists, by the symbol or line that holds them:
 
 The registrar's names (`MM_REG_SECRET`, `MM_REG_SECRET_GOPASS`,
 `MM_REG_BOT_NAME` and the others of
-[Goes with the registrar](#goes-with-the-registrar-10)) keep their names, so
+[Goes with the registrar](#goes-with-the-registrar-9)) keep their names, so
 their entries in these lists stay as they are and get no new spelling.
 
 ### Values the bus writes for itself
@@ -377,7 +396,7 @@ directory in the first two tables are in `mcp/src/choirbus/`.
 A name read by several components appears in each component's table, since
 each component's pull request renames its own reads.
 
-### The MCP server and the plugin (58)
+### The MCP server and the plugin (59)
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
@@ -424,6 +443,7 @@ each component's pull request renames its own reads.
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh` | |
 | `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `client.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | |
 | `MM_STALL_SEC` | `CB_STALL_SEC` | no | `stall.py` | |
+| `MM_REGISTRAR_KEYS` | `CB_RECORD_SIGNERS` | no | `askroute.py`, `attest.py`, `client.py`, `config.py`, `debug.py`, `hostsettings.py`, `mandate.py`, `owners.py`, `release.py`, `served.py`; `cli/choirbus-lib.sh` | renamed in 0.113.0 (#671), the old name read until 0.114.0 with a notice ([Renamed with a grace release](#renamed-with-a-grace-release)); the pinned public keys of the bridge's signed records. The console serves it under the label `MM_REGISTRAR_KEYS` (RT-6.48) |
 | `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `cli/choirbus-lib.sh`; `services/auth` (`internal/app/callout.go`) | the switch: `off` (also `none`, `0`, `false` or empty) counts nothing; the parts go on NATS under the login service's stats prefix. Since 0.110.0 no host posts to or reads the channel it names (#542): the name is only the channel the login service's STATS import reads (RT-6.45) |
 | `MM_TEAM` | `CB_MM_TEAM` | yes | `client.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `client.py`, `owners.py`, `permission.py`; | Mattermost user ids |
@@ -533,7 +553,8 @@ name with `MM_` for `CB_`):
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `cli/choirbus-lib.sh`:
   `CB_ENV_DEFER`, `CB_ENV_ERR`, `CB_ENV_HOOK_WRITTEN`, `CB_ENV_INTERNAL`, `CB_ENV_NAMES`,
-  `CB_ENV_QUIET`, `CB_ENV_UNREAD` (#542), `CB_ENV_WARNED`;
+  `CB_ENV_QUIET`, `CB_ENV_UNREAD` (#542), `CB_ENV_WARNED`, `CB_ENV_GRACE` and
+  `CB_ENV_GRACE_UNTIL` (#671, the grace release);
 - not renamed, they go with the registrar: `MM_UNREG_HTTP`,
   `MM_UNREG_TOKEN_HTTP`, `MM_UNREG_WHY` (unregistering a bot) and
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
@@ -691,7 +712,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | no | same | served as `CB_LOGIN_CLIENT_ID` |
 | `CB_CONSOLE_SERVE_NATS_URL` | `CB_CONSOLE_SERVE_NATS_URL` | no | same | served as `CB_NATS_URL`; one or more `tls://` URLs, comma-separated, no empty item |
 | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_CONSOLE_SERVE_RECORDS_URL` | no | same | served as `CB_RECORDS_URL`; `https://`, as the issuer |
-| `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | no | same | served as `MM_REGISTRAR_KEYS`; every entry a key, parsed as the hosts parse `MM_REGISTRAR_KEYS` |
+| `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | no | same | served as the label `MM_REGISTRAR_KEYS`, which hosts apply as `CB_RECORD_SIGNERS`; every entry a key, parsed as the hosts parse `CB_RECORD_SIGNERS`; renamed in 0.113.0 (#671), the old name read until 0.114.0 with a notice |
 | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_CONSOLE_SERVE_MM_CHAT_URL` | yes | same | served as `CB_MM_CHAT_URL`; `https://`, as the issuer |
 | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_CONSOLE_SERVE_MM_TEAM` | yes | same | served as `CB_MM_TEAM` |
 | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_CONSOLE_SERVE_MM_CHANNEL` | yes | same | served as `CB_MM_CHANNEL` |
@@ -753,7 +774,7 @@ run set up for an older branch still runs the live NATS tests.
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |
 | `BUS_TESTRIG_REQUIRE_BUS` | `CB_TESTRIG_REQUIRE_BUS` | no | `testrig/tests/conftest.py`, `testrig/tests/test_bus_process.py` | set in `testrig.yml` |
 
-### Goes with the registrar (10)
+### Goes with the registrar (9)
 
 The owner decided on 2026-11-26 that the registrar goes soon
 ([#151](https://github.com/dembaca/choirbus/issues/151), steps 3 to 5),
@@ -772,14 +793,12 @@ with it. They need no fallback, no refusal and no new spelling in the
 | `MM_REG_BOT_NAME` | `client.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh`, `cli/choirbus-unregister.sh` | the registrar's short name of the bot; names the session file and unregisters the bot |
 | `MM_AGENT_PREFIX` | `client.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the username prefix of the registrar's bots, set from its answer (`client.py`); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
 | `MM_BOT_ATTESTATION` | `attest.py`, `session_file.py`; `cli/choirbus-lib.sh` | the registrar's signed record of the bot |
-| `MM_REGISTRAR_KEYS` | `askroute.py`, `attest.py`, `client.py`, `debug.py`, `mandate.py`, `owners.py`, `release.py`; `cli/choirbus-lib.sh` (prints an `export` line of it) | the pinned registrar keys; they also check the registrar's release record |
 
-`MM_REGISTRAR_KEYS` pins more than the registrar's bots: it also checks the
-release record the registrar serves (the update notice and its `Needs:` and
-`Withdrawn:` lines). That record moves into the bridge
-([#151](https://github.com/dembaca/choirbus/issues/151), step 4), and its
-pinned keys come with it under a new `CB_` name of their own, not through
-this rename. Until then `MM_REGISTRAR_KEYS` keeps working under its name.
+`MM_REGISTRAR_KEYS`, the pinned keys, used to be here. It pins more than the
+registrar's bots: it checks every signed record the bridge serves (the release
+record, ask mode, mandate, debug, the crown record). So it did not go with the
+registrar but became `CB_RECORD_SIGNERS` in 0.113.0 (#671), its old name read
+until 0.114.0 (see [Renamed with a grace release](#renamed-with-a-grace-release)).
 
 `MM_REGISTER_URL` likewise names more than the registrar: it is also where
 hosts read the signed records and the release record. The hosts' setting for
