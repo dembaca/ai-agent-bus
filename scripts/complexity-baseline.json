@@ -38,7 +38,6 @@
   "mcp/src/choirbus/client.py::posts_after": [16],
   "mcp/src/choirbus/client.py::session_start": [18],
   "mcp/src/choirbus/client.py::trusted_humans": [21],
-  "mcp/src/choirbus/config.py::lookup": [16],
   "mcp/src/choirbus/debug.py::_asks": [18],
   "mcp/src/choirbus/debug.py::_wake": [19],
   "mcp/src/choirbus/debug.py::attachment": [19],

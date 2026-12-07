@@ -38,6 +38,10 @@ CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 # New names nothing on a host reads any more (config.UNREAD, the same set; a test holds both
 # to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
 CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
+# Settings renamed after 0.106.0 whose old name is still read until CB_ENV_GRACE_UNTIL, with a
+# notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it, #671).
+CB_ENV_GRACE=" CB_RECORD_SIGNERS "
+CB_ENV_GRACE_UNTIL=0.114.0
 # The state folder's names under ${XDG_STATE_HOME:-~/.local/state}, newest first, and the one
 # this release writes (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME, the same names):
 # what looks for another process's file (cb_state_pick) looks in every one; `mm-agent-bus` is
@@ -101,11 +105,21 @@ cb_env() {
     for n in $also; do
       [[ "$CB_ENV_WARNED" != *" $n "* ]] || continue
       CB_ENV_WARNED+="$n "
-      cb_env_warn "${n} is no longer read since 0.106.0 and holds the same value as ${new}: remove ${n}"
+      if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
+        cb_env_warn "${n} is read only until ${CB_ENV_GRACE_UNTIL} and holds the same value as ${new}: remove ${n}"
+      else
+        cb_env_warn "${n} is no longer read since 0.106.0 and holds the same value as ${new}: remove ${n}"
+      fi
     done
     return 0
   fi
-  if [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
+  if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
+    # Renamed after 0.106.0 (#671): the old name alone is still read, with a notice.
+    if [[ "$CB_ENV_WARNED" != *" $from "* ]]; then
+      CB_ENV_WARNED+="$from "
+      cb_env_warn "${from} is read only until ${CB_ENV_GRACE_UNTIL}, which refuses it: set ${new} instead"
+    fi
+  elif [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
     if [[ "$CB_ENV_UNREAD" == *" $new "* ]]; then
       CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0, and nothing on a host replaces it: remove it"
     else
@@ -160,7 +174,7 @@ CB_ENV_NAMES=(
   "CB_LOGIN_ISSUER MM_LOGIN_ISSUER" "CB_LOGIN_NKEY MM_LOGIN_NKEY" "CB_NATS_CA_FILE MM_NATS_CA_FILE"
   "CB_NATS_MEMORY MM_NATS_MEMORY" "CB_NATS_URL MM_NATS_URL" "CB_MM_OWNER_USER_ID MM_OWNER_USER_ID"
   "CB_PROPS_PREFIX MM_PROPS_PREFIX" "CB_REMIND_MAX_SEC MM_REMIND_MAX_SEC" "CB_STALL_SEC MM_STALL_SEC"
-  "CB_MM_TYPING_SEC MM_TYPING_SEC"
+  "CB_MM_TYPING_SEC MM_TYPING_SEC" "CB_RECORD_SIGNERS MM_REGISTRAR_KEYS"
 )
 # cb_env_all: cb_env for each of them; 2 when any refuses (CB_ENV_ERR says which).
 cb_env_all() {

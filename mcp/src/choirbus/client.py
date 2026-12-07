@@ -772,7 +772,7 @@ class MattermostAdapter:
 
     async def agent_attestation(self, user_id: str) -> str | None:
         """The registrar's signed attestation of a bot (RT-6.24 step 5), read
-        from the registrar when its keys are pinned (MM_REGISTRAR_KEYS), else
+        from the registrar when its keys are pinned (CB_RECORD_SIGNERS), else
         '': without keys there is nothing to check it with. '' when the registrar
         has none, None when it cannot be read (then the description decides). Cached
         for the smaller of ATTESTATION_TTL_SEC and the record's own `exp`; an

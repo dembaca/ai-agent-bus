@@ -102,7 +102,7 @@ nor a person's event is signed: the attestation is plain JSON on
 `<bus>.ans.<home>.<anchor>` (`natsbus.decode_console_answer`). What vouches for
 each is who may publish on its subject. Signed with a key a host pins are only
 the bridge's records: mode, mandate, debug, crown, the release record and the
-bots' attestations (the bridge's own key in `MM_REGISTRAR_KEYS`,
+bots' attestations (the bridge's own key in `CB_RECORD_SIGNERS`,
 `release.record_state`). The owner's release keys sign the release tags, which
 only the console checks (`console_server/pin.py`); no host checks them. A
 release record installs nothing.

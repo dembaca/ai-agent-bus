@@ -45,7 +45,7 @@ func TestTheKeygenWritesAUsableKey(t *testing.T) {
 	if _, ok := printed["seed"]; ok {
 		t.Fatal("the seed went to stdout")
 	}
-	if ls := strings.Split(strings.TrimSpace(out.String()), "\n"); ls[len(ls)-1] != "MM_REGISTRAR_KEYS entry: "+a.Key().X {
+	if ls := strings.Split(strings.TrimSpace(out.String()), "\n"); ls[len(ls)-1] != "CB_RECORD_SIGNERS entry: "+a.Key().X {
 		t.Fatalf("last line %q", ls[len(ls)-1])
 	}
 
@@ -73,7 +73,7 @@ func TestTheKeygenNeedsANewFileAndWritesNoSeed(t *testing.T) {
 func lines(out string) map[string]string {
 	m := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		if k, v, ok := strings.Cut(line, " "); ok && !strings.Contains(k, "MM_REGISTRAR_KEYS") {
+		if k, v, ok := strings.Cut(line, " "); ok && !strings.Contains(k, "CB_RECORD_SIGNERS") {
 			m[k] = v
 		}
 	}

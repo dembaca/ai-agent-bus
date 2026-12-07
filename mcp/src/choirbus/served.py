@@ -18,7 +18,9 @@ value not served counts as empty; the keys (``MM_REGISTRAR_KEYS``) are one
 value, each entry trimmed, empty entries and duplicates dropped, sorted by
 their UTF-8 bytes and joined by commas. SHA-256 over those bytes, 64 lowercase
 hex characters. The names are the form's labels: a later rename of a setting
-keeps its label or versions the form.
+keeps its label or versions the form. So the label ``MM_REGISTRAR_KEYS`` stayed
+when the host's setting became ``CB_RECORD_SIGNERS`` (#671): the host applies it
+under HOST_NAME's name, and every fingerprint stayed as it was.
 """
 from __future__ import annotations
 
@@ -41,7 +43,10 @@ from . import release
 
 FORM = 1
 PATH = "/settings/v1"
-KEYS = "MM_REGISTRAR_KEYS"
+KEYS = "MM_REGISTRAR_KEYS"  # the form's label (#671: the host's setting is CB_RECORD_SIGNERS)
+# A label whose host setting has another name since the label was fixed (#671): the host
+# applies the served value under that name; every other label is its host setting's name.
+HOST_NAME = {KEYS: "CB_RECORD_SIGNERS"}
 # what a console may serve, in the ADR table's order (the answer's order)
 SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL", KEYS,
           "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL",

@@ -20,7 +20,7 @@ off), and my trusted humans are the last names read, else those configured.
 One without an owner is foreign (``unbound`` too), and so is a cut list
 (``+N``).
 
-With registrar keys pinned (``MM_REGISTRAR_KEYS``) an agent whose account
+With registrar keys pinned (``CB_RECORD_SIGNERS``) an agent whose account
 carries a valid attestation (RT-6.24: a pinned key signed it, for this bot id
 and username, not expired) takes its owner and trusted list from it instead
 of the description; where the two disagree the attestation wins, logged.

@@ -39,7 +39,7 @@ GOOD = {
     "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID": "choirbus",
     "CB_CONSOLE_SERVE_NATS_URL": "tls://nats.example.org:4222",
     "CB_CONSOLE_SERVE_RECORDS_URL": "https://bridge.example.org",
-    "CB_CONSOLE_SERVE_REGISTRAR_KEYS": f"{KEY1},{KEY2}",
+    "CB_CONSOLE_SERVE_RECORD_SIGNERS": f"{KEY1},{KEY2}",
     "CB_CONSOLE_SERVE_MM_CHAT_URL": "https://chat.example.org",
     "CB_CONSOLE_SERVE_MM_TEAM": "bus",
     "CB_CONSOLE_SERVE_MM_CHANNEL": "agents",
@@ -152,8 +152,8 @@ async def test_none_set_serves_an_empty_settings_object() -> None:
     ("CB_CONSOLE_SERVE_NATS_URL", "nats://nats.example.org:4222"),
     ("CB_CONSOLE_SERVE_NATS_URL", "tls://a.example.org,nats://b.example.org"),
     ("CB_CONSOLE_SERVE_NATS_URL", "tls://user:token" + "@nats.example.org"),
-    ("CB_CONSOLE_SERVE_REGISTRAR_KEYS", "not-a-key"),
-    ("CB_CONSOLE_SERVE_REGISTRAR_KEYS", f"{KEY1},broken"),
+    ("CB_CONSOLE_SERVE_RECORD_SIGNERS", "not-a-key"),
+    ("CB_CONSOLE_SERVE_RECORD_SIGNERS", f"{KEY1},broken"),
     ("CB_CONSOLE_SERVE_MM_TEAM", "bus\x1b[31m"),
     ("CB_CONSOLE_SERVE_MM_BRIDGE_BOT", "bo\x85t"),
     ("CB_CONSOLE_SERVE_LOGIN_CLIENT_ID", "x" * 4097),
@@ -494,3 +494,29 @@ def test_the_command_prints_a_value_escaped_so_no_mark_turns_it() -> None:
     answer = fingerprint.served.Answer({"CB_MM_CHAT_URL": "https://chat.‮elpmaxe.org"}, "", "", "no pin")
     out = fingerprint.report("https://console.example.org", answer)
     assert "‮" not in out and "CB_MM_CHAT_URL=https://chat.\\u202eelpmaxe.org" in out
+
+
+# --- #671: CB_CONSOLE_SERVE_RECORD_SIGNERS, the old name read until 0.114.0 ---------------
+
+def test_the_old_keys_name_is_still_served_with_a_notice(monkeypatch: pytest.MonkeyPatch,
+                                                         caplog: pytest.LogCaptureFixture) -> None:
+    """#671: the console's old name alone still serves the keys, under the form's label
+    MM_REGISTRAR_KEYS (no fingerprint moves), with one notice naming the refusing release."""
+    monkeypatch.setattr(config, "_WARNED", set())
+    settings = find(monkeypatch, CB_CONSOLE_SERVE_REGISTRAR_KEYS=f"{KEY1},{KEY2}")
+    assert dict(settings.served) == {"MM_REGISTRAR_KEYS": f"{KEY1},{KEY2}"}
+    assert ("console: CB_CONSOLE_SERVE_REGISTRAR_KEYS is read only until 0.114.0, which refuses it:"
+            " set CB_CONSOLE_SERVE_RECORD_SIGNERS instead") in caplog.text
+    assert KEY1 not in caplog.text
+
+
+def test_the_keys_under_both_console_names_differing_stop_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(config.ConfigError) as exc:
+        find(monkeypatch, CB_CONSOLE_SERVE_RECORD_SIGNERS=KEY1, CB_CONSOLE_SERVE_REGISTRAR_KEYS=KEY2)
+    assert "CB_CONSOLE_SERVE_RECORD_SIGNERS and CB_CONSOLE_SERVE_REGISTRAR_KEYS are both set" in str(exc.value)
+    assert KEY1 not in str(exc.value) and KEY2 not in str(exc.value)
+
+
+def test_the_keys_under_both_console_names_equal_are_served_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = find(monkeypatch, CB_CONSOLE_SERVE_RECORD_SIGNERS=KEY1, CB_CONSOLE_SERVE_REGISTRAR_KEYS=KEY1)
+    assert dict(settings.served) == {"MM_REGISTRAR_KEYS": KEY1}

@@ -191,7 +191,7 @@ instead: a human types `/agent-ask-mode coordinator` (or `direct`) in the home, 
 each server reads `GET <registrar>/register/v1/modes/<channel id>`
 ([arc42 §6.25 step 8](arc42/06-runtime-view.md#625-ask-routing-modes)). Since
 #151 step 3 the bridge can serve that record on the same path, signed with its
-own key, which hosts pin in `MM_REGISTRAR_KEYS` beside the registrar's.
+own key, which hosts pin in `CB_RECORD_SIGNERS` beside the registrar's.
 
 A trusted human's pinned post `mandate: 👑 of ~<home>` in a home marks the
 tasks that crown's holder posts there `mandated`; they approve nothing. With the
