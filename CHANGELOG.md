@@ -8,7 +8,7 @@ before 0.5.0 are described in the git history.
 Needs: hosts on 0.111.0 or newer first, or each person logs in again.
 Needs: CB_AUTH_CALLOUT_GATEWAYS on the login service where agents share an address.
 Needs: brake lines as anchors or subs, no username alone.
-Needs: login service on this release before the console shows full asks.
+Needs: login service on this release, its jetstream user allowed askcards, before the console shows full asks.
 Needs: bridge on this release before agents turn debug on.
 Needs: mcp server entries written by hand renamed choirbus.
 
@@ -38,8 +38,33 @@ Needs: mcp server entries written by hand renamed choirbus.
   24 hours, 20 KiB each, 64 MiB with the oldest discarded: a flood of cards pushes out only cards,
   never a presence. The login service's JetStream user needs `$JS.API.STREAM.CREATE.ASKCARDS`,
   `$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>`;
-  without them it starts as before, with the cards off, and tries again. Nothing publishes or
-  reads the cards yet: the MCP server and the console follow in the second part of #667.
+  without them it starts as before, with the cards off, and tries again. The MCP server and
+  the console use them from the second part of #667 (below).
+
+- **The console can show and answer an ask's whole wording** (#667 part
+  2, PR a; RT-6.11 step 8, RT-6.43 step 5). The MCP server publishes each open ask's full card
+  once on `<askcards>.<home>.<agent>.<seq>` (the login service's `ASKCARDS`, part 1), and takes
+  a console answer's v2 hash, which covers the whole wording, also for an ask its record cut;
+  the record's v1 hash stays refused for a cut ask. `ask_human` refuses an ask over 16 000
+  characters or one whose card would pass 20 480 bytes, and the asks file keeps each part up to
+  16 000 characters, written as UTF-8. A refused card publish is logged once and never fails
+  the ask. A publish cancelled during its flush no longer leaves a session that hears nothing:
+  the connection is given up and made anew. The console's half (PR b) reads the cards from
+  the login's own `ASKCARDS` consumer (`deliver.person.<login>.askcards`; a login service
+  without it leaves the console on the records) with a strict decoder, at most 20 per agent and
+  2000 in all. For an ask its record lists, whose card has the record's id, kind and time and
+  whose agent states release 0.113.0 or later, `/v1/asks` shows the card's whole texts with
+  `full: true` and the v2 hash, and the answer check takes that hash also for a `cut` ask;
+  otherwise the record's texts, the v1 hash and the `cut` refusal stay as before. The console
+  warns at start when `CB_AUTH_ASKCARDS_PREFIX` is not the default `askcards`, the only one
+  the console and the agents read.
+
+- **A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
+  the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page
+  with that ask unfolded, marked and scrolled to; before, the drawer's ask did nothing and the
+  panel's opened the agent. The address is `?view=asks&agent=<asker>&ask=<id>`, so a new tab or
+  a shared link opens the same. An ask no longer in the operator's view gets a short note there
+  with "Show all asks".
 
 ### Changed
 
@@ -81,39 +106,9 @@ Needs: mcp server entries written by hand renamed choirbus.
   person's `sub` or anchor alone: a line with a username that is no anchor holds nobody, so
   rewrite such lines as the anchor or `sub:<sub>` that the login service's `held by the username
   alone` log lines named (#336). The tests and the fault-run rig read `CB_TEST_NATS` and
-  `CB_NATS_SERVER` alone (#703 holds the workflows' last old names). For the release's entry, the
-  lines `Needs: hosts on 0.111.0 or newer first, or each person logs in again.`, `Needs: brake
-  lines as anchors or subs, no username alone.` and `Needs: mcp server entries written by hand
-  renamed choirbus.`
-
-**A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
-the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page
-with that ask unfolded, marked and scrolled to; before, the drawer's ask did nothing and the
-panel's opened the agent. The address is `?view=asks&agent=<asker>&ask=<id>`, so a new tab or
-a shared link opens the same. An ask no longer in the operator's view gets a short note there
-with "Show all asks".
+  `CB_NATS_SERVER` alone (#703 holds the workflows' last old names).
 
 ### Fixed
-
-- **The console can show and answer an ask's whole wording** (#667 part
-  2, PR a; RT-6.11 step 8, RT-6.43 step 5). The MCP server publishes each open ask's full card
-  once on `<askcards>.<home>.<agent>.<seq>` (the login service's `ASKCARDS`, part 1), and takes
-  a console answer's v2 hash, which covers the whole wording, also for an ask its record cut;
-  the record's v1 hash stays refused for a cut ask. `ask_human` refuses an ask over 16 000
-  characters or one whose card would pass 20 480 bytes, and the asks file keeps each part up to
-  16 000 characters, written as UTF-8. A refused card publish is logged once and never fails
-  the ask. A publish cancelled during its flush no longer leaves a session that hears nothing:
-  the connection is given up and made anew. The console's half (PR b) reads the cards from
-  the login's own `ASKCARDS` consumer (`deliver.person.<login>.askcards`; a login service
-  without it leaves the console on the records) with a strict decoder, at most 20 per agent and
-  2000 in all. For an ask its record lists, whose card has the record's id, kind and time and
-  whose agent states release 0.113.0 or later, `/v1/asks` shows the card's whole texts with
-  `full: true` and the v2 hash, and the answer check takes that hash also for a `cut` ask;
-  otherwise the record's texts, the v1 hash and the `cut` refusal stay as before. The console
-  warns at start when `CB_AUTH_ASKCARDS_PREFIX` is not the default `askcards`, the only one
-  the console and the agents read. For the
-  release's entry, the line `Needs: login service on this release before the console shows full
-  asks.`
 
 - **A refusal's reason reaches the agent** (#702). The NATS port's own refusals came through as
   `NatsPortError (details hidden: the message may carry a credential)` whenever their text held a
@@ -207,9 +202,9 @@ with "Show all asks".
   from before the home went over NATS that is not its own open ask, instead of answering as if
   it had closed it.
 
-**The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
+- **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
 
-**The bridge runs the link guard on everything it mirrors:** a NATS client that skips the MCP server's guard can no longer put a link that is not what it shows into Mattermost; the mirror writes it out as label plus full ASCII URL, as the MCP server does (RT-6.15 step 4, #627, #606). It covers posts and replies under any bot, an ask's card, relayed DMs and permission prompts, and runs before the bridge links post ids, so its own permalinks stay. Both guards run the same cases (`tests/vectors/links.json`); the bridge makes a host name ASCII with `golang.org/x/net/idna` (a new dependency, v0.63.0). Also fixed in both guards: a destination like `(<x)` that opens an angle bracket and never closes it keeps its `<` (written `%3C`) instead of losing its first and last character. Both guards are linear on hostile input: a 64 KiB text of `[a](` repeated, of backticks or of backslashes took seconds to minutes in the MCP server and up to seconds in the bridge, and now takes milliseconds on both; where a label has several ends, both take the one the pattern's backtracking tried first (the first `]` behind an even number of backslashes, else the last behind an odd number), so a text with `\\]` may now read differently on the bridge than before. Reference-link usages gain at most 16 384 characters per text in both guards (a long definition used thousands of times would grow the output quadratically in the bridge's memory); past it a usage is its label and `(link removed)`.
+- **The bridge runs the link guard on everything it mirrors:** a NATS client that skips the MCP server's guard can no longer put a link that is not what it shows into Mattermost; the mirror writes it out as label plus full ASCII URL, as the MCP server does (RT-6.15 step 4, #627, #606). It covers posts and replies under any bot, an ask's card, relayed DMs and permission prompts, and runs before the bridge links post ids, so its own permalinks stay. Both guards run the same cases (`tests/vectors/links.json`); the bridge makes a host name ASCII with `golang.org/x/net/idna` (a new dependency, v0.63.0). Also fixed in both guards: a destination like `(<x)` that opens an angle bracket and never closes it keeps its `<` (written `%3C`) instead of losing its first and last character. Both guards are linear on hostile input: a 64 KiB text of `[a](` repeated, of backticks or of backslashes took seconds to minutes in the MCP server and up to seconds in the bridge, and now takes milliseconds on both; where a label has several ends, both take the one the pattern's backtracking tried first (the first `]` behind an even number of backslashes, else the last behind an odd number), so a text with `\\]` may now read differently on the bridge than before. Reference-link usages gain at most 16 384 characters per text in both guards (a long definition used thousands of times would grow the output quadratically in the bridge's memory); past it a usage is its label and `(link removed)`.
 
 ### Security
 
@@ -237,8 +232,7 @@ with "Show all asks".
   Before the rollout, read the `client_host` values in the login service's `issued` lines:
   every address that carries many agents (the HTTPS gateway in front of the WebSocket
   listener, a load balancer that source-NATs, a shared NAT) goes into
-  `CB_AUTH_CALLOUT_GATEWAYS`, or those agents share one bucket of 30. For the release's
-  entry, the line `Needs: CB_AUTH_CALLOUT_GATEWAYS on the login service where agents share an address.`
+  `CB_AUTH_CALLOUT_GATEWAYS`, or those agents share one bucket of 30.
 
 ## 0.112.0
 
