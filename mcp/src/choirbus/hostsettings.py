@@ -363,6 +363,12 @@ def console_source() -> str:
     return "host" if _state.derived_used else "host, not used"
 
 
+def served_source() -> str:
+    """Where this start's served values came from, for bushost.fill: `cache` when the
+    console did not answer and the cache was read, else `console`."""
+    return "cache" if _state.source == "cache" else "console"
+
+
 def note() -> str:
     """The session start's line while the gate is closed (hookapi.start_notes); no value."""
     if not _state.reason:

@@ -10,7 +10,7 @@ import pytest
 
 from choirbus import bushost, config, entry, hostsettings, keystore, sandbox, served
 
-from test_hostsettings import ALL, FP, answering, body, never
+from test_hostsettings import ALL, FP, answering, body, never, silent
 
 HOST = "bus.example.org"
 
@@ -31,7 +31,7 @@ def boot(env: dict[str, str], store: keystore.HostFile, transport: httpx.BaseTra
     """entry.main's order: CB_HOST checked, the console's settings, then the fill."""
     bushost.start(env)
     state = hostsettings.start(env, store=store, transport=transport)
-    bushost.fill(env, console=hostsettings.console_source())
+    bushost.fill(env, console=hostsettings.console_source(), served=hostsettings.served_source())
     return state
 
 
@@ -85,10 +85,10 @@ def test_the_entry_point_checks_the_name_then_settings_then_fills(monkeypatch):
     monkeypatch.setattr(sandbox, "_old_host", "")
     monkeypatch.setattr(bushost, "start", lambda: order.append("host"))
     monkeypatch.setattr(hostsettings, "start", lambda: order.append("settings") or hostsettings.State())
-    monkeypatch.setattr(bushost, "fill", lambda console: order.append(f"fill:{console}"))
+    monkeypatch.setattr(bushost, "fill", lambda console, served: order.append(f"fill:{console}:{served}"))
     monkeypatch.setattr(server, "main", lambda: order.append("server"))
     entry.main([])
-    assert order == ["host", "settings", "fill:", "server"]
+    assert order == ["host", "settings", "fill::console", "server"]
 
 
 # --- the order: hand, console, host (RT-6.49 step 2) -----------------------------------
@@ -132,6 +132,25 @@ def test_a_console_set_by_hand_is_fetched_and_its_values_come_before_the_name(st
     assert env["CB_NATS_URL"] == ALL["CB_NATS_URL"] and env["CB_RECORDS_URL"] == ALL["CB_RECORDS_URL"]
     assert bushost.info() == {"name": HOST, "CB_NATS_URL": "console", "CB_RECORDS_URL": "console",
                               "CB_SETTINGS_URL": "hand"}
+
+
+def test_a_value_from_the_console_s_cache_is_named_cache(store):
+    env = {"CB_HOST": HOST, "CB_SETTINGS_URL": "https://console.example.org",
+           "CB_SETTINGS_FINGERPRINT": FP}
+    boot(dict(env), store, answering())  # a fresh answer fills the cache
+    env2 = dict(env)
+    state = boot(env2, store, silent())
+    assert state.source == "cache" and not state.reason
+    assert bushost.info()["CB_NATS_URL"] == "cache" and bushost.info()["CB_RECORDS_URL"] == "cache"
+
+
+def test_with_a_fingerprint_the_name_fills_what_the_console_left_out(store):
+    served_ = {k: v for k, v in ALL.items() if k != "CB_RECORDS_URL"}
+    env = {"CB_HOST": HOST, "CB_SETTINGS_FINGERPRINT": served.fingerprint(served_)}
+    state = boot(env, store, answering(body(served_)))
+    assert state.source == "console" and not state.reason
+    assert env["CB_NATS_URL"] == ALL["CB_NATS_URL"] and env["CB_RECORDS_URL"] == f"https://{HOST}"
+    assert bushost.info()["CB_NATS_URL"] == "console" and bushost.info()["CB_RECORDS_URL"] == "host"
 
 
 # --- the derived console address (RT-6.49 step 3) --------------------------------------

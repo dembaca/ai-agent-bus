@@ -91,10 +91,12 @@ def start(environ: Mapping[str, str] | None = None) -> State:
     return _state
 
 
-def fill(environ: MutableMapping[str, str] | None = None, *, console: str = "") -> State:
+def fill(environ: MutableMapping[str, str] | None = None, *, console: str = "",
+         served: str = "console") -> State:
     """After the console's settings (entry.main): the derived NATS and records addresses
     fill the names still unset; `console` is how the console address was used
-    (hostsettings.console_source). Records each address's source for bus_info."""
+    (hostsettings.console_source), `served` where a served value came from (`console`
+    or `cache`, hostsettings.served_source). Records each address's source for bus_info."""
     env = os.environ if environ is None else environ
     got = derived(env)
     sources: dict[str, str] = {}
@@ -102,7 +104,7 @@ def fill(environ: MutableMapping[str, str] | None = None, *, console: str = "") 
         if name in _state.hand:
             sources[name] = "hand"
         elif config.env(name, environ=env):
-            sources[name] = "console"
+            sources[name] = served
         elif got is not None:
             config.put(name, got.value(name), env)
             sources[name] = "host"

@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> None:
     if why := hostsettings.start().reason:
         print(f"choirbus: settings: {why}", file=sys.stderr, flush=True)
     # Then CB_HOST fills the bus's addresses still unset: hand, console, host (RT-6.49 step 2).
-    bushost.fill(console=hostsettings.console_source())
+    bushost.fill(console=hostsettings.console_source(), served=hostsettings.served_source())
     serve()
 
 
