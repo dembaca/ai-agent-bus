@@ -42,6 +42,12 @@ with "Show all asks".
 
 ### Fixed
 
+- **A session without a bot starts without `CB_MM_CHAT_URL`** (#612, RT-6.18 step 13). A session whose
+  home, guest channels and lobby all run over NATS and that has no bot token no longer refuses to start
+  without the chat URL. It never calls Mattermost: every such request is refused before it is made,
+  post ids stay plain text, and the registrar's records are read only from `MM_REGISTER_URL` or the
+  bridge (`CB_RECORDS_URL`). A session that needs a bot still needs the URL.
+
 - **The outbox no longer shows in `git status`** (#648, RT-6.33, ADR-012). The directory an agent's
   shell copies a file into for `attach` is now `.choirbus-outbox/` in the workspace, and that folder
   brings its own `.gitignore` holding `*`, so neither a copied file nor a leftover of an older session
