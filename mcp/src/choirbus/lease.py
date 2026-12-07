@@ -315,7 +315,9 @@ class CrownView:
     with a pending take), None otherwise; takers: the other candidates whose take is pending, in
     claim order (the earliest take first: a take claim moves behind); handed_by: the standing
     holder of a young handover naming this session, pending take or not ('' none; ADR-007
-    amendment 2 point 3, the hand-back)."""
+    amendment 2 point 3, the hand-back); awaited: the holder is the taker a release named whose
+    take has not landed yet (#618: it holds the view for at most two crown beats, its own server
+    arms no 👑 until it takes), '' otherwise."""
 
     me: str
     holder: str = ""
@@ -329,10 +331,17 @@ class CrownView:
     handover: tuple[str, str, float] | None = None
     takers: tuple[str, ...] = ()
     handed_by: str = ""
+    awaited: str = ""
 
     @property
     def mine(self) -> bool:
         return bool(self.me) and self.holder == self.me
+
+    @property
+    def held(self) -> bool:
+        """This session holds the crown and may wear it: the view names it, and not only as the
+        taker a release named whose take has not landed (#618: its take arms the 👑)."""
+        return self.mine and self.awaited != self.me
 
 
 class NatsSource(Protocol):
@@ -618,7 +627,7 @@ def _note_view(state: NatsState) -> bool:
     lease (the crown's read of 6bf1cb90)."""
     global _nats_mine_at, _nats_mine_mono, _nats_other_seen
     view = state.view
-    mine = bool(view is not None and view.mine)
+    mine = bool(view is not None and view.held)
     age = _echo_age() if mine else 0.0
     _nats_mine_at = time.time() - age if mine else 0.0
     _nats_mine_mono = time.monotonic() - age if mine else 0.0
@@ -983,7 +992,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         _save_coord(uid, 0, kept.get("PENDING", 0), kept.get("YIELD_UNTIL", 0), "")
         crown = 0
     nats = nats_state() if is_nats_home(client.work_channel_name) else None
-    if nats is not None and crown > now and nats.kind == "ok" and nats.view is not None and not nats.view.mine:
+    if nats is not None and crown > now and nats.kind == "ok" and nats.view is not None and not nats.view.held:
         # RT-6.38: the NATS view says another agent holds it: the mirror ends here.
         kept = _coord(uid)
         _save_coord(uid, 0, kept.get("PENDING", 0), kept.get("YIELD_UNTIL", 0), "")
@@ -1735,11 +1744,11 @@ def _nats_hold_track(view: CrownView) -> None:
     """A new hold (the view turned mine) starts clean: no self-yield done, no post still owed
     a receipt from an earlier hold (an old entry would trigger a late yield)."""
     global _nats_hold, _nats_yielded
-    if view.mine and not _nats_hold:
+    if view.held and not _nats_hold:
         _nats_yielded = False
         hold_began()
-    _nats_hold = view.mine
-    if not view.mine:
+    _nats_hold = view.held
+    if not view.held:
         _nats_yielded = False
 
 
@@ -1793,7 +1802,7 @@ async def nats_beat(client: ChatPort) -> None:
             view = state.view
             await _nats_moves(client, uid, view)  # ADR-007 amendment 2 point 2, before the hold resets
             _nats_hold_track(view)
-            if not view.mine:
+            if not view.held:
                 return
             rows = _at_home(await _rows(client, await home_id(client), client.work_channel_name), client.work_channel_name)
             links = await _linked_owned(client, source, rows)
@@ -1883,14 +1892,14 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
             _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
         await _claim_again(source, name, left=True)
         _stepped_aside.add(view.handover)  # only once the claim is out: a failed one is tried again
-        if view.mine or _coord(uid).get("CROWN_UNTIL", 0) > now:
+        if view.held or _coord(uid).get("CROWN_UNTIL", 0) > now:
             _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
             await _render(client)
         log.info("crown: stepped aside for the handover to %s (RT-6.38)", view.handover[1])
         return ""
     state_file = _coord(uid)
     crown, yield_until = state_file.get("CROWN_UNTIL", 0), state_file.get("YIELD_UNTIL", 0)
-    if view.mine:
+    if view.held:
         if _nats_reachable(rows, uid) and yield_until <= now and crown <= now:
             await arm()
         await _nats_holder_checks(client, source, uid, name, view, rows, links)
@@ -1951,7 +1960,7 @@ async def note_handover(client: ChatPort, names: Sequence[str], channel_id: str)
         if channel_id and channel_id != cid:
             return ""
         state = nats_state()
-        if state.kind != "ok" or state.view is None or not state.view.mine:
+        if state.kind != "ok" or state.view is None or not state.view.held:
             return ""
         _handover_to = None
         if not names:
@@ -2114,7 +2123,7 @@ async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
     if not view.holder or _handover_elsewhere(view):
         return  # none, or a handover to another one pending: the claims have not settled (#539)
     me = crownmove.Agent(view.me, view.me)
-    if not view.mine:
+    if not view.held:
         holder = crownmove.Agent(view.holder, view.holder)
         if crownmove.lost(view.me, holder):
             _to_tell.append((False, False, me, holder, _why_mine(uid, view)))
@@ -2235,7 +2244,7 @@ async def _take_nats(source: NatsSource, name: str, view: CrownView, rows: list[
     handover a release already named it in (#588); pending otherwise: the claim order cannot be
     overtaken. While a handover to another agent counts, that taker holds the view (#588): the
     answer names it as the one the crown is being handed to, and no 👑 is set."""
-    if view.mine:
+    if view.held:
         await arm()
         return "taken"
     holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None) if view.holder else None
@@ -2252,7 +2261,7 @@ async def _take_nats(source: NatsSource, name: str, view: CrownView, rows: list[
         # agent once the holder's release names it
         await source.claim(name, take=True)
         now = nats_state()
-        if now.kind == "ok" and now.view is not None and now.view.mine:  # a release named it before
+        if now.kind == "ok" and now.view is not None and now.view.held:  # a release named it before
             await arm()
             return "taken"
     return (f"pending: {who}; your take is marked: the crown comes to you once the holder releases "
@@ -2276,7 +2285,7 @@ async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: Cr
     claim moves behind every other; one naming an agent (`to`, the HANDOVER's, the earliest pending
     take, the one that held it before a move) makes the claims ahead of it step aside while its
     take is pending; the agent it held it before marks its take on seeing it (_nats_hand_back)."""
-    if not view.mine:
+    if not view.held:
         return "not held by you: nothing to release"
     others = [c for c in view.candidates if c != view.me]
     target, note = _nats_target(source, view, rows, links, to)
@@ -2286,6 +2295,9 @@ async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: Cr
                            left=bool(others))
     if not others:
         return "released; no other fresh claim here, the crown stays with you"
+    # #618: the crown leaves here, as on the Mattermost path; without the line the log still held
+    # it, so a crown that came back before the beat noted it lapsed wrote no `gained` (crownlog)
+    crownlog.note("lost", "release")
     _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
     await _render(client)
     if target and view.member:
@@ -2333,7 +2345,7 @@ def _hand_back_due_nats(view: CrownView) -> bool:
     moved to (crownmove.went_to): it takes the crown back (point 3)."""
     back = crownmove.went_to()
     return bool(view.handed_by and back is not None and back.key == view.handed_by
-                and view.member and not view.take_pending and not view.mine)
+                and view.member and not view.take_pending and not view.held)
 
 
 async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> None:
@@ -3147,7 +3159,7 @@ def _nats_arm_due(uid: str) -> bool:
     if state.kind == "ok" and state.view is not None and (_step_aside_due(state.view)
                                                           or _hand_back_due_nats(state.view)):
         return True
-    if state.kind != "ok" or state.view is None or not state.view.mine:
+    if state.kind != "ok" or state.view is None or not state.view.held:
         return False
     coord = _coord(uid)
     judged, _ = _judged(uid)

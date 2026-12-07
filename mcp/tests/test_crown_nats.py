@@ -10,6 +10,7 @@ the Mattermost election beside the NATS candidates under one rule.
 import json
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1148,7 +1149,8 @@ async def test_without_a_handover_that_counts_the_claim_order_decides(w: World, 
         await _three(w, {NAME_ME: 5, NAME_A: 9, NAME_B: 8})
         w.fake.claims[HOME][NAME_ME] = (5, w.fake.server_now - natsbus.TAKE_PENDING_SEC - 100)
         _take(w, NAME_B, 8, w.fake.server_now - natsbus.TAKE_PENDING_SEC)
-        w.fake.handovers[HOME] = (NAME_A, NAME_B, w.fake.server_now)
+        # past the bound: before it, agent-b, with no claim since the release, holds the view (#618)
+        w.fake.handovers[HOME] = (NAME_A, NAME_B, w.fake.server_now - 2 * lease.crown_beat_sec())
     elif case == "holder left, past the bound":
         bound = 2 * lease.crown_beat_sec()
         await _handed_to_b(w, age=bound, take_at=w.fake.server_now - bound)
@@ -1191,3 +1193,111 @@ async def test_a_handover_post_gives_the_agents_it_mentions_to_the_crown(
     lease.use_nats("", None)
     await server._handover_named(w.port, "HANDOVER @agent-b: all", post)  # type: ignore[arg-type]
     assert len(seen) == 1
+
+
+async def test_a_release_naming_a_taker_before_its_take_gives_it_the_view_for_two_beats(w: World) -> None:
+    """#618 (RT-6.38 step 12, RT-6.6): agent-a released naming agent-b, which has made no claim since
+    (its take has not landed): every view names agent-b, never the claim order's first (this agent),
+    which neither arms its 👑 nor steps aside (no handover counts yet: a taker that never takes must
+    not end up first by the claim order). Past two crown beats the claim order decides again."""
+    await _three(w, {NAME_ME: 5, NAME_A: 9, NAME_B: 8})
+    w.fake.claims[HOME][NAME_B] = (8, w.fake.server_now - 60)  # its last claim, before the release
+    w.fake.handovers[HOME] = (NAME_A, NAME_B, w.fake.server_now - 1)
+    view = w.view()
+    assert view is not None and view.holder == NAME_B and view.awaited == NAME_B
+    assert view.handover is None and not view.mine and not view.held and not lease._step_aside_due(view)
+    before = dict(w.fake.claims[HOME])
+    await w.tick()
+    assert not lease.crown_held(BOT) and w.fake.claims[HOME][NAME_ME] == before[NAME_ME]
+    # a claim of agent-b since the release (its take) ends the wait: the handover counts then
+    _take(w, NAME_B, 8, w.fake.server_now)
+    view = w.view()
+    assert view is not None and view.awaited == "" and view.handover is not None and view.holder == NAME_B
+    # a taker that never takes: past two crown beats from the release the claim order decides
+    w.fake.claims[HOME][NAME_B] = (8, w.fake.server_now - 60)
+    w.fake.claims[HOME][NAME_ME] = (5, w.fake.server_now - 100)  # first by the claim order
+    w.fake.flags[HOME][NAME_B] = (False, "")
+    w.fake.handovers[HOME] = (NAME_A, NAME_B, w.fake.server_now - 2 * lease.crown_beat_sec())
+    view = w.view()
+    assert view is not None and view.awaited == "" and view.holder == NAME_ME
+
+
+async def test_the_awaited_taker_wears_no_crown_until_its_take(w: World) -> None:
+    """#618: on the taker's own server the view names it while its take has not landed, but `held`
+    is false, so its tick arms no 👑 mirror; its take claims (marked take) and is then taken."""
+    await _three(w, {NAME_ME: 8, NAME_A: 9, NAME_B: 5})
+    w.fake.claims[HOME][NAME_ME] = (8, w.fake.server_now - 60)
+    w.fake.handovers[HOME] = (NAME_A, NAME_ME, w.fake.server_now - 1)
+    view = w.view()
+    assert view is not None and view.holder == NAME_ME and view.mine and not view.held
+    await w.tick()
+    assert not lease.crown_held(BOT)
+
+
+_VECTORS = Path(__file__).resolve().parents[2] / "tests" / "vectors" / "crown-handover.json"
+
+
+@pytest.mark.parametrize("case", json.loads(_VECTORS.read_text())["cases"], ids=lambda c: c["name"])
+def test_the_handover_vectors_hold_as_on_the_bridge(case: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """#618: the holder after a release naming a taker, from the cases the bridge's
+    presence.Claims.taker reads too (tests/vectors/crown-handover.json), so both decide alike."""
+    from choirbus.nats_port import _awaited_of, _handover_of, _view_holder
+
+    monkeypatch.setattr(lease, "crown_beat_sec", lambda: float(case["beat"]))
+    last: dict[str, tuple[float, bool]] = {}
+    got = None
+    for ev in case["events"]:
+        if ev.get("to"):
+            got = (ev["name"], ev["to"], float(ev["at"]))
+        last[ev["name"]] = (float(ev["at"]), bool(ev.get("take")))
+    assert got is not None
+    now, standing = float(case["now"]), ["b", "c", "a"]
+
+    def pending(a: str) -> bool:
+        at, take = last.get(a, (0.0, False))
+        return take and now - at < natsbus.TAKE_PENDING_SEC
+
+    within = now - max(got[2], last.get(got[1], (0.0, False))[0]) < 2 * lease.crown_beat_sec()
+    handover, _ = _handover_of(got, now, "me", standing, pending)
+    awaited = "" if handover is not None else _awaited_of(got, now, standing, within,
+                                                          lambda a: last.get(a, (0.0, False))[0])
+    assert _view_holder(standing, handover, within, awaited) == case["holder"]
+
+
+def test_a_handover_is_spent_once_its_taker_took_and_claimed_plainly() -> None:
+    """#618 (the read of #604): the taker's take after the handover marks it taken; a plain claim
+    of the taker after that (its own release) ends it, so a take again does not jump the claim order
+    by it; a plain claim before the take (a renewal), another agent's claim, or one not after the
+    handover change nothing."""
+    import types
+
+    bus: Any = types.SimpleNamespace(_handovers={HOME: ("a", "b", 100.0)}, _handover_taken=set())
+    spend = natsbus.NatsBus._spend_handover
+    spend(bus, HOME, "b", False, 101.0)  # a renewal before the take
+    spend(bus, HOME, "c", True, 102.0)  # another agent
+    spend(bus, HOME, "b", True, 100.0)  # not after the handover
+    assert bus._handovers[HOME] == ("a", "b", 100.0) and not bus._handover_taken
+    spend(bus, HOME, "b", True, 105.0)
+    assert HOME in bus._handover_taken and HOME in bus._handovers
+    spend(bus, HOME, "b", False, 110.0)  # its release after the take
+    assert HOME not in bus._handovers and not bus._handover_taken
+
+
+async def test_a_crown_that_returns_after_a_nats_release_writes_gained(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#618, side point (a): a release over NATS writes `lost release` as the Mattermost path does;
+    before, the log still held the crown, so one that came back before the beat noted it lapsed
+    wrote no `gained`."""
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)  # the crown log's file (RT-6.6 step 11)
+    await _two(w, me_first=True)
+    await w.tick()
+    assert lease.crown_held(BOT)
+    assert await lease.command(w.port, "release") == "released"  # type: ignore[arg-type]
+    w.fake.presence[NAME_A] = "offline"  # the other leaves: the crown comes back by the claim order
+    lease._save_coord(BOT, 0, 0, 0)  # the release's yield is over
+    await w.tick()
+    assert lease.crown_held(BOT)
+    log = crownlog.log_path()
+    assert log is not None
+    got = [(json.loads(ln)["event"], json.loads(ln)["way"]) for ln in log.read_text().splitlines()]
+    assert got[-2:] == [("lost", "release"), ("gained", "nats")], got

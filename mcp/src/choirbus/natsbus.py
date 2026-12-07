@@ -2279,6 +2279,9 @@ class NatsBus:
         # channel -> (holder, taker, server time): the last handover a holder's re-claim named
         # (RT-6.38 step 12), recorded only when its sender held the crown just before it.
         self._handovers: dict[str, tuple[str, str, float]] = {}
+        # #618: the channels whose handover's taker took after it: a plain claim of that taker
+        # afterwards (its own release) ends the handover, so a later take does not count it again
+        self._handover_taken: set[str] = set()
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
@@ -3248,6 +3251,20 @@ class NatsBus:
         """agent -> (take, to) of its latest crown claim in the channel (RT-6.38 step 12)."""
         return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._claims.get(channel, {})}
 
+    def _spend_handover(self, channel: str, agent: str, take: bool, at: float) -> None:
+        """#618 (the read of #604): a handover counts for its taker's first take after it; once
+        the taker made a plain claim after that take (it released, or moved on), the handover is
+        spent, so a take of the taker again within HANDOVER_SEC does not jump the claim order a
+        second time. A plain claim before its take (a renewal) changes nothing."""
+        got = self._handovers.get(channel)
+        if got is None or got[1] != agent or at <= got[2]:
+            return
+        if take:
+            self._handover_taken.add(channel)
+        elif channel in self._handover_taken:
+            del self._handovers[channel]
+            self._handover_taken.discard(channel)
+
     def handover(self, channel: str) -> tuple[str, str, float] | None:
         """(holder, taker, server time) of the last handover recorded in the channel: a claim
         naming `to` from the agent that held the crown just before it (RT-6.38 step 12)."""
@@ -3824,6 +3841,9 @@ class NatsBus:
                     self._claim_flags[(t[2], t[3])] = (take, to)
                     if first == [t[3]] and to != t[3]:
                         self._handovers[t[2]] = (t[3], to, ack.time)
+                        self._handover_taken.discard(t[2])
+                    else:
+                        self._spend_handover(t[2], t[3], take, ack.time)
             elif len(t) == 4 and t[0] == p and t[1] == "member" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
                 decode_claim(msg.data)
                 members = self._members.setdefault(t[2], {})

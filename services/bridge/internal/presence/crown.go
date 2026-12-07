@@ -111,6 +111,10 @@ type claim struct {
 type handover struct {
 	from, to string
 	at       time.Time
+	// taken: the taker claimed marked take after the handover; a plain claim of
+	// it afterwards (its own release) spends the handover (#618, natsbus's
+	// _spend_handover), so a take again within HandoverKeep does not count it twice.
+	taken bool
 }
 
 // Claims keeps the newest crown claim per channel and name, as the bridge's
@@ -243,6 +247,26 @@ func (c *Claims) ObservedClaim(channel, name string, seq uint64, at time.Time, b
 			c.handovers = map[string]handover{}
 		}
 		c.handovers[channel] = handover{from: name, to: body.To, at: at}
+		return
+	}
+	c.spend(channel, name, at, body.Take)
+}
+
+// spend marks channel's handover taken by its taker's take after it, and drops
+// it at that taker's plain claim after such a take (#618): a release of the
+// taker, after which a take again must not jump the claim order a second time.
+// A plain claim before its take (a renewal) changes nothing.
+func (c *Claims) spend(channel, name string, at time.Time, take bool) {
+	h, ok := c.handovers[channel]
+	if !ok || h.to != name || !at.After(h.at) {
+		return
+	}
+	switch {
+	case take:
+		h.taken = true
+		c.handovers[channel] = h
+	case h.taken:
+		delete(c.handovers, channel)
 	}
 }
 
@@ -360,8 +384,11 @@ func (c *Claims) taker(channel string, q []Claimant) (Claimant, bool) {
 	if i < 0 {
 		return Claimant{}, false
 	}
-	cl := c.by[channel][h.to]
-	if !cl.Take || now.Sub(cl.at) >= TakePending {
+	cl, claimed := c.by[channel][h.to]
+	// #618: a taker with no claim since the release (its take has not landed)
+	// holds as well, within two beats of the release (since stays h.at).
+	awaited := !claimed || !cl.at.After(h.at)
+	if !awaited && (!cl.Take || now.Sub(cl.at) >= TakePending) {
 		return Claimant{}, false
 	}
 	since := h.at
