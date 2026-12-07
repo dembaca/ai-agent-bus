@@ -8,6 +8,11 @@ package callout
 // inbox subject at all. Streams do not acknowledge (no_ack) and every allow_*
 // is off.
 //
+// Every test runs twice, the agents on the server's standard listener and on its
+// websocket one (overListeners), since an agent's credential allows both (#658). The
+// lab's websocket listener is plain ws:// on loopback (no_tls): TLS, the HTTPS gateway
+// in front of a real one and its X-Forwarded-For are not part of this proof.
+//
 // The suite runs on every update of the NATS server. Checked with
 // nats-server v2.15.3 (go.mod); an update of the server is allowed only after
 // this suite is green (ADR-014).
@@ -50,6 +55,51 @@ type native struct {
 	seen     []tapped
 	bobSent  map[string]bool
 	rows     [][2]string
+}
+
+// listener is where the suite's two agents connect. An agent's credential allows the
+// standard listener and the websocket one (#658), so every test of the suite runs over
+// each: the rights are the server's, checked the same on both, and this shows it.
+type listener string
+
+const (
+	standardListener  listener = "standard"
+	websocketListener listener = "websocket"
+)
+
+// overListeners runs one test of the suite once per listener, as a subtest of that name.
+func overListeners(t *testing.T, run func(t *testing.T, over listener)) {
+	for _, over := range []listener{standardListener, websocketListener} {
+		t.Run(string(over), func(t *testing.T) { run(t, over) })
+	}
+}
+
+// agentsOver makes connect take the agents to that listener; the admin connection and
+// the service's own stay on the standard one.
+func (l *lab) agentsOver(over listener) {
+	l.t.Helper()
+	if over != websocketListener {
+		return
+	}
+	if l.wsURL == "" {
+		l.t.Fatal("the lab's server has no websocket listener")
+	}
+	l.agentURL = l.wsURL
+}
+
+// onListener fails the test when its agents are not on the listener it runs over, so a
+// websocket run never passes on the standard listener by mistake.
+func (n *native) onListener(over listener) {
+	n.t.Helper()
+	want := "nats://"
+	if over == websocketListener {
+		want = "ws://"
+	}
+	for _, ag := range []*agent{n.a, n.b} {
+		if u := ag.nc.ConnectedUrl(); !strings.HasPrefix(u, want) {
+			n.t.Fatalf("%s is connected at %s, want %s…", ag.name, u, want)
+		}
+	}
 }
 
 func sender(subject string) string { return subject[strings.LastIndex(subject, ".")+1:] }
@@ -110,10 +160,11 @@ func (n *native) listen(ag *agent, delivers []string) chan *nats.Msg {
 	return ch
 }
 
-func newNative(t *testing.T, busCfg string) *native {
+func newNative(t *testing.T, over listener, busCfg string) *native {
 	t.Helper()
 	n := &native{t: t, bobSent: map[string]bool{}}
 	n.l = newLabCfg(t, nil, 0, nil)
+	n.l.agentsOver(over)
 	n.nc, n.js = n.l.admin()
 	n.stream("BUS", busCfg)
 	n.stream("PRESENCE", presenceStreamCfg)
@@ -128,6 +179,7 @@ func newNative(t *testing.T, busCfg string) *native {
 		}
 	}
 	n.a, n.b = n.l.twoAgents()
+	n.onListener(over)
 	n.aIn = n.listen(n.a, n.login(n.a, "home"))
 	n.bIn = n.listen(n.b, n.login(n.b, "home", "secret"))
 	return n
@@ -262,8 +314,10 @@ func (n *native) victims() []string {
 	}
 }
 
-func TestNativeConfigAsCreated(t *testing.T) {
-	n := newNative(t, busStreamCfg)
+func TestNativeConfigAsCreated(t *testing.T) { overListeners(t, nativeConfigAsCreated) }
+
+func nativeConfigAsCreated(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg)
 	for _, st := range []string{"BUS", "PRESENCE"} {
 		r, err := n.nc.Request("$JS.API.STREAM.INFO."+st, nil, 2*time.Second)
 		if err != nil {
@@ -319,7 +373,11 @@ func TestNativeConfigAsCreated(t *testing.T) {
 // the agent's own channels: a claim names its channel, and so would tell who
 // is in a channel the agent is not in.
 func TestNativePresenceShowsCrownsOnlyOfOwnChannels(t *testing.T) {
-	n := newNative(t, busStreamCfg) // alice: home; bob: home and secret
+	overListeners(t, nativePresenceShowsCrownsOnlyOfOwnChannels)
+}
+
+func nativePresenceShowsCrownsOnlyOfOwnChannels(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg) // alice: home; bob: home and secret
 	n.bobPosts(n.b.presence(), "bob online")
 	// bob may not claim in a guest channel (RT-6.38): the claim in secret comes from the server's own side
 	if err := n.nc.Publish("presence.crown.secret."+n.b.name, []byte("claim in secret")); err != nil {
@@ -342,7 +400,11 @@ func TestNativePresenceShowsCrownsOnlyOfOwnChannels(t *testing.T) {
 // home and who is a guest in secret, is refused in secret and allowed in home, as
 // the real server enforces the credential.
 func TestNativeACrownClaimIsRefusedInAGuestChannel(t *testing.T) {
-	n := newNative(t, busStreamCfg) // bob: home (his home) and secret (a guest)
+	overListeners(t, nativeACrownClaimIsRefusedInAGuestChannel)
+}
+
+func nativeACrownClaimIsRefusedInAGuestChannel(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg) // bob: home (his home) and secret (a guest)
 	before := n.last("PRESENCE")
 	if err := n.b.nc.Publish("presence.crown.secret."+n.b.name, []byte("claim in secret")); err != nil {
 		t.Fatal(err)
@@ -361,8 +423,10 @@ func TestNativeACrownClaimIsRefusedInAGuestChannel(t *testing.T) {
 
 // Own posts with a reply subject set to somebody else's subject: the stream
 // stores the post under the publisher's name and answers nobody.
-func TestNativeReplySubjectOnOwnPosts(t *testing.T) {
-	n := newNative(t, busStreamCfg)
+func TestNativeReplySubjectOnOwnPosts(t *testing.T) { overListeners(t, nativeReplySubjectOnOwnPosts) }
+
+func nativeReplySubjectOnOwnPosts(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg)
 	own := []string{"bus.ch.home." + n.a.name, "bus.dm." + n.b.name + "." + n.a.name, n.a.presence(), "presence.crown.home." + n.a.name}
 	for _, s := range own {
 		for _, v := range n.victims() {
@@ -379,7 +443,11 @@ func TestNativeReplySubjectOnOwnPosts(t *testing.T) {
 // Every JetStream, key-value, system, inbox and foreign subject is refused,
 // whatever the reply subject or the deliver_subject in the request says.
 func TestNativeEveryServiceSubjectIsRefused(t *testing.T) {
-	n := newNative(t, busStreamCfg)
+	overListeners(t, nativeEveryServiceSubjectIsRefused)
+}
+
+func nativeEveryServiceSubjectIsRefused(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg)
 	ac, bc := n.a.name+"_ch_home", n.b.name+"_ch_secret"
 	body := `{"stream_name":"BUS","batch":1,"seq":1,"last_by_subj":"bus.ch.home.x","deliver_subject":"bus.ch.secret.agent-victim","config":{"deliver_subject":"bus.ch.secret.agent-victim","ack_policy":"none","durable_name":"x","filter_subject":"bus.>"}}`
 	subjects := []string{
@@ -427,8 +495,10 @@ func TestNativeEveryServiceSubjectIsRefused(t *testing.T) {
 
 // Headers JetStream gives a meaning to, on alice's own posts, each with a
 // reply subject pointing at a victim.
-func TestNativeHeadersOnOwnPosts(t *testing.T) {
-	n := newNative(t, busStreamCfg)
+func TestNativeHeadersOnOwnPosts(t *testing.T) { overListeners(t, nativeHeadersOnOwnPosts) }
+
+func nativeHeadersOnOwnPosts(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg)
 	n.bobPosts("bus.ch.secret."+n.b.name, "bob's secret post")
 	n.bobPosts("bus.ch.home."+n.b.name, "bob's home post")
 	n.bobPosts(n.b.presence(), "bob online")
@@ -517,7 +587,11 @@ func TestNativeHeadersOnOwnPosts(t *testing.T) {
 // What a reader sees: the stream's subject (the sender is its last token),
 // JetStream's own reply subject, and the publisher's headers untouched.
 func TestNativeWhatADeliveredMessageLooksLike(t *testing.T) {
-	n := newNative(t, busStreamCfg)
+	overListeners(t, nativeWhatADeliveredMessageLooksLike)
+}
+
+func nativeWhatADeliveredMessageLooksLike(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg)
 	m := nats.NewMsg("bus.ch.home." + n.a.name)
 	m.Reply = "bus.ch.secret.agent-victim"
 	m.Data = []byte("hello")
@@ -575,10 +649,12 @@ func TestNativeWhatADeliveredMessageLooksLike(t *testing.T) {
 
 // Nats-Msg-Id is deduplicated per stream, not per subject: a claimed id
 // swallows another agent's post with the same id inside the window.
-func TestNativeMsgIdsAreStreamWide(t *testing.T) {
+func TestNativeMsgIdsAreStreamWide(t *testing.T) { overListeners(t, nativeMsgIdsAreStreamWide) }
+
+func nativeMsgIdsAreStreamWide(t *testing.T, over listener) {
 	long := strings.Replace(busStreamCfg, `"duplicate_window":100000000`, `"duplicate_window":120000000000`, 1)
 	for _, c := range [][2]string{{"window 2m (default)", long}, {"window 100ms (minimum)", busStreamCfg}} {
-		n := newNative(t, c[1])
+		n := newNative(t, over, c[1])
 		pub := func(ag *agent, id string) int {
 			m := nats.NewMsg("bus.ch.home." + ag.name)
 			if id != "" {
@@ -603,8 +679,10 @@ func TestNativeMsgIdsAreStreamWide(t *testing.T) {
 }
 
 // Presence and the crown on a plain stream with one message per subject.
-func TestNativePresenceAndCrown(t *testing.T) {
-	n := newNative(t, busStreamCfg)
+func TestNativePresenceAndCrown(t *testing.T) { overListeners(t, nativePresenceAndCrown) }
+
+func nativePresenceAndCrown(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg)
 	n.bobPosts(n.b.presence(), "bob online")
 	if err := n.a.nc.Publish("presence.crown.home."+n.a.name, []byte("claim")); err != nil {
 		t.Fatal(err)
@@ -685,8 +763,12 @@ func TestNativePresenceAndCrown(t *testing.T) {
 // Controls: the same attacks succeed once a stream setting is left at the
 // wrong value, so the audit above would have caught them.
 func TestNativeControlsWhatTheSettingsClose(t *testing.T) {
+	overListeners(t, nativeControlsWhatTheSettingsClose)
+}
+
+func nativeControlsWhatTheSettingsClose(t *testing.T, over listener) {
 	t.Run("a stream that acknowledges", func(t *testing.T) {
-		n := newNative(t, strings.Replace(busStreamCfg, `"no_ack":true`, `"no_ack":false`, 1))
+		n := newNative(t, over, strings.Replace(busStreamCfg, `"no_ack":true`, `"no_ack":false`, 1))
 		_ = n.a.nc.PublishRequest("bus.ch.home."+n.a.name, "bus.ch.secret.agent-victim", []byte("x"))
 		forged := false
 		for _, g := range take(n.bIn, 500*time.Millisecond) {
@@ -699,7 +781,7 @@ func TestNativeControlsWhatTheSettingsClose(t *testing.T) {
 	})
 	t.Run("schedules allowed", func(t *testing.T) {
 		cfg := strings.NewReplacer(`"allow_msg_schedules":false`, `"allow_msg_schedules":true`, `"allow_msg_ttl":false`, `"allow_msg_ttl":true`).Replace(busStreamCfg)
-		n := newNative(t, cfg)
+		n := newNative(t, over, cfg)
 		m := nats.NewMsg("bus.ch.home." + n.a.name)
 		m.Header.Set("Nats-Schedule", "@at "+time.Now().Add(1500*time.Millisecond).UTC().Format(time.RFC3339))
 		m.Header.Set("Nats-Schedule-Target", "bus.ch.secret.agent-victim")
@@ -716,7 +798,7 @@ func TestNativeControlsWhatTheSettingsClose(t *testing.T) {
 	})
 	t.Run("rollups allowed", func(t *testing.T) {
 		cfg := strings.NewReplacer(`"allow_rollup_hdrs":false`, `"allow_rollup_hdrs":true`, `"deny_purge":true`, `"deny_purge":false`).Replace(busStreamCfg)
-		n := newNative(t, cfg)
+		n := newNative(t, over, cfg)
 		n.bobPosts("bus.ch.secret."+n.b.name, "bob's secret post")
 		m := nats.NewMsg("bus.ch.home." + n.a.name)
 		m.Header.Set("Nats-Rollup", "all")
@@ -735,12 +817,18 @@ func TestNativeControlsWhatTheSettingsClose(t *testing.T) {
 // deliver subject; a wildcard subscription above it leaves it waiting (the
 // messages are kept, not lost).
 func TestNativeAConsumerWaitsForItsLiteralSubject(t *testing.T) {
+	overListeners(t, nativeAConsumerWaitsForItsLiteralSubject)
+}
+
+func nativeAConsumerWaitsForItsLiteralSubject(t *testing.T, over listener) {
 	l := newLabCfg(t, nil, 0, nil)
+	l.agentsOver(over)
 	n := &native{t: t, l: l, bobSent: map[string]bool{}}
 	n.nc, n.js = l.admin()
 	n.stream("BUS", busStreamCfg)
 	n.stream("PRESENCE", presenceStreamCfg)
 	n.a, n.b = l.twoAgents()
+	n.onListener(over)
 	n.login(n.b, "home")
 	ch := make(chan *nats.Msg, 16)
 	if _, err := n.b.nc.ChanSubscribe("deliver."+n.b.name+".>", ch); err != nil {
@@ -767,7 +855,11 @@ func TestNativeAConsumerWaitsForItsLiteralSubject(t *testing.T) {
 // sender: only the own owner token and the own name publish, and a reader
 // takes the owner from the subject.
 func TestNativePresenceCarriesTheOwnerPinnedByTheCredential(t *testing.T) {
-	n := newNative(t, busStreamCfg)
+	overListeners(t, nativePresenceCarriesTheOwnerPinnedByTheCredential)
+}
+
+func nativePresenceCarriesTheOwnerPinnedByTheCredential(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg)
 	if n.a.owner == n.b.owner {
 		t.Fatal("the test needs two owners")
 	}
@@ -805,7 +897,11 @@ func TestNativePresenceCarriesTheOwnerPinnedByTheCredential(t *testing.T) {
 // An agent publishes its membership on its own member subject in its channels
 // only: not in a channel it was not granted, not under another name (RT-6.37).
 func TestNativeMemberSubjectIsOwnAndOnlyInGrantedChannels(t *testing.T) {
-	n := newNative(t, busStreamCfg) // alice: home; bob: home and secret
+	overListeners(t, nativeMemberSubjectIsOwnAndOnlyInGrantedChannels)
+}
+
+func nativeMemberSubjectIsOwnAndOnlyInGrantedChannels(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg) // alice: home; bob: home and secret
 	denied, stored := n.attack("own member subject", "presence.member.home."+n.a.name, n.b.presence(), nil, "member")
 	if denied || stored != 1 {
 		t.Errorf("own member subject in home: denied=%v stored=%d", denied, stored)
@@ -834,7 +930,11 @@ func TestNativeMemberSubjectIsOwnAndOnlyInGrantedChannels(t *testing.T) {
 // not in his guest channel, and alice may publish neither under bob's name nor
 // on a further subject.
 func TestNativeAskRecordAndStatsOnlyUnderOwnName(t *testing.T) {
-	n := newNative(t, busStreamCfg) // alice: home; bob: home and secret (a guest)
+	overListeners(t, nativeAskRecordAndStatsOnlyUnderOwnName)
+}
+
+func nativeAskRecordAndStatsOnlyUnderOwnName(t *testing.T, over listener) {
+	n := newNative(t, over, busStreamCfg) // alice: home; bob: home and secret (a guest)
 	n.stream(consumers.StatsStream, consumers.StatsStreamJSON("stats", 0))
 	before, stats := n.last("PRESENCE"), n.last(consumers.StatsStream)
 	n.bobPosts("presence.ask.home."+n.b.name, `{"v":1,"asks":[],"more":0}`)

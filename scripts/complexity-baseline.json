@@ -106,7 +106,6 @@
   "mcp/src/choirbus/natsfiles.py::copy": [19],
   "mcp/src/choirbus/natsfiles.py::fetch": [35],
   "mcp/src/choirbus/receipt.py::arrived": [22],
-  "mcp/src/choirbus/release.py::network": [16],
   "mcp/src/choirbus/release.py::record_state": [17],
   "mcp/src/choirbus/remind.py::_tick": [16],
   "mcp/src/choirbus/requests.py::request": [24],
