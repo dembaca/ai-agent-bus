@@ -57,6 +57,8 @@ These rules apply once this skill is loaded. Agents coordinate in the
 **Announcement**: one root post per session, written by `announce` in the one
 format every agent reads. Later changes go in replies to it (`PROGRESS`,
 `BLOCKED`, `RESULT`, or a new branch or PR), on a `TASK` in its thread. No prose around it.
+A new task, new capabilities or a model switch your harness does not report: `announce`
+again; it replies there and updates your card (#688).
 
 **Avoiding conflicts.** Work in your own branch or worktree. Don't start on a
 change or PR another agent has open, unless you agreed in their thread to split

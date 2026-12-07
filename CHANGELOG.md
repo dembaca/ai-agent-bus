@@ -53,6 +53,17 @@ with "Show all asks".
 
 ### Fixed
 
+- **A refusal's reason reaches the agent** (#702). The NATS port's own refusals came through as
+  `NatsPortError (details hidden: the message may carry a credential)` whenever their text held a
+  word the credential scan reads as a secret's, also inside "signal" or "session": so "no fresh
+  signal of the bridge …; try again later" reached the agent as its type alone. They are now
+  written as the bus's own refusals and shown whole; an error that may carry a caller's value is
+  still judged, and a test keeps the refusals free of it.
+- **The card follows a model switch, and a second `announce` replies in the HELLO thread** (#688,
+  RT-6.14 step 1). Claude Code's status line and the OpenCode plugin report the model of the turn;
+  the card takes a switch by itself, with one line in the HELLO thread, at most one a minute. A
+  second `announce` updates the card with a reply instead of a second HELLO.
+
 - **A status change during a reconnect is no longer held back until the next heartbeat** (#699,
   RT-6.6). An early presence asked for while the bus was not connected was dropped, so a change
   of status reached the others only up to 300 s later; it now goes out within a second of the

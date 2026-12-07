@@ -902,6 +902,15 @@ const TRACKED = /^session\.(step\.(started|ended|failed)|(text|reasoning)\.ended
 const fresh = (): Turn => ({ busy: false, idleAt: Date.now(), drains: 0, signoffAsked: false, byBus: false, aborted: false,
   inFlight: false, listening: false, heldSince: 0, wakeKey: "", wakeRepeats: 0, wakeAfter: 0, sent: "", turn: false, compactOnly: false })
 
+/** The name a model selection reports (#688): `<provider>/<model>`, one line of at most 80
+ * characters; "" for anything else. */
+export function modelName(m: any): string {
+  const id = typeof m?.id === "string" ? m.id : ""
+  const provider = typeof m?.providerID === "string" ? m.providerID : ""
+  const name = (provider && id ? `${provider}/${id}` : id).trim()
+  return name.length > 0 && name.length <= 80 && !/[\u0000-\u001f\u007f]/.test(name) ? name : ""
+}
+
 export async function setup(ctx: Plugin.Context) {
   const options = (ctx.options ?? {}) as Options
   const directory = String(ctx.location.directory)
@@ -1419,11 +1428,19 @@ export async function setup(ctx: Plugin.Context) {
     await reportKids()
   }
 
+  // #688: the bound session's model, as OpenCode selects it, keeps the card current (the server
+  // posts one line in the HELLO thread per real switch, at most one a minute).
+  const modelEvent = async (type: string, id: string, d: any) => {
+    if (type !== "session.model.selected" || !carries(id)) return
+    const name = modelName(d?.model)
+    if (name) await bus("POST", "/v1/usage", { model: name })
+  }
   const onEvent = async (ev: any) => {
     const d = ev?.data ?? {}
     const id = String(d.sessionID || "")
     const type = String(ev?.type || "")
     await kidEvent(type, id, d)
+    await modelEvent(type, id, d)
     if (split && TRACKED.test(type) && (await mine(id))) counting(() => track(id)?.event(type, d))
     switch (type) {
       case "session.created":

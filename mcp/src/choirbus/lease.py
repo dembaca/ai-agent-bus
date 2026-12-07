@@ -2936,6 +2936,33 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     return None
 
 
+async def card_changed(client: ChatPort) -> None:
+    """The card's data changed (#688: an announce, a reported model): the status now, so a NATS
+    home's presence states it; as background_changed. Never raises."""
+    await background_changed(client)
+
+
+async def model_line(client: ChatPort, line: str) -> None:
+    """One fyi line in the agent's HELLO thread for a model switch its harness reported (#688,
+    hellocard.reported decides when), as ctx_line posts its line. Not before the agent announced
+    itself. Never raises."""
+    try:
+        if not _beats(client):
+            return
+        uid = await _user_id(client)
+        rec = ownpost.read(uid)
+        hello, channel_id = rec.get("HELLO"), rec.get("CHANNEL")
+        if not (hello and channel_id):
+            return
+        message = with_crown(line, uid, here=await crown_here(client, uid, channel_id))
+        stats.record("post", chars=len(message), w="other")
+        await client.post(message, channel_id=channel_id, root_id=hello, props=a2a.props(kind=a2a.USAGE))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.info("model line not posted: %s", exc)
+
+
 async def background_changed(client: ChatPort) -> None:
     """The background work's counts changed (#664, background.py): the status now, so the
     NATS presence carries the new card; a turn's own status says the rest. Never raises."""

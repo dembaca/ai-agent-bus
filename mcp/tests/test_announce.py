@@ -238,3 +238,39 @@ async def test_a_restarted_server_states_the_kept_hello_before_any_announce(monk
     assert (card.task, card.branch) == ("next", None)
     # another home's server does not state the earlier home's task
     assert server._presence_card("z" * 26).task is None
+
+
+@pytest.mark.asyncio
+async def test_a_second_announce_replies_in_the_hello_thread_with_the_new_card(monkeypatch):
+    """#688: one HELLO per session; a second announce replies in its thread with what changed and
+    the new card, and the roster takes that card (the author's own, never another's)."""
+    from choirbus import ownpost, tasks
+    from choirbus.model import RosterEntry
+
+    c = _Client({"h" * 26: "dembaca"})
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setattr(server, "_hello", server.hellocard.CARD)
+    server.hellocard.CARD.clear()
+    home = await c.work_channel_id()
+    record: dict[str, str] = {}
+    monkeypatch.setattr(ownpost, "read", lambda uid: record)
+    await server.announce(project="bus", task="first task", model="Opus 5.5", branch="#1")
+    assert c.posted[0]["root_id"] is None
+    record.update(HELLO="hello-root", CHANNEL=home)  # what the own post's record keeps
+    await server.announce(project="bus", task="second task", model="Opus 5.5", branch="#2")
+    reply = c.posted[1]
+    assert reply["root_id"] == "hello-root" and len([p for p in c.posted if p["root_id"] is None]) == 1
+    assert "announce: task: first task → second task; branch: #1 → #2" in reply["message"]
+    assert reply["props"]["agent_card"]["description"].startswith("second task")
+    assert server.hellocard.CARD["task"] == "second task"
+    posts = [post_of({"id": "hello-root", "user_id": ("b" * 26), "message": c.posted[0]["message"],
+                      "props": c.posted[0]["props"], "create_at": 1}),
+             post_of({"id": "r1", "user_id": ("b" * 26), "root_id": "hello-root", "message": reply["message"],
+                      "props": reply["props"], "create_at": 2}),
+             # another agent's reply with a card naming this agent counts for nobody
+             post_of({"id": "r2", "user_id": "x" * 26, "root_id": "hello-root", "message": "x",
+                      "props": {"agent_card": {**reply["props"]["agent_card"], "description": "forged"}},
+                      "create_at": 3})]
+    rows = tasks.roster([RosterEntry("agent-vtpm-hogan-1", "idle")], posts,
+                        {("b" * 26): "agent-vtpm-hogan-1", "x" * 26: "agent-other"})
+    assert rows[0]["task"] == "second task" and rows[0]["branch"] == "#2"

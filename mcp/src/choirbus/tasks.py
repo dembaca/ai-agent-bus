@@ -298,6 +298,18 @@ def actionable(open_asks: list[dict[str, Any]], by_id: Mapping[str, Post], reach
     return [a for a in open_asks if not gone(a, by_id, reachable, me, now_ms)]
 
 
+def _cards(posts: Sequence[Post], names: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """Each agent's newest card: a HELLO's, or a second announce's in a reply (#688), which
+    counts only for its author's own name, never another's."""
+    cards: dict[str, dict[str, Any]] = {}
+    for p in _live(posts):
+        name = names.get(p.user_id, "")
+        card = a2a.card_of(p, name)
+        if card and not (p.root_id and card.get("name") != name):
+            cards[card.get("name") or name] = card
+    return cards
+
+
 def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, str],
            owners: Mapping[str, Mapping[str, Any]] | None = None,
            usage: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -309,14 +321,7 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
     are on one subscription and get the same `limit_shared`
     {group, agents} (group: 1, 2, … in row order; agents: how many).
     `version` and `source` (RT-6.30): see the row below."""
-    cards: dict[str, dict[str, Any]] = {}
-    for p in _live(posts):
-        if p.root_id:
-            continue
-        name = names.get(p.user_id, "")
-        card = a2a.card_of(p, name)
-        if card:
-            cards[card.get("name") or name] = card
+    cards = _cards(posts, names)
     out = []
     for r in rows:
         card = cards.get(r.username) or {}
