@@ -3,7 +3,7 @@ plugin that asks the hook API instead of running the shell hooks (RT-6.20 in
 docs/arc42/06-runtime-view.md; the OpenCode plugin, opencode/).
 
 The rules and the texts are those of the Stop hook (hooks/stop-inbox-check.sh,
-RT-6.2 steps 1–2), the listener (bin/choirbus-listen.sh, RT-6.2 step 4) and the
+RT-6.2 steps 1–2), the listener (cli/choirbus-listen.sh, RT-6.2 step 4) and the
 compaction hook (hooks/after-compact.sh, RT-6.7): the agent reads the same
 words in every harness. Pure functions over what the hook API routes read
 (hookapi.py); nothing here talks to Mattermost.

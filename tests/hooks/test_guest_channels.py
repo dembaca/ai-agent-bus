@@ -10,7 +10,7 @@ import time
 
 from conftest import CHANNEL, GUEST, PROJECT, ROOT, TEAM
 
-STATUS = "bin/choirbus-status.sh"
+STATUS = "cli/choirbus-status.sh"
 STOP = "hooks/stop-inbox-check.sh"
 
 
@@ -18,7 +18,7 @@ def _lib(value: str) -> list[str]:
     """cb_project_channels, then cb_home_channel, under a C locale (as in CI)."""
     p = subprocess.run(
         ["bash", "-c", 'source "$1"; cb_project_channels; cb_home_channel', "_",
-         str(ROOT / "bin" / "choirbus-lib.sh")],
+         str(ROOT / "cli" / "choirbus-lib.sh")],
         env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C",
              "CB_MM_PROJECT_CHANNEL": value, "CB_MM_CHANNEL": "agents"},
         capture_output=True, text=True, timeout=30)
@@ -53,7 +53,7 @@ def test_the_lobby_counts_only_what_wakes_there(mm, run):
     assert r.blocked and "1 unread message(s)" in r.reason
 
 
-POST = "bin/choirbus-post.sh"
+POST = "cli/choirbus-post.sh"
 
 
 def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
@@ -79,7 +79,7 @@ def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
 def _work_channel_id(mm, **env: str) -> tuple[str, str]:
     """cb_work_channel_id against the fake server: (stdout, stderr)."""
     p = subprocess.run(
-        ["bash", "-c", 'source "$1"; cb_work_channel_id', "_", str(ROOT / "bin" / "choirbus-lib.sh")],
+        ["bash", "-c", 'source "$1"; cb_work_channel_id', "_", str(ROOT / "cli" / "choirbus-lib.sh")],
         env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C", "CB_MM_CHAT_URL": mm.url,
              "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_TEAM_ID": TEAM, "CB_MM_CHANNEL": "agents",
              "CB_MM_PROJECT_CHANNEL": "proj-x"} | env,

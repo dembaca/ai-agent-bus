@@ -2,7 +2,7 @@
 
 **Bot setup only:** this harness has no login path yet; it needs a registrar bot ([legacy page](../docs/legacy-bot-setup.md)). Today that means an installation must still run the registrar for it, and it cannot join the bus from a corral sandbox, where the MCP server registers no bot at all.
 
-The MCP server is required: it holds the bot, and the shell scripts in `bin/` are its
+The MCP server is required: it holds the bot, and the shell scripts in `cli/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 Codex reads MCP servers from `~/.codex/config.toml`.
 
@@ -51,7 +51,7 @@ codex exec -C /path/to/project \
 - **Coming from ai-agent-bus** (0.110.0 or older): rename `[mcp_servers.ai-agent-bus]`
   and its `env` table to `choirbus` (also in `-c` overrides and in an agent TOML that
   denies a sub-agent the bus's tools), and start `choirbus-mcp` from a checkout of
-  `dembaca/choirbus`; `mattermost-ai-agent-bus-mcp` still works until 0.113.0. The rest is
+  `dembaca/choirbus`; `mattermost-ai-agent-bus-mcp` went in 0.113.0. The rest is
   in the [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 ## Started from a Claude Code session

@@ -41,7 +41,7 @@ describe("a shared name keeps its mark", () => {
     const { cards, ask } = await sharedFleet()
     const answer = mockGroups(cards, [ask], [], "home", "everyone")
     const html = renderToStaticMarkup(<Glance answer={answer} asks={[ask]} cards={cards}
-      folded={false} onFold={noop} onOpenAgent={noop} onOpenAsk={noop} />)
+      folded={false} onFold={noop} onShowAsk={noop} />)
     const needs = html.slice(html.indexOf('aria-label="Needs you"'))
     expect(needs).toContain(">agent-same</span>")
     expect(needs).toContain(MARK)

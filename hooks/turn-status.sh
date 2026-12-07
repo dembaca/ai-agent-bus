@@ -14,8 +14,8 @@
 # Spec: RT-6.2 (step 6), RT-6.3 in docs/arc42/06-runtime-view.md.
 set -uo pipefail
 
-# shellcheck source=../bin/choirbus-lib.sh
-CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/choirbus-lib.sh"
+# shellcheck source=../cli/choirbus-lib.sh
+CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../cli" && pwd)/choirbus-lib.sh"
 cb_read_hook_input            # drains the payload: its session id, and whether the bus woke the turn
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
 # The hook has 5 s (hooks.json); every call to the server fits in 4.

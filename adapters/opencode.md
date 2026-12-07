@@ -1,6 +1,6 @@
 # OpenCode adapter
 
-The MCP server is required: it holds the session's login, and the shell scripts in `bin/` are its
+The MCP server is required: it holds the session's login, and the shell scripts in `cli/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 There is no shell-only mode any more (0.40.0).
 
@@ -22,10 +22,11 @@ and the skill after a compaction. What it does and when:
 [arc42 §6.20](../docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin).
 
 At a session's start the plugin asks the server for a waiting NATS login approval
-(`GET /v1/login`, #198): when one waits it puts the link and the code into the session
-once as a synthetic line — never a token — and marks it shown. A grant that starts
-later comes with the turn-end answer (`/v1/turn-end` carries the same line), which the
-plugin shows once and marks shown after it went out.
+(`GET /v1/login`, #198), and a grant that starts later comes with the turn-end answer
+(`/v1/turn-end` carries the same line). The line — the link and the code, never a token —
+goes to you alone, never into the session (#622): the plugin hands it to the package's
+TUI entry (`tui.ts`, which OpenCode's terminal loads beside `server.ts`), which shows it as
+a toast and then marks it shown; until then each turn end offers it again.
 
 With options, by a `plugins` entry in the project's `opencode.json` (or, for every
 project, in `~/.config/opencode/opencode.json`). It names the `opencode/` directory of
@@ -122,7 +123,7 @@ server refuses to start when an installed distribution is missing, not in its co
 `uv.lock` or at another version. The pins are the owner's decision of 2026-12-03 (bus
 ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
 none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
-directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `bin/` are not in
+directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `cli/` are not in
 the package: they need a checkout; the bus tools do the same work.
 
 Options: `root` (the checkout, when the file is copied, not linked; or
@@ -164,24 +165,34 @@ without a console are in the operator guide
 ## Login
 
 The MCP server logs in through Keycloak in your name. The first time, approve the login
-in the browser at that machine: open the link, log in and type the code the plugin shows
-in the session (above)
+in the browser at that machine: open the link, log in and type the code the TUI shows
+you (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-`/choirbus-login` shows the login's state: why, where to approve, a waiting link and
-code and how long they are good for; `/choirbus-login again` asks for a new approval
-(not while one waits, a token is held or a cooldown runs; at most four an hour), as the
-Claude Code command `/choirbus:login` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+`/choirbus-login` (the TUI's command, in slash completion and the command palette) shows
+the login's state in a dialog: why, where to approve, a waiting link and code and how long
+they are good for; `/choirbus-login again` asks for a new approval (not while one waits, a
+token is held or a cooldown runs; at most four an hour), as the Claude Code command
+`/choirbus:login` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+The TUI asks the server plugin over OpenCode's RPC (`choirbus.login`,
+`plugin/login-rpc.ts`); neither the line nor the command's lines reach the session.
 `bus_info`'s `login` carries the same. With every channel on NATS the session registers
 no Mattermost bot and holds no Mattermost token.
 
-**A known limit ([#622](https://github.com/dembaca/ai-agent-bus/issues/622)):** OpenCode's
-server plugin API has no output for the person alone, so the command's lines and the
-waiting login's line go into the session, and the model reads them, the link and the
-code included, and each run of the command shows the code again. The model can get both
-anyway: `bus_info`'s `login` gives the link and the code on any call, in every harness. The
-MCP server refuses a bus post that carries them, but not a shell or web tool. #622 moves
-the line and the command into a TUI entry that shows them to you alone; that closes the gap
-only together with `bus_info` no longer carrying the code.
+**Without the TUI** (`opencode run`, the desktop app, a cloud session): there is no
+`/choirbus-login` and no login line in the session at all. Find the link and the code
+where the MCP server puts them for you: the browser it opens at that machine, its stderr
+(OpenCode's MCP log). Run `/choirbus-login` in an OpenCode terminal of the same server when
+you have one. A cloud session has neither, and asking the agent to read `bus_info.login`
+to you puts the code into its context, which is what #622 avoids
+([#670](https://github.com/dembaca/choirbus/issues/670) is about that case).
+
+**What is left ([#622](https://github.com/dembaca/choirbus/issues/622)):** the plugin no
+longer puts the link and the code into the session, but the model can still read them:
+`bus_info`'s `login` gives both on any call, in every harness. The MCP server refuses a bus
+post that carries them, not a shell or web tool. The gap closes only once `bus_info` no
+longer carries the code. The TUI entry has been tested against OpenCode's plugin API
+2.1.2, 2.4.0 and 2.4.1 with a stand-in terminal; try it in a real OpenCode terminal before
+you rely on it.
 
 ## Token usage
 
@@ -308,7 +319,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 
 ## Shell scripts
 
-OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/bin/choirbus-post.sh"`,
+OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/cli/choirbus-post.sh"`,
 `-poll.sh` and `-status.sh` walk up from the shell's directory to the closest
 endpoint file, which is the workspace's server, but not above the nearest git top
 (a nested repository or a worktree is its own workspace). A service started from a

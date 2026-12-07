@@ -13,10 +13,7 @@ from pathlib import Path
 
 from conftest import ME, ROOT
 
-LIB = ROOT / "bin" / "choirbus-lib.sh"
-# The old paths, kept as aliases; the sweep script leaves these lines alone.
-OLD_LIB = ROOT / "bin" / "mm-agent-lib.sh"  # the old name, on purpose
-OLD_STATUSLINE = ROOT / "bin" / "mm-agent-statusline.sh"  # the old name, on purpose
+LIB = ROOT / "cli" / "choirbus-lib.sh"
 SID = "sess-356"
 KEY = hashlib.sha1(SID.encode()).hexdigest()[:16]
 
@@ -114,7 +111,7 @@ def test_the_status_line_finds_a_session_file_in_the_old_folder(run):
     d = run.state_dir.parent / "mm-agent-bus"
     d.mkdir(parents=True, mode=0o700)
     (d / f"mcp-sid-{KEY}.env").write_text(f"CB_MM_BOT_USERNAME=agent-new-1\nCB_MM_BOT_USER_ID={ME}\n")
-    r = run("bin/choirbus-statusline.sh", stdin=json.dumps({"session_id": SID}),
+    r = run("cli/choirbus-statusline.sh", stdin=json.dumps({"session_id": SID}),
             CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
     assert r.stdout == "@agent-new-1"
 
@@ -131,16 +128,16 @@ def test_the_sweep_counts_a_live_session_of_the_old_folder_and_its_bot_is_no_orp
     (run.state_dir.parent / "mm-agent-bus").mkdir(parents=True, mode=0o700)
     _session(run.state_dir.parent / "mm-agent-bus", "live", str(os.getpid()))
     mm.agent("o" * 26, "agent-live", 1000)
-    r = run("bin/choirbus-sweep.sh", MM_REG_SECRET="s")
+    r = run("cli/choirbus-sweep.sh", MM_REG_SECRET="s")
     assert "ACTIVE  live" in r.stderr and "would unregister agent-live" not in r.stdout
-    run("bin/choirbus-sweep.sh", "--apply", MM_REG_SECRET="s")
+    run("cli/choirbus-sweep.sh", "--apply", MM_REG_SECRET="s")
     assert [p for m, p, _ in mm.writes if m == "DELETE"] == []
 
 
 def test_the_sweep_unregisters_a_dead_session_of_the_written_folder(mm, run):
     d = run.state_dir.parent / "choirbus"
     _session(d, "dead", "999999")
-    r = run("bin/choirbus-sweep.sh", "--apply", CB_MM_BOT_TOKEN=None)
+    r = run("cli/choirbus-sweep.sh", "--apply", CB_MM_BOT_TOKEN=None)
     assert "unregistered dead" in r.stderr and not (d / "dead.env").exists()
 
 
@@ -156,30 +153,17 @@ def test_an_install_under_the_new_plugin_name_is_seen(tmp_path):
     assert _lib("cb_newest_plugin_version", tmp_path).stdout.strip() == "0.112.0"
 
 
-def test_every_old_script_name_forwards_to_its_choirbus_script(tmp_path):
-    """The second step's aliases: `bin/mm-agent-<part>.sh` runs or sources `bin/choirbus-<part>.sh`,
-    so permission rules and status-line commands that name the old path keep working."""
-    old = sorted(p for p in (ROOT / "bin").glob("mm-agent-*.sh") if "choirbus" not in p.name)
-    assert old and all((ROOT / "bin" / p.name.replace("mm-agent-", "choirbus-")).is_file() for p in old)
-    r = subprocess.run(["bash", "-c", 'source "$1"; declare -F cb_state_dir', "_", str(OLD_LIB)],
-                       capture_output=True, text=True, timeout=30)  # the old lib sources choirbus-lib.sh
-    assert r.stdout.strip() == "cb_state_dir"
-    r = subprocess.run(["bash", str(OLD_STATUSLINE)], input="{}", capture_output=True,
-                       text=True, timeout=30, env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]})  # runs choirbus-statusline.sh
-    assert r.returncode == 0
-
-
-def test_a_script_that_sources_the_old_lib_still_calls_mm_functions(tmp_path):
-    """The old library path keeps its functions' old prefix (until 0.113.0): each
-    mm_<name> calls cb_<name>, arguments passed on, so people's own scripts keep working."""
-    script = ('source "$1"; [[ "$(mm_state_dir)" == "$(cb_state_dir)" ]] || exit 3; '
-              'declare -F | grep -c " mm_" ; declare -F | grep -c " cb_"')
-    r = subprocess.run(["bash", "-c", script, "_", str(OLD_LIB)],
-                       capture_output=True, text=True, timeout=30,
-                       env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]})
-    assert r.returncode == 0, r.stderr
-    old, new = r.stdout.split()
-    assert int(old) == int(new) > 0
+def test_the_old_script_names_are_gone_and_the_scripts_live_in_cli():
+    """0.113.0 (#673, #356): the `bin/mm-agent-*.sh` forwarders of the rename's second step are
+    gone, and the scripts moved from `bin/` to `cli/`, since claude.ai refuses a plugin with a
+    `bin/` folder. A status line or permission rule that names the old path now names nothing."""
+    assert not (ROOT / "bin").exists()
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    assert not [f for f in tracked.splitlines() if f.rsplit("/", 1)[-1].startswith("mm-agent-") and f.endswith(".sh")]
+    assert sorted(p.name for p in (ROOT / "cli").glob("*.sh")) == [
+        "choirbus-lib.sh", "choirbus-listen.sh", "choirbus-login.sh", "choirbus-poll.sh",
+        "choirbus-post.sh", "choirbus-status.sh", "choirbus-statusline.sh", "choirbus-sweep.sh",
+        "choirbus-symbols.sh", "choirbus-unread.sh", "choirbus-unregister.sh"]
 
 
 def test_the_shell_writes_nothing_into_a_written_folder_it_does_not_own(tmp_path):

@@ -83,7 +83,7 @@ def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outsi
         assert (d / "start.py").read_text() == git("show", f"{commit}:scripts/package-start.py")
         # the commit's own files, not the working tree's
         assert (d / files[0]).read_text() == git("show", f"{commit}:{pkg}/{files[0]}")
-        assert not (d / "test").exists() and not (d / "bin").exists()  # the bin/ scripts need a checkout
+        assert not (d / "test").exists() and not (d / "cli").exists()  # the cli/ scripts need a checkout
         assert json.loads((d / "build-info.json").read_text()) == {"commit": commit, "version": version,
                                                                    "repository": repository}
         # the packed package.json (plan row 11): publishable, with the version and the repository npm's

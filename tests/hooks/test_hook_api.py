@@ -18,7 +18,7 @@ from conftest import CHANNEL, ME, PROJECT, ROOT, VSEG
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
-LISTEN = "bin/choirbus-listen.sh"
+LISTEN = "cli/choirbus-listen.sh"
 COMPACT = "hooks/after-compact.sh"
 
 
@@ -89,11 +89,11 @@ def test_the_bot_token_never_shows_in_curls_argv(mm, run, tmp_path):
     only the hook API's key (RT-6.17)."""
     path, log = _curl_shim(tmp_path)
     script = tmp_path / "api.sh"
-    script.write_text(f'source "{ROOT}/bin/choirbus-lib.sh"\n'
+    script.write_text(f'source "{ROOT}/cli/choirbus-lib.sh"\n'
                       'cb_api GET /api/v4/users/me; echo "status=$CB_MM_API_STATUS"\n')
     r = run(str(script), PATH=path)
     assert "status=200" in r.stdout   # the header got through
-    r = run("bin/choirbus-post.sh", CHANNEL, "hello", PATH=path)
+    r = run("cli/choirbus-post.sh", CHANNEL, "hello", PATH=path)
     assert r.code == 0 and '"message": "hello"' in r.stdout and ("POST", "/api/v4/posts") in [w[:2] for w in mm.writes]
     argv = log.read_text()
     assert "/api/v4/users/me" in argv and "/v1/post" in argv

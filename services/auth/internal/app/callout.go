@@ -4,6 +4,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -173,7 +174,8 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.AdminTLSKeyFile = get("CB_AUTH_ADMIN_TLS_KEY_FILE")
 	s.DirectoryAdminGroup = get("CB_AUTH_DIRECTORY_ADMIN_GROUP")
 	s.StatsChannel = statsChannel(env)
-	if err := adminSettings(s); err != nil {
+	// The admin API's settings, and the callout's limit per source (#652).
+	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit)); err != nil {
 		return Settings{}, true, err
 	}
 	if s.DirectoryBucket != "" && !bucketRE.MatchString(s.DirectoryBucket) {
@@ -233,6 +235,33 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	}
 	s.Callout = s.Callout.WithDefaults()
 	return s, true, nil
+}
+
+// calloutLimit reads the auth callout's limit per source (#652):
+// CB_AUTH_CALLOUT_RATE (requests per second and source, 0 turns it off),
+// CB_AUTH_CALLOUT_BURST and CB_AUTH_CALLOUT_GATEWAYS (IPs and CIDRs that carry
+// many clients). A bad value refuses the start.
+func calloutLimit(get func(string) string, l *callout.Limit) error {
+	if v := get("CB_AUTH_CALLOUT_RATE"); v != "" {
+		r, err := strconv.ParseFloat(v, 64)
+		if err != nil || r < 0 || r > 1000 {
+			return fmt.Errorf("%w: CB_AUTH_CALLOUT_RATE: a number from 0 (off) to 1000, got %q", ErrConfig, v)
+		}
+		l.Rate, l.Off = r, r == 0
+	}
+	if v := get("CB_AUTH_CALLOUT_BURST"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 10000 {
+			return fmt.Errorf("%w: CB_AUTH_CALLOUT_BURST: a number from 1 to 10000, got %q", ErrConfig, v)
+		}
+		l.Burst = n
+	}
+	gw, err := callout.ParseGateways(get("CB_AUTH_CALLOUT_GATEWAYS"))
+	if err != nil {
+		return fmt.Errorf("%w: CB_AUTH_CALLOUT_GATEWAYS: %v", ErrConfig, err)
+	}
+	l.Gateways = gw
+	return nil
 }
 
 // adminSettings checks the admin API's settings.

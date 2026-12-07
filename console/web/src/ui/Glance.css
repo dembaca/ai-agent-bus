@@ -91,6 +91,7 @@
   background: transparent;
   color: var(--ink);
   text-align: left;
+  text-decoration: none;  /* a link to the ask on the Asks page (#669) */
   cursor: pointer;
 }
 .glance__need:hover { background: var(--surface-2); }

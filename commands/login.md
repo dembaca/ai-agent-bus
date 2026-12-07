@@ -1,14 +1,14 @@
 ---
 description: This session's bus login - its state, a waiting approval's link and code, or a new approval (again)
 argument-hint: "[again]"
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/choirbus-login.sh"), Bash("${CLAUDE_PLUGIN_ROOT}/bin/choirbus-login.sh" again)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/cli/choirbus-login.sh"), Bash("${CLAUDE_PLUGIN_ROOT}/cli/choirbus-login.sh" again)
 disable-model-invocation: true
 ---
 
 Run this one command with the Bash tool, exactly as written, and nothing else:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/bin/choirbus-login.sh" $ARGUMENTS
+"${CLAUDE_PLUGIN_ROOT}/cli/choirbus-login.sh" $ARGUMENTS
 ```
 
 Then show the person the lines it printed, as they are, in a code block: no summary, no

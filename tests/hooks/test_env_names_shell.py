@@ -1,5 +1,5 @@
 """The CB_ names in the shell (#169, docs/env-names.md): the reading rule's twin in
-bin/choirbus-lib.sh (cb_env, cb_env_all) since the fallbacks went in 0.106.0 (an old
+cli/choirbus-lib.sh (cb_env, cb_env_all) since the fallbacks went in 0.106.0 (an old
 name set alone refuses, never ignored), the lists of names, and the values the bus
 writes for itself, still read under either name."""
 import json
@@ -12,7 +12,7 @@ import pytest
 
 from conftest import ROOT
 
-LIB = ROOT / "bin" / "choirbus-lib.sh"
+LIB = ROOT / "cli" / "choirbus-lib.sh"
 
 
 def _bash(script: str, env: dict[str, str], tmp_path: Path, *args: str, stdin: str = ""):
@@ -242,7 +242,7 @@ def test_the_shell_names_are_the_servers():
 # Reads of an old name in the shell outside the reading rule (cb_env), each with why.
 _OLD_READ_ALLOWED = {
     # cb_creds_from_fds runs before cb_env_all: an older caller's fd name.
-    ("bin/choirbus-lib.sh", "MM_BOT_TOKEN_FD"),
+    ("cli/choirbus-lib.sh", "MM_BOT_TOKEN_FD"),
 }
 
 
@@ -251,7 +251,7 @@ def test_no_script_reads_an_old_name_directly():
     copied the old name there. A direct ${MM_X} would skip the conflict check."""
     old = {o for olds in _renamed().values() for o in olds}
     found = set()
-    for d in ("bin", "hooks"):  # adapters/corral went with the host hooks (14d step 4a)
+    for d in ("cli", "hooks"):  # adapters/corral went with the host hooks (14d step 4a)
         for p in sorted((ROOT / d).rglob("*.sh")):
             rel = str(p.relative_to(ROOT))
             for line in p.read_text().splitlines():
@@ -319,11 +319,11 @@ SHAPED = "aGVhZA.cGF5bG9hZA.c2ln"  # a compact JWS's shape, nothing signed
 
 def test_the_session_file_loader_takes_its_attestation(tmp_path):
     """`cb_load_env_file` brings `MM_BOT_ATTESTATION` into a script's environment
-    (bin/choirbus-lib.sh): the shell never mints one, it only carries it."""
+    (cli/choirbus-lib.sh): the shell never mints one, it only carries it."""
     f = tmp_path / "s.env"
     f.write_text(f"MM_BOT_USER_ID={'m' * 26}\nMM_BOT_ATTESTATION={SHAPED}\nMM_OTHER=x\n")
     out = subprocess.run(["bash", "-c", 'source "$1"; cb_load_env_file "$2"; '
                           'printf "%s" "${MM_BOT_ATTESTATION:-}"',
-                          "_", str(ROOT / "bin" / "choirbus-lib.sh"), str(f)],
+                          "_", str(ROOT / "cli" / "choirbus-lib.sh"), str(f)],
                          capture_output=True, text=True, timeout=30)
     assert out.stdout == SHAPED

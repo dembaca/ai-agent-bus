@@ -5,9 +5,61 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Breaking
+
+- **The plugin's shell clients moved from `bin/` to `cli/`** (#673, ADR-019): claude.ai refuses a
+  plugin with a `bin/` folder. The `mm-agent-*.sh` forwarders of the rename are gone (#356). What a
+  person changes: a status line command that names `…/bin/choirbus-statusline.sh` (or
+  `…/bin/mm-agent-statusline.sh`) names `…/cli/choirbus-statusline.sh`, and a permission rule that
+  names a `…/bin/…` script names `…/cli/choirbus-…`. A script run by its bare name
+  (`choirbus-post.sh …`) is no longer found: Claude Code put the plugin's `bin/` on the PATH and
+  puts no `cli/` there, so a person, a script of their own or an agent runs it by its path; an
+  agent takes the folder from `bus_info.cli`, as the skill and the MCP instructions say. An old
+  status line command just prints nothing for the bus part.
+- **The rename's other old script names are gone too** (#356): `bin/mm-agent-lib.sh`, which a
+  person's own script could source, and with it the `mm_*` shell functions it defined beside
+  `cb_*` (source `cli/choirbus-lib.sh` and call `cb_*`); and the MCP server's console script
+  `mattermost-ai-agent-bus-mcp` (an MCP configuration written by hand starts `choirbus-mcp`).
+
+**A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
+the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page
+with that ask unfolded, marked and scrolled to; before, the drawer's ask did nothing and the
+panel's opened the agent. The address is `?view=asks&agent=<asker>&ask=<id>`, so a new tab or
+a shared link opens the same. An ask no longer in the operator's view gets a short note there
+with "Show all asks".
+
 **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
 
 **The bridge runs the link guard on everything it mirrors:** a NATS client that skips the MCP server's guard can no longer put a link that is not what it shows into Mattermost; the mirror writes it out as label plus full ASCII URL, as the MCP server does (RT-6.15 step 4, #627, #606). It covers posts and replies under any bot, an ask's card, relayed DMs and permission prompts, and runs before the bridge links post ids, so its own permalinks stay. Both guards run the same cases (`tests/vectors/links.json`); the bridge makes a host name ASCII with `golang.org/x/net/idna` (a new dependency, v0.63.0). Also fixed in both guards: a destination like `(<x)` that opens an angle bracket and never closes it keeps its `<` (written `%3C`) instead of losing its first and last character. Both guards are linear on hostile input: a 64 KiB text of `[a](` repeated, of backticks or of backslashes took seconds to minutes in the MCP server and up to seconds in the bridge, and now takes milliseconds on both; where a label has several ends, both take the one the pattern's backtracking tried first (the first `]` behind an even number of backslashes, else the last behind an odd number), so a text with `\\]` may now read differently on the bridge than before. Reference-link usages gain at most 16 384 characters per text in both guards (a long definition used thousands of times would grow the output quadratically in the bridge's memory); past it a usage is its label and `(link removed)`.
+
+### Security
+
+- **OpenCode: the login line and `/choirbus-login` reach the person alone** (#622). Until now
+  the plugin put the waiting login's link and code, and the command's lines, into the session
+  as a synthetic message, so the model read them. A TUI entry (`opencode/tui.ts`, loaded by
+  OpenCode's terminal beside `server.ts`, plugin API 2.1.2 to 2.4.x) now owns the command
+  (slash completion, a dialog) and shows the waiting line as a toast; it asks the server
+  plugin over OpenCode's RPC (`choirbus.login`). Nothing of the login goes into the session,
+  a blocked turn's banner included. Without the TUI (`opencode run`, the desktop app) the
+  link and code are where the MCP server puts them: the browser it opens, its stderr. The
+  model can still read them through `bus_info.login`, in every harness.
+
+- **The login service limits its auth callout per source** (#652). NATS faces the internet
+  since 0.112.0, and every connect becomes a callout request. Each request now takes a
+  token from its source's bucket (an IPv4 address, an IPv6 /64) before the host's
+  signature, the token, the chat or the directory is checked, and a refused login counts
+  ten, so a source that only fails gets about one try per 10 s; a refusal the service caused
+  itself (its own deadline, the chat not answering) counts one. Defaults: 1 a second, a
+  burst of 30 (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`; `0` turns it off). The
+  addresses in `CB_AUTH_CALLOUT_GATEWAYS`, the HTTPS gateway in front of the WebSocket
+  listener or a shared NAT, get 20 times that, and a wrong entry refuses the start. At
+  most 10,000 buckets are kept, and the fullest go first, so a spray of new addresses
+  never resets a flooder. The operator guide has a checklist for NATS on the internet.
+  Before the rollout, read the `client_host` values in the login service's `issued` lines:
+  every address that carries many agents (the HTTPS gateway in front of the WebSocket
+  listener, a load balancer that source-NATs, a shared NAT) goes into
+  `CB_AUTH_CALLOUT_GATEWAYS`, or those agents share one bucket of 30. For the release's
+  entry, the line `Needs: CB_AUTH_CALLOUT_GATEWAYS on the login service where agents share an address.`
 
 ## 0.112.0
 

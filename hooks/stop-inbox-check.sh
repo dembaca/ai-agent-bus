@@ -11,7 +11,7 @@
 #                due: one block, the answer first.
 #   3. listen  — in a project channel, stay reachable for CB_LISTEN_SEC
 #                (default 5400; the 👑 coordinator CB_LISTEN_COORD_SEC, default
-#                7200): the agent starts bin/choirbus-listen.sh in the
+#                7200): the agent starts cli/choirbus-listen.sh in the
 #                background and ends its turn; the runtime wakes it when a
 #                message arrives. Waiting costs no model calls.
 # Only when all three let go does the status flip to 💤 idle.
@@ -32,12 +32,12 @@ LOGIN_LINE=""
 THEFT_LINE=""
 THEFT_KEYS="[]"
 
-# shellcheck source=../bin/choirbus-lib.sh
-CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/choirbus-lib.sh"
+# shellcheck source=../cli/choirbus-lib.sh
+CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../cli" && pwd)/choirbus-lib.sh"
 cb_read_hook_input
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
 
-BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
+BIN="$(cd "$(dirname "$0")/../cli" && pwd)"
 
 # Whatever way the hook ends, a stop it did not block ends the turn: note it, so
 # the summary can say how long turns run (RT-6.9). A blocked stop is a forced
@@ -49,7 +49,7 @@ trap turn_end EXIT
 # Drain rounds per turn before a count that wait_for_events cannot clear is
 # treated as stale. Bounds the hook against looping forever.
 MAX_DRAIN=3
-# Waiting costs no model calls (bin/choirbus-listen.sh), so the window is long.
+# Waiting costs no model calls (cli/choirbus-listen.sh), so the window is long.
 # Claude Code stops a background command after 2 h at most, which caps it.
 MAX_BG_SEC=7200
 LISTEN_SEC="${CB_LISTEN_SEC:-5400}"
@@ -139,7 +139,7 @@ if [[ -n "$STATE" && -f "$STATE" ]]; then
   done <"$STATE"
 fi
 
-# Listen window (bin/choirbus-listen.sh): kept outside the turn state, because a
+# Listen window (cli/choirbus-listen.sh): kept outside the turn state, because a
 # turn the runtime starts to deliver a message clears the turn state like any
 # new prompt, and the window has to survive that.
 LISTEN_SINCE=0 LISTEN_UNTIL=0 LISTEN_ASKED=0 LISTEN_STARTED=0 LISTEN_PID=0 LISTEN_POST=""

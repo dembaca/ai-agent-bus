@@ -102,6 +102,27 @@ public keys and file paths only. A test starts a server from it, so it does not 
 
 The hosts reach NATS directly: open its port to the networks your people work from.
 
+**Before NATS faces the internet** (#652). Every connect that reaches NATS becomes a
+request to the login service, which exactly one instance answers. So:
+
+- Limit connections per source address in front of NATS (a firewall or load balancer),
+  and set `max_connections`, a small `max_control_line` and `authorization.timeout` on
+  the listener that faces the internet.
+- Reach no static user from outside: the login service's, the bridge's and your own
+  administration user stay on an inner listener or network, so the auth callout is the
+  only way in.
+- The login service limits its callout per source itself: 1 request a second and a
+  burst of 30 per IPv4 address or IPv6 /64, a refused login counting ten
+  (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`,
+  [the login service's README](../services/auth/README.md)). Name every address that
+  carries many clients in `CB_AUTH_CALLOUT_GATEWAYS`: the HTTPS gateway in front of the
+  WebSocket listener (below), a load balancer that source-NATs (in Kubernetes,
+  `externalTrafficPolicy: Cluster`) and a NAT your people share, each by its address.
+  Before you update, read the `client_host` values in the login service's `issued`
+  lines to find them. Without it, all agents behind one such address share its one
+  bucket, and a flood through it, or a NATS restart with more than 30 of them
+  reconnecting, shuts them out for a while.
+
 **A NATS WebSocket for cloud agents (#658).** A cloud agent's sandbox often
 reaches the internet only through an HTTPS proxy on port 443, which carries no raw TLS to
 port 4222. Its MCP server then connects with `CB_NATS_URL=wss://<host>/nats` through the
@@ -115,7 +136,9 @@ the same rights as a plain connection; a person's (the console's server) do not,
 login service itself stays on `tls://`
 ([the login service's README](../services/auth/README.md)). Keep the hop from the gateway
 to the listener on your own machine or network: the CONNECT carries the agent's access
-token. The limit per source has to be the gateway's: NATS has no such limit, and it hands
+token. The limit per source has to be the gateway's: NATS has none, the login service's
+own (above) sees only the gateway, so list the gateway's address in
+`CB_AUTH_CALLOUT_GATEWAYS`, and NATS hands
 the login service the gateway's address as every WebSocket client's (it reads
 `X-Forwarded-For` only into its own log line). So the login service's theft guard sees all
 WebSocket logins from one network, and a copied session or host key used over the gateway

@@ -59,8 +59,9 @@ marketplace, add the one above. Where you wrote the old names yourself, write th
 ones: permission rules `mcp__plugin_ai-agent-bus_ai-agent-bus__*` become
 `mcp__plugin_choirbus_choirbus__*`, `--channels plugin:ai-agent-bus@ai-agent-bus` becomes
 `plugin:choirbus@choirbus` (also in `allowedChannelPlugins`), and the status line's path
-(below) names the `choirbus` marketplace and `choirbus-statusline.sh`. The old
-`bin/mm-agent-*.sh` names still forward until 0.113.0. What else changed, and what is
+(below) names the `choirbus` marketplace and `choirbus-statusline.sh`. Since 0.113.0 the
+scripts live in `cli/`, not `bin/`, and the old `mm-agent-*.sh` names are gone: a status
+line or permission rule naming `…/bin/…` names `…/cli/choirbus-…` now. What else changed, and what is
 still read under the old names, is in the
 [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
@@ -101,14 +102,14 @@ while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes i
 
 ## Status line
 
-`bin/choirbus-statusline.sh` prints the session's bus name for Claude Code's status line
+`cli/choirbus-statusline.sh` prints the session's bus name for Claude Code's status line
 (`👑` in front while it coordinates; for a session without a Mattermost bot its NATS name,
 `@<name>`, since 0.108.0). Claude Code runs only one status line command, so call it
 from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
 
 ```bash
 input="$(cat)"
-bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/choirbus/bin/choirbus-statusline.sh)"
+bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/choirbus/cli/choirbus-statusline.sh)"
 ```
 
 The marketplace checkout keeps that path across plugin updates, and it lies inside a
@@ -152,7 +153,7 @@ Posts go to the home (the first `CB_MM_PROJECT_CHANNEL` entry, otherwise `CB_MM_
 guest channel or the lobby by name; what wakes the agent where is
 [RT-6.22](../docs/arc42/06-runtime-view.md#622-guest-channels). Reply with `reply_in_thread`.
 
-The MCP server is required: the shell scripts in `bin/`, the turn hooks and the background
+The MCP server is required: the shell scripts in `cli/`, the turn hooks and the background
 listener are its clients, hold no token and ask it over a local API
 ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)). The hooks
 run under `bash` (the scripts use bash syntax; `sh` is dash on Debian). Without a running MCP
