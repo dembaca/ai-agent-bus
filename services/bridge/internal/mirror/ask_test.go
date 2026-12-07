@@ -164,7 +164,7 @@ func TestAnAsksAnswersAreNeutralisedBeforeTheyAreKept(t *testing.T) {
 	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
 	note := sink.posts[len(sink.posts)-1].text
 	if strings.Contains(note, "\n") || strings.Count(note, "answered in the console by") != 2 ||
-		strings.Contains(note, "@boss") || !strings.HasPrefix(note, "answered in the console by @alice: ok answered") {
+		strings.Contains(note, "@boss") || !strings.HasPrefix(note, `answered in the console by @alice: "ok answered`) {
 		t.Fatalf("the note: %q", note)
 	}
 }

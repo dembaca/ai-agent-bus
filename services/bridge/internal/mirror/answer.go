@@ -669,7 +669,7 @@ func (m *Mirror) natsID(seq uint64) string { return fmt.Sprintf("n1:%s:%d", m.Ho
 func AnswerNote(who, choice, text string, at time.Time) string {
 	chosen := choice
 	if text != "" {
-		chosen = text + " (" + choice + ")"
+		chosen = `"` + text + `" (` + choice + ")" // quoted: the agent's text, not the bridge's word
 	}
 	return "answered in the console by " + who + ": " + chosen + " at " +
 		at.UTC().Format("2006-01-02 15:04:05") + " UTC"

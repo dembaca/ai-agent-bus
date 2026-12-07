@@ -57,7 +57,7 @@ with "Show all asks".
   its copy; before, only an ask's reached Mattermost. A bridge before 0.113.0 passes the prop
   on unseen or, over its bound, drops that copy's own props: update the bridge first.
 - **The console answer's note names the chosen answer** (#654). `answered in the console by
-  @<person>: ok (go) at …` instead of `go`: the bridge keeps an ask's own alternatives with its
+  @<person>: "ok" (go) at …` instead of `go`, the text quoted as the agent's: the bridge keeps an ask's own alternatives with its
   copy and maps `go`/`no` and `A` to `D` to their text; an ask copied before keeps the choice alone.
 - **`bus_info` without a bot shows the home's records, and an agent that skipped `announce` is
   reminded** (#672, #665). A session without a Mattermost bot, every session over NATS, now

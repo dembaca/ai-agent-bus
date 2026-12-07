@@ -840,13 +840,13 @@ func TestTheNoteNamesTheChosenAnswersTextFromTheAsksCopy(t *testing.T) {
 	m, sink, st, _ := answerMirror(t)
 	st.posts[7] = Post{ID: "askpost", Answers: []string{"ok", "later @\u200ball"}} // as askAnswers keeps it
 	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
-	want := "answered in the console by @alice: ok (go) at 2026-12-05 13:03:07 UTC"
+	want := "answered in the console by @alice: \"ok\" (go) at 2026-12-05 13:03:07 UTC"
 	if len(sink.posts) != 1 || sink.posts[0].text != want {
 		t.Fatalf("note %+v, want %q", sink.posts, want)
 	}
 	// an answer's text is the agent's: a mention in it stays plain
 	consoleAnswer(t, m, "alice~k", 10, answerBody(7, "no"))
-	if len(sink.posts) != 2 || !strings.Contains(sink.posts[1].text, ": later @​all (no) at ") {
+	if len(sink.posts) != 2 || !strings.Contains(sink.posts[1].text, ": \"later @​all\" (no) at ") {
 		t.Fatalf("the second note: %+v", sink.posts)
 	}
 }
