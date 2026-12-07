@@ -367,7 +367,7 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: 
  * it (an ask over NATS, whole, open, of a reachable agent on a release that reads console
  * answers) and gave its card hash. A hint: the server checks every point again. */
 export function canAnswer(ask: Ask): boolean {
-  return ask.consoleAnswer === true && ask.cut !== true && typeof ask.cardSha256 === "string"
+  return ask.consoleAnswer === true && (ask.cut !== true || ask.full === true) && typeof ask.cardSha256 === "string"
     && ask.cardSha256.length === 64 && ask.end === "open"
     && (ask.forMe === true || ask.mayAnswer === true)
 }
@@ -376,7 +376,7 @@ export function canAnswer(ask: Ask): boolean {
 export function whyNotHere(ask: Ask): string {
   if (!isNatsPostId(ask.id)) return "an ask in Mattermost is answered in the chat"
   if (ask.consoleAnswer === undefined) return answerDisabled(ask)   // a server before console answers
-  if (ask.cut) return "the console does not hold this ask's whole wording: answer it in Mattermost"
+  if (ask.cut && ask.full !== true) return "the console does not hold this ask's whole wording: answer it in Mattermost"
   if (ask.agentGone) return "the asking agent is gone, so an answer would be lost: answer in Mattermost"
   return "the asking agent's release does not take answers from the console: answer in Mattermost"
 }

@@ -59,6 +59,9 @@ export interface WireAskCard {
   sha256?: string
   /** The record does not carry the ask's whole wording: answer it in the chat. */
   cut?: boolean
+  /** The card holds the ask's whole wording, read from its full card (#667 part 2): the
+   * texts are the whole ones and `sha256` is the v2 hash; a cut ask is answerable then. */
+  full?: boolean
   /** The console may answer it: an ask over NATS, whole, open, of a reachable agent whose
    * release reads console answers. A hint; the server checks again. */
   console_answer?: boolean
@@ -202,6 +205,7 @@ function askOf(row: WireAsk): Ask {
       chosen: row.card.chosen,
       ...(row.card.sha256 === undefined ? {} : { cardSha256: row.card.sha256 }),
       ...(row.card.cut === undefined ? {} : { cut: row.card.cut }),
+      ...(row.card.full === undefined ? {} : { full: row.card.full }),
       ...(row.card.console_answer === undefined ? {} : { consoleAnswer: row.card.console_answer }),
     }),
   }

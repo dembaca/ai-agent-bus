@@ -39,6 +39,8 @@ CONFIRM_WAIT_SEC = 5.0        # how long the route waits for the ask record to s
 # The first release whose MCP server reads a console answer (#598): an older agent has no
 # consumer filter on <bus>.ans, so an answer to it would be lost without a word.
 ANSWER_RELEASE = (0, 111, 0)
+# The first release whose MCP server takes a console answer over the v2 hash of a full card (#667).
+FULL_CARD_RELEASE = (0, 113, 0)
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _CARD_HASH = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"ask", "choice", "card"}
@@ -113,6 +115,13 @@ def release_answers(version: str) -> bool:
     False for none or an unreadable one."""
     m = _VERSION.fullmatch(version or "")
     return m is not None and tuple(int(x) for x in m.groups()) >= ANSWER_RELEASE
+
+
+def release_full_cards(version: str) -> bool:
+    """Whether an agent's stated release takes the v2 card hash (FULL_CARD_RELEASE or later);
+    False for none or an unreadable one."""
+    m = _VERSION.fullmatch(version or "")
+    return m is not None and tuple(int(x) for x in m.groups()) >= FULL_CARD_RELEASE
 
 
 def display_name(display: str, username: str) -> str:
