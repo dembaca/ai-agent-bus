@@ -157,7 +157,7 @@ def _written_out(label: str, url: str) -> str:
 def _dest(m: re.Match[str]) -> str:
     """An inline link's destination without its angle brackets."""
     url: str = m["url"]
-    return url[1:-1] if url.startswith("<") else url
+    return url[1:-1] if url.startswith("<") and url.endswith(">") else url
 
 
 def _norm(ref: str) -> str:

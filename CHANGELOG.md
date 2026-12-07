@@ -7,6 +7,8 @@ before 0.5.0 are described in the git history.
 
 **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
 
+**The bridge runs the link guard on everything it mirrors:** a NATS client that skips the MCP server's guard can no longer put a link that is not what it shows into Mattermost; the mirror writes it out as label plus full ASCII URL, as the MCP server does (RT-6.15 step 4, #627, #606). It covers posts and replies under any bot, an ask's card, relayed DMs and permission prompts, and runs before the bridge links post ids, so its own permalinks stay. Both guards run the same cases (`tests/vectors/links.json`); the bridge makes a host name ASCII with `golang.org/x/net/idna` (a new dependency, v0.63.0). Also fixed in both guards: a destination like `(<x)` that opens an angle bracket and never closes it keeps its `<` (written `%3C`) instead of losing its first and last character.
+
 ## 0.112.0
 
 Needs: login service on this release before an agent connects over wss.

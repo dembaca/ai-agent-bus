@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
@@ -379,6 +380,7 @@ func Card(raw string) ([]any, error) {
 	}
 	total := 0
 	clean := func(s string) string {
+		s = linkguard.Guard(s) // RT-6.15 step 4 (#627): a card's link is checked like a post's
 		total += utf8.RuneCountInString(s)
 		return DefuseMentions(unmark(s))
 	}

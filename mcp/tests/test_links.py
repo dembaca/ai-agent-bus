@@ -1,6 +1,7 @@
 """RT-6.15: post ids as permalinks; links that are not what they show, written out."""
 
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -437,3 +438,15 @@ async def test_an_asks_card_links_post_ids_and_reads_back_bare(monkeypatch):
     assert back["fields"][0]["value"] == f"see {POST_ID}" and back["text"] == f"also {POST_ID}"
     assert back["title"].endswith(f"after {POST_ID}?")
     assert props["attachments"][0]["fields"][0]["value"] == f"see {POST_ID}"  # the caller's stays
+
+
+# The vectors the MCP server and the bridge share (#627, `tests/vectors/links.json`): `out` is
+# what `links.send(in, post_url="")` gives; the bridge's linkguard package holds to the same.
+LINK_VECTORS = json.loads((Path(__file__).parents[2] / "tests" / "vectors" / "links.json").read_text())
+
+
+@pytest.mark.parametrize("case", LINK_VECTORS, ids=[c["why"] for c in LINK_VECTORS])
+def test_the_shared_link_vectors_hold_for_the_mcp_guard(case):
+    """RT-6.15 step 4, #627: the same texts the bridge's link guard is tested with
+    (the NATS path: no post URL); a change to either side that moves one fails both."""
+    assert links.send(case["in"], post_url="") == case["out"]
