@@ -3062,12 +3062,13 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
     me = await identity.self_me(client)
     own = asks.is_open(me.id, post_id)
     if not own and lease.nats_visibility() and not NATS_POST.fullmatch(post_id):
-        # #651: another agent's ask from before this home went over NATS. Its Mattermost post
-        # is in no channel this session marks over NATS, and the bridge would drop the ✅
-        # silently: say so, rather than an answer that looks done (RT-6.11, RT-6.19).
-        return _refused("resolve_ask", "another agent's ask from before this home went over NATS "
-                        "(a Mattermost id) cannot be marked from here; the stall alarm leaves it out "
-                        "once its 24 h are over and its agent is gone")
+        # #651: an ask from before this home went over NATS, not open in this session's own
+        # asks (another agent's, or its own long closed or expired). Its Mattermost post is in
+        # no channel this session marks over NATS, and the bridge would drop the ✅ silently:
+        # say so, rather than an answer that looks done (RT-6.11, RT-6.19).
+        return _refused("resolve_ask", "an ask from before this home went over NATS (a Mattermost id) "
+                        "cannot be marked from here; the stall alarm leaves it out once its 24 h are "
+                        "over and its agent is gone")
     # The mark is the visible close; the ask closes here whatever it does (#470's read): a post the
     # session's channels cannot place, or a bridge that does not answer, must not keep the ask open.
     mark_not_set = ""
