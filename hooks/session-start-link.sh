@@ -78,11 +78,12 @@ fi
 out="$(jq -nc --arg m "$text" --arg c "$model" '{systemMessage: $m, suppressOutput: true}
   + (if $c == "" then {} else {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}} end)')" || exit 0
 cb_stat post chars="${#text}" w="other" 2>/dev/null || true
+# Printed first: a hook ended at its limit between the two never marks a line not shown (#670).
+printf '%s\n' "$out"
 if [[ "$login_shown" == 1 ]]; then
   cb_bus POST '/v1/login/shown' '{}' >/dev/null 2>&1 || true
 fi
 if [[ -n "$theft" && "$theft_keys" != "[]" ]]; then
   cb_bus POST '/v1/notice/shown' "{\"keys\":${theft_keys}}" >/dev/null 2>&1 || true
 fi
-printf '%s\n' "$out"
 exit 0

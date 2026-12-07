@@ -702,15 +702,6 @@ cb_bus_tie_ok() {
   [[ "$tie" == "$(cb_shell_tie)" ]]
 }
 
-# For hooks: read the hook's JSON input once into CB_HOOK_INPUT and take the
-# session id from it when the environment has none, so the endpoint lookup
-# (cb_bus_file) keys on this session even then.
-# cb_background_report: the counts of the background work a Stop or SubagentStop input lists
-# (Claude Code's background_tasks, #664, RT-6.6 step 14), posted to this session's server as
-# {"subagents":n,"jobs":m}: a task of type subagent counts as a subagent, any other (shell,
-# monitor, workflow, …) as a job, one that says it ended not at all, each count at most 99.
-# Numbers only: no description, command or prompt leaves the hook. Nothing without jq, without
-# the list (its registry not reachable), or with input jq cannot read. Never fails.
 # cb_remote_login <line>: the text for the model when a bus login waits in a Claude Code cloud
 # session (#670, RT-6.34 step 4): there the person sees only the agent's replies, never a
 # hook's systemMessage, so the model is handed the line to show. Prints nothing (status 1)
@@ -721,6 +712,12 @@ cb_remote_login() {
   printf '%s\n%s' "Your human's bus login waits. In this cloud session they see only your replies, not this hook's line: show them the line below in your reply, as it is, and never on the bus (no post, file or tool argument carries it)." "$1"
 }
 
+# cb_background_report: the counts of the background work a Stop or SubagentStop input lists
+# (Claude Code's background_tasks, #664, RT-6.6 step 14), posted to this session's server as
+# {"subagents":n,"jobs":m}: a task of type subagent counts as a subagent, any other (shell,
+# monitor, workflow, …) as a job, one that says it ended not at all, each count at most 99.
+# Numbers only: no description, command or prompt leaves the hook. Nothing without jq, without
+# the list (its registry not reachable), or with input jq cannot read. Never fails.
 cb_background_report() {
   command -v jq >/dev/null 2>&1 || return 0
   local body
@@ -738,6 +735,9 @@ cb_background_report() {
   return 0
 }
 
+# For hooks: read the hook's JSON input once into CB_HOOK_INPUT and take the
+# session id from it when the environment has none, so the endpoint lookup
+# (cb_bus_file) keys on this session even then.
 cb_read_hook_input() {
   CB_HOOK_INPUT="$(cat 2>/dev/null || true)"
   if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]] && command -v jq >/dev/null 2>&1; then

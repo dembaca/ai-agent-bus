@@ -356,8 +356,9 @@ my_last_post && have_post=1
 read_login
 # A Claude Code cloud session (#670, RT-6.34 step 4): the person sees only the agent's replies,
 # so a waiting login's line goes to the model to show, once per login (block marks it shown)
-# and at most once a turn, so a shown mark that fails never loops.
-if [[ "$LOGIN_HANDED" -eq 0 ]] && remote_login="$(cb_remote_login "$LOGIN_LINE")"; then
+# at most once a turn and never in a stop a block caused, so a shown mark that fails never loops.
+if [[ "$LOGIN_HANDED" -eq 0 && "$(jq -r '.stop_hook_active // false' <<<"$CB_HOOK_INPUT" 2>/dev/null)" != true ]] &&
+  remote_login="$(cb_remote_login "$LOGIN_LINE")"; then
   LOGIN_HANDED=1
   block "$remote_login" "" login
 fi
