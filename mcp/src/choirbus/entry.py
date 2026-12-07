@@ -22,7 +22,7 @@ def main(argv: list[str] | None = None) -> None:
     # start (RT-6.20 and RT-6.27 step 1; a checkout's `uv run --locked` holds them already).
     if why := pins.check():
         sys.exit(fail(why))
-    from . import config, hostsettings, sandbox  # their imports bring httpx and the rest
+    from . import bushost, config, hostsettings, sandbox  # their imports bring httpx and the rest
 
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] == ["--host"]:
@@ -34,10 +34,16 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(fail(str(exc)))
     if line := sandbox.guard_old_host():
         print(f"choirbus: {line}", file=sys.stderr, flush=True)
+    try:  # CB_HOST is a bare host name or the start is refused (RT-6.49 step 1)
+        bushost.start()
+    except bushost.Refused as exc:
+        sys.exit(fail(str(exc)))
     # The console's served settings, once per start and before the server module reads any
     # setting (RT-6.48 step 8): a closed gate keeps the session off the bus, never silent.
     if why := hostsettings.start().reason:
         print(f"choirbus: settings: {why}", file=sys.stderr, flush=True)
+    # Then CB_HOST fills the bus's addresses still unset: hand, console, host (RT-6.49 step 2).
+    bushost.fill(console=hostsettings.console_source())
     serve()
 
 

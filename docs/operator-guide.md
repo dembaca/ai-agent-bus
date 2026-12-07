@@ -533,7 +533,13 @@ everything the session starts, so uv fetching packages reads it too, and with on
 the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
 console's certificate comes from a private CA, the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
-the installation's default. Without a console, twelve values, by hand, out of band:
+the installation's default. From 0.112.0, where one name serves NATS on port 4222 and
+the console with the records route on HTTPS (chapter 1's endpoints), hand out that name as
+`CB_HOST` instead of the console's address: it gives `CB_NATS_URL`, `CB_RECORDS_URL` and
+`CB_SETTINGS_URL`, and the console's address is fetched only beside the fingerprint
+([a host's addresses from one name (RT-6.49)](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
+Without a console, twelve values, by hand, out of band (with `CB_HOST`, ten: it
+replaces `CB_NATS_URL` and `CB_RECORDS_URL`):
 
 | Setting | Value in this guide's example |
 |---|---|
