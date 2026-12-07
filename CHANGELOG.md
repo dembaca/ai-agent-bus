@@ -3,7 +3,9 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.112.0
+
+**One host name for the bus's addresses, and the console's Asks page as the owner read it:** `CB_HOST` gives a host, a cloud agent's included, the NATS, records and console addresses from one name, so where one name serves NATS and the console a host sets three values: `CB_HOST`, `CB_SETTINGS_FINGERPRINT` and `CB_TRUSTED_HUMANS` (#653). A value set by hand or served by the console still wins, the derived console address is fetched only with a fingerprint, and the login's issuer is never derived. On the Asks page an ask's Markdown headings render, "Chat with agent" sits below the card, and "Log in again" stands in place of the answer buttons once the Keycloak login is older than ten minutes; the ten-minute rule itself is unchanged (#628). Nothing needs to go first: `CB_HOST` is read only by the MCP server and only where it is set, the page and the console server ship in one image, and the records hosts read are unchanged (the older hosts' readers pass).
 
 ### Added
 
