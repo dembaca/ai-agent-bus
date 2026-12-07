@@ -19,6 +19,9 @@ import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER,
   BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
   START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
 import entry from "../server.ts"
+// The TUI entry's tests (#622) run with these: CI starts this file alone, and a new file
+// would need .github/workflows/checks.yml changed, which the agents' token may not push.
+import "./tui.test.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const realFinder = finder.run

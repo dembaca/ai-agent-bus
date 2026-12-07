@@ -16,7 +16,7 @@
   ],
   "license": "MIT",
   "scripts": {
-    "test": "node --test test/plugin.test.ts test/tui.test.ts",
+    "test": "node --test test/plugin.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {
