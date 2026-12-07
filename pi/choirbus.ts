@@ -301,35 +301,44 @@ export async function loginCommand(bus: (method: "GET" | "POST", path: string, b
   return loginLines(r)?.join("\n") ?? "The MCP server gave no login state."
 }
 
+// Where this session's server answers (#610, RT-6.17): the file it writes first, since it names
+// the server that runs now; the environment's CB_BUS_ENDPOINT/CB_BUS_KEY only without one, or
+// with one that names neither. Since the plan B cutover only an old corral host hook sets those,
+// and they name a dead endpoint. Endpoint and key always come from one place. null: no server
+// (missing() is called when there is no file either), or a conflict in the environment's names.
+export function busTarget(env: Env, directory: string,
+                          missing: () => void = () => {}): { endpoint: string; key: string } | null {
+  const f = busFile(env, directory)
+  if (f) {
+    try {
+      const text = readFileSync(f, "utf8")
+      const found = { endpoint: fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
+                      key: fileFirst(text, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
+      if (found.endpoint && found.key) return found
+    } catch {
+      return null
+    }
+  }
+  try {
+    const found = { endpoint: relayEnv(env, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
+                    key: relayEnv(env, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
+    if (found.endpoint && found.key) return found
+  } catch (e) {
+    if (!(e instanceof EnvConflict)) throw e
+    reportConflict(e)
+    return null
+  }
+  if (!f) missing()
+  return null
+}
+
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
                         client: { session?: () => string; forbidden?: () => void } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
   return async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
-    let endpoint = ""
-    let key = ""
-    try {
-      endpoint = relayEnv(env, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"])
-      key = relayEnv(env, ["CB_BUS_KEY", "MM_BUS_KEY"])
-    } catch (e) {
-      if (!(e instanceof EnvConflict)) throw e
-      reportConflict(e)
-      return null
-    }
-    if (!endpoint || !key) {
-      const f = busFile(env, directory)
-      if (!f) {
-        missing()
-        return null
-      }
-      try {
-        const text = readFileSync(f, "utf8")
-        endpoint = fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"])
-        key = fileFirst(text, ["CB_BUS_KEY", "MM_BUS_KEY"])
-      } catch {
-        return null
-      }
-      if (!endpoint || !key) return null
-    }
+    const target = busTarget(env, directory, missing)
+    if (!target) return null
+    const { endpoint, key } = target
     const session = client.session?.() || ""
     try {
       const res = await fetch(endpoint.replace(/\/$/, "") + path, {
