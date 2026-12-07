@@ -663,12 +663,13 @@ func (m *Mirror) answerNote(ctx context.Context, channelID func(context.Context)
 func (m *Mirror) natsID(seq uint64) string { return fmt.Sprintf("n1:%s:%d", m.Home, seq) }
 
 // AnswerNote is the note's text: who answered, the chosen answer's own text with
-// the wire choice after it in brackets where the text is known (#654, ChoiceText),
-// else the choice as given, and the stream's time of the answer in UTC.
+// the wire choice after it in brackets where the text is known (#654, ChoiceText;
+// neutralised when the ask's copy kept it, askAnswers), else the choice as given, and
+// the stream's time of the answer in UTC.
 func AnswerNote(who, choice, text string, at time.Time) string {
 	chosen := choice
 	if text != "" {
-		chosen = DefuseMentions(text) + " (" + choice + ")"
+		chosen = text + " (" + choice + ")"
 	}
 	return "answered in the console by " + who + ": " + chosen + " at " +
 		at.UTC().Format("2006-01-02 15:04:05") + " UTC"

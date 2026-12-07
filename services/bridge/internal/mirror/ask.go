@@ -198,8 +198,10 @@ func (m *Mirror) askKind(msg message.Msg) string {
 }
 
 // askAnswers are an ask's own alternatives (ask_answers, a JSON list of texts) for its
-// Store entry (#654): two to four, each kept to maxAnswerText characters; none for any
-// other post or a list that is not one.
+// Store entry (#654): two to four, each neutralised for the bridge's own note before it
+// is kept (one line, links checked, no sender mark, no mention: a sender's text must not
+// forge a second note line, a misleading link or the mark) and cut to maxAnswerText
+// characters; none for any other post or a list that is not one.
 func (m *Mirror) askAnswers(msg message.Msg) []string {
 	raw, ok := msg.Props[m.Prefix+askAnswers].(string)
 	if !ok || m.askKind(msg) != "ask" {
@@ -210,9 +212,11 @@ func (m *Mirror) askAnswers(msg message.Msg) []string {
 		return nil
 	}
 	for i, s := range got {
+		s = DefuseMentions(unmark(linkguard.Guard(strings.Join(strings.Fields(s), " "))))
 		if r := []rune(s); len(r) > maxAnswerText {
-			got[i] = string(r[:maxAnswerText])
+			s = string(r[:maxAnswerText])
 		}
+		got[i] = s
 	}
 	return got
 }

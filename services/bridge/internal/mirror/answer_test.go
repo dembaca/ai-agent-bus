@@ -838,7 +838,7 @@ func TestChoiceTextMapsTheWireChoiceToTheAsksAnswer(t *testing.T) {
 
 func TestTheNoteNamesTheChosenAnswersTextFromTheAsksCopy(t *testing.T) {
 	m, sink, st, _ := answerMirror(t)
-	st.posts[7] = Post{ID: "askpost", Answers: []string{"ok", "later @all"}}
+	st.posts[7] = Post{ID: "askpost", Answers: []string{"ok", "later @\u200ball"}} // as askAnswers keeps it
 	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
 	want := "answered in the console by @alice: ok (go) at 2026-12-05 13:03:07 UTC"
 	if len(sink.posts) != 1 || sink.posts[0].text != want {
