@@ -50,6 +50,34 @@ function useCounts(api: ConsoleApi, asks: Ask[], operator: Operator | null): Rec
   return counts
 }
 
+/** Whether the operator's login is too old to answer an ask from here (RT-6.43 step 14:
+ * a Keycloak login of at most 10 minutes), and the way to a fresh one. */
+export interface LoginGate { stale: boolean; href: string }
+
+/** The server's path of a fresh login, where the realm asks for the password again. */
+const FRESH_LOGIN = "/login?fresh=1"
+const FRESH_GATE: LoginGate = { stale: false, href: FRESH_LOGIN }
+
+/** The gate for this page: stale once the login's fresh window (`/v1/me`'s hint) has
+ * passed, checked again by a timer at its end, or once the server refused an answer as
+ * `login_stale` (then the refusal's own path). A server that names no window leaves it
+ * open until such a refusal. A fresh login loads the page again, which reads `/v1/me`. */
+function useLoginGate(operator: Operator | null): [LoginGate, (href: string | null) => void] {
+  const until = operator?.loginFreshUntil
+  const [now, setNow] = useState(() => Date.now())
+  const [refused, setRefused] = useState<string | null>(null)
+  useEffect(() => {
+    if (until === undefined) return
+    const left = until - Date.now()
+    if (left <= 0) { setNow(Date.now()); return }
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(left + 50, 2 ** 31 - 1))
+    return () => clearTimeout(timer)
+  }, [until])
+  const href = operator?.freshLogin ?? FRESH_LOGIN
+  const gate = { stale: refused !== null || (until !== undefined && now >= until), href: refused ?? href }
+  return [gate, (login) => setRefused(login ?? href)]
+}
+
 /** The red circle with a white number: the posts new since the operator last
  * opened the thread; nothing for none. */
 export function NewBadge({ n }: { n: number }) {
@@ -108,6 +136,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const rows = [...asks].sort((a, b) =>
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
   const counts = useCounts(api, asks, operator)
+  const [login, loginStale] = useLoginGate(operator)
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
   const toggle = (key: string) => setUnfolded((was) => toggled(was, key))
   // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
@@ -177,7 +206,8 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
                   </button>
                 </div>
                 {isOpen && <Unfolded api={api} ask={ask} fresh={fresh} onThread={onThread}
-                  onAnswered={onAnswered} who={operator?.username ?? null} />}
+                  onAnswered={onAnswered} who={operator?.username ?? null}
+                  login={login} onLoginStale={loginStale} />}
               </li>
             )
           })}
@@ -200,8 +230,11 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * recommendation and where are the ask's Markdown, rendered inert (#519,
  * markdown.tsx); the decision's wording, which an approval counts for, is plain
  * text exactly as written, white space and line breaks kept. Long texts wrap,
- * never cut. The box's buttons send where the console may answer (AnswerHere). */
-export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who = null }: {
+ * never cut. The box's buttons send where the console may answer (AnswerHere); while
+ * the login is too old for an answer, "Log in again" stands in their place (LoginAgain).
+ * "Chat with agent" comes last, below the card, at its left edge. */
+export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who = null,
+  login = FRESH_GATE, onLoginStale = () => {} }: {
   api: ConsoleApi
   ask: Ask
   fresh: number
@@ -209,6 +242,10 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
   onAnswered?: () => void
   /** The operator's username, which an answer goes out as (the server takes it from the login). */
   who?: string | null
+  /** Whether the login is too old to answer here, and the way to a fresh one. */
+  login?: LoginGate
+  /** The server refused an answer as `login_stale`, with the path of a fresh login. */
+  onLoginStale?: (href: string | null) => void
 }) {
   const mine = ask.forMe === true || ask.mayAnswer === true
   const answered = ask.end === "answered"
@@ -225,7 +262,8 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
             </div>
           ) : null
         })}
-        {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who} />}
+        {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who}
+          login={login} onLoginStale={onLoginStale} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
         {!mine && <p className="muted">This ask is not meant for you; you read it.</p>}
@@ -239,13 +277,16 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
 
 /** The answer box of an ask the operator may answer: the decision's wording an approval
  * counts for, plain text exactly as written; for whom it is meant; the answers as buttons
- * that send (AnswerHere) where the console may answer, else disabled with the reason. */
-function AnswerBox({ api, ask, answers, onAnswered, who }: {
+ * that send (AnswerHere) where the console may answer, else disabled with the reason. Where
+ * they would send but the login is too old, "Log in again" stands in their place. */
+function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: {
   api: ConsoleApi
   ask: Ask
   answers: string[]
   onAnswered: () => void
   who: string | null
+  login: LoginGate
+  onLoginStale: (href: string | null) => void
 }) {
   const expired = ask.end === "expired"
   const decision = ask.decision?.trim() ?? ""
@@ -261,9 +302,11 @@ function AnswerBox({ api, ask, answers, onAnswered, who }: {
       )}
       {!ask.forMe && ask.human &&
         <p className="muted small">Meant for {ask.human}; you may answer because the asking agent trusts you.</p>}
-      {!expired && answers.length > 0 && (here
-        ? <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who} />
-        : <AnswerButtons answers={answers} why={whyNotHere(ask)} />)}
+      {!expired && answers.length > 0 && (!here
+        ? <AnswerButtons answers={answers} why={whyNotHere(ask)} />
+        : login.stale ? <LoginAgain href={login.href} />
+        : <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} who={who}
+            onLoginStale={onLoginStale} />)}
       {(expired || !here) && <p className="muted small asks__why">
         {expired ? "Expired: older than 24 hours, an answer approves nothing."
           : `Disabled: ${whyNotHere(ask)}.`}
@@ -380,13 +423,16 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
  * step sends it, so a stray click approves nothing. What went out, and what the server
  * refused, is said below the buttons; a login older than 10 minutes gets the link to log
  * in again first. Who answers is never sent: the server takes it from the login. Focus
- * goes to Send once an answer is picked, and back to that answer after Send or Cancel. */
-function AnswerHere({ api, ask, answers, onAnswered, who }: {
+ * goes to Send once an answer is picked, and back to that answer after Send or Cancel.
+ * A `login_stale` refusal turns the page's login gate (onLoginStale): "Log in again"
+ * then stands in place of the buttons in every answer box. */
+function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   api: ConsoleApi
   ask: Ask
   answers: string[]
   onAnswered: () => void
   who: string | null
+  onLoginStale: (href: string | null) => void
 }) {
   const [state, dispatch] = useReducer(answerStep, ANSWER_START)
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
@@ -405,6 +451,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who }: {
     dispatch({ type: "sending" })
     const outcome = await sendAnswer(api, ask, answers, at, pickedOn)
     dispatch({ type: "done", outcome })
+    if (outcome.kind === "refused" && outcome.login) onLoginStale(outcome.login)
     if (outcome.kind !== "refused" || outcome.text === REFUSED.card) onAnswered()
   }
   return (
@@ -464,6 +511,21 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
       {outcome?.kind === "refused" && <p className="small asks__why" role="alert">
         {outcome.text}{outcome.login && <> <a className="link" href={outcome.login}>Log in again</a></>}</p>}
     </>
+  )
+}
+
+/** In place of the answer buttons while the login is too old to answer (RT-6.43 step 14):
+ * what is missing, why, and the way to a fresh login, as the box's one action. */
+export function LoginAgain({ href }: { href: string }) {
+  return (
+    <div className="asks__login" role="status">
+      <p className="asks__login-title">Log in again to answer</p>
+      <p className="small">
+        An answer from the console needs a Keycloak login of the last 10 minutes, and yours
+        is older. Keycloak asks for your password again; then open this ask and answer.
+      </p>
+      <a className="asks__login-go" href={href}>Log in again</a>
+    </div>
   )
 }
 

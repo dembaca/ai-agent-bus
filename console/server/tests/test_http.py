@@ -99,6 +99,10 @@ async def test_me_answers_the_stand_in_operator(console: Console) -> None:
     assert doc["username"] == "nobody"
     assert doc["display_name"]
     assert doc["groups"] == []
+    # RT-6.43 step 14: the stand-in signed in "now", so its login is fresh for the
+    # whole window, and the page knows the way to a fresh login
+    assert 590 <= doc["login_fresh_sec"] <= 600
+    assert doc["fresh_login"] == "/login?fresh=1"
 
 
 async def test_asks_and_stats_answer_empty_until_nats_carries_them(

@@ -55,6 +55,13 @@ export interface Operator {
   groups: string[]
   /** The console's own build, for the footer (#182). */
   build: BuildInfo
+  /** When this login stops being fresh enough to answer an ask (RT-6.43 step 14: a
+   * Keycloak login of at most 10 minutes), in the browser's milliseconds: the server's
+   * seconds left, counted from when `/v1/me` came. Absent from a server that does not
+   * say (before this release): then the page learns it from a refusal. A hint only. */
+  loginFreshUntil?: number
+  /** The path of a fresh login (`/login?fresh=1`), where Keycloak asks for the password. */
+  freshLogin?: string
 }
 
 /** The console's release version and source commit, written at image build

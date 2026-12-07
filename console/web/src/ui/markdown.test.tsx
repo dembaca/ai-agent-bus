@@ -30,6 +30,37 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     expect(md("one\ntwo\n\nthree")).toBe("<div class=\"md\"><p>one<br/>two</p><p>three</p></div>")
   })
 
+  it("renders ATX headings below the page's own, also right after a line of text", () => {
+    // dembaca's report of 2026-12-07: a heading with no blank line before it stayed text
+    expect(md("Intro\n## Plan\n- one")).toBe(
+      '<div class="md"><p>Intro</p><h4 class="md__h md__h2">Plan</h4><ul><li><p>one</p></li></ul></div>')
+    expect(md("# Top")).toBe('<div class="md"><h3 class="md__h md__h1">Top</h3></div>')
+    expect(md("### Three\n#### Four\n###### Six")).toBe('<div class="md"><h5 class="md__h md__h3">Three</h5>' +
+      '<h6 class="md__h md__h4">Four</h6><h6 class="md__h md__h6">Six</h6></div>')
+    // inline Markdown inside, the closing run goes, `C#` keeps its own
+    expect(md("## **Risk** `x` ##")).toBe(
+      '<div class="md"><h4 class="md__h md__h2"><strong>Risk</strong> <code>x</code></h4></div>')
+    expect(md("# Learn C#")).toContain(">Learn C#</h3>")
+    expect(md("   #\tTabbed")).toContain(">Tabbed</h3>")
+  })
+
+  it("leaves what is no heading as its text: an issue number, seven #, an empty one, indented code", () => {
+    expect(md("#566 is open")).toBe('<div class="md"><p>#566 is open</p></div>')
+    expect(md("####### seven")).toBe('<div class="md"><p>####### seven</p></div>')
+    expect(md("#")).toBe('<div class="md"><p>#</p></div>')
+    expect(md("## ##")).toBe('<div class="md"><p>## ##</p></div>')
+    expect(md("    # four in")).toBe('<div class="md"><p># four in</p></div>')
+    expect(md("```\n# in a fence\n```")).toContain("<code># in a fence</code>")
+    expect(md("\\# escaped")).toBe('<div class="md"><p>\\# escaped</p></div>')
+  })
+
+  it("ends a list item at a heading, not as its lazy line", () => {
+    expect(md("- item\n# After")).toBe(
+      '<div class="md"><ul><li><p>item</p></li></ul><h3 class="md__h md__h1">After</h3></div>')
+    expect(md("- item\n  ## Inside")).toBe(
+      '<div class="md"><ul><li><p>item</p><h4 class="md__h md__h2">Inside</h4></li></ul></div>')
+  })
+
   it("leaves HTML and a javascript: link inert: escaped text, no anchor, no script", () => {
     const html = md('<script>alert(1)</script>\n<img src=x onerror="alert(1)">\n[click](javascript:alert(1))')
     expect(html).not.toMatch(/<script|<img|<a /)
