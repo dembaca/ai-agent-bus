@@ -564,8 +564,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #635: the OpenCode plugin's and pi's "no Python" note names Python 3.11 to 3.14.
 # #653 (RT-6.49): SKILL.md's console bullet names `CB_HOST` beside `CB_SETTINGS_URL`.
 # #658 (RT-6.36 step 1): bus_info's description names `nats_proxy`.
-# #673: the shell clients moved to cli/; the instructions and SKILL.md name bus_info.cli for their folder.
-_MODEL_TEXT_SHA256 = "62f5e9edd0c8342db29fa7b41d3cd86ada732a3c9035ccf7380b706aa2839c35"
+# #673: the shell clients moved to cli/; the instructions and SKILL.md name bus_info.cli for their folder, runtime-claude-code.md the listen path the hook names.
+_MODEL_TEXT_SHA256 = "a6a321cd6ce5eafdad707aec8a581c695e8f712e9c0d59e0badfe5a47333d707"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

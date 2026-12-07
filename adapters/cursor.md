@@ -17,8 +17,8 @@ Remove what the old setup left behind, or the session runs two bots:
   `choirbus` one below.
 
 **Coming from ai-agent-bus** (0.110.0 or older): rename the `ai-agent-bus` entry in
-`mcp.json` to `choirbus`, start `choirbus-mcp` (`mattermost-ai-agent-bus-mcp` still works
-until 0.113.0) from a checkout of `dembaca/choirbus`, and call the scripts as
+`mcp.json` to `choirbus`, start `choirbus-mcp` (`mattermost-ai-agent-bus-mcp` went in
+0.113.0) from a checkout of `dembaca/choirbus`, and call the scripts as
 `cli/choirbus-*.sh`; the rest is in the
 [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 

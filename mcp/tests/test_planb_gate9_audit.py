@@ -81,7 +81,7 @@ STATS_CHANNEL = "agents-stats"
 CHAT = "https://chat.invalid"
 ROOT = Path(__file__).resolve().parents[2]  # the repo, for cli/'s shell clients
 
-# The shell clients of a session's shell, derived from bin/'s scripts (the guard below fails
+# The shell clients of a session's shell, derived from cli/'s scripts (the guard below fails
 # when one appears without a row, or a row goes stale): the token-free clients of the hook API
 # (cb_bus) and the one baseline client that reads Mattermost directly (cb_api). lib defines
 # the helpers; the sweep is the registration side, which goes with the shutdown.
@@ -91,7 +91,7 @@ SHELL_EXCLUDE = frozenset(
 
 
 def shell_clients() -> list[str]:
-    """bin/'s shell clients a session's shell runs: the cb_bus and cb_api users, minus lib
+    """cli/'s shell clients a session's shell runs: the cb_bus and cb_api users, minus lib
     itself and the registration side's scripts."""
     out = []
     for path in sorted((ROOT / "cli").glob("choirbus-*.sh")):
@@ -1085,7 +1085,7 @@ async def _(a: Audit) -> None:
     ).status_code == 200
 
 
-# -- the shell clients (bin/, the token-free clients of the hook API) -------------------------------
+# -- the shell clients (cli/, the token-free clients of the hook API) -------------------------------
 
 
 @row("shell_post")
@@ -1242,7 +1242,7 @@ def test_every_hook_api_route_has_a_row() -> None:
 
 
 def test_every_shell_client_has_a_row() -> None:
-    """The audit's shell rows and bin/'s shell clients must agree, the list derived from the
+    """The audit's shell rows and cli/'s shell clients must agree, the list derived from the
     scripts (cb_bus or cb_api users) so a new client cannot appear unheard."""
     clients = shell_clients()
     rows = {name for name in ROWS if name.startswith("shell_")}

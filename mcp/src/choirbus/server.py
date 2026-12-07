@@ -1506,7 +1506,7 @@ async def bus_info() -> str:
             "login": login_info(),
             "how": _off_how(client),
             **_nats_proxy_line(),  # RT-6.36 step 1, #658
-        **_cli_line(),  # #673: the shell clients' folder
+            **_cli_line(),  # #673: the shell clients' folder
             "release": release.info(VERSION),
             "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
             **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8

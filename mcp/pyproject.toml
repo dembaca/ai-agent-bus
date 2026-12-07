@@ -29,8 +29,6 @@ dependencies = [
 
 [project.scripts]
 choirbus-mcp = "choirbus.entry:main"
-# Its name before the rename to Choirbus (#356), for MCP configurations written by hand.
-mattermost-ai-agent-bus-mcp = "choirbus.entry:main"
 
 [build-system]
 requires = ["hatchling"]

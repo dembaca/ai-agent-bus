@@ -9001,6 +9001,10 @@ its shell clients there: the `choirbus-*` scripts and, since the rename (#356), 
 
 **Consequences:** breaking for an install that names the old path: a status line command
 or a permission rule naming `…/bin/choirbus-…` or `…/bin/mm-agent-…` names nothing now and
-is written as `…/cli/choirbus-…` (the CHANGELOG's `### Breaking`). The hooks are a trust
+is written as `…/cli/choirbus-…` (the CHANGELOG's `### Breaking`). An old entry is removed,
+not left: a relative `bin/…` path in a person's own configuration resolves against the
+working directory, where it may now find a repository's own `bin/` file of that name. The
+`mm_*` shell functions of the old library and the console script
+`mattermost-ai-agent-bus-mcp` go in the same release (#356). The hooks are a trust
 boundary (RT-6.17), so the move took the full way: this note, a review by a strong model,
 and the hook tests on the new paths.

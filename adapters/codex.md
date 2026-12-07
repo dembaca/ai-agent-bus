@@ -51,7 +51,7 @@ codex exec -C /path/to/project \
 - **Coming from ai-agent-bus** (0.110.0 or older): rename `[mcp_servers.ai-agent-bus]`
   and its `env` table to `choirbus` (also in `-c` overrides and in an agent TOML that
   denies a sub-agent the bus's tools), and start `choirbus-mcp` from a checkout of
-  `dembaca/choirbus`; `mattermost-ai-agent-bus-mcp` still works until 0.113.0. The rest is
+  `dembaca/choirbus`; `mattermost-ai-agent-bus-mcp` went in 0.113.0. The rest is
   in the [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 ## Started from a Claude Code session
