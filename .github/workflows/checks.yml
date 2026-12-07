@@ -156,7 +156,7 @@ jobs:
       # The plugin's runtime imports are node: modules only, so the test needs no
       # install; the typecheck does, since it compiles against @opencode/plugin.
       - name: plugin glue against a fake hook API
-        run: node --test opencode/test/plugin.test.ts
+        run: node --test opencode/test/plugin.test.ts opencode/test/tui.test.ts
       # The peer range is >=2.1.2 <2.5, and the reader is told the plugin is
       # typechecked across it; compile against both ends, not only the pinned
       # dev version, or that sentence is not enforced.

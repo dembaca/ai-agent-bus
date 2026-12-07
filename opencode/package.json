@@ -6,6 +6,7 @@
   "main": "server.ts",
   "files": [
     "server.ts",
+    "tui.ts",
     "plugin/",
     "skills/",
     "start.py",
@@ -15,7 +16,7 @@
   ],
   "license": "MIT",
   "scripts": {
-    "test": "node --test test/plugin.test.ts",
+    "test": "node --test test/plugin.test.ts test/tui.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

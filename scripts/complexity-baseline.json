@@ -154,7 +154,7 @@
   "opencode/plugin/choirbus.ts::addMcp": [18],
   "opencode/plugin/choirbus.ts::listen": [23],
   "opencode/plugin/choirbus.ts::onEvent": [30],
-  "opencode/plugin/choirbus.ts::turnEnded": [32],
+  "opencode/plugin/choirbus.ts::turnEnded": [31],
   "opencode/plugin/choirbus.ts::woken": [18],
   "opencode/plugin/usage.ts::event": [47],
   "opencode/plugin/usage.ts::eventsSplit": [24],
