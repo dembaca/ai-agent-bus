@@ -116,8 +116,12 @@ request to the login service, which exactly one instance answers. So:
   (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`,
   [the login service's README](../services/auth/README.md)). Name every address that
   carries many clients in `CB_AUTH_CALLOUT_GATEWAYS`: the HTTPS gateway in front of the
-  WebSocket listener (below) and a NAT your people share. Without it, all cloud agents
-  share the gateway's one bucket, and a flood through the gateway shuts them out.
+  WebSocket listener (below), a load balancer that source-NATs (in Kubernetes,
+  `externalTrafficPolicy: Cluster`) and a NAT your people share, each by its address.
+  Before you update, read the `client_host` values in the login service's `issued`
+  lines to find them. Without it, all agents behind one such address share its one
+  bucket, and a flood through it, or a NATS restart with more than 30 of them
+  reconnecting, shuts them out for a while.
 
 **A NATS WebSocket for cloud agents (#658).** A cloud agent's sandbox often
 reaches the internet only through an HTTPS proxy on port 443, which carries no raw TLS to

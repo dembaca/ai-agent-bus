@@ -295,3 +295,51 @@ func TestTheLimitHoldsThroughTheServer(t *testing.T) {
 		t.Fatalf("no refusal by the limit in the log: %s", l.logs.String())
 	}
 }
+
+type failingVerifier struct {
+	err error
+	n   atomic.Int32
+}
+
+func (f *failingVerifier) Verify(context.Context, string) (token.Identity, error) {
+	f.n.Add(1)
+	return token.Identity{}, f.err
+}
+
+// A refusal the service caused itself (its deadline, the chat not answering)
+// weighs one request; one the client caused weighs FailureWeight.
+func TestAnOutageWeighsOneRequestABadTokenTen(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want int32 // logins that reach the check within a burst of 10
+	}{{token.ErrDirectory, 10}, {context.DeadlineExceeded, 10}, {token.ErrInvalid, 1}} {
+		issuer, _ := nkeys.CreateAccount()
+		chat := testrealm.NewChat("alice")
+		v := &failingVerifier{err: c.err}
+		s, err := New(Config{Account: "BUS", Limit: Limit{Rate: 0.001, Burst: 10}}.WithDefaults(),
+			issuer, nil, v, chat, nil, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, _ := nkeys.CreateServer()
+		for range 20 {
+			host, _ := nkeys.CreateUser()
+			hostPub, _ := host.PublicKey()
+			sig, _ := host.Sign([]byte("n"))
+			req, err := s.request(serverRequest(t, srv, func(q *jwt.AuthorizationRequestClaims) {
+				q.ClientInformation.Host, q.ClientInformation.Nonce = "203.0.113.40", "n"
+				q.ConnectOptions.Nkey = hostPub
+				q.ConnectOptions.SignedNonce = base64.RawURLEncoding.EncodeToString(sig)
+			}), time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := jsonMarshal(Hello{Token: "t", Home: "home"})
+			req.ConnectOptions.Token = string(raw)
+			_, _, _ = s.answer(context.Background(), req, limitT0)
+		}
+		if got := v.n.Load(); got != c.want {
+			t.Errorf("%v: %d logins reached the check, want %d", c.err, got, c.want)
+		}
+	}
+}

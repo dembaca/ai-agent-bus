@@ -104,8 +104,9 @@ an IPv6 address by its /64. A source over its limit is refused with "too many
 logins from this address, try again later" before the host's signature, the
 token, the chat or the directory is touched; a refusal costs the request's
 decryption and its server signature only. A refused login takes 9 tokens more,
-so a source that only fails gets about one try per 10 s once its burst is
-spent (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`: 1/s, 30 by default; a
+unless the service caused the refusal itself (its own deadline, the chat not
+answering), so a source that only fails gets about one try per 10 s once its
+burst is spent, while an honest team is not held after an outage (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`: 1/s, 30 by default; a
 host with a few dozen sessions renews each every 15 minutes, far below). At
 most 10,000 buckets are kept; when that is reached the tenth with the most
 tokens go, the full ones first, so a source in debt is the last to go and a
@@ -134,7 +135,7 @@ restart forgets it.
 | `CB_AUTH_REQUEST_TIMEOUT` | `1.5s` | bound of one request (token check, chat lookups, answer), at most 10 s; keep it below the server's callout timeout |
 | `CB_AUTH_CALLOUT_RATE` | `1` | the auth callout's requests per second and source (an IPv4 address, an IPv6 /64), 0 to 1000; `0` turns the limit off, logged as a warning at the start (see "The limit per source") |
 | `CB_AUTH_CALLOUT_BURST` | `30` | the most requests a source may make at once, 1 to 10000 |
-| `CB_AUTH_CALLOUT_GATEWAYS` | — | IP addresses and CIDR prefixes, comma-separated, that carry many clients: the HTTPS gateway in front of the NATS WebSocket listener, a known NAT. Each gets 20 times the rate and burst, keyed by its own address; a wrong entry refuses the start |
+| `CB_AUTH_CALLOUT_GATEWAYS` | — | IP addresses and CIDR prefixes, comma-separated, that carry many clients: the HTTPS gateway in front of the NATS WebSocket listener, a load balancer that source-NATs, a known NAT. Each gets 20 times the rate and burst, keyed by its own address, so list a gateway by its address: a listed IPv6 /64 would give each of its addresses such a bucket. A wrong entry refuses the start |
 | `CB_AUTH_BRAKE_FILE` | unset | the emergency brake (below) |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | — | the realm and the bus's client |
 | `CB_AUTH_KEYCLOAK_AUDIENCE`, `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_APPROVER_CLAIM`, `CB_AUTH_TOKEN_LEEWAY` | client id, unset, `groups`, `30s` | see the token check |
