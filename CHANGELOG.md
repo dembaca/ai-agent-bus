@@ -7,6 +7,25 @@ before 0.5.0 are described in the git history.
 
 **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
 
+### Security
+
+- **The login service limits its auth callout per source** (#652). NATS faces the internet
+  since 0.112.0, and every connect becomes a callout request. Each request now takes a
+  token from its source's bucket (an IPv4 address, an IPv6 /64) before the host's
+  signature, the token, the chat or the directory is checked, and a refused login counts
+  ten, so a source that only fails gets about one try per 10 s; a refusal the service caused
+  itself (its own deadline, the chat not answering) counts one. Defaults: 1 a second, a
+  burst of 30 (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`; `0` turns it off). The
+  addresses in `CB_AUTH_CALLOUT_GATEWAYS`, the HTTPS gateway in front of the WebSocket
+  listener or a shared NAT, get 20 times that, and a wrong entry refuses the start. At
+  most 10,000 buckets are kept, and the fullest go first, so a spray of new addresses
+  never resets a flooder. The operator guide has a checklist for NATS on the internet.
+  Before the rollout, read the `client_host` values in the login service's `issued` lines:
+  every address that carries many agents (the HTTPS gateway in front of the WebSocket
+  listener, a load balancer that source-NATs, a shared NAT) goes into
+  `CB_AUTH_CALLOUT_GATEWAYS`, or those agents share one bucket of 30. For the release's
+  entry, the line `Needs: CB_AUTH_CALLOUT_GATEWAYS on the login service where agents share an address.`
+
 ## 0.112.0
 
 Needs: login service on this release before an agent connects over wss.

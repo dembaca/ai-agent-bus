@@ -239,7 +239,10 @@ authorization {
 	if wrap != nil {
 		ch = wrap(ch)
 	}
-	cfg := Config{Account: "BUS", Lobby: "lobby", Timeout: timeout}.WithDefaults()
+	// The limit per source is off in the lab (#652): its tests log in many
+	// times from 127.0.0.1, refusals included; limit_test.go tests the limit,
+	// and a lab that wants it sets it in edit.
+	cfg := Config{Account: "BUS", Lobby: "lobby", Timeout: timeout, Limit: Limit{Off: true}}.WithDefaults()
 	if edit != nil {
 		edit(&cfg)
 	}

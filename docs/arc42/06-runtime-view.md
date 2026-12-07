@@ -1460,6 +1460,7 @@ Everything the server writes in its state directory goes through one helper: a n
 | 5 | The token's `exp` or `iat` is no usable time, or it expires before it was issued | `LoginError`, the refresh token revoked, nothing stored, 60 s cool-down after an approval |
 | 6 | `invalid_grant` on a refresh | Stored refresh token dropped, new approval |
 | 6 | The file system offers no locks | Warning in the log, the login goes on without the lock |
+| 7 | The connect's source address is over the login service's limit per source (#652: 1 request a second and a burst of 30 per IPv4 address or IPv6 /64, a refused login counting ten; 20 times that for an address in `CB_AUTH_CALLOUT_GATEWAYS`) | The auth callout refuses it before the host's signature and the token are checked, "too many logins from this address"; NATS gives the host an authorization error and its client tries again later. The login service logs the source once a minute |
 | 8 | A stored file is a symlink, not the user's, or open to group or world | `KeyStoreError` naming the entry; the value is treated as missing, a new approval or a new nkey follows |
 | 8 | The keychain does not answer the probe, or its tool is missing | The 0600 file, recorded in the marker |
 | 8 | A keychain recorded earlier is gone (the marker sticks) | The 0600 file, with a warning; what the keychain holds is not found, so one new approval |

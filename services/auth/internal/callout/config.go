@@ -45,6 +45,8 @@ type Config struct {
 	// Console is the operator console's path (RT-6.43, person.go); its
 	// ClientID empty: no person's credential is issued.
 	Console Console
+	// Limit bounds the requests per source before any check (#652, limit.go).
+	Limit Limit
 }
 
 // WithDefaults fills the defaults in.
@@ -65,6 +67,7 @@ func (c Config) WithDefaults() Config {
 		c.Timeout = DefaultTimeout
 	}
 	c.Console = c.Console.withDefaults()
+	c.Limit = c.Limit.withDefaults()
 	return c
 }
 
