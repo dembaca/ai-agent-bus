@@ -5408,8 +5408,16 @@ gets onto the bus. It widens point 16's credential, not its rights:
   and another agent's subject denied over WebSocket, and one shows a person's
   credential refused there. The lab's WebSocket listener is plain `ws://` on
   loopback: TLS on that listener and the HTTPS gateway in front of it are not
-  part of the proof, nor is the testrig, which runs no forgery cases, or the
-  compose stack, which has no WebSocket listener.
+  part of that suite's proof, nor is the testrig, which runs no forgery cases.
+  The compose stack's smoke row 12 adds them (#660): an HTTPS gateway that ends
+  TLS in front of NATS's WebSocket listener, and a forging agent of the release
+  (choirbus's own `Login` and `NatsBus` over `wss://`, through the real login
+  service) that tries the suite's subject, reply, subscription and trace cases
+  there. Each ends in a permissions violation naming its subject, nothing lands
+  on a victim's subject, and the login service's `issued` lines show the
+  gateway's address as the client host (`dev/compose/README.md`). The JetStream
+  header cases on an agent's own posts stay with the suite: the listener does
+  not change what a stream does with a header.
 - **What it costs.** Behind a gateway, NATS hands the auth callout the
   gateway's address as every WebSocket client's (the TCP peer; it writes
   `X-Forwarded-For` only into its own log line, and its PROXY protocol serves

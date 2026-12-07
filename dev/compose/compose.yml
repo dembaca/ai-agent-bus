@@ -112,6 +112,22 @@ services:
       - "127.0.0.1:4222:4222"
       - "127.0.0.1:8222:8222"
 
+  # The HTTPS gateway in front of NATS's WebSocket listener (gateway.Caddyfile, smoke
+  # row 12, #660): TLS ends here, /nats goes on to nats:8080, as a cloud agent's wss://.
+  gateway:
+    image: caddy:2.11.4-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+    restart: unless-stopped
+    command: ["caddy", "run", "--adapter", "caddyfile", "--config", "/etc/caddy/Caddyfile"]
+    volumes:
+      - ./gateway.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./secrets/gateway.pem:/run/secrets/gateway.pem:ro
+      - ./secrets/gateway-key.pem:/run/secrets/gateway-key.pem:ro
+    depends_on:
+      nats:
+        condition: service_started
+    ports:
+      - "127.0.0.1:9443:9443"
+
   # --- The bus's own services ----------------------------------------------
   # The network namespace the login service and the console share: they accept
   # plain http only on a loopback host, so this proxy puts Mattermost on
