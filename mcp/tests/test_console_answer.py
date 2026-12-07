@@ -10,6 +10,7 @@ answers, a repeat of its person's answer dropped, judged by the same trust, appr
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 import time
@@ -834,3 +835,58 @@ async def test_against_a_real_server_a_console_answer_becomes_a_reaction_via_the
     finally:
         await q.close()
         await port.stop()
+
+
+# --- #667 part 2: the full card on ASKCARDS and its v2 hash ------------------------------------
+
+def test_the_full_card_is_the_whole_wording_with_v2() -> None:
+    """ask_card_bytes_v2: v1's ten keys with `v` 2, the texts normalised but never cut, the
+    answers by the record's rule; its bytes are the body published on ASKCARDS."""
+    long = "Merge PR 118 into main " + "x" * 3000 + " and also delete prod"
+    a = _open(decision=long)
+    full = json.loads(natsbus.ask_card_bytes_v2(a))
+    assert full["v"] == 2 and full["decision"] == long and set(full) == {
+        "v", "mm", "kind", "title", "asked", "context", "recommendation", "decision", "where", "answers"}
+    assert natsbus.encode_ask_card(a) == natsbus.ask_card_bytes_v2(a)
+    assert natsbus.ask_card_sha256_v2(a) == hashlib.sha256(natsbus.ask_card_bytes_v2(a)).hexdigest()
+    assert natsbus.ask_card_sha256_v2(a) != ask_card_sha256(a)  # v1 hashes the cut wording
+    assert natsbus.ask_card_sha256_v2(_open()) != ask_card_sha256(_open())  # v differs: never one for the other
+    with pytest.raises(natsbus.NatsBusError):
+        natsbus.encode_ask_card(_open(context="字" * 7000))  # 21 000 bytes as UTF-8
+
+
+async def test_a_full_cards_v2_hash_answers_an_ask_the_record_cut(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#667 part 2: the console showed the ask's full card, so its v2 hash approves exactly the
+    whole wording also for an ask the record cut; the v1 hash of the cut card stays refused, and
+    a v2 hash of another wording or another id is no match."""
+    caplog.set_level(logging.INFO)
+    long = "Merge PR 118 into main " + "x" * 3000 + " and also delete prod"
+    w = World(monkeypatch, card=CARD | {"decision": long})
+    (ask,) = w.port._asks()
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card=w.card())  # v1 of the cut card
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(dataclasses.replace(ask, decision=long[:-4])))
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(dataclasses.replace(ask, mm="n1:home:99")))
+        assert await w.items(timeout=0.3) == []
+        assert "the card was cut" in caplog.text
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(ask))
+        ((e, item),) = await w.items()
+        assert item["via"] == "console" and server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_v2_hash_answers_an_uncut_ask_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A console on 0.113.0 sends v2 for every ask it read a card of: the same ask, uncut, takes
+    it as it takes v1."""
+    w = World(monkeypatch)
+    (ask,) = w.port._asks()
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(ask))
+        ((_e, item),) = await w.items()
+        assert item["via"] == "console"
+    finally:
+        await w.inbox.close()

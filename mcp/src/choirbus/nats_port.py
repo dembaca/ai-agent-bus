@@ -38,7 +38,8 @@ bus's own props (`a2a`) travel as flat keys `<CB_PROPS_PREFIX>a2a_<key>`, the
 agent's own `<CB_PROPS_PREFIX>…` props as they are; the agent card and anything
 else are not sent with a post. The card's harness, model, task, branch and open asks
 ride the agent's presence instead (`card_source`, RT-6.37), for the operator console;
-the open asks go as one record on `<presence>.ask.<home>.<name>` (`ask_source`) and each
+the open asks go as one record on `<presence>.ask.<home>.<name>` (`ask_source`), each open
+ask's full card on `<askcards>.<home>.<name>.<seq>` (`publish_cards`, #667 part 2), and each
 STATS part on `<stats>.<name>` (`publish_stats`), RT-6.43.
 
 Memory. What arrives is kept per channel, at most `memory` posts (the lowest stream
@@ -3503,9 +3504,10 @@ class NatsPort:
     async def _console_answer(self, ev: natsbus.AnswerEvent) -> str:
         """_on_console_answer's checks and its reaction; the reason it was dropped, "" when told.
         It counts only for an open ask of this session (_own_open_ask; a resolved one is none)
-        in its home, whose whole wording the record carried (not `cut`), whose card hash it
-        carries (natsbus.ask_card_sha256 of the session's own ask, over its id and wording,
-        compared in constant time), with a choice the ask offers (console_emoji), and unless it
+        in its home, whose card hash it carries, compared in constant time: the full card's
+        (natsbus.ask_card_sha256_v2 of the session's own ask, over its id and whole wording, #667
+        part 2), or, for an ask whose whole wording the record carried (not `cut`), the record's
+        (natsbus.ask_card_sha256), with a choice the ask offers (console_emoji), and unless it
         repeats its person's last answer (_new_answer). The author is the subject's anchor, the time the
         stream's. Then it goes the reaction's way, `via: console`: trust, approver and the 24 h
         are judged as for a chat reaction (server._event_items)."""
@@ -3523,13 +3525,17 @@ class NatsPort:
             return "the ask is not in this session's home"  # the record lists the home's asks alone
         try:
             shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
+            full = natsbus.ask_card_sha256_v2(ask)
         except (UnicodeError, ValueError) as exc:  # no card a console could hash
             return f"the card cannot be hashed ({type(exc).__name__})"
         bus = self._live()
-        if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
-            return "the card was cut"  # the console showed less than its wording: answer in the chat
-        if not hmac.compare_digest(got.card, card):
-            return "the card does not match the ask's"
+        # #667 part 2: a v2 hash covers the ask's whole wording (its full card on ASKCARDS), so
+        # it counts also for an ask the record cut; v1 counts only for one it did not cut.
+        if not hmac.compare_digest(got.card, full):
+            if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
+                return "the card was cut"  # the console showed less than its wording: answer in the chat
+            if not hmac.compare_digest(got.card, card):
+                return "the card does not match the ask's"
         emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"

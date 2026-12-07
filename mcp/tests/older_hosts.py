@@ -31,12 +31,20 @@ from types import ModuleType
 import pytest
 
 OLDER_HOSTS = ("v0.108.0", "v0.109.0")
+# The hosts of the rename's releases (#667 part 2's rows): CI fetches these tags too.
+RENAMED_HOSTS = ("v0.111.0", "v0.112.0")
 PKG = "choirbus"
 # The package's directory in the older hosts' tags, from before the rename to Choirbus (#356).
 TAG_PKG = "mattermost_ai_agent_bus"  # the old name, on purpose
 SRC = Path(__file__).resolve().parents[1] / "src" / PKG
 TESTDATA = Path(__file__).parent / "testdata"
-FETCH = "git fetch origin tag v0.108.0 tag v0.109.0 --no-tags"
+FETCH = "git fetch origin tag v0.108.0 tag v0.109.0 tag v0.111.0 tag v0.112.0 --no-tags"
+
+
+def tag_pkg(tag: str) -> str:
+    """The package's directory at `tag`: `choirbus` since the rename (0.111.0), before it the
+    old name."""
+    return PKG if tag in RENAMED_HOSTS else TAG_PKG
 
 
 def reprove(test: str) -> str:
@@ -59,7 +67,7 @@ def older_source(have_tags: bool, proven: bool, environ: Mapping[str, str]) -> s
 def tag_source(tag: str, name: str) -> str | None:
     """The source of the package's module `name` at `tag`, None without the tag."""
     try:
-        out = subprocess.run(["git", "show", f"{tag}:mcp/src/{TAG_PKG}/{name}.py"], cwd=Path(__file__).parent,
+        out = subprocess.run(["git", "show", f"{tag}:mcp/src/{tag_pkg(tag)}/{name}.py"], cwd=Path(__file__).parent,
                              capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError):
         return None

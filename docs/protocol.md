@@ -371,6 +371,25 @@ A console in Python calls `natsbus.ask_card_sha256` on the ask it decoded; the a
 MCP server calls it on its own ask and compares in constant time; any other hash
 answers nothing.
 
+**The full card and its v2 hash** (#667 part 2, since 0.113.0). Beside its record the
+asking MCP server publishes each open ask's whole wording once, on a stream of its own
+(`ASKCARDS`, kept 24 h, a message at most 20 480 bytes; the login service grants the agent
+its home's subject and nothing to read, the person a consumer filtered to the channels
+whose records they read):
+
+```
+<askcards>.<home>.<agent>.<seq>     seq: the ask n1:<home>:<seq>
+```
+
+The body is the object above with `"v": 2`, every text normalised as the record
+normalises it (spaces collapsed, ends trimmed) but never cut, `answers` two to four of at
+most 120 characters (else `[]`), as UTF-8 JSON with sorted keys and no whitespace: its
+bytes are exactly what the v2 hash covers (`natsbus.ask_card_bytes_v2`,
+`ask_card_sha256_v2`). A console that read an ask's card answers with that hash; the
+asking server takes it also for an ask its record cut, while the v1 hash stays refused for
+a cut ask. A host before 0.113.0 has no v2 and takes none. An ask's texts together hold at
+most 16 000 characters and its card at most 20 480 bytes: `ask_human` refuses a longer one.
+
 **A cut card answers nothing.** The hash binds what the console showed, so the
 console must have shown the ask's whole wording. When the record does not carry it,
 the record marks the ask `"cut": true` (below): a part longer than its bound (the

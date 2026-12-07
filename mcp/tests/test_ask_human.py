@@ -994,3 +994,31 @@ def test_a_keycap_picks_an_alternative_and_answers_the_ask():
     """RT-6.11: `two` is the second alternative, an answer; a remark emoji is none."""
     assert [asks.choice_of(e) for e in ("one", "four", "+1", "tada")] == [1, 4, None, None]
     assert asks.is_answer("three") and asks.is_answer("-1") and not asks.is_answer("tada")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("over", ["characters", "bytes"])
+async def test_an_ask_too_long_for_its_full_card_is_refused(monkeypatch, over):
+    """#667 part 2: an ask's texts together hold at most 16 000 characters (the bridge's
+    MaxCard), its full card at most 20 480 bytes (the ASKCARDS message bound): CJK text of
+    three bytes a character passes the first and not the second. Refused before anything is
+    posted or queued, with a hint to link the details."""
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    context = "x" * 16_001 if over == "characters" else "字" * 7_000
+    out = json.loads(await server.ask_human(need="Go to merge #118?", context=context, answers=["go", "no-go"]))
+    assert out["posted"] is False and "link the details" in out["hint"] and c.posted == []
+    assert asks.open_asks(BOT) == [] and asks.queued(BOT) == []
+    ok = json.loads(await server.ask_human(need="Go to merge #118?", context="x" * 15_000, answers=["go", "no-go"]))
+    assert ok["ask"] == ASK  # within both bounds: posted
+
+
+def test_the_asks_file_keeps_a_part_of_16000_characters_in_utf8() -> None:
+    """#667 part 2: CARD_PART_MAX is the full card's bound, and the CARD line is UTF-8 before
+    base64 (not \\u escapes), so a long part in CJK stays small; it reads back whole."""
+    long = "字" * 16_000
+    asks.add(BOT, "n1:home:5", "dembaca", "n1:home:5", title="t", card={"context": long})
+    (rec,) = [r for r in asks.records(BOT) if r[0] == "n1:home:5"]
+    assert rec[-1]["context"] == long
+    line = next(ln for ln in asks._path(BOT).read_text().splitlines() if ln.startswith("CARD=n1:home:5"))
+    assert len(line) < 70_000  # escaped it would be some 128 000 characters
