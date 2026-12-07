@@ -1261,7 +1261,7 @@ test("RT-6.20: subagent sessions, other locations, refused input and no server c
   await fx.cleanup()
 })
 
-test("RT-6.37 step 6, #664: a running subagent of the bound session is counted for the presence, numbers only", async () => {
+test("RT-6.6 step 14, #664: a running subagent of the bound session is counted for the presence, numbers only", async () => {
   const fx = await start({}, { kid: { parentID: "s1" }, other: { parentID: "x9" } })
   await fx.prompt("s1") // binds the bus to s1
   calls = []

@@ -1098,7 +1098,7 @@ async def presence(client: ChatPort, query: Mapping[str, str],
 
 async def background_route(client: ChatPort, query: Mapping[str, str],
                            body: Mapping[str, Any]) -> Reply:
-    """Background work that outlives a turn (#664, RT-6.37 step 6): `{"subagents": n, "jobs": m}`,
+    """Background work that outlives a turn (#664, RT-6.6 step 14): `{"subagents": n, "jobs": m}`,
     two counts from the harness (Claude Code's Stop and SubagentStop hooks from their
     `background_tasks`, the OpenCode plugin from its running child sessions), numbers only.
     A change renews the status, so the presence card carries it (lease.background_changed)."""

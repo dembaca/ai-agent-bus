@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SubagentStop hook (#664, RT-6.37 step 6): a subagent finished. Its input carries the session's
+# SubagentStop hook (#664, RT-6.6 step 14): a subagent finished. Its input carries the session's
 # background_tasks, so the presence card's count of background work (subagents and jobs) is
 # brought up to date between two turns. Posts numbers only (cb_background_report), never blocks
 # and never prints: it fails open in every direction, like the other turn hooks.

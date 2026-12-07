@@ -706,7 +706,7 @@ cb_bus_tie_ok() {
 # session id from it when the environment has none, so the endpoint lookup
 # (cb_bus_file) keys on this session even then.
 # cb_background_report: the counts of the background work a Stop or SubagentStop input lists
-# (Claude Code's background_tasks, #664, RT-6.37 step 6), posted to this session's server as
+# (Claude Code's background_tasks, #664, RT-6.6 step 14), posted to this session's server as
 # {"subagents":n,"jobs":m}: a task of type subagent counts as a subagent, any other (shell,
 # monitor, workflow, …) as a job, one that says it ended not at all, each count at most 99.
 # Numbers only: no description, command or prompt leaves the hook. Nothing without jq, without
@@ -722,7 +722,9 @@ cb_background_report() {
          jobs: ([$t[] | select(.type != "subagent")] | length | if . > 99 then 99 else . end)}
     else empty end' <<<"${CB_HOOK_INPUT:-}" 2>/dev/null)" || return 0
   [[ -n "$body" ]] || return 0
-  cb_bus POST /v1/background "$body" >/dev/null 2>&1 || true
+  # Informative only: 1 s of its own (not CB_BUS_MAX_TIME's 3 s), so a slow server never
+  # holds a turn's end for it; CB_BUS_DEADLINE still bounds it.
+  CB_BUS_MAX_TIME=1 cb_bus POST /v1/background "$body" >/dev/null 2>&1 || true
   return 0
 }
 

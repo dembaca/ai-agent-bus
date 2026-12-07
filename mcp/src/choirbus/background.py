@@ -1,4 +1,4 @@
-"""Background work that outlives a turn, as counts (#664, RT-6.37 step 6, RT-6.2).
+"""Background work that outlives a turn, as counts (#664, RT-6.6 step 14).
 
 A session counts as working only during a turn (the turn hooks, RT-6.2). Work that goes
 on after it, a background subagent or a background shell job, was invisible: the
@@ -7,9 +7,9 @@ presence said idle. The harness reports how much runs: Claude Code's `Stop` and
 counts (`POST /v1/background`), the OpenCode plugin counts the running child sessions of
 its bound session. Numbers only: no description, command or prompt reaches the server.
 
-The count is true as of its last report. It expires after one lease (lease.lease_sec,
-CB_LEASE_SEC) without a new one, as the presence would, so an old "2 subagents" never
-stays on a card; a new turn clears it (the turn's own `working` says more), and the
+The count is true as of its last report. It expires one renewal before a lease is over
+(max_age: CB_LEASE_SEC less CB_HEARTBEAT_SEC) without a new one, so a card, written at a
+renewal and read until the next, never shows an old "2 subagents"; a new turn clears it (the turn's own `working` says more), and the
 `Stop` at its end reports it again.
 """
 from __future__ import annotations
@@ -55,6 +55,16 @@ def clear() -> bool:
     return shown
 
 
+def max_age() -> float:
+    """How old a report may be on a card: one lease less one renewal (lease.heartbeat_sec,
+    at least one renewal). The card is written at a renewal and read until the next one, so
+    no card ever shows a count older than a lease (6ksh's review)."""
+    from . import lease
+
+    beat = lease.heartbeat_sec()
+    return max(beat, lease.lease_sec() - beat)
+
+
 def current(now: float | None = None) -> dict[str, int] | None:
     """The card's `background` (`{"subagents": n, "jobs": m}`), or None: no report, both
     counts 0, or the last report older than one lease."""
@@ -62,7 +72,7 @@ def current(now: float | None = None) -> dict[str, int] | None:
 
     if _counts is None or _counts == (0, 0):
         return None
-    if (time.time() if now is None else now) - _at > lease.lease_sec():
+    if (time.time() if now is None else now) - _at > max_age():
         return None
     return {"subagents": _counts[0], "jobs": _counts[1]}
 

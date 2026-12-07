@@ -1,4 +1,4 @@
-"""Background work in the presence (#664, RT-6.37 step 6, RT-6.2): the server keeps the
+"""Background work in the presence (#664, RT-6.6 step 14): the server keeps the
 harness's two counts, the presence card carries them as numbers (left out at 0, dropped once
 a lease old, cleared by a new turn), older readers ignore the field, and the roster says
 "2 subagents, 1 background job"."""
@@ -9,7 +9,8 @@ import json
 
 import pytest
 
-from choirbus import background, hookapi, lease, natsbus, nats_port
+from choirbus import a2a, background, hookapi, lease, natsbus, nats_port
+from choirbus.model import StatusMark
 from choirbus.natsbus import PresenceCard, decode_presence_card, encode_presence
 
 
@@ -44,11 +45,15 @@ def test_record_says_when_the_card_changes():
     assert background.current(now=1004.0) is None
 
 
-def test_a_report_older_than_a_lease_is_dropped():
-    """The crown's guard: an old "2 subagents" never stays on a card."""
+def test_a_report_older_than_a_lease_less_a_renewal_is_dropped(monkeypatch):
+    """The crown's guard: an old "2 subagents" never stays on a card. A card is written at a
+    renewal and read until the next one, so the count goes one renewal before the lease ends
+    (6ksh's review): 900 s less 300 s by default, never under one renewal."""
     background.record((2, 0), now=1000.0)
-    assert background.current(now=1000.0 + 900) == {"subagents": 2, "jobs": 0}
-    assert background.current(now=1000.0 + 901) is None
+    assert background.current(now=1000.0 + 600) == {"subagents": 2, "jobs": 0}
+    assert background.current(now=1000.0 + 601) is None
+    monkeypatch.setenv("CB_HEARTBEAT_SEC", "600")
+    assert background.max_age() == 600.0  # a renewal longer than half a lease: one renewal
 
 
 def test_a_new_turn_clears_the_counts():
@@ -143,3 +148,11 @@ def test_a_nats_row_names_the_background_work():
     assert nats_port._background_words(PresenceCard()) == ""
     entry = lease.entry({"username": "a", "status": "idle", "text": "", "background": "1 subagent"})
     assert entry.status == "idle" and entry.background == "1 subagent"
+
+
+def test_background_work_makes_no_idle_agent_reachable():
+    """6ksh's review: the counts are shown, never a reason to reach the agent; an idle row
+    with background work is still `idle` for a task (RT-6.14 step 10)."""
+    row = {"reachable": False, "live": True, "emoji": a2a.status_emoji(StatusMark.IDLE), "text": "",
+           "background": "2 subagents, 1 background job"}
+    assert lease.not_reachable(row) == "idle"

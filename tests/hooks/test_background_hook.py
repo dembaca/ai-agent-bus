@@ -1,4 +1,4 @@
-"""Background work in the presence (#664, RT-6.37 step 6): the Stop and SubagentStop hooks count
+"""Background work in the presence (#664, RT-6.6 step 14): the Stop and SubagentStop hooks count
 Claude Code's `background_tasks` and hand the session's server two numbers, never a task's
 description or command; without jq, without the list or with input jq cannot read they send
 nothing, and they never block or fail a turn's end."""
@@ -43,7 +43,7 @@ def _report(hook_input: str, *, path: str | None = None) -> list[str]:
 
 
 def test_the_counts_from_background_tasks_numbers_only():
-    """RT-6.37 step 6, #664: two subagents, two jobs (a shell and a monitor); the ended one does not
+    """RT-6.6 step 14, #664: two subagents, two jobs (a shell and a monitor); the ended one does not
     count; nothing of a description, command or agent type leaves the hook."""
     calls = _report(json.dumps({"session_id": "s", "background_tasks": TASKS}))
     assert calls[-1] == "rc=0"
@@ -74,6 +74,23 @@ def test_without_jq_nothing_is_sent_and_nothing_fails():
     assert _report(json.dumps({"background_tasks": TASKS}), path="/nonexistent") == ["rc=0"]
 
 
+def test_the_report_has_a_time_limit_of_its_own():
+    """#664, the crown's point from 6ksh's review: the count is informative, so its POST gets
+    1 s, not CB_BUS_MAX_TIME's 3 s; a slow server never holds a turn's end for it."""
+    import tempfile
+
+    (ROOT / ".pytest-tmp").mkdir(exist_ok=True)
+    out = tempfile.NamedTemporaryFile(dir=ROOT / ".pytest-tmp", delete=False).name
+    script = ('source "$1"; OUT="$2"; CB_BUS_MAX_TIME=3; '
+              'cb_bus() { printf "max=%s\\n" "$CB_BUS_MAX_TIME" >> "$OUT"; }; '
+              'CB_HOOK_INPUT="$3" cb_background_report; printf "after=%s\\n" "$CB_BUS_MAX_TIME" >> "$OUT"')
+    r = subprocess.run(["bash", "-c", script, "_", str(LIB), out, json.dumps({"background_tasks": TASKS})],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert f.read().splitlines() == ["max=1", "after=3"]  # the hook's own setting is kept
+
+
 @pytest.fixture
 def fresh_counts(monkeypatch):
     monkeypatch.setattr(background, "_counts", None)
@@ -81,7 +98,7 @@ def fresh_counts(monkeypatch):
 
 
 def test_the_subagent_stop_hook_hands_the_server_the_counts(run, fresh_counts):
-    """RT-6.37 step 6, #664: the SubagentStop hook, against the session's real hook API: the server
+    """RT-6.6 step 14, #664: the SubagentStop hook, against the session's real hook API: the server
     keeps the counts, the hook prints nothing and blocks nothing."""
     r = run(SUBAGENT_STOP, stdin=json.dumps({"session_id": "s", "hook_event_name": "SubagentStop",
                                               "agent_type": "Explore", "background_tasks": TASKS}))

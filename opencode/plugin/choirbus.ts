@@ -1071,7 +1071,7 @@ export async function setup(ctx: Plugin.Context) {
     if (state === "working") kidsSent = -1 // the server drops the count at a turn's start (#664)
     return setPresence(state)
   }
-  // Background work (#664, RT-6.37 step 6): the bound session's subagents, the child sessions of its
+  // Background work (#664, RT-6.6 step 14): the bound session's subagents, the child sessions of its
   // tree whose execution runs, as a count for the presence card; numbers only, never a prompt.
   // OpenCode runs no background shell job: jobs stays 0.
   const kids = new Set<string>()
