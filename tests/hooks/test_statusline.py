@@ -155,13 +155,13 @@ def _status(ctx=40.0, five=None, seven=None, size=200000):
 
 
 def test_tap_reports_numbers_only_and_output_is_unchanged(run, api):
-    """RT-6.10 step 3: name and 👑 as before; ctx, windows and the cost sent, not the model."""
+    """RT-6.10 step 3: name and 👑 as before; ctx, windows, the cost and (#688) the model sent."""
     r = run(SCRIPT, stdin=_status(62.5, 40, 12), CB_MM_BOT_USERNAME="agent-x-1", **api.env)
     assert r.code == 0 and r.stdout == "@agent-x-1" and r.stderr == ""
     (got,) = api.wait(1)
     assert got["path"] == "/v1/usage" and got["auth"] == "Bearer " + "k" * 8
     assert {k: v for k, v in got.items() if k not in ("path", "auth")} == {
-        "ctx": 62.5, "ctx_size": 200000, "cost_usd": 1.5,
+        "ctx": 62.5, "ctx_size": 200000, "cost_usd": 1.5, "model": "m",
         "five_hour": {"used": 40, "resets_at": 1900000000},
         "seven_day": {"used": 12, "resets_at": 1900500000}}
 
@@ -235,6 +235,24 @@ def test_tap_throttle_one_point_or_a_minute(run, api):
     f.write_text(json.dumps(state))
     run(SCRIPT, stdin=_status(41.2, 11.4), **env)
     assert len(api.wait(4)) == 4
+
+
+def test_tap_sends_a_model_switch_at_once_and_the_same_model_not_again(run, api):
+    """#688: the model is sent with the numbers; a switch is sent at once, the same model
+    within the minute not again (the server posts one line per real switch)."""
+    env = {"CB_MM_BOT_USERNAME": "agent-x-1", **api.env}
+
+    def status(model):
+        body = json.loads(_status(40))
+        body["model"] = {"id": "claude-opus-5-5", "display_name": model}
+        return json.dumps(body)
+
+    run(SCRIPT, stdin=status("Opus 5.5"), **env)
+    assert api.wait(1)[0]["model"] == "Opus 5.5"
+    run(SCRIPT, stdin=status("Opus 5.5"), **env)
+    api.quiet(1)
+    run(SCRIPT, stdin=status("Sonnet 5.5"), **env)
+    assert len(api.wait(2)) == 2 and api.bodies[1]["model"] == "Sonnet 5.5"
 
 
 def test_tap_sends_nothing_when_the_throttle_file_cannot_be_written(run, api):

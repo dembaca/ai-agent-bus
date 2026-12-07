@@ -663,7 +663,7 @@ async def test_without_the_bridge_s_piece_8_signal_nothing_is_sent(
     fake.pieces = frozenset({7})  # the bridge says nothing of files
     script = Script()
     monkeypatch.setattr(natsfiles, "request", script)
-    with pytest.raises(NatsPortError, match="piece 8.*no fresh signal.*nothing sent"):
+    with pytest.raises(NatsPortError, match="piece 8.*no fresh word.*nothing sent"):
         await port.post("the log", file_ids=[FILE_ID])
     assert fake.sent == [] and inner.mm_calls == [] and script.asked == []
 

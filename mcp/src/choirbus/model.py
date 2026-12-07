@@ -252,6 +252,9 @@ class RosterEntry:
     # Background work its presence states (#664, background.words): "2 subagents, 1 background
     # job", '' for none; on NATS rows only.
     background: str = field(default="", compare=False)
+    # What its presence card states now (#688: a second announce, a reported model): model, task
+    # and branch, {} without; on NATS rows only, where a reply's card does not cross.
+    stated: dict[str, str] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
