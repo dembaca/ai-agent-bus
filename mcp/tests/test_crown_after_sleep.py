@@ -485,3 +485,22 @@ async def test_an_unreadable_root_leaves_the_reply_to_the_crown(home, monkeypatc
     item["post"]["root_id"] = ROOT
     assert await server._push_addressed(item)
     assert await gate.other_agents_thread(home, ROOT, BOT) is None
+
+
+async def test_the_awaited_taker_marks_and_counts_what_only_the_crown_wakes(home, monkeypatch):
+    """#618 (a3k7's points): the taker a release named, its take not landed, holds no crown yet but
+    is woken as it (lease.wakes_as_crown): wait_for_events marks a human's plain post for_crown and
+    the delivery counts (ownpost.delivered), as for a holder."""
+    from choirbus import ownpost
+
+    monkeypatch.setattr(lease, "crown_held", lambda *a, **k: False)
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: True)
+    delivered: list[str] = []
+    monkeypatch.setattr(ownpost, "delivered", lambda uid: delivered.append(uid))
+    plain = post_of({"id": P1, "user_id": HUMAN, "channel_id": WORK, "message": "deploy now?"})
+    events = [ClassifiedEvent(kind="watched_channel", post=plain)]
+    items = await server._event_items(events)
+    await server._crown_events(events, items)
+    assert items[0]["for_crown"] is True
+    await server._note_delivered(events, items)
+    assert delivered == [BOT]

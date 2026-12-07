@@ -1,0 +1,160 @@
+{
+  "about": "RT-6.38 step 12, #618: who holds the crown after a holder's release names a taker, the same answer from the MCP server (nats_port._handover_of, _awaited_of, _view_holder) and the bridge (presence.Claims.taker). Three claimants: a held the crown and is first, then b, then c. Each case's events are claims in order (seconds), then the view is read at `now` with a crown beat of `beat` seconds. After a's release the claim order is b, c, a. `holder` is the expected holder: c, the taker, while the handover counts or awaits c's take; b, the claim order's first, otherwise; never a.",
+  "cases": [
+    {
+      "name": "awaited: c has not claimed since the release",
+      "events": [
+        {
+          "at": 50,
+          "name": "c"
+        },
+        {
+          "at": 100,
+          "name": "a",
+          "to": "c"
+        }
+      ],
+      "now": 110,
+      "beat": 30,
+      "holder": "c"
+    },
+    {
+      "name": "awaited, at the edge of two beats",
+      "events": [
+        {
+          "at": 50,
+          "name": "c"
+        },
+        {
+          "at": 100,
+          "name": "a",
+          "to": "c"
+        }
+      ],
+      "now": 159,
+      "beat": 30,
+      "holder": "c"
+    },
+    {
+      "name": "c never takes: two beats past the release",
+      "events": [
+        {
+          "at": 50,
+          "name": "c"
+        },
+        {
+          "at": 100,
+          "name": "a",
+          "to": "c"
+        }
+      ],
+      "now": 160,
+      "beat": 30,
+      "holder": "b"
+    },
+    {
+      "name": "c's take landed",
+      "events": [
+        {
+          "at": 50,
+          "name": "c"
+        },
+        {
+          "at": 100,
+          "name": "a",
+          "to": "c"
+        },
+        {
+          "at": 105,
+          "name": "c",
+          "take": true
+        }
+      ],
+      "now": 120,
+      "beat": 30,
+      "holder": "c"
+    },
+    {
+      "name": "a late take gets a full bound from the take",
+      "events": [
+        {
+          "at": 50,
+          "name": "c"
+        },
+        {
+          "at": 100,
+          "name": "a",
+          "to": "c"
+        },
+        {
+          "at": 150,
+          "name": "c",
+          "take": true
+        }
+      ],
+      "now": 200,
+      "beat": 30,
+      "holder": "c"
+    },
+    {
+      "name": "c claimed plainly after the release and did not take",
+      "events": [
+        {
+          "at": 50,
+          "name": "c"
+        },
+        {
+          "at": 100,
+          "name": "a",
+          "to": "c"
+        },
+        {
+          "at": 105,
+          "name": "c"
+        }
+      ],
+      "now": 110,
+      "beat": 30,
+      "holder": "b"
+    },
+    {
+      "name": "the take before the release: c holds from the release",
+      "events": [
+        {
+          "at": 50,
+          "name": "c",
+          "take": true
+        },
+        {
+          "at": 100,
+          "name": "a",
+          "to": "c"
+        }
+      ],
+      "now": 110,
+      "beat": 30,
+      "holder": "c"
+    },
+    {
+      "name": "a plain taker claim at the release's very time counts as one since it: no take, the claim order",
+      "events": [
+        {
+          "at": 50,
+          "name": "c"
+        },
+        {
+          "at": 100,
+          "name": "a",
+          "to": "c"
+        },
+        {
+          "at": 100,
+          "name": "c"
+        }
+      ],
+      "now": 110,
+      "beat": 30,
+      "holder": "b"
+    }
+  ]
+}

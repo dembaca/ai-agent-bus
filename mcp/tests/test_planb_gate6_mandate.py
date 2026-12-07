@@ -160,11 +160,15 @@ def _view(monkeypatch, state: lease.NatsState) -> None:
 
 @pytest.mark.parametrize("state", [lease.NatsState("unknown", None, "not synced"),
                                    lease.NatsState("down", None, "no login"),
-                                   lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder=""))])
+                                   lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder="")),
+                                   # #618: a taker a release named, its take not landed yet
+                                   lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder=HOLDER_NAME,
+                                                                         awaited=HOLDER_NAME))])
 async def test_records_only_no_crown_view_or_no_holder_mandates_nothing(monkeypatch, records_only,
                                                                           state):
     """RT-6.26 step 10, error table: the crown over NATS not known (not synced, down) or held
-    by nobody: no holder, nothing mandated, bus_info says why."""
+    by nobody: no holder, nothing mandated, bus_info says why. Nor while a release's taker is
+    awaited (#618): it holds the view, not yet the crown, so its TASK is an ordinary request."""
     c = _chat(monkeypatch)
     _view(monkeypatch, state)
     [item] = await _items(_event(_nats_post(HOLDER_NAME), "mention"))
