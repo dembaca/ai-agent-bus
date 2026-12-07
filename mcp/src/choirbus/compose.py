@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping, Sequence
+from urllib.parse import urlsplit
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from . import a2a, identity, lease, ownpost, unanswered
@@ -179,7 +180,39 @@ def nats_settings_from_env(home: str, lobby: str = "",
                         lobby=bool(lobby) and lobby != home and lobby in listed,
                         lobby_channel=lobby or "lobby",
                         props_prefix=a2a.user_prefix(environ), tls_ca_file=get("CB_NATS_CA_FILE") or None,
+                        ws_proxies=nats_proxies(urls, environ),
                         trusted=tuple((get("CB_TRUSTED_HUMANS") or get("CB_OWNER")).split(",")))
+
+
+def nats_proxies(urls: Sequence[str], environ: Mapping[str, str] | None = None) -> tuple[tuple[str, str], ...]:
+    """(host, proxy) for each wss:// server that goes through HTTPS_PROXY / https_proxy, by
+    the release record's rule (release.proxy_for: NO_PROXY / no_proxy names the hosts that
+    do not; #658, RT-6.36 step 1). tls:// never goes through a proxy: an HTTPS proxy
+    carries no raw TLS to port 4222."""
+    import os
+
+    from . import release
+
+    env_ = os.environ if environ is None else environ
+    out: dict[str, str] = {}
+    for url in urls:
+        norm = url.strip()
+        if norm[:6].lower() != "wss://":
+            continue
+        norm = "wss://" + norm[6:]
+        host = (urlsplit(norm).hostname or "").lower()
+        if host and (proxy := release.proxy_for(norm, env_)):
+            out.setdefault(host, proxy)
+    return tuple(out.items())
+
+
+def nats_proxy_info(environ: Mapping[str, str] | None = None) -> list[str]:
+    """bus_info's `nats_proxy`: the proxies the NATS connection goes through, host and port
+    only, never a user or a password; [] without one (#658)."""
+    from .natsbus import proxy_shown
+
+    urls = tuple(u for u in re.split(r"[,\s]+", env("CB_NATS_URL", environ=environ).strip()) if u)
+    return sorted({proxy_shown(p) for _, p in nats_proxies(urls, environ)})
 
 
 def _with_nats(adapter: BusClient) -> BusClient:

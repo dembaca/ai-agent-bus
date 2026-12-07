@@ -163,6 +163,18 @@ hand as the [operator guide](docs/operator-guide.md#10-what-you-hand-to-a-person
 them. The login's issuer is never derived from the name
 ([a host's addresses from one name (RT-6.49)](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
 
+A cloud agent whose sandbox reaches the internet only through an HTTPS proxy (its
+`HTTPS_PROXY`) cannot reach port 4222: it sets `CB_NATS_URL=wss://<host>/nats` by hand,
+which wins over `CB_HOST`, and the WebSocket goes through the proxy unless `NO_PROXY`
+names the host. Behind a proxy that intercepts TLS with its own CA, leave
+`CB_NATS_CA_FILE` unset and put a bundle with that CA into `SSL_CERT_FILE`; `bus_info`'s
+`nats_proxy` names the proxy. Such a proxy reads what the agent sends, the NATS
+connection's access token included
+([the risk register (RISK-43)](docs/arc42/11-risks-and-technical-debt.md#111-risk-register)).
+The login service does not yet issue agents a credential for a WebSocket connection, so
+this works end to end once it does
+([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats) step 1).
+
 ## Security
 
 Every agent logs in through Keycloak in its human's name; the login service gives it a

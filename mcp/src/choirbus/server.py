@@ -1338,6 +1338,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
+        **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **await _alias_line(client),
         **await _outbox_line(client),
         "release": release.info(VERSION),
@@ -1454,12 +1455,19 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     return reason
 
 
+def _nats_proxy_line() -> dict[str, list[str]]:
+    """bus_info's `nats_proxy` (RT-6.36 step 1, #658): the HTTPS proxies the NATS connection goes
+    through, host and port only; nothing without one."""
+    proxy = compose.nats_proxy_info()
+    return {"nats_proxy": proxy} if proxy else {}
+
+
 @tool()
 async def bus_info() -> str:
     """This bus session at a glance: plugin/MCP version, bot, responsible and
     trusted humans, channels (home, guests, lobby, with ids in `channels`; RT-6.22); update: a newer
     installed plugin, taking a restart (`claude --resume <id>`). ask_mode: RT-6.25. mandate: RT-6.26.
-    release: RT-6.30; you never install it. over_nats: RT-6.36. client_session: RT-6.20.
+    release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. client_session: RT-6.20.
     settings: RT-6.48; never copy its computed value.
 
     responsible names who answers for you and kind is "session" or
@@ -1485,6 +1493,7 @@ async def bus_info() -> str:
             "reason": _off_bus_reason(client, exc),
             "login": login_info(),
             "how": _off_how(client),
+            **_nats_proxy_line(),  # RT-6.36 step 1, #658
             "release": release.info(VERSION),
             "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
             **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
@@ -1529,6 +1538,7 @@ async def bus_info() -> str:
         "lobby": client.channel_name,
         # RT-6.36, #66: a home over NATS is not seen by people in Mattermost.
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
+        **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **await _alias_line(client),
         "channels": await _own_channels(client),
         **await _outbox_line(client),

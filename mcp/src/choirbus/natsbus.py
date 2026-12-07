@@ -1874,13 +1874,50 @@ def _websocket(servers: tuple[str, ...]) -> bool:
     return _schemes(servers) <= _WS_SCHEMES
 
 
-def _websocket_transport() -> Any:
+def proxy_shown(proxy: str) -> str:
+    """A proxy URL as bus_info and the log show it: its host and port, never a user or a
+    password (#658)."""
+    parts = urlsplit(proxy)
+    host = parts.hostname or "?"
+    host = f"[{host}]" if ":" in host else host
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return f"{host}:{port}" if port else host
+
+
+def _proxy_parts(proxy: str) -> tuple[str, dict[str, str] | None]:
+    """aiohttp's proxy URL without its user and password, and those as the CONNECT's own
+    Proxy-Authorization header (None without a user): the credentials go to the proxy only."""
+    from urllib.parse import unquote
+
+    import aiohttp
+
+    parts = urlsplit(proxy)
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    url = parts._replace(netloc=netloc).geturl()
+    headers = ({"Proxy-Authorization": aiohttp.encode_basic_auth(unquote(parts.username),
+                                                                 unquote(parts.password or ""))}
+               if parts.username else None)
+    return url, headers
+
+
+def _websocket_transport(proxies: Mapping[str, str] | None = None) -> Any:
     """nats-py's WebSocket transport with redirects refused: aiohttp follows a 3xx and would
     send the CONNECT — and the access token inside it — to the redirect's target (Fable's
     review of #51). nats-py builds a transport only when it has none, so setting this one
-    before connect keeps it for every server of the pool."""
+    before connect keeps it for every server of the pool.
+
+    `proxies` maps a server's host to the HTTPS proxy it goes through (#658, RT-6.36 step 1;
+    compose takes them from HTTPS_PROXY / NO_PROXY by release.proxy_for). The session reads no
+    environment itself (trust_env stays off): a host the map does not name connects directly.
+    Through a proxy the WebSocket's TLS is still end to end to the server, verified by the
+    pool's context, and a redirect is refused the same."""
     import aiohttp
     from nats.aio.transport import WebSocketTransport
+
+    routes = {h.lower(): _proxy_parts(p) for h, p in (proxies or {}).items()}
 
     class NoRedirect(WebSocketTransport):
         def __init__(self, ws_headers: Any = None) -> None:
@@ -1897,7 +1934,17 @@ def _websocket_transport() -> Any:
                                       "so the access token never reaches another address")
 
             trace.on_request_redirect.append(refuse)
-            self._client = aiohttp.ClientSession(trace_configs=[trace])
+            self._client = aiohttp.ClientSession(trace_configs=[trace], trust_env=False)
+            if routes:
+                plain = self._client.ws_connect
+
+                def ws_connect(url: Any, **kw: Any) -> Any:
+                    route = routes.get((urlsplit(str(url)).hostname or "").lower())
+                    if route is not None:
+                        kw["proxy"], kw["proxy_headers"] = route
+                    return plain(url, **kw)
+
+                self._client.ws_connect = ws_connect  # type: ignore[method-assign]
 
     return NoRedirect()
 
@@ -1921,6 +1968,8 @@ class NatsSettings:
     name_prefix: str = ""  # the login service's CB_AUTH_NAME_PREFIX: none by default (#274)
     props_prefix: str = a2a.DEFAULT_PREFIX  # CB_PROPS_PREFIX, one setting of the whole bus (RT-6.16)
     tls_ca_file: str | None = None  # CA bundle that verifies a tls:// server (default: the system's)
+    # wss:// only: (host, proxy URL) for each server that goes through HTTPS_PROXY (#658)
+    ws_proxies: tuple[tuple[str, str], ...] = ()
     trusted: tuple[str, ...] = ()  # this session's trusted humans' names, for the hello (normalised)
     trusted_cut: bool = False  # normalising dropped or truncated names (set by __post_init__)
 
@@ -2424,7 +2473,7 @@ class NatsBus:
             # NATS server announces — connect_urls — into nats:// unless the current one is
             # tls://, and never resets the transport: with reconnect enabled a wss pool would
             # ws_connect("nats://…") and fail. No downgrade, just no failover into a cluster.)
-            nc._transport = _websocket_transport()
+            nc._transport = _websocket_transport(dict(self._s.ws_proxies))
         tls = self._s.tls_context()
         tls_kw: dict[str, Any] = {}
         if tls is not None:

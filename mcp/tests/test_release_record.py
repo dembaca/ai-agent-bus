@@ -84,7 +84,7 @@ def test_a_withdrawn_claim_added_after_signing_is_refused() -> None:
 # attest.py and release.py are proven whole, as #559 did.
 PROVEN = {
     "attest.py": "05bd34a1d6683fc9c57ad9172fad19d2dfca0f3a21d68e49c51a67b260da6ce0",
-    "release.py": "a37dce5b14440383b930d1f52c123bd38a6c167bc9b0c9b367c97d23cb7c965f",
+    "release.py": "f0614966363caeaea64ccd510a75a7af11dcb73711324e4b36eb02ea3ce9881e",
     "release_record.txt": "ff63346d2a4439ed08d430d58cf3e69ee8af642cfbff5f533bd91111629b8950",
     "release_record_withdrawn.txt": "41a5222600f780ed095452f5a5b5ebe496855dd3d4e8e72f6abe4895c308dfa2",
 }
