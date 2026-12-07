@@ -478,6 +478,10 @@ async def _nats_holder(client: ChatPort, m: Mandate,
     state = lease.nats_state()
     if state.view is None:
         return "", f"the crown of ~{m.home} over NATS is not known ({state.why or state.kind})", None
+    if state.view.awaited:
+        # #618: a taker a release named holds the view before its take lands, but not the crown:
+        # its TASKs carry no mandate until it takes (an ordinary request meanwhile)
+        return "", f"the crown of ~{m.home} is being handed to {state.view.awaited}: not taken yet", None
     name = state.view.holder
     return name, "" if name else f"the crown of ~{m.home} is not held", None
 

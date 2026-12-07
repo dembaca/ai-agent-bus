@@ -71,6 +71,16 @@ with "Show all asks".
   link and code in the agent's own reply, never on the bus. In a Claude Code cloud session
   (`CLAUDE_CODE_REMOTE=true`), where a hook's line does not reach the person, the hooks hand
   the line to the model to show, once per login. Elsewhere it still goes to the person alone.
+- **A release naming a taker no longer crowns a third agent until the take lands** (#618,
+  RT-6.38 step 12). Between `release(to=B)` and B's `take`, the claim order decided, and its
+  first agent wore the 👑 and acted as the coordinator for up to a minute. Now every view, and the
+  bridge's, names B from the release on, for two crown beats at most; B's own server sets the 👑
+  with its take, nobody steps aside before it, and a B that never takes leaves the crown to the
+  claim order, never back to the releaser. A handover is spent once its taker took and then
+  released, so a later take does not jump the claim order by it again. A NATS release now writes
+  `lost release` to the crown log, so a crown that comes back writes `gained`. The hosts and the
+  bridge read the same cases (`tests/vectors/crown-handover.json`).
+
 - **An ask's copy in Mattermost never loses its question** (#621). The bridge left a card out
   whole when it broke a rule, and three more ways left it out without a log line, so the copy
   showed only `🙋 @<person>`. Now a card over 16 000 characters is fitted (the debug card after

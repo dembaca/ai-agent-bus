@@ -225,7 +225,25 @@ def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standi
     return (got if got[1] in standing and pending(got[1]) else None), handed_by
 
 
-def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None, within: bool) -> str:
+def _awaited_of(got: tuple[str, str, float] | None, now: float, standing: Sequence[str], within: bool,
+                last_claim: Callable[[str], float]) -> str:
+    """#618 (RT-6.38 step 12, RT-6.6): the taker a release named whose take has not landed yet: the
+    handover is young (HANDOVER_SEC) and within its bound (two crown beats from the release), its
+    holder and taker stand, and the taker has made no claim since the release. It holds the view
+    until its take lands (then _handover_of counts the handover), or, should it never take, until
+    the bound ends and the claim order decides again; '' otherwise. Before, the claim order named a
+    third agent in that gap, which acted as the 👑 for up to a minute (#618)."""
+    if got is None or not within or not (now - got[2] < natsbus.HANDOVER_SEC):
+        return ""
+    taker = got[1]
+    # a claim at the release's very time counts as one since it, as the bridge reads it (#618 nit)
+    if got[0] not in standing or taker not in standing or last_claim(taker) >= got[2]:
+        return ""
+    return taker
+
+
+def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None, within: bool,
+                 awaited: str = "") -> str:
     """RT-6.38 step 12, RT-6.6 (#588, #593): the view's holder. While a handover counts (_handover_of) and
     `within` its bound (NatsPort._crown_handover: younger than two crown beats, 2 × CB_CROWN_BEAT_SEC by
     the server's time, counted from the later of the release claim and the taker's take claim), it is
@@ -238,6 +256,8 @@ def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | Non
     order in the next view."""
     if handover is not None and within:
         return handover[1]
+    if awaited:
+        return awaited  # #618: the named taker, until its take lands or the bound ends
     return standing[0] if standing else ""
 
 
@@ -4978,14 +4998,15 @@ class NatsPort:
             return (got is not None and flags.get(agent, (False, ""))[0]
                     and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
 
-        handover, handed_by, holder = self._crown_handover(bus, home, (me, order, standing), agents, records_on,
-                                                           info, pending)
+        handover, handed_by, holder, awaited = self._crown_handover(bus, home, (me, order, standing), agents,
+                                                                    records_on, info, pending)
         return lease.CrownView(me=me, holder=holder, candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
                                why=why, take_pending=pending(me), handover=handover,
-                               takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by)
+                               takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by,
+                               awaited=awaited)
 
     def _crown_owner(self, bus: BusLike, agent: str, records_on: bool) -> owners.Owner:
         """The owner the standing rule reads of `agent` (crown_view): its login record's circle, else,
@@ -4999,8 +5020,8 @@ class NatsPort:
     def _crown_handover(self, bus: BusLike, home: str, who: tuple[str, Sequence[str], Sequence[str]],
                         agents: Mapping[str, owners.Owner | None], records_on: bool,
                         info: Mapping[str, tuple[int, float]], pending: Callable[[str], bool],
-                        ) -> tuple[tuple[str, str, float] | None, str, str]:
-        """(handover, handed_by, holder) of crown_view (RT-6.38 step 12, #588, #593); `who` is (this
+                        ) -> tuple[tuple[str, str, float] | None, str, str, str]:
+        """(handover, handed_by, holder, awaited) of crown_view (RT-6.38 step 12, #588, #593); `who` is (this
         session, the claimants, those that stand). The bound: two crown beats from the later of the
         release claim and the taker's latest claim (its take), so a take late in the window still gets a
         full bound. Within it, a releaser that left after its release (bye or stale) still counts as
@@ -5016,7 +5037,9 @@ class NatsPort:
             if within and self._left_releaser(bus, got[0], who, agents, records_on):
                 ids = [*standing, got[0]]
         handover, handed_by = _handover_of(got, bus.server_now, me, ids, pending)
-        return handover, handed_by, _view_holder(standing, handover, within)
+        awaited = "" if handover is not None else _awaited_of(
+            got, bus.server_now, ids, within, lambda a: info.get(a, (0, 0.0))[1])
+        return handover, handed_by, _view_holder(standing, handover, within, awaited), awaited
 
     def _left_releaser(self, bus: BusLike, releaser: str, who: tuple[str, Sequence[str], Sequence[str]],
                        agents: Mapping[str, owners.Owner | None], records_on: bool) -> bool:

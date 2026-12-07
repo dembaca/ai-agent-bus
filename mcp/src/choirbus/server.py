@@ -3441,7 +3441,7 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
     if not uid:
         return
     if any((e.kind in ("mention", "dm") and not e.gated) or _ask_answer(e, i)
-           or (_human_task(e, i) and lease.crown_held(uid))
+           or (_human_task(e, i) and lease.wakes_as_crown(uid))  # #618: the awaited taker too
            for e, i in zip(events, items, strict=False)):
         ownpost.delivered(uid)
 
@@ -3826,7 +3826,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
             return True
         mine = False
     root = slim.root_of(item)
-    crown = lease.crown_held(uid)
+    crown = lease.wakes_as_crown(uid)  # #618: the awaited taker too, for the window without a 👑
     why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
@@ -3850,7 +3850,7 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
     the agent's only because it holds the crown (for_crown: true). Read before
     any cut, as the push reads it; unsure of its thread: no mark."""
     uid = await _my_id(_get_client()) if events else ""
-    if not uid or not lease.crown_held(uid):
+    if not uid or not lease.wakes_as_crown(uid):  # #618: the awaited taker marks it too
         return
     try:
         routes = await lease.routes(_get_client())
