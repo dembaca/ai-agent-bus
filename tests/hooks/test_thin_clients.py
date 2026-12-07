@@ -19,8 +19,8 @@ import pytest
 from conftest import CHANNEL, PROJECT, ROOT, TEAM
 from choirbus import compose, hookapi, session_file
 
-POST = "bin/choirbus-post.sh"
-POLL = "bin/choirbus-poll.sh"
+POST = "cli/choirbus-post.sh"
+POLL = "cli/choirbus-poll.sh"
 
 
 def posted(mm) -> dict:
@@ -145,7 +145,7 @@ def test_poll_prints_new_posts_oldest_first(mm, run):
 
 
 @pytest.mark.parametrize("script,args", [(POST, ("hello",)), (POLL, ("--once",)),
-                                         ("bin/choirbus-status.sh", ("working",))])
+                                         ("cli/choirbus-status.sh", ("working",))])
 def test_without_its_server_a_script_says_what_to_start(mm, run, script, args):
     """RT-6.17 error handling: no token in an agent's shell, so no server of
     its session means no bus: exit 3 and what to do, nothing written."""
@@ -165,7 +165,7 @@ def test_no_token_in_any_shell_clients_env_or_argv(mm, run, tmp_path):
     (shim / "curl").chmod(0o755)
     path = f"{shim}{os.pathsep}{os.environ['PATH']}"
     for script, args in ((POST, ("hello",)), (POLL, ("--once",)),
-                         ("bin/choirbus-status.sh", ("working",))):
+                         ("cli/choirbus-status.sh", ("working",))):
         assert run(script, *args, PATH=path, bus="file").code == 0
     seen = log.read_text()
     assert "/v1/post" in seen and "/v1/posts" in seen and "/v1/presence" in seen
@@ -212,7 +212,7 @@ def server(mm, state: Path, cwd: Path, **env):
 def found(state: Path, cwd: Path, **env) -> str:
     """The endpoint a shell in this place reaches ('' for none)."""
     base = {"PATH": os.environ["PATH"], "HOME": str(state.parent), "XDG_STATE_HOME": str(state)}
-    p = subprocess.run(["bash", "-c", f'source "{ROOT}/bin/choirbus-lib.sh"; '
+    p = subprocess.run(["bash", "-c", f'source "{ROOT}/cli/choirbus-lib.sh"; '
                         'cb_bus GET /v1/me && sed -nE "s/^(CB|MM)_BUS_ENDPOINT=//p" "$CB_BUS_FROM" | head -n1'],
                        env={**base, **env}, cwd=cwd, capture_output=True, text=True, timeout=30)
     return p.stdout.strip()

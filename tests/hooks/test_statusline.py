@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from conftest import ME
 
-SCRIPT = "bin/choirbus-statusline.sh"
+SCRIPT = "cli/choirbus-statusline.sh"
 
 
 def test_host_managed_session_shows_its_name(run):

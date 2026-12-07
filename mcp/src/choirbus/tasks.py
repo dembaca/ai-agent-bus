@@ -224,9 +224,16 @@ def resolved(reactions: Collection[Reaction], names: Mapping[str, str],
     predecessor's asks. A foreign agent's ✅ (ids in `foreign`, ADR-001)
     closes nothing. It answers nothing: no approval comes of it, and the
     reminders (RT-6.19) stop only with the asker's own resolve_ask."""
+    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
+
     prefix = session_file.agent_prefix()
-    return any(a2a.is_done(r.emoji_name) and r.user_id not in foreign
-               and names.get(r.user_id, "").startswith(prefix) for r in reactions)
+
+    def agent(uid: str) -> bool:
+        # A bus agent by the registrar's prefix, or by its NATS name, which has none since
+        # #274 (#651, as gate.py's #599): a person's ✅ (`hu:<anchor>` over NATS) is no close.
+        return names.get(uid, "").startswith(prefix) or is_nats_user(uid)
+    return any(a2a.is_done(r.emoji_name) and r.user_id not in foreign and agent(r.user_id)
+               for r in reactions)
 
 
 def ask_closers(posts: Sequence[Post]) -> set[str]:
@@ -291,6 +298,8 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
         card = cards.get(r.username) or {}
         meta = card.get("meta") or {}
         row = {"agent": r.username, "status": r.status,
+               # Background work that outlives a turn (#664): "2 subagents, 1 background job".
+               "background": r.background,
                "coordinator": r.coordinator or None,
                # A guest that holds its own home's crown (ADR-002).
                "crown": f"{a2a.symbol(Mark.CROWN)} of ~{r.crown_of}" if r.crown_of else None,

@@ -174,7 +174,7 @@ export function reportConflict(e: EnvConflict): void {
 }
 
 // A setting of one of the bus's own files: the last line of either spelling
-// wins (bin/choirbus-lib.sh's cb_kv and config.value read alike).
+// wins (cli/choirbus-lib.sh's cb_kv and config.value read alike).
 export function fileFirst(text: string, names: readonly string[]): string {
   let got = ""
   for (const line of text.split("\n")) {
@@ -197,7 +197,7 @@ function real(dir: string): string | null {
 
 // The endpoint file of the workspace's MCP server (an OpenCode location, a pi
 // session's directory), whose CB_WORKSPACE names that real directory (RT-6.17
-// step 2; the name as cb_bus_file in bin/choirbus-lib.sh writes it). No session id, no other
+// step 2; the name as cb_bus_file in cli/choirbus-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
 // The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
@@ -252,7 +252,7 @@ export const theftKeysOf = (r: any): string[] =>
   Array.isArray(r?.theft_keys) ? r.theft_keys.filter((k: unknown): k is string => typeof k === "string") : []
 
 // The login command (RT-6.34 step 10, #555): `/choirbus-login [again]` shows this session's NATS
-// login as bin/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
+// login as cli/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
 // fields of the server's answer, never the answer itself, so nothing else it might carry is shown.
 // tests/vectors/login-lines.json holds the lines all three must print for the same answer.
 export const LOGIN_COMMAND = "choirbus-login"
@@ -713,7 +713,7 @@ export function bindings(): Map<string, Bound> {
 
 // What a top-level session that does not carry the bus is told (RT-6.20 step 1).
 export const NO_BUS = "No bus in this session: this OpenCode server already carries the bus for another session " +
-  "(one agent, one bot), and the shell scripts in bin/ refuse its MCP server too. Start `opencode` on its own for " +
+  "(one agent, one bot), and the shell scripts in cli/ refuse its MCP server too. Start `opencode` on its own for " +
   "this session, in its own checkout or worktree (under corral: its own corral session; adapters/opencode.md)."
 // What the bound session is told when the bus server it reaches serves
 // another OpenCode session (RT-6.18 step 6, #469): a restart with a new
@@ -1067,7 +1067,21 @@ export async function setup(ctx: Plugin.Context) {
   // One call at a time: the prompt hook's `working` and an interrupt's `idle`
   // (the event stream) never overtake each other.
   const setPresence = presenceQueue((state) => bus("POST", "/v1/presence", { state, label }))
-  const presence = (state: "working" | "idle") => setPresence(state)
+  const presence = (state: "working" | "idle") => {
+    if (state === "working") kidsSent = -1 // the server drops the count at a turn's start (#664)
+    return setPresence(state)
+  }
+  // Background work (#664, RT-6.6 step 14): the bound session's subagents, the child sessions of its
+  // tree whose execution runs, as a count for the presence card; numbers only, never a prompt.
+  // OpenCode runs no background shell job: jobs stays 0.
+  const kids = new Set<string>()
+  let kidsSent = -1
+  const reportKids = async () => {
+    const n = Math.min(kids.size, 99)
+    if (n === kidsSent) return
+    kidsSent = n
+    await bus("POST", "/v1/background", { subagents: n, jobs: 0 })
+  }
   // Reachable between turns, renewed by the server's heartbeat (RT-6.6 step 1).
   const reachable = () => setPresence("bus")
 
@@ -1379,10 +1393,28 @@ export async function setup(ctx: Plugin.Context) {
     }
   }
 
+  // The bound session's subagents by their executions (#664): one starts, one ends or goes.
+  // After the bound session's own execution ends the count goes again, since its turn's
+  // `working` cleared it on the server while subagents may still run.
+  const KID_ENDS = new Set(["session.deleted", "session.execution.succeeded", "session.execution.failed"])
+  const kidEvent = async (type: string, id: string, d: any) => {
+    if (!id) return
+    if (carries(id)) {
+      if (KID_ENDS.has(type) && kids.size) await reportKids()
+      return
+    }
+    const ended = KID_ENDS.has(type) || (type === "session.execution.interrupted" && d.reason !== "superseded")
+    if (ended && kids.delete(id)) await reportKids()
+    if (type !== "session.execution.started" || tops.get(id) || kids.has(id) || !(await inTree(id))) return
+    kids.add(id)
+    await reportKids()
+  }
+
   const onEvent = async (ev: any) => {
     const d = ev?.data ?? {}
     const id = String(d.sessionID || "")
     const type = String(ev?.type || "")
+    await kidEvent(type, id, d)
     if (split && TRACKED.test(type) && (await mine(id))) counting(() => track(id)?.event(type, d))
     switch (type) {
       case "session.created":

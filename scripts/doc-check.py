@@ -384,7 +384,7 @@ def env_is_test(path: str) -> bool:
 def env_scan_kind(path: str) -> str:
     """``quoted``, ``any`` or ``""`` (not scanned), by the file's suffix/name."""
     name = path.rsplit("/", 1)[-1]
-    if "." not in name and (path.startswith(("bin/", "hooks/", "adapters/"))
+    if "." not in name and (path.startswith(("cli/", "hooks/", "adapters/"))
                             or name in ENV_ANY_NAMES):
         return "any"  # the shell without a suffix, and the image files
     if name.endswith(ENV_QUOTED_SUFFIXES):

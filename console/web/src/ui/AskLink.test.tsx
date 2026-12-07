@@ -26,7 +26,7 @@ function card(extra: Partial<AgentCard> = {}): AgentCard {
     state: "waiting", crown: false, harness: "claude-code", model: "opus", task: "", role: "member",
     for: "dion", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
     branch: "main", pr: null, ctx: null, limits: null, version: "0.112.0",
-    openAsks: 1, asksForOperator: 1, helloAt: null, lastPostAt: null, helloPostId: "",
+    openAsks: 1, asksForOperator: 1, helloAt: null, lastPostAt: null, background: null, helloPostId: "",
     tasks: [], ...extra,
   }
 }

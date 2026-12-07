@@ -33,7 +33,7 @@ theirs, so after the sign-off the `Stop` hook keeps you reachable for
 `CB_LISTEN_SEC` (default 90 min; as 👑 coordinator `CB_LISTEN_COORD_SEC`,
 default 2 h, so the role does not move as soon as your human steps away).
 
-It asks you to start `choirbus-listen.sh --until <end>` as a **background
+It asks you to start `choirbus-listen.sh --until <end>` (the path it names) as a **background
 command** (Bash with `run_in_background` and the timeout the hook names; the
 default of 30 min would cut the window short) and then finish your turn without
 another word. The listener waits without the model, so the window costs no

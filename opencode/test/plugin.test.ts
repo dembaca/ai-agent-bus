@@ -365,8 +365,8 @@ test("RT-6.20: finds only its own server: the file keyed on OpenCode's directory
   writeFileSync(join(tmp, "state", "choirbus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
   const claude = { ...env, CLAUDE_CODE_SESSION_ID: "abc", CLAUDE_PROJECT_DIR: join(ws, "sub"), CB_WORKSPACE: join(ws, "sub") }
   assert.equal(busFile(claude, ws), want)
-  // The name the server and the shell write (bin/choirbus-lib.sh) for that workspace.
-  const shell = execFileSync("bash", ["-c", `source "${REPO}/bin/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
+  // The name the server and the shell write (cli/choirbus-lib.sh) for that workspace.
+  const shell = execFileSync("bash", ["-c", `source "${REPO}/cli/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
     { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }).toString()
   assert.equal(shell, want)
 })
@@ -1258,6 +1258,24 @@ test("RT-6.20: subagent sessions, other locations, refused input and no server c
   await fx.ended("s1")
   await settle(150)
   assert.deepEqual(calls, [])
+  await fx.cleanup()
+})
+
+test("RT-6.6 step 14, #664: a running subagent of the bound session is counted for the presence, numbers only", async () => {
+  const fx = await start({}, { kid: { parentID: "s1" }, other: { parentID: "x9" } })
+  await fx.prompt("s1") // binds the bus to s1
+  calls = []
+  const background = () => calls.filter((c) => c.path === "/v1/background").map((c) => c.body)
+  await fx.ran("kid") // the subagent's execution starts
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }])
+  await fx.ran("kid") // the same one again: no second report
+  await fx.ran("other") // a session of another tree: not counted
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }])
+  await fx.ended("kid")
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }, { subagents: 0, jobs: 0 }])
   await fx.cleanup()
 })
 

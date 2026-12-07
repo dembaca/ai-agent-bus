@@ -1,4 +1,4 @@
-"""RT-6.2 (state keys, ADR-014 phase 5 piece 2b): cb_bot_state_file in bin/choirbus-lib.sh names
+"""RT-6.2 (state keys, ADR-014 phase 5 piece 2b): cb_bot_state_file in cli/choirbus-lib.sh names
 a state file by a bot id (26 characters) or by a NATS name (natsbus.AGENT_RE), like
 lease._file and askroute._path, and by nothing else."""
 import os
@@ -8,7 +8,7 @@ import pytest
 
 from conftest import ROOT
 
-LIB = ROOT / "bin" / "choirbus-lib.sh"
+LIB = ROOT / "cli" / "choirbus-lib.sh"
 NATS = "agent-" + "a2" * 13  # the name before #276 dropped the prefix: no state key any more
 BOT = "x" * 26
 NATS25 = "a2c4e6g7" * 3 + "h"  # 25 base32 characters, no hyphen (#276)
@@ -107,14 +107,14 @@ def test_without_an_endpoint_file_me_names_the_key(tmp_path):
 
 
 # Every per-bot state path the scripts name: a kind, a dash and a bot id, or cb_bot_state_file
-# handed a bot id. Only cb_state_key picks the key; bin/choirbus-sweep.sh matches file names by
+# handed a bot id. Only cb_state_key picks the key; cli/choirbus-sweep.sh matches file names by
 # pattern and is left out.
 _BOT_PATH = re.compile(r'[a-z]+-\$\{?(CB_MM_BOT_USER_ID|MM_BOT_USER_ID|uid|UID_|ME)\}?\.(env|jsonl|log|lock)'
                        r'|cb_bot_state_file [a-z]+ "\$\{?(CB_MM_BOT_USER_ID|MM_BOT_USER_ID|uid|UID_|ME|1)')
 
 
 def test_no_script_keys_a_state_file_by_the_bot_id_itself():
-    files = [*ROOT.glob("bin/*.sh"), *ROOT.glob("hooks/*.sh"), *ROOT.glob("adapters/*/*.sh")]
+    files = [*ROOT.glob("cli/*.sh"), *ROOT.glob("hooks/*.sh"), *ROOT.glob("adapters/*/*.sh")]
     assert len(files) > 10
     hits = [f"{f.relative_to(ROOT)}:{n}: {line.strip()}" for f in files if f.name != "choirbus-sweep.sh"
             for n, line in enumerate(f.read_text().splitlines(), 1) if _BOT_PATH.search(line)]

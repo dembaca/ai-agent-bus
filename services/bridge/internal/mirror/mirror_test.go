@@ -493,3 +493,40 @@ func TestALinkThatWouldMakeThePostTooLongLeavesTheIdsAsText(t *testing.T) {
 		t.Fatalf("a link was cut: %q", got[len(got)-80:])
 	}
 }
+
+// RT-6.15 step 4, #627: a NATS client that skips the MCP server's guard still
+// cannot put a misleading link into Mattermost; the bridge's own permalinks,
+// which the linker adds after the guard, are not touched by it.
+func TestAMisleadingLinkIsWrittenOutAndTheBridgesOwnPermalinksStay(t *testing.T) {
+	m, sink, _ := newMirror(t)
+	text := "see [github.com](https://evil.example/x) and ID and [x][1]\n[1]: https://evil.example"
+	want := "see github.com (https://evil.example/x) and %s and [x][1]\n[1]: https://evil.example"
+	for i, links := range []PostLinks{nil, &fakePostLinks{}} {
+		m.PostLinks = links
+		if err := m.Handle(context.Background(), channel, "agent-a", uint64(10+i), message.Msg{Kind: message.Post, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+		id := "ID"
+		if links != nil {
+			id = "[post](/team/pl/ID)"
+		}
+		if got := sink.posts[i].text; got != SenderMark+"**agent-a**\n\n"+fmt.Sprintf(want, id) {
+			t.Fatalf("PostLinks %v: %q", links, got)
+		}
+	}
+	// a card's text and a link in the guarded text that grows it past MaxPost: the guarded text is cut, never the original
+	long := "[github.com](https://evil.example)" + strings.Repeat("x", MaxPost)
+	if err := m.Handle(context.Background(), channel, "agent-a", 20, message.Msg{Kind: message.Post, Text: long}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.posts[2].text; !strings.Contains(got, "github.com (https://evil.example)") || strings.Contains(got, "](https://evil") {
+		t.Fatalf("the long text: %q", got[:120])
+	}
+	cards, err := Card(`[{"color":"#d24b4e","fallback":"[github.com](https://evil.example)","fields":[{"title":"t","value":"[github.com](https://evil.example)","short":false}]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := cards[0].(map[string]any)["fallback"]; f != "github.com (https://evil.example)" {
+		t.Fatalf("the card: %v", f)
+	}
+}

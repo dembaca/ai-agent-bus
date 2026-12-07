@@ -566,7 +566,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #658 (RT-6.36 step 1): bus_info's description names `nats_proxy`.
 # #622: the OpenCode plugin no longer puts the login line or the login command's lines into
 # the session (they go to its TUI entry), so its sentences for them are gone.
-_MODEL_TEXT_SHA256 = "2804df2fc98aaa688780e3e275e77789ff7e443d86bdd62ad0b3edb52ea7ab69"
+# #673: the shell clients moved to cli/; the instructions and SKILL.md name bus_info.cli for their folder, runtime-claude-code.md the listen path the hook names.
+# #664: hooks.json's description names the background work's counts (the SubagentStop hook).
+_MODEL_TEXT_SHA256 = "c6e620f66ec7c38619b3c903bf060d6fb464bc92f2ab7281a6c9b04556eecd31"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -619,13 +621,13 @@ def _model_text(monkeypatch) -> bytes:
               .read_text().splitlines() if '"kind": "more_pending"' in line]
     # The hooks' and the listener's sentences: what a hook's reason is built of, what the
     # listener prints; the lines the agent's clients print.
-    for f in sorted((_ROOT / "hooks").glob("*.sh")) + [_ROOT / "bin" / "choirbus-listen.sh"]:
+    for f in sorted((_ROOT / "hooks").glob("*.sh")) + [_ROOT / "cli" / "choirbus-listen.sh"]:
         for line in f.read_text().splitlines():
             if m := re.match(r"\s*((?:answer_)?reason\+?=.*)", line):
                 parts.append(m[1])
             parts += re.findall(r'(?:echo|say [a-z]+) ("[^"]*")', line)
     for name in ("choirbus-post.sh", "choirbus-poll.sh", "choirbus-status.sh"):
-        parts += [line.strip() for line in (_ROOT / "bin" / name).read_text().splitlines()
+        parts += [line.strip() for line in (_ROOT / "cli" / name).read_text().splitlines()
                   if re.search(r"\b(echo|printf)\b", line)]
     # The plugins' sentences.
     for f in (_ROOT / "opencode" / "plugin" / "choirbus.ts", _ROOT / "pi" / "choirbus.ts"):

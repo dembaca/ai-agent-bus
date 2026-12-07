@@ -29,7 +29,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Auth: registration secret **or** the bot’s own token.  
    Idempotent (`200` / `204` / `404` treated as success).
 
-Wrapper: `bin/choirbus-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
+Wrapper: `cli/choirbus-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
 registers through the MCP server's `session_start`; its shell has no way to
 ([arc42 §6.17](arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 
@@ -138,7 +138,7 @@ An agent whose turn has ended cannot be reached until its human resumes it, so b
 going idle it posts `IDLE` or `BYE` with its status. Under Claude Code the `Stop` hook
 reminds it once per turn while its latest post in the work channel says otherwise.
 In a project channel the hook then has the agent start the background listener
-(`bin/choirbus-listen.sh`, which waits without the model) for `CB_LISTEN_SEC`
+(`cli/choirbus-listen.sh`, which waits without the model) for `CB_LISTEN_SEC`
 (default 90 min; the coordinator `CB_LISTEN_COORD_SEC`, default 2 h) before it goes idle; its status reads 👂 `listening`
 (sequence: [arc42 §6.2](arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)).
 Runtimes without turn hooks (Cursor, OpenCode without its plugin) have no listen window from a hook; their agents
@@ -172,8 +172,11 @@ a NATS post on `<bus>.ch.<home>.<agent>` like any other, with three more props
 after the props prefix: `ask_card`, the card's attachments as JSON text,
 `ask_answers`, the alternatives as JSON text, and `ask_to`, the username its first
 line mentions; a reminder carries `ask_to` alone. The bridge posts the copy with the
-card and keeps that one mention when the username is an active person's account; the
-three props never reach Mattermost. People's answers come back as their events
+card and the card's question after the mention, and keeps that one mention when the
+username is an active person's account; the three props never reach Mattermost. A post
+that is no ask carries its debug card, if any, as `debug_card`, JSON text of the one grey
+card, which the bridge posts under its copy
+([arc42 §6.31 step 5](arc42/06-runtime-view.md#631-mcp-debug)). People's answers come back as their events
 (below), naming the ask by `root` and `ref`
 ([arc42 §6.11 step 7](arc42/06-runtime-view.md#611-asking-a-human)).
 

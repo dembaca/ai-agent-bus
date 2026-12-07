@@ -4,7 +4,7 @@ The bytes an agent sends come from the server's outbox (ADR-012's outbox,
 the owner's decision of 2026-12-02): the shell sends them to the hook API
 (`POST /v1/files`, read by curl with the agent's own rights), the `attach`
 tool carries a small text in its argument, and its `path` argument takes a
-**plain file name** in the outbox (`.mm-outbox/<session>.<random>/` below
+**plain file name** in the outbox (`.choirbus-outbox/<session>.<random>/` below
 the workspace, `outbox.py`), into which the agent's own shell copies the
 file — never a path the agent names. The server reads only what the
 agent's own shell put there: with corral the sandbox bounds what can be

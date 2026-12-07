@@ -168,6 +168,7 @@ _NATS_ID = "nats_id"  # after the props prefix: the NATS post the bridge's copy 
 # Plan B piece 6 (RT-6.11): an ask over NATS carries its card, its alternatives and the one person it
 # mentions as flat props after the props prefix; the bridge posts the card and keeps that one mention.
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text
+_DEBUG_CARD = "debug_card"  # a post's debug card (RT-6.31 step 5), when it is no ask, as JSON text
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
@@ -516,6 +517,18 @@ def wire_props(props: Mapping[str, Any] | None, prefix: str) -> dict[str, natsbu
         elif isinstance(k, str) and k.startswith(prefix) and _scalar(v):
             out[k] = v
     return out
+
+
+def debug_wire(props: Mapping[str, Any] | None, prefix: str) -> dict[str, natsbus.Prop]:
+    """RT-6.31 step 5 (#608): the debug card of a post that is no ask, as `debug_card` (JSON text
+    of the one grey card), which the bridge posts in grey under its copy; {} without one. An ask's
+    rides in its `ask_card` after the ask's own (ask_wire)."""
+    cards = (props or {}).get("attachments")
+    found = [c for c in cards if a2a.is_debug(c)] if isinstance(cards, list) else []
+    if not found:
+        return {}
+    (card,) = links.card_texts(found[-1:], for_people)
+    return {f"{prefix}{_DEBUG_CARD}": json.dumps(card, ensure_ascii=False, separators=(",", ":"))}
 
 
 def ask_wire(props: Mapping[str, Any] | None, message: str, prefix: str) -> dict[str, natsbus.Prop]:
@@ -1763,7 +1776,8 @@ class NatsPort:
                          "names": self.names_of(name), "create_at": 0, "presence": presence, "emoji": "", "status": card.state or "",
                          "text": " · ".join(p for p in (card.usage, card.release) if p),
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
-                         "crown": reachable and bool(holder) and holder == name, "nats": True})
+                         "crown": reachable and bool(holder) and holder == name, "nats": True,
+                         "background": _background_words(card)})
         return rows
 
     def home_named(self, channel_id: str) -> str:
@@ -2323,6 +2337,8 @@ class NatsPort:
                     "bridge says it posts them there (the bridge is down, older, or its switch is "
                     "not read yet): nothing sent; ask again later, or ask in your terminal")
             wire |= ask_wire(props, message, self._s.props_prefix)
+        else:
+            wire |= debug_wire(props, self._s.props_prefix)
         return await self._send(bus, name, message, wire, root=root)
 
     async def _post_files(self, name: str, message: str, root_id: str, kind: str | None,
@@ -2362,7 +2378,7 @@ class NatsPort:
             mm_root = root_id
         elif root_id:
             root = self._id_in(root_id, name, "a reply's root")
-        wire = wire_props(props, self._s.props_prefix)
+        wire = wire_props(props, self._s.props_prefix) | debug_wire(props, self._s.props_prefix)
         try:
             post = await self._send(bus, name, message, wire, root=root, mm_root=mm_root,
                                     files=tuple(file_ids))
@@ -2401,6 +2417,8 @@ class NatsPort:
             # A reminder of this session's ask from before the switch re-pings the asked person
             # (RT-6.11 step 7): the bridge keeps that one mention by piece 6's rule.
             wire |= ask_wire(props, message, self._s.props_prefix)
+        else:
+            wire |= debug_wire(props, self._s.props_prefix)
         return await self._send(bus, name, message, wire, mm_root=root_id)
 
     def _carries_replies(self, bus: BusLike, name: str) -> None:
@@ -5287,6 +5305,14 @@ def _describe(exc: BaseException) -> str:
     if isinstance(exc, NatsBusError | LoginError | NatsPortError | ValueError):
         return f"{type(exc).__name__}: {exc}"
     return type(exc).__name__
+
+
+def _background_words(card: natsbus.PresenceCard) -> str:
+    """The roster's words for the background work a card states (#664): '' for none."""
+    from . import background
+
+    pair = card.background
+    return background.words({"subagents": pair[0], "jobs": pair[1]}) if pair else ""
 
 
 async def _owner_of(login: natsbus.LoginLike) -> str:

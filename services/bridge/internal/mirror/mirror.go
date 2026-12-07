@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
@@ -41,6 +42,10 @@ type Post struct {
 	// reacted post's id so the map still answers for the reaction's sequence,
 	// but it is no way back, which stays the post's own (the Store's Save).
 	Reaction bool `json:"reaction,omitempty"`
+	// Answers are an ask's own alternatives as the asking agent sent them
+	// (ask_answers), kept so a console answer's note can name the chosen one's
+	// text (#654, ChoiceText); none for any other post or an older entry.
+	Answers []string `json:"answers,omitempty"`
 }
 
 // Refused is Mattermost refusing a message for good (4xx, but not 429: a rate
@@ -220,7 +225,10 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		}
 		m.logOutsider(ctx, cid, sender, keep)
 		in = m.withoutAsk(msg.Props)
+		text = m.questionLine(msg, text, cards)
 	}
+	m.cardOff(asks, id, msg)
+	cards = m.withDebugCard(cards, id, msg)
 	props := m.senderProps(in)
 	props[m.Prefix+"nats_id"] = id
 	props[m.Prefix+"shown_as"] = shown
@@ -291,7 +299,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			}
 			return err
 		}
-		p = Post{ID: pid, RootID: root}
+		p = Post{ID: pid, RootID: root, Answers: m.askAnswers(msg)}
 		// Recorded before the position moves, so a copy request that sees
 		// the position past it finds its entry (internal/files).
 		m.Copies.Record(m.Home, seq, Copy{Sender: sender, PostID: pid, Attached: attached, Refused: refusedFiles})
@@ -346,10 +354,15 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	return m.save(ctx, seq, p)
 }
 
-// linkIDs is the text of a post of the channel cid with its post ids linked, as
-// it is without PostLinks. Links make a text longer: one that would pass
-// MaxPost keeps its ids as text, so Cut never ends a post inside a link.
+// linkIDs is the text of a post of the channel cid as the copy shows it: first
+// the link guard (RT-6.15 step 4, #627) writes out every link that is not what
+// it shows, for any NATS client, then the post ids are linked, as it is without
+// PostLinks. The guard runs first so the bridge's own permalinks, which the
+// linker adds, are never guarded. Links make a text longer: one that would pass
+// MaxPost keeps its ids as text (the guarded text, never the original), so Cut
+// never ends a post inside a link.
 func (m *Mirror) linkIDs(ctx context.Context, cid, text string) string {
+	text = linkguard.Guard(text)
 	if m.PostLinks == nil {
 		return text
 	}
@@ -486,7 +499,7 @@ func (m *Mirror) senderProps(in map[string]any) map[string]any {
 			continue
 		}
 		switch strings.TrimPrefix(k, m.Prefix) {
-		case "system", "nats_id", "shown_as", "nats_root":
+		case "system", "nats_id", "shown_as", "nats_root", debugCard:
 			continue
 		}
 		out[k] = v

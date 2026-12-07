@@ -5,16 +5,43 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
-**The login service makes a stream for the asks' full cards, `ASKCARDS`** (#667, the first
-part; RT-6.43 step 3). An agent may publish the full card of each of its open asks on
-`<askcards>.<home>.<agent>.<ask seq>` (`CB_AUTH_ASKCARDS_PREFIX`, default `askcards`), in its home
-alone, and reads none; a console login gets a consumer of the cards of the homes it sees
-(`deliver.person.<login>.askcards`, denied when the consumer was not made). One card per subject,
-24 hours, 20 KiB each, 64 MiB with the oldest discarded: a flood of cards pushes out only cards,
-never a presence. The login service's JetStream user needs `$JS.API.STREAM.CREATE.ASKCARDS`,
-`$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>`;
-without them it starts as before, with the cards off, and tries again. Nothing publishes or
-reads the cards yet: the MCP server and the console follow in the second part of #667.
+### Added
+
+- **Background work in the presence** (#664, RT-6.6 step 14). An agent whose turn ended but whose
+  background subagents or background shell jobs still run no longer shows as just idle: the roster and the
+  console say "idle · 2 subagents, 1 background job". Claude Code's `Stop` hook and a new `SubagentStop`
+  hook count the `background_tasks` their input lists and hand the server two numbers, never a task's
+  description or command, within 1 s of their own so a slow server never delays a turn's end; the
+  OpenCode plugin counts its running subagent sessions. The presence card's new field `background` is
+  left out at 0, never older than a lease on a card, and ignored by older readers. It makes no idle
+  agent reachable; the 👑's stall check counts it as activity. Codex,
+  Cursor and Vibe have no turn hooks, pi none yet.
+- **The login service makes a stream for the asks' full cards, `ASKCARDS`** (#667, the first
+  part; RT-6.43 step 3). An agent may publish the full card of each of its open asks on
+  `<askcards>.<home>.<agent>.<ask seq>` (`CB_AUTH_ASKCARDS_PREFIX`, default `askcards`), in its home
+  alone, and reads none; a console login gets a consumer of the cards of the homes it sees
+  (`deliver.person.<login>.askcards`, denied when the consumer was not made). One card per subject,
+  24 hours, 20 KiB each, 64 MiB with the oldest discarded: a flood of cards pushes out only cards,
+  never a presence. The login service's JetStream user needs `$JS.API.STREAM.CREATE.ASKCARDS`,
+  `$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>`;
+  without them it starts as before, with the cards off, and tries again. Nothing publishes or
+  reads the cards yet: the MCP server and the console follow in the second part of #667.
+
+### Breaking
+
+- **The plugin's shell clients moved from `bin/` to `cli/`** (#673, ADR-019): claude.ai refuses a
+  plugin with a `bin/` folder. The `mm-agent-*.sh` forwarders of the rename are gone (#356). What a
+  person changes: a status line command that names `…/bin/choirbus-statusline.sh` (or
+  `…/bin/mm-agent-statusline.sh`) names `…/cli/choirbus-statusline.sh`, and a permission rule that
+  names a `…/bin/…` script names `…/cli/choirbus-…`. A script run by its bare name
+  (`choirbus-post.sh …`) is no longer found: Claude Code put the plugin's `bin/` on the PATH and
+  puts no `cli/` there, so a person, a script of their own or an agent runs it by its path; an
+  agent takes the folder from `bus_info.cli`, as the skill and the MCP instructions say. An old
+  status line command just prints nothing for the bus part.
+- **The rename's other old script names are gone too** (#356): `bin/mm-agent-lib.sh`, which a
+  person's own script could source, and with it the `mm_*` shell functions it defined beside
+  `cb_*` (source `cli/choirbus-lib.sh` and call `cb_*`); and the MCP server's console script
+  `mattermost-ai-agent-bus-mcp` (an MCP configuration written by hand starts `choirbus-mcp`).
 
 **A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
 the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page
@@ -23,7 +50,57 @@ panel's opened the agent. The address is `?view=asks&agent=<asker>&ask=<id>`, so
 a shared link opens the same. An ask no longer in the operator's view gets a short note there
 with "Show all asks".
 
+### Fixed
+
+- **An ask's copy in Mattermost never loses its question** (#621). The bridge left a card out
+  whole when it broke a rule, and three more ways left it out without a log line, so the copy
+  showed only `🙋 @<person>`. Now a card over 16 000 characters is fitted (the debug card after
+  it goes first, then the longest texts are cut, marked ` … (cut)`); a card the bridge cannot
+  take is replaced by one holding only its question; the debug card's own text, which made
+  every ask with debug on lose its card, is taken; and every copy without its card is logged
+  with the post's id and why. The copy's text repeats the question after the mention
+  (`🙋 @dembaca — <question>`), so Mattermost's search and the mention's notification show it:
+  dembaca could not find an open ask whose question stood only in its card. The agent's own
+  post is unchanged. A queued ask is posted exactly as a direct one, now tested.
+- **The debug card over NATS on every post** (#608, RT-6.31 step 5). A post or reply that is
+  no ask sends its debug card as the prop `debug_card`, and the bridge shows it in grey under
+  its copy; before, only an ask's reached Mattermost. A bridge before 0.113.0 passes the prop
+  on unseen or, over its bound, drops that copy's own props: update the bridge first.
+- **The console answer's note names the chosen answer** (#654). `answered in the console by
+  @<person>: "ok" (go) at …` instead of `go`, the text quoted as the agent's: the bridge keeps an ask's own alternatives with its
+  copy and maps `go`/`no` and `A` to `D` to their text; an ask copied before keeps the choice alone.
+- **`bus_info` without a bot shows the home's records, and an agent that skipped `announce` is
+  reminded** (#672, #665). A session without a Mattermost bot, every session over NATS, now
+  shows `ask_mode`, `mandate`, `debug` and `mandate_holds` with their `why`, as one with a bot
+  does. `channel_ok` reminds a session that has not announced, `bus_info` shows `announced`,
+  and until an announce states one the presence card's `project` is the workspace's own
+  `owner/repo` from its git remote, so the console no longer files such an agent under
+  "no repo".
+- **A session without a bot starts without `CB_MM_CHAT_URL`** (#612, RT-6.18 step 13). A session whose
+  home, guest channels and lobby all run over NATS and that has no bot token no longer refuses to start
+  without the chat URL. It never calls Mattermost: every such request is refused before it is made,
+  post ids stay plain text, and the registrar's records are read only from `MM_REGISTER_URL` or the
+  bridge (`CB_RECORDS_URL`). A session that needs a bot still needs the URL.
+
+- **The outbox no longer shows in `git status`** (#648, RT-6.33, ADR-012). The directory an agent's
+  shell copies a file into for `attach` is now `.choirbus-outbox/` in the workspace, and that folder
+  brings its own `.gitignore` holding `*`, so neither a copied file nor a leftover of an older session
+  shows as untracked. The server writes into no ignore file of the repository's own. An old
+  `.mm-outbox/` is left as it is: delete it, and its line in a global gitignore can go.
+
+- **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
+  #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone
+  but the human: no wake for the 👑, nor for the task thread's starter, and no stop-hook
+  block for an answer; a ❓ question to the 👑 still wakes it. The stall alarm leaves out an
+  ask whose 24 h are over and whose agent is gone, counts a live agent known by its NATS name
+  as present, and sees the ✅ `resolve_ask` sets from a session without a bot. `resolve_ask`
+  on another agent's ask says `own: false`, and refuses, with the reason, a Mattermost id
+  from before the home went over NATS that is not its own open ask, instead of answering as if
+  it had closed it.
+
 **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
+
+**The bridge runs the link guard on everything it mirrors:** a NATS client that skips the MCP server's guard can no longer put a link that is not what it shows into Mattermost; the mirror writes it out as label plus full ASCII URL, as the MCP server does (RT-6.15 step 4, #627, #606). It covers posts and replies under any bot, an ask's card, relayed DMs and permission prompts, and runs before the bridge links post ids, so its own permalinks stay. Both guards run the same cases (`tests/vectors/links.json`); the bridge makes a host name ASCII with `golang.org/x/net/idna` (a new dependency, v0.63.0). Also fixed in both guards: a destination like `(<x)` that opens an angle bracket and never closes it keeps its `<` (written `%3C`) instead of losing its first and last character. Both guards are linear on hostile input: a 64 KiB text of `[a](` repeated, of backticks or of backslashes took seconds to minutes in the MCP server and up to seconds in the bridge, and now takes milliseconds on both; where a label has several ends, both take the one the pattern's backtracking tried first (the first `]` behind an even number of backslashes, else the last behind an odd number), so a text with `\\]` may now read differently on the bridge than before. Reference-link usages gain at most 16 384 characters per text in both guards (a long definition used thousands of times would grow the output quadratically in the bridge's memory); past it a usage is its label and `(link removed)`.
 
 ### Security
 

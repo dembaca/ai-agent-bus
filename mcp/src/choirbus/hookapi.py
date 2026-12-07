@@ -1,7 +1,7 @@
 """Hook API: the turn hooks and the shell scripts ask the MCP server, not
 Mattermost (RT-6.17 in docs/arc42/06-runtime-view.md).
 
-The hooks (hooks/*.sh) and the scripts an agent runs (bin/choirbus-listen.sh,
+The hooks (hooks/*.sh) and the scripts an agent runs (cli/choirbus-listen.sh,
 -post, -poll, -status) hold no bot token. They call this small HTTP API
 instead, served next to the WebSocket inbox in the server's event loop:
 
@@ -237,7 +237,7 @@ def served(client: ChatPort) -> bool:
 
 
 def file_path() -> Path:
-    """Where the hooks find endpoint and key (cb_bus in bin/choirbus-lib.sh)."""
+    """Where the hooks find endpoint and key (cb_bus in cli/choirbus-lib.sh)."""
     return session_file.keyed_path(FILE_PREFIX)
 
 
@@ -1085,10 +1085,30 @@ async def presence(client: ChatPort, query: Mapping[str, str],
         arg = label.strip().replace(" · ", " ")
         if len(arg) > MAX_LABEL or any(c < " " or c == "\x7f" for c in arg):
             raise BadRequest(f"label: one line, at most {MAX_LABEL} characters")
+    if state == "working":
+        from . import background
+
+        background.clear()  # a new turn: its own state says more (#664); its Stop reports again
     await lease.set_status(client, state, arg)
     tools = _tools()
     if state in ("idle", "listening") and tools is not None:
         await tools.permissions_obsolete(client)  # the turn ended (RT-6.13 step 5)
+    return 200, {"ok": True}
+
+
+async def background_route(client: ChatPort, query: Mapping[str, str],
+                           body: Mapping[str, Any]) -> Reply:
+    """Background work that outlives a turn (#664, RT-6.6 step 14): `{"subagents": n, "jobs": m}`,
+    two counts from the harness (Claude Code's Stop and SubagentStop hooks from their
+    `background_tasks`, the OpenCode plugin from its running child sessions), numbers only.
+    A change renews the status, so the presence card carries it (lease.background_changed)."""
+    from . import background
+
+    counts = background.parse(body)
+    if counts is None:
+        raise BadRequest("subagents, jobs: counts from 0")
+    if background.record(counts):
+        await lease.background_changed(client)
     return 200, {"ok": True}
 
 
@@ -1107,7 +1127,7 @@ async def usage_route(client: ChatPort, query: Mapping[str, str],
     return 200, {"ok": True}
 
 
-# The counters the hooks and the listener note (bin/choirbus-lib.sh cb_stat).
+# The counters the hooks and the listener note (cli/choirbus-lib.sh cb_stat).
 STAT_KINDS = frozenset({"turn", "turn_end", "block", "compact", "wake", "transcript", "inject", "usage"})
 MAX_STAT_FIELDS = 4
 MAX_STAT_VALUE = 4096
@@ -1575,6 +1595,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/posts"): posts,
     ("GET", "/v1/ask-reactions"): ask_reactions,
     ("POST", "/v1/presence"): presence,
+    ("POST", "/v1/background"): background_route,
     ("POST", "/v1/usage"): usage_route,
     ("POST", "/v1/stat"): stat,
     ("POST", "/v1/reminded"): reminded,

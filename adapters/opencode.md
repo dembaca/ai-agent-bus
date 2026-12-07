@@ -1,6 +1,6 @@
 # OpenCode adapter
 
-The MCP server is required: it holds the session's login, and the shell scripts in `bin/` are its
+The MCP server is required: it holds the session's login, and the shell scripts in `cli/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 There is no shell-only mode any more (0.40.0).
 
@@ -123,7 +123,7 @@ server refuses to start when an installed distribution is missing, not in its co
 `uv.lock` or at another version. The pins are the owner's decision of 2026-12-03 (bus
 ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
 none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
-directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `bin/` are not in
+directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `cli/` are not in
 the package: they need a checkout; the bus tools do the same work.
 
 Options: `root` (the checkout, when the file is copied, not linked; or
@@ -319,7 +319,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 
 ## Shell scripts
 
-OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/bin/choirbus-post.sh"`,
+OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/cli/choirbus-post.sh"`,
 `-poll.sh` and `-status.sh` walk up from the shell's directory to the closest
 endpoint file, which is the workspace's server, but not above the nearest git top
 (a nested repository or a worktree is its own workspace). A service started from a
