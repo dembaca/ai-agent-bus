@@ -68,8 +68,15 @@ if [[ -n "$notes" ]]; then
   text="${text:+${text}$'\n'}Bus settings: ${notes}"
 fi
 [[ -n "$text" ]] || exit 0
-# The line first, so a failed jq never marks a line that was not shown.
-out="$(jq -nc --arg m "$text" '{systemMessage: $m, suppressOutput: true}')" || exit 0
+# The line first, so a failed jq never marks a line that was not shown. In a Claude Code
+# cloud session the model is handed the login line too, to show in its reply (#670).
+model=""
+if [[ "$login_shown" == 1 ]]; then
+  model="$(cb_remote_login "$(jq -r '.line // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)")" ||
+    model="$(cb_remote_login "${text%%$'\n'*}")" || model=""
+fi
+out="$(jq -nc --arg m "$text" --arg c "$model" '{systemMessage: $m, suppressOutput: true}
+  + (if $c == "" then {} else {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}} end)')" || exit 0
 cb_stat post chars="${#text}" w="other" 2>/dev/null || true
 if [[ "$login_shown" == 1 ]]; then
   cb_bus POST '/v1/login/shown' '{}' >/dev/null 2>&1 || true

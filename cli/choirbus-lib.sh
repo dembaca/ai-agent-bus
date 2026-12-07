@@ -711,6 +711,16 @@ cb_bus_tie_ok() {
 # monitor, workflow, …) as a job, one that says it ended not at all, each count at most 99.
 # Numbers only: no description, command or prompt leaves the hook. Nothing without jq, without
 # the list (its registry not reachable), or with input jq cannot read. Never fails.
+# cb_remote_login <line>: the text for the model when a bus login waits in a Claude Code cloud
+# session (#670, RT-6.34 step 4): there the person sees only the agent's replies, never a
+# hook's systemMessage, so the model is handed the line to show. Prints nothing (status 1)
+# outside a cloud session (CLAUDE_CODE_REMOTE=true) or without a line: there the person
+# sees the line itself and the model never gets it (#622).
+cb_remote_login() {
+  [[ "${CLAUDE_CODE_REMOTE:-}" == true && -n "${1:-}" ]] || return 1
+  printf '%s\n%s' "Your human's bus login waits. In this cloud session they see only your replies, not this hook's line: show them the line below in your reply, as it is, and never on the bus (no post, file or tool argument carries it)." "$1"
+}
+
 cb_background_report() {
   command -v jq >/dev/null 2>&1 || return 0
   local body

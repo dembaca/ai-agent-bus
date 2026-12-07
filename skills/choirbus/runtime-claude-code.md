@@ -77,6 +77,11 @@ them. If `CB_MM_PROJECT_CHANNEL` does not exist, the MCP server's own channel se
 fails as a whole (nothing is exported, not even `CB_MM_CHANNEL_ID`). `.envrc` changes reach hooks and shell at once, but the MCP server keeps
 the environment of Claude Code's start until a restart.
 
+## The bus login
+
+The hooks show a waiting login's line to your human. In a cloud session they hand it to
+you: show it in your reply, never on the bus (RT-6.34).
+
 ## Permission prompts
 
 Started as a channel, Claude Code's permission prompts also go by DM to your
