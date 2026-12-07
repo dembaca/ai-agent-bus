@@ -6916,7 +6916,9 @@ characters and 4 MiB, to be measured at the build.
 record, page and the person consumer built, 0.108.0).* The console's fourth view draws the goals
 of the homes an operator may see: percent, steps and the estimated end, as the
 coordinator estimates them, with a chip when a step waits for the operator and a
-stale mark after two hours. The record it reads lives on the bus, one subject per
+stale mark after two hours. A waiting step links to its ask on the Asks page when the
+👑 named the ask in the step's name (#694); the page approves and drops nothing, and
+the record gained no field for it. The record it reads lives on the bus, one subject per
 home, `<goals>.<home>.v1` (RT-6.46): written by the bridge alone, after the crown
 claims name the sender the home's holder, and read by the home's agents through a
 consumer of their own and, with the page, by each operator's login through one more

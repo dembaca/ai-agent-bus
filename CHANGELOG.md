@@ -63,12 +63,39 @@ with "Show all asks".
 
 ### Fixed
 
+- **A status change during a reconnect is no longer held back until the next heartbeat** (#699,
+  RT-6.6). An early presence asked for while the bus was not connected was dropped, so a change
+  of status reached the others only up to 300 s later; it now goes out within a second of the
+  reconnect.
+- **The Progress page says where a waiting step is answered** (#694, RT-6.43). A step that waits
+  on a human links to its ask on the Asks page when the 👑 named the ask in the step's name
+  (`ask n1:<home>:<seq>`); without one it says that no ask is out yet. The page itself still
+  approves and drops nothing, and the goal record is unchanged.
+- **`coordinator("tasks")` agrees with the stall check on old asks** (#520). An ask whose 24 h are
+  over and whose agent is gone is left out of the tasks view and the overview, as the 👑's stall
+  check already did since #651, and counted as `gone_asks`.
+- **An Intel Mac needs Rust for the first start, and the docs say so** (#642). `cryptography`, a
+  dependency of the MCP server, ships no wheel for macOS x86_64, so uv builds it there from
+  source. The quick start, the harness matrix and the README say it (the owner's choice over
+  pinning an older version). The test of the Python range now checks every supported platform
+  on its own and names this gap.
+
 - **The login link in a cloud session reaches the human** (#670, RT-6.34). Where the person
   sees only the agent's replies (Claude Code on the web, OpenCode without its TUI), the skill,
   the MCP instructions and `bus_info.login`'s new `tell_human` say to show a waiting login's
   link and code in the agent's own reply, never on the bus. In a Claude Code cloud session
   (`CLAUDE_CODE_REMOTE=true`), where a hook's line does not reach the person, the hooks hand
   the line to the model to show, once per login. Elsewhere it still goes to the person alone.
+- **A release naming a taker no longer crowns a third agent until the take lands** (#618,
+  RT-6.38 step 12). Between `release(to=B)` and B's `take`, the claim order decided, and its
+  first agent wore the 👑 and acted as the coordinator for up to a minute. Now every view, and the
+  bridge's, names B from the release on, for two crown beats at most; B's own server sets the 👑
+  with its take, nobody steps aside before it, and a B that never takes leaves the crown to the
+  claim order, never back to the releaser. A handover is spent once its taker took and then
+  released, so a later take does not jump the claim order by it again. A NATS release now writes
+  `lost release` to the crown log, so a crown that comes back writes `gained`. The hosts and the
+  bridge read the same cases (`tests/vectors/crown-handover.json`).
+
 - **An ask's copy in Mattermost never loses its question** (#621). The bridge left a card out
   whole when it broke a rule, and three more ways left it out without a log line, so the copy
   showed only `🙋 @<person>`. Now a card over 16 000 characters is fitted (the debug card after
@@ -479,8 +506,9 @@ Needs: plugin choirbus installed, old plugin removed, permission rules renamed.
     rename ends `dembaca.github.io/ai-agent-bus/` for good, since GitHub Pages does not
     redirect a project site, and the site lives at `dembaca.github.io/choirbus/`. GitHub
     forwards the old repository's git and web addresses.
-  - *This entry's head* carries the line
-    `Needs: plugin choirbus installed, old plugin removed, permission rules renamed, images repinned.`
+  - *This entry's head* carries the lines, the images first and the plugin's steps last:
+    `Needs: images repinned by the digests of the new packages.` and
+    `Needs: plugin choirbus installed, old plugin removed, permission rules renamed.`
 
 ### Fixed
 

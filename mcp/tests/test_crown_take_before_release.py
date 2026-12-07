@@ -222,20 +222,23 @@ async def test_a_take_of_another_agent_in_the_window_is_pending_and_names_the_ta
 
 async def test_a_release_naming_the_taker_before_its_take_never_flips_back_to_the_releaser(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.6 (#588), row (c): release(to=B) before B's take is marked: the handover is recorded but
-    does not count, the claim order names C; B's take makes it count, B's take answers taken and
-    every view names B at once; C and H (both ahead of B's take claim) step aside at their ticks,
-    and no view ever names H again."""
+    """RT-6.6 (#588, #618), row (c): release(to=B) before B's take is marked: the handover is recorded
+    and does not count yet, but every view names B, the taker it awaits (before #618 the claim order
+    named C, which acted as the 👑 until B's take landed); B's own server wears no 👑 until its take.
+    B's take makes the handover count and answers taken; C and H (both ahead of B's take claim) step
+    aside at their ticks, and no view ever names H or C."""
     ports = await _world(rig, monkeypatch)
     try:
         h, c, b = (_nm(ports[k]) for k in "HCB")
         out = await _release(ports, "release_to")
         assert out.startswith("released"), out
-        assert _holders(ports) == _all(ports, "C")
+        assert _holders(ports) == _all(ports, "B")  # #618: the awaited taker, never H, never C
         for p in ports.values():
-            assert _view(p).handover is None  # B's take is not pending: nothing counts
+            v = _view(p)
+            assert v.handover is None and v.awaited == b  # B's take is not pending: awaited
             got = _b(p).handover(HOME)
             assert got is not None and got[:2] == (h, b)  # recorded on every server all the same
+        assert not _view(ports["B"]).held and not await _crowned(ports["B"])  # no 👑 before its take
         assert await _as(ports, "B", "take") == "taken"
         assert await _crowned(ports["B"])
         await _seen_everywhere(ports, lambda bus: bus.claim_flags(HOME).get(b) == (True, ""))
@@ -492,8 +495,10 @@ async def test_the_releaser_leaving_after_its_release_keeps_the_handover(
 
 async def test_a_take_late_in_the_window_gets_a_full_bound(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 12 (#593): release(to=B) first, B's take half a second before the release claim is
-    two crown beats old: the bound counts from the take claim, so every view names B for a full bound
-    after it (no view names H or C meanwhile); with nobody stepped aside, the claim order (C) after."""
+    two crown beats old: every view names B from the release on (#618: the taker a release named holds
+    the view until its take lands), and the bound counts from the take claim, so every view names B
+    for a full bound after it (no view names H or C meanwhile); with nobody stepped aside, the claim
+    order (C) after."""
     monkeypatch.setattr(lease, "crown_beat_sec", lambda: BEAT)
     bound = 2 * BEAT
     ports = await _world(rig, monkeypatch)
@@ -503,7 +508,7 @@ async def test_a_take_late_in_the_window_gets_a_full_bound(rig: Rig, monkeypatch
         got = _b(ports["H"]).handover(HOME)
         assert got is not None and got[1] == b
         while _since(ports, got[2]) < bound - 0.5:
-            assert _holders(ports) == _all(ports, "C")
+            assert _holders(ports) == _all(ports, "B")  # #618: awaited, before C held it
             await asyncio.sleep(0.05)
         assert await _as(ports, "B", "take") == "taken"
         await _seen_everywhere(ports, lambda bus: bus.claim_flags(HOME).get(b) == (True, ""))
@@ -516,5 +521,30 @@ async def test_a_take_late_in_the_window_gets_a_full_bound(rig: Rig, monkeypatch
         assert seen and all(s == _all(ports, "B") for s in seen), [s for s in seen if s != _all(ports, "B")]
         await until(lambda: _since(ports, taken_at) >= bound + 0.3, timeout=5, what="past the take's bound")
         assert _holders(ports) == _all(ports, "C")
+    finally:
+        await _stop(ports)
+
+
+async def test_a_taker_that_never_takes_holds_the_view_two_beats_then_the_claim_order(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#618: release(to=B) and B never takes: every view names B, the awaited taker, for two crown
+    beats from the release claim, and nobody wears the 👑 or steps aside meanwhile; then the claim
+    order decides (C), never H, the releaser."""
+    monkeypatch.setattr(lease, "crown_beat_sec", lambda: BEAT)
+    bound = 2 * BEAT
+    ports = await _world(rig, monkeypatch)
+    try:
+        b = _nm(ports["B"])
+        await _release(ports, "release_to")
+        got = _b(ports["H"]).handover(HOME)
+        assert got is not None and got[1] == b
+        while _since(ports, got[2]) < bound - 0.5:
+            assert _holders(ports) == _all(ports, "B")
+            for k in "CB":
+                assert not await _crowned(ports[k])
+            await asyncio.sleep(0.05)
+        await until(lambda: _since(ports, got[2]) >= bound + 0.3, timeout=5, what="past the release's bound")
+        assert _holders(ports) == _all(ports, "C")
+        assert all(_view(p).awaited == "" for p in ports.values())
     finally:
         await _stop(ports)

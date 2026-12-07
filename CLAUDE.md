@@ -57,7 +57,9 @@ After the merge the owner, and only the owner, creates the annotated SSH-signed 
 and pushes it: `git tag -s v<version> -m v<version> <merge commit>`
 (`gpg.format=ssh`, the owner's release key), checks it with
 `git verify-tag v<version>` (`gpg.ssh.allowedSignersFile` with the pinned keys),
-then `git push origin v<version>`. Never `-f`: a tag is never moved or re-signed
+then pushes it with the deploy key `~/.ssh/choirbus_tags`, the tag ruleset's only
+bypass (the agents' token cannot push a `v*` tag):
+`GIT_SSH_COMMAND='ssh -i ~/.ssh/choirbus_tags -o IdentitiesOnly=yes' git push git@github.com:dembaca/choirbus.git v<version>`. Never `-f`: a tag is never moved or re-signed
 (where a console pins the tag, a moved one fails its pin check, since the pin
 names the commit; a host checks no tag). Agents never sign and never create or
 push version tags.
@@ -78,13 +80,14 @@ in authorized_keys form without a principal
 `verify-tag` needs an allowed-signers file with the principal in front:
 
 ```bash
-echo "mm-release $(cat ~/.ssh/id_ed25519_sk.pub)" > "$TMPDIR/allowed"
+echo "cb-release $(cat ~/.ssh/id_ed25519_sk.pub)" > "$TMPDIR/allowed"
 git -c gpg.format=ssh -c gpg.ssh.program=/opt/homebrew/bin/ssh-keygen \
     -c user.signingkey="$HOME/.ssh/id_ed25519_sk" \
     tag -s v<version> -m v<version> <merge commit>     # touch the key
 git -c gpg.ssh.program=/opt/homebrew/bin/ssh-keygen \
     -c gpg.ssh.allowedSignersFile="$TMPDIR/allowed" \
-    verify-tag v<version> && git push origin v<version>
+    verify-tag v<version> &&
+  GIT_SSH_COMMAND='ssh -i ~/.ssh/choirbus_tags -o IdentitiesOnly=yes' git push git@github.com:dembaca/choirbus.git v<version>   # the tag ruleset's only bypass
 ```
 
 What a release needs first goes into its CHANGELOG entry as a line of its own,

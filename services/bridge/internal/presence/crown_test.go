@@ -267,14 +267,44 @@ func TestHandoverTakeBeforeReleaseTakerHoldsFromTheRelease(t *testing.T) {
 	}
 }
 
+// #618: a release naming c before c's take: c holds from the release on (the
+// taker it awaits), never a again and never b, the claim order's first; c's take
+// keeps it. A taker that never takes holds two crown beats from the release, then
+// the claim order decides (b), never a.
 func TestHandoverReleaseBeforeTakeNeverBackToTheReleaser(t *testing.T) {
 	e := newHandover(t)
 	e.at(10 * time.Second)
 	e.claim("a", Claim{To: "c"}) // recorded, c's take not yet marked
-	e.holder("b")                // the claim order, never a again
+	e.holder("c")                // awaited: never a again, nor b
 	e.at(30 * time.Second)
 	e.claim("c", Claim{Take: true})
 	e.holder("c")
+
+	e = newHandover(t)
+	e.at(10 * time.Second)
+	e.claim("a", Claim{To: "c"})
+	e.at(10*time.Second + 2*DefaultBeat - time.Second)
+	e.holder("c")
+	e.at(10*time.Second + 2*DefaultBeat)
+	e.holder("b") // c never took: the claim order, never a
+}
+
+// #618 (the read of #604): once the taker took and then claimed plainly (its own
+// release), the handover is spent: a take again within HandoverKeep is pending in
+// the claim order, never the taker by the old handover.
+func TestASpentHandoverCountsNoSecondTake(t *testing.T) {
+	e := newHandover(t)
+	e.at(10 * time.Second)
+	e.claim("a", Claim{To: "c"})
+	e.at(11 * time.Second)
+	e.claim("c", Claim{Take: true})
+	e.holder("c")
+	e.at(20 * time.Second)
+	e.claim("c", Claim{}) // c releases plainly: the order is b, a, c
+	e.holder("b")
+	e.at(30 * time.Second)
+	e.claim("c", Claim{Take: true}) // within HandoverKeep of a's release
+	e.holder("b")
 }
 
 func TestHandoverTakerStaleOrGoneIsTheClaimOrderAtOnce(t *testing.T) {

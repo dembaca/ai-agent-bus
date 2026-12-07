@@ -31,6 +31,17 @@ describes, and the keyless host-managed session (RT-6.18) says what became of th
 | Central bridge | Container `choirbus-bridge` | Copies between NATS and Mattermost with one bridge bot (RT-6.42); serves the signed records hosts read at `CB_RECORDS_URL` | 1 per installation |
 | Mattermost server | Remote, HTTPS | Where people read and write; the bridge reaches it, a session with every channel over NATS does not | Shared |
 
+#### An Intel Mac needs Rust
+
+The person's host runs the MCP server on macOS (Apple silicon and Intel) and Linux (x86_64
+and aarch64), with a Python of the server's range (3.11 to 3.14). At the first start uv
+installs the locked packages from wheels. One has none for an Intel Mac (macOS x86_64):
+`cryptography`, which the server needs, ships no x86_64 macOS wheel, so uv builds it from
+source there, and that build needs Rust installed (`rustup`). Without Rust the first start
+ends with a build error. The owner chose to say so rather than pin an older `cryptography`
+(#642). `tests/hooks/test_python_bound.py` checks the locks per platform and names this one
+gap (`KNOWN_GAPS`); a gap that closes fails it, so this note goes with it.
+
 ### The central services in one namespace
 
 The supported deployment runs the central services in one Kubernetes namespace,

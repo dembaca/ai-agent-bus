@@ -62,6 +62,7 @@ CLOSE_SEC = 5.0
 MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
 PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon)
+PRESENCE_RETRY_SEC = 1.0  # #699: how often an early presence not yet sent (no connection) is tried
 PRESENCE_FRESH_SEC = 90.0  # a holder's last presence must be younger than this
 # The crown's handover (RT-6.38 step 12, #454): a claim marked `take` is a pending take for this
 # long; a handover a holder's re-claim named (`to`) makes the claims ahead of its taker step
@@ -2279,6 +2280,9 @@ class NatsBus:
         # channel -> (holder, taker, server time): the last handover a holder's re-claim named
         # (RT-6.38 step 12), recorded only when its sender held the crown just before it.
         self._handovers: dict[str, tuple[str, str, float]] = {}
+        # #618: the channels whose handover's taker took after it: a plain claim of that taker
+        # afterwards (its own release) ends the handover, so a later take does not count it again
+        self._handover_taken: set[str] = set()
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
@@ -2540,6 +2544,9 @@ class NatsBus:
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if refused:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
+            # #699: this presence states the status now, so an early one still kept from the
+            # outage is sent by it; a change after it is asked for anew
+            self._presence_soon.clear()
             await nc.publish(self._presence_subject, self._presence_body("online"))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
@@ -2704,12 +2711,21 @@ class NatsBus:
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
             nc = self._nc
+            sent = False
             if nc is not None and self._connected:
                 try:
                     await nc.publish(self._presence_subject, self._presence_body("online"))
+                    sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             self._check_own_echo()
+            if soon and not sent and not (self._stopping or self._fatal):
+                # #699: an early presence asked for while the bus is not connected is kept, not
+                # consumed: asked again, the next pass sends it once the bus is back, within
+                # PRESENCE_RETRY_SEC of the reconnect, not at the next heartbeat
+                self._presence_soon.set()
+                await asyncio.sleep(PRESENCE_RETRY_SEC)
+                continue
             if soon:
                 await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
 
@@ -3247,6 +3263,20 @@ class NatsBus:
     def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
         """agent -> (take, to) of its latest crown claim in the channel (RT-6.38 step 12)."""
         return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._claims.get(channel, {})}
+
+    def _spend_handover(self, channel: str, agent: str, take: bool, at: float) -> None:
+        """#618 (the read of #604): a handover counts for its taker's first take after it; once
+        the taker made a plain claim after that take (it released, or moved on), the handover is
+        spent, so a take of the taker again within HANDOVER_SEC does not jump the claim order a
+        second time. A plain claim before its take (a renewal) changes nothing."""
+        got = self._handovers.get(channel)
+        if got is None or got[1] != agent or at <= got[2]:
+            return
+        if take:
+            self._handover_taken.add(channel)
+        elif channel in self._handover_taken:
+            del self._handovers[channel]
+            self._handover_taken.discard(channel)
 
     def handover(self, channel: str) -> tuple[str, str, float] | None:
         """(holder, taker, server time) of the last handover recorded in the channel: a claim
@@ -3824,6 +3854,9 @@ class NatsBus:
                     self._claim_flags[(t[2], t[3])] = (take, to)
                     if first == [t[3]] and to != t[3]:
                         self._handovers[t[2]] = (t[3], to, ack.time)
+                        self._handover_taken.discard(t[2])
+                    else:
+                        self._spend_handover(t[2], t[3], take, ack.time)
             elif len(t) == 4 and t[0] == p and t[1] == "member" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
                 decode_claim(msg.data)
                 members = self._members.setdefault(t[2], {})

@@ -102,7 +102,8 @@ check holds to the installed one) and takes the skill from the package.
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
 --require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
 with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a virtual
-environment (`uv python install 3.13` installs one), network to
+environment (`uv python install 3.13` installs one; an Intel Mac also needs Rust,
+[an Intel Mac needs Rust](../docs/arc42/07-deployment-view.md#an-intel-mac-needs-rust)), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
 environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
 delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
@@ -240,6 +241,13 @@ In scripts, `opencode run` waits for input on a stdin that is not a terminal: gi
 `opencode serve`): `opencode run --standalone` ends with its prompt.
 
 ## With corral
+
+corral runs OpenCode as one of its agents (checked with corral 0.26.0, #561): `corral run
+opencode` starts it in the sandbox and enforces corral's policy through a plugin that the
+run itself activates (`OPENCODE_CONFIG_CONTENT`), so nothing has to be installed for that.
+`corral sync opencode` adds only corral's presence backstop
+(`~/.config/opencode/plugins/corral-presence.js`), which flags an `opencode` started outside
+corral as unsandboxed; without it `corral run opencode` warns once and runs.
 
 Under `corral run opencode` nothing host-side runs any more: corral's host session
 hooks, the relay they started and the host copy's read grant went with plan B piece

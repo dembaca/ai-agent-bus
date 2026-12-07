@@ -1024,8 +1024,12 @@ there), before the first tag after the rename.
    with and the agents' token does not carry. A fine-grained token acts as the account
    that made it, so a bypass by role or by user (the owner, repository admin) would let
    the agents' token through too if it is the owner's account; a deploy key the owner
-   alone holds is one way that keeps them apart (to be confirmed against GitHub's
-   rulesets documentation at setup).
+   alone holds keeps them apart. That is the one in use: the deploy key
+   `~/.ssh/choirbus_tags` (with write access, comment "choirbus tag pushes, owner only"),
+   the bypass's only entry. The owner signs the tag with the release key as before and
+   pushes it with that key (#649; first so for v0.112.0):
+   `GIT_SSH_COMMAND='ssh -i ~/.ssh/choirbus_tags -o IdentitiesOnly=yes' git push git@github.com:dembaca/choirbus.git v<version>`.
+   GitHub answers "Bypassed rule violations … creations being restricted", as expected.
 5. **The agents' own token** (the owner's answer of 2026-12-04, bus ask
    n1:ai-agent-bus-dev:8367): a fine-grained personal access token for this repository
    only, with the permissions Contents and Pull requests (read and write; Metadata read
@@ -1062,8 +1066,12 @@ there), before the first tag after the rename.
    --allow-publish`, to be confirmed against `npm help trust`): the repository
    (`dembaca/ai-agent-bus`, after the rename `dembaca/choirbus`), the workflow file
    `publish.yml`, the environment `npm-publish`, publishing allowed; set up on the
-   current name now and again after the rename (*Order* above). Then, in the package's Publishing access, "Require two-factor authentication
-   and disallow tokens", so no token publishes beside the workflow.
+   current name now and again after the rename (*Order* above). Under **Allowed actions**,
+   tick **publish**: a trusted publisher made after 2026-09-03 may only stage by default,
+   and the publish job then fails with `E403 OIDC permission denied for this action` after
+   a valid OIDC login and provenance signature (#649, 0.111.0's run 47699655398). Then, in
+   the package's Publishing access, "Require two-factor authentication and disallow
+   tokens", so no token publishes beside the workflow.
 
 **Reading the settings back** (read-only; `{owner}/{repo}` is the repository `gh` is in):
 
