@@ -9,6 +9,16 @@ before 0.5.0 are described in the git history.
 
 ### Security
 
+- **OpenCode: the login line and `/choirbus-login` reach the person alone** (#622). Until now
+  the plugin put the waiting login's link and code, and the command's lines, into the session
+  as a synthetic message, so the model read them. A TUI entry (`opencode/tui.ts`, loaded by
+  OpenCode's terminal beside `server.ts`, plugin API 2.1.2 to 2.4.x) now owns the command
+  (slash completion, a dialog) and shows the waiting line as a toast; it asks the server
+  plugin over OpenCode's RPC (`choirbus.login`). Nothing of the login goes into the session,
+  a blocked turn's banner included. Without the TUI (`opencode run`, the desktop app) the
+  link and code are where the MCP server puts them: the browser it opens, its stderr. The
+  model can still read them through `bus_info.login`, in every harness.
+
 - **The login service limits its auth callout per source** (#652). NATS faces the internet
   since 0.112.0, and every connect becomes a callout request. Each request now takes a
   token from its source's bucket (an IPv4 address, an IPv6 /64) before the host's

@@ -11,5 +11,5 @@
     "types": ["node"],
     "verbatimModuleSyntax": false
   },
-  "include": ["server.ts", "plugin/**/*.ts"]
+  "include": ["server.ts", "tui.ts", "plugin/**/*.ts"]
 }

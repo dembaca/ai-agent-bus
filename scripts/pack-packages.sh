@@ -108,7 +108,7 @@ lay_out() { # <package dir> <files of the commit's package directory…>
     >"$out/$dir/build-info.json"
   # The packed package.json only: the version, the repository, no "private".
   python3 -I - "$out/$dir/package.json" "$version" "$repository" "$dir" <<'PY'
-import json, sys
+import json, os, sys
 path, version, repository, directory = sys.argv[1:]
 with open(path, encoding="utf-8") as f:
     data = json.load(f)
@@ -118,9 +118,16 @@ data = {"name": data["name"], "version": version,
 with open(path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)
     f.write("\n")
+# Every entry of the package's `files` is laid out: npm pack does not fail on a missing one, so
+# a new file left off the lay_out line below would ship a package without it (#622's tui.ts).
+root = os.path.dirname(path)
+missing = [f for f in data.get("files", []) if not os.path.exists(os.path.join(root, f))]
+if missing:
+    sys.exit(f"pack-packages: {directory}: package.json's files names {', '.join(missing)}, "
+             "which the lay_out line does not copy")
 PY
 }
-lay_out opencode server.ts plugin package.json README.md
+lay_out opencode server.ts tui.ts plugin package.json README.md
 lay_out pi choirbus.ts package.json README.md
 
 echo "pack-packages: $out/opencode and $out/pi at $commit ($version, $repository)"

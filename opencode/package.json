@@ -6,6 +6,7 @@
   "main": "server.ts",
   "files": [
     "server.ts",
+    "tui.ts",
     "plugin/",
     "skills/",
     "start.py",

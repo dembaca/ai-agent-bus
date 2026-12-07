@@ -51,6 +51,7 @@ import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Tracker } from "./usage.ts"
+import { LOGIN_RPC } from "./login-rpc.ts"
 
 export const SERVER = "choirbus"
 export const SKILL = "choirbus"
@@ -535,26 +536,50 @@ export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg |
 }
 // keep-in-step: end
 
-// Registers `/choirbus-login` with OpenCode's command domain (2.x; an OpenCode without it gets
-// none). A session that does not carry the bus is told so; the argument is the prompt's text with
-// the command's own name taken off.
-export function addLoginCommand(command: Plugin.Context["command"] | undefined, s: {
+// The waiting login line of a `/v1/login` answer: the server's own wording (#198), else the
+// link and the code together (the person types the code there), else "".
+export function waitingLine(r: any): string {
+  if (typeof r?.line === "string" && r.line) return r.line
+  const link = typeof r?.link === "string" ? r.link : ""
+  const code = typeof r?.user_code === "string" ? r.user_code : ""
+  return link && code ? `Bus login: open ${link}, log in and type the code ${code} shown here.` : ""
+}
+
+// The login for the person alone (#622, RT-6.34 step 10): the calls the package's TUI entry makes
+// (../tui.ts: `/choirbus-login [again]`, the waiting line at its start, `shown` once it showed
+// it), answered for the bound session, and the event that carries the waiting line to it.
+// Nothing here goes into a session, so the model never reads the link or the code. An OpenCode
+// without an RPC domain gets none, and an emit no TUI hears is dropped: nothing queues or repeats.
+export async function addLoginRpc(rpc: Plugin.Context["rpc"] | undefined, s: {
   bus: (method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>
   mine: (sessionID: string) => Promise<boolean>
-  show: (sessionID: string, text: string) => Promise<boolean>
-}): Promise<unknown> {
-  if (typeof command?.transform !== "function") return Promise.resolve()
-  const run = async (id: string, args: string): Promise<void> => {
-    const text = (await s.mine(id)) ? await loginCommand(s.bus, args) : NO_BUS
-    // The person sees nothing when the session refuses the message: say so in the log.
-    if (!(await s.show(id, text))) console.warn(`[${SERVER}] /${LOGIN_COMMAND}: the session took no message, nothing shown`)
+  session: () => string
+}): Promise<{ registration: { dispose: () => Promise<void> }; emit: (sessionID: string, text: string) => Promise<void> }> {
+  if (typeof rpc?.register !== "function") return { registration: { dispose: async () => {} }, emit: async () => {} }
+  const ours = async (): Promise<boolean> => {
+    const id = s.session()
+    return id !== "" && (await s.mine(id))
   }
-  return command.transform((editor) => {
-    editor.add({ name: LOGIN_COMMAND,
-      description: "This session's bus login: its state, a waiting approval's link and code, or a new approval (again)",
-      execute: (input) => run(String(input.sessionID),
-                              String(input.prompt?.text ?? "").replace(new RegExp(`^\\s*/?${LOGIN_COMMAND}\\b`), "")) })
+  const command = async (args: string) => ({ text: (await ours()) ? await loginCommand(s.bus, args) : NO_BUS })
+  const reg = await rpc.register(LOGIN_RPC, {
+    state: () => command(""),
+    again: () => command("again"),
+    pending: async () => ({ text: (await ours()) ? waitingLine(await s.bus("GET", "/v1/login")) : "" }),
+    shown: async () => {
+      if (await ours()) await s.bus("POST", "/v1/login/shown", {})
+      return {}
+    },
   })
+  return {
+    registration: reg as any,
+    emit: async (sessionID: string, text: string) => {
+      try {
+        await reg.events.emit("line", { sessionID, text })
+      } catch {
+        // no TUI attached, or the event refused: the next turn end offers the line again
+      }
+    },
+  }
 }
 
 // The long poll's wait in seconds: the option, else WAIT_SEC; 10 to 55 (a
@@ -902,6 +927,8 @@ export async function setup(ctx: Plugin.Context) {
   let last = "" // the top-level session that had a prompt or ended a turn last: the one a wake starts
   let wakeFailedAt = 0
   let closed = false
+  // The waiting login line's way to the person, set once the RPC is registered (addLoginRpc, #622).
+  let loginRpc: (sessionID: string, text: string) => Promise<void> = async () => {}
   // The token split per top-level session (RT-6.9 step 2): in memory, a reload starts it afresh.
   let split: Split | null = null
   const trackers = new Map<string, Tracker>()
@@ -1150,11 +1177,12 @@ export async function setup(ctx: Plugin.Context) {
         t.busy = true
         await stat("block", { kind: r.action })
         await inject(r.action, String(r.reason))
-        const banner = [String(r.banner || ""), login, theft].filter(Boolean).join("\n")
+        // The banner is the session's text: the login line never rides in it (#622), it goes to
+        // the person alone (showLogin).
+        const banner = [String(r.banner || ""), theft].filter(Boolean).join("\n")
         if (await send(id, String(r.reason), r.action, banner)) {
-          // The line rode in the banner: mark it shown only now that it went out (#198).
-          if (login) await bus("POST", "/v1/login/shown", {})
           if (theft && theftKeys.length) await bus("POST", "/v1/notice/shown", { keys: theftKeys })
+          await showLogin(id, login)
           return
         }
         t.busy = false
@@ -1322,14 +1350,12 @@ export async function setup(ctx: Plugin.Context) {
     }
   }
 
-  // The NATS login approval waiting now, as one synthetic line in the TUI (#198):
-  // link and code only, never a token; marked shown so a later turn does not repeat it.
-  // The login line of a session's start (#198): its own synthetic text, not the
-  // human's, and marked shown only after it really went out.
+  // The NATS login approval waiting now (#198): link and code only, never a token, and only to
+  // the person, as an event the package's TUI shows (#622; addLoginRpc). The TUI marks it shown
+  // once it showed it; until then a later turn end offers it again. Never into the session.
   const showLogin = async (id: string, text: string): Promise<void> => {
     if (!text || !(await mine(id))) return
-    if (!(await send(id, text, "context", "Choirbus: login approval"))) return
-    await bus("POST", "/v1/login/shown", {})
+    await loginRpc(id, text)
   }
 
   // The theft warning of a copied login key (RT-6.34): the server's line for the human, put in
@@ -1347,15 +1373,7 @@ export async function setup(ctx: Plugin.Context) {
       // start=1: every live theft warning, again at each session start while it lives (RT-6.34).
       const r = await bus("GET", "/v1/login?start=1")
       await showTheft(id, typeof r?.theft === "string" ? r.theft : "", theftKeysOf(r))
-      const line = typeof r?.line === "string" ? r.line : ""
-      if (line) {
-        await showLogin(id, line) // the server's own wording (#198)
-        return
-      }
-      const link = typeof r?.link === "string" ? r.link : ""
-      const code = typeof r?.user_code === "string" ? r.user_code : ""
-      if (!link || !code) return // the link and the code together: the person types the code there
-      await showLogin(id, `Bus login: open ${link}, log in and type the code ${code} shown here.`)
+      await showLogin(id, waitingLine(r))
     } catch {
       // no server yet: a later turn's end shows the same line
     }
@@ -1444,11 +1462,11 @@ export async function setup(ctx: Plugin.Context) {
     // location's MCP server, which speaks as the bound session's bot: its bus
     // tool calls are pointed at a tool that fails with the reason (RT-6.20
     // step 1), not refused by a throw alone.
-    // The login command (RT-6.34 step 10, #555). The server plugin API has no output for the
-    // person alone, so its lines go into the session as the login line (#198) does, with no
-    // turn started; they carry no more than that line. Shown only to the person: #622.
-    await keep(addLoginCommand(ctx.command, { bus, mine,
-      show: (id: string, text: string) => send(id, text, "context", "AI agent bus: login") }))
+    // The login command and the waiting line go to the person alone, through the package's TUI
+    // entry (RT-6.34 step 10, #622): see addLoginRpc. Never into the session.
+    const lr = await addLoginRpc((ctx as any).rpc, { bus, mine, session: () => bound()?.id || "" })
+    registrations.push(lr.registration)
+    loginRpc = lr.emit
     const tool: any = (ctx as any).tool
     if (typeof tool?.hook !== "function" || typeof tool?.transform !== "function") {
       console.warn(`[${SERVER}] this OpenCode has no tool hook: a second session of this server could call the bus ` +
