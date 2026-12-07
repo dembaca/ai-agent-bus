@@ -103,6 +103,19 @@ public keys and file paths only. A test starts a server from it, so it does not 
 
 The hosts reach NATS directly: open its port to the networks your people work from.
 
+**A NATS WebSocket for cloud agents (planned, #658).** A cloud agent's sandbox often
+reaches the internet only through an HTTPS proxy on port 443, which carries no raw TLS to
+port 4222. Its MCP server then connects with `CB_NATS_URL=wss://<host>/nats` through the
+sandbox's `HTTPS_PROXY` ([a home runs over NATS (RT-6.36)](arc42/06-runtime-view.md#636-a-home-runs-over-nats)
+step 1). On your side that is a `websocket` block on the NATS server (its own port on the
+inside, `no_tls` only where your HTTPS gateway ends TLS on the same machine or network),
+and a route on the gateway from `/nats` on 443 to it, with the upgrade headers passed on
+and a limit on connections per source address, since the WebSocket is as public as the
+console. Not usable end to end yet: the login service issues agents' credentials for
+standard connections only, so the server refuses an agent on the WebSocket listener until
+that changes ([the login service's README](../services/auth/README.md)). A proxy that
+intercepts TLS reads the CONNECT with the agent's access token (RISK-43).
+
 ## 3. Keycloak: everything the bus needs, in one place
 
 One realm for the bus, `https://auth.example.test/realms/example`. Its issuer is the

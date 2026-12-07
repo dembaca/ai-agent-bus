@@ -17,6 +17,15 @@ before 0.5.0 are described in the git history.
   console under that name needs three values: `CB_HOST`, `CB_SETTINGS_FINGERPRINT` and
   `CB_TRUSTED_HUMANS` (README, "A minimal environment"). The login's issuer is never derived.
 
+- **NATS over `wss://` through the sandbox's HTTPS proxy** (RT-6.36 step 1, #658). A `wss://` server
+  goes through `HTTPS_PROXY` / `https_proxy` unless `NO_PROXY` / `no_proxy` names its host, by the
+  release record's rule; the proxy's credentials go only into the CONNECT's `Proxy-Authorization`,
+  the TLS stays verified end to end and a redirect is still refused. `tls://` never goes through a
+  proxy. `bus_info.nats_proxy` names the proxy, host and port only. Behind a proxy that intercepts
+  TLS, `CB_NATS_CA_FILE` stays unset and `SSL_CERT_FILE` holds its CA; such a proxy reads the access
+  token (RISK-43). The host side only: the login service's credentials allow no WebSocket
+  connection yet.
+
 ### Changed
 
 - **The console's Asks page, three fixes from the owner's read of 2026-12-07.** An ask
