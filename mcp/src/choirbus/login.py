@@ -1429,10 +1429,18 @@ _WAITING = {
 }
 
 
+# #670 (RT-6.34 step 9): what the agent does with a waiting link and code. In a cloud or
+# remote session the person sees only the agent's replies: no browser, no MCP log, and the
+# harness's login line may not show there.
+TELL_HUMAN = ("your human's: if they cannot see this machine (a cloud or remote session) or ask, "
+              "show the link and the code in your own reply; never on the bus. They open the link, "
+              "log in and type the code")
+
+
 def describe(snap: LoginState | None, cause_text: Callable[[BaseException], str] | None = None,
              reason: str = "") -> dict[str, Any]:
     """The login state as a JSON object: `state`, `reason`, while waiting `by`, `expires_in`
-    and the checked `link` and `code`, while cooling `again_in`. An error's text only through
+    and the checked `link` and `code` with `tell_human` (#670), while cooling `again_in`. An error's text only through
     `cause_text` (the server's rule, `server._cause_text`), bounded, else its type. `reason`,
     when given, replaces the state's own (AGAIN_CAP_REASON)."""
     if snap is None:
@@ -1441,7 +1449,7 @@ def describe(snap: LoginState | None, cause_text: Callable[[BaseException], str]
     if snap.state == "waiting":
         out["by"] = snap.by
         if snap.link and snap.code:
-            out |= {"link": snap.link, "code": snap.code}
+            out |= {"link": snap.link, "code": snap.code, "tell_human": TELL_HUMAN}
         out["expires_in"] = snap.left
     if snap.again_in:
         out["again_in"] = snap.again_in

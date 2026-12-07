@@ -113,10 +113,18 @@ theft_shown() {
 # reaches the human (a session without a bot, plan B; #198, RT-6.34).
 if ! cb_bus_me; then
   read_login
-  msg="$LOGIN_LINE"
-  if [[ -n "$msg" ]]; then cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
-  msg="$(theft_banner "$msg")"
-  [[ -z "$msg" ]] || jq -nc --arg m "$msg" '{systemMessage:$m}'
+  msg="$(theft_banner "$LOGIN_LINE")"
+  # A Claude Code cloud session (#670): the model is handed the line to show, once: not again
+  # in a stop this hook's block caused, so a shown mark that fails never loops.
+  if [[ "$(jq -r '.stop_hook_active // false' <<<"$CB_HOOK_INPUT" 2>/dev/null)" != true ]] &&
+    reason="$(cb_remote_login "$LOGIN_LINE")"; then
+    TURN_BLOCKED=1
+    jq -nc --arg r "$reason" --arg m "$msg" '{decision:"block", reason:$r, systemMessage:$m}'
+  elif [[ -n "$msg" ]]; then
+    jq -nc --arg m "$msg" '{systemMessage:$m}'
+  fi
+  # marked shown only once it was printed (#198, #670)
+  if [[ -n "$LOGIN_LINE" ]]; then cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
   theft_shown
   exit 0
 fi
@@ -133,13 +141,14 @@ presence() {  # presence working|idle | presence listening UNTIL
 }
 
 # Turn state: which checks already ran this turn, keyed on the bot.
-DRAINS=0 SIGNOFF_ASKED=0 BY_BUS=0
+DRAINS=0 SIGNOFF_ASKED=0 BY_BUS=0 LOGIN_HANDED=0
 STATE="$(cb_turn_state_file 2>/dev/null)" || STATE=""
 if [[ -n "$STATE" && -f "$STATE" ]]; then
   while IFS='=' read -r k v; do
     [[ "$v" =~ ^[0-9]+$ ]] || continue
     case "$k" in
       DRAINS) DRAINS="$v" ;; SIGNOFF_ASKED) SIGNOFF_ASKED="$v" ;; BY_BUS) BY_BUS="$v" ;;
+      LOGIN_HANDED) LOGIN_HANDED="$v" ;;
     esac
   done <"$STATE"
 fi
@@ -162,7 +171,8 @@ fi
 save_state() {
   [[ -n "$STATE" ]] || return 0
   cb_state_mkdir "$(dirname "$STATE")" || return 0
-  printf 'DRAINS=%s\nSIGNOFF_ASKED=%s\nBY_BUS=%s\n' "$DRAINS" "$SIGNOFF_ASKED" "$BY_BUS" >"$STATE" 2>/dev/null || true
+  printf 'DRAINS=%s\nSIGNOFF_ASKED=%s\nBY_BUS=%s\nLOGIN_HANDED=%s\n' "$DRAINS" "$SIGNOFF_ASKED" "$BY_BUS" \
+    "$LOGIN_HANDED" >"$STATE" 2>/dev/null || true
 }
 
 save_listen() {
@@ -184,13 +194,12 @@ block() {
   TURN_BLOCKED=1
   save_state
   local m="${2:-}"
-  if [[ -n "$LOGIN_LINE" ]]; then
-    m="${m:+$m$'\n'}$LOGIN_LINE"
-    cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true
-  fi
+  [[ -z "$LOGIN_LINE" ]] || m="${m:+$m$'\n'}$LOGIN_LINE"
   m="$(theft_banner "$m")"
   jq -nc --arg r "$1" --arg m "$m" \
     '{decision:"block", reason:$r} + (if $m == "" then {} else {systemMessage:$m} end)'
+  # marked shown only once it was printed (#198, #670)
+  if [[ -n "$LOGIN_LINE" ]]; then cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
   theft_shown
   exit 0
 }
@@ -345,6 +354,14 @@ my_last_post && have_post=1
 # cannot mark never blocks in a loop. Both due: one block, the answer first.
 # Same words as turnend.answer (RT-6.20).
 read_login
+# A Claude Code cloud session (#670, RT-6.34 step 4): the person sees only the agent's replies,
+# so a waiting login's line goes to the model to show, once per login (block marks it shown)
+# at most once a turn and never in a stop a block caused, so a shown mark that fails never loops.
+if [[ "$LOGIN_HANDED" -eq 0 && "$(jq -r '.stop_hook_active // false' <<<"$CB_HOOK_INPUT" 2>/dev/null)" != true ]] &&
+  remote_login="$(cb_remote_login "$LOGIN_LINE")"; then
+  LOGIN_HANDED=1
+  block "$remote_login" "" login
+fi
 CHANNEL=0; cb_channel_push && CHANNEL=1
 answer_reason="" answer_banner=""
 reminded() { cb_bus POST /v1/reminded "$(jq -nc --argjson ids "$UNANSWERED_IDS" '{post_ids: $ids}')"; }

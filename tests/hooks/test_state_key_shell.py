@@ -186,7 +186,12 @@ def test_the_hooks_preambles_are_the_ones_tested():
     assert sep and _STOP_START not in stop, "the preamble moved: test the new one"
     branch = rest[:rest.index("\nfi\n")]
     assert branch.rstrip().endswith("exit 0"), branch
-    assert "block" not in branch and "exit 1" not in branch and "exit 2" not in branch, branch
+    assert "exit 1" not in branch and "exit 2" not in branch, branch
+    # #670: it blocks only to hand a Claude Code cloud session's model the login line, once (a
+    # stop its block caused is skipped); otherwise never (test_login_link.py runs both).
+    remote = 'reason="$(cb_remote_login "$LOGIN_LINE")"; then'
+    assert branch.count('decision:"block"') == 1 and remote in branch and "stop_hook_active" in branch, branch
+    assert branch.index('decision:"block"') > branch.index(remote), branch
 
 
 def test_the_prompt_hook_clears_the_name_keyed_turn_from_the_endpoint_file(tmp_path):
