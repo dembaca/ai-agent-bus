@@ -7,8 +7,12 @@ with Python 3.15 and pydantic-core in the walk of 0.110.0's quick start. The upp
 uv to a Python the lock covers (an installed one, else one it downloads). The console server's
 range and lock are checked the same way.
 
-Limits, left to #642: an abi3 wheel counts for every version (its floor is not read), and
-`cpXY-none` wheels and compressed tags (`cp311.cp312-…`) are not parsed."""
+Since #642 the check is per platform: macOS arm64 and x86_64, Linux x86_64 and aarch64
+(manylinux), each Python of the range. An abi3 wheel counts from its floor up, compressed
+tags (`cp311.cp312-…`, `macosx_…_x86_64.macosx_…_arm64`) are read, and a package whose
+wheels are all for Windows is none of these platforms' (pywin32). A gap no lock can close
+is named in KNOWN_GAPS, and the docs say it: `cryptography` ships no macOS x86_64 wheel, so
+an Intel Mac needs Rust for the first start (the owner's decision, bus n1:ai-agent-bus-dev:11837)."""
 
 from __future__ import annotations
 
@@ -20,8 +24,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 MCP = ROOT / "mcp"
-WHEEL = re.compile(r"-(?P<impl>cp|py)(?P<ver>\d+)-(?P<abi>[a-z0-9_]+)-[^-]+\.whl$")
 RANGE = re.compile(r"^>=3\.(?P<lo>\d+),\s*<3\.(?P<hi>\d+)$")
+PLATFORMS = ("macos-arm64", "macos-x86_64", "linux-x86_64", "linux-aarch64")
+# (package, platform) the lock cannot cover: said in the docs instead (#642). A gap that closes
+# fails the test too, so the docs' sentence goes with it.
+KNOWN_GAPS = {"cryptography": {"macos-x86_64"}}
 
 
 def _range(spec: str) -> range:
@@ -30,34 +37,94 @@ def _range(spec: str) -> range:
     return range(int(m["lo"]), int(m["hi"]))
 
 
-def _covered(lock: dict) -> tuple[set[int], dict[str, set[int]]]:
-    """The 3.x minors every version-specific compiled package has a wheel for, and each one's."""
-    each: dict[str, set[int]] = {}
+def _platforms(tag: str) -> set[str]:
+    """The supported platforms one platform tag of a wheel installs on."""
+    if tag == "any":
+        return set(PLATFORMS)
+    if tag.startswith("macosx_"):
+        if tag.endswith("_universal2"):
+            return {"macos-x86_64", "macos-arm64"}
+        return ({"macos-x86_64"} if tag.endswith(("_x86_64", "_intel"))
+                else {"macos-arm64"} if tag.endswith("_arm64") else set())
+    if tag.startswith("manylinux") or tag.startswith("linux_"):
+        arch = "x86_64" if tag.endswith("x86_64") else "aarch64" if tag.endswith("aarch64") else ""
+        return {f"linux-{arch}"} if arch else set()
+    return set()  # musllinux, Windows, others: none of the four
+
+
+def _minors(py: str, abi: str, lo: int, hi: int) -> set[int]:
+    """The 3.x minors in [lo, hi) a wheel's python and abi tags install on."""
+    out: set[int] = set()
+    for tag in py.split("."):
+        m = re.fullmatch(r"(cp|py)(\d)(\d*)", tag)
+        if not m or m[2] != "3":
+            continue
+        floor = int(m[3]) if m[3] else lo
+        if m[1] == "py" or abi in ("none", "abi3"):
+            out |= set(range(max(floor, lo), hi))  # a pure wheel, or abi3 from its floor up
+        elif not abi.endswith("t"):  # a free-threaded build is another interpreter
+            out.add(floor)
+    return out
+
+
+def _gaps(lock: dict, versions: range) -> dict[str, dict[str, list[str]]]:
+    """package -> platform -> the Pythons of the range it has no wheel for there. A package
+    without wheels (an sdist only, pure: nkeys) and one whose wheels are all Windows' are left out."""
+    gaps: dict[str, dict[str, list[str]]] = {}
     for pkg in lock.get("package", []):
-        minors: set[int] = set()
-        for wheel in pkg.get("wheels", []):
-            m = WHEEL.search(wheel["url"].rsplit("/", 1)[-1])
-            if not m:
-                continue
-            if m["impl"] == "py" or m["abi"] in ("abi3", "none"):
-                minors = set()  # a wheel for every version: not version-specific
-                break
-            if not m["abi"].endswith("t"):  # free-threaded builds are another interpreter
-                minors.add(int(m["ver"][1:]))
-        if minors:
-            each[pkg["name"]] = minors
-    covered = set.intersection(*each.values()) if each else set()
-    return covered, each
+        have: dict[str, set[int]] = {p: set() for p in PLATFORMS}
+        wheels = [w["url"].rsplit("/", 1)[-1][:-4] for w in pkg.get("wheels", [])]
+        if not wheels or all(w.split("-")[-1].startswith("win") for w in wheels):
+            continue
+        for w in wheels:
+            parts = w.split("-")
+            py, abi, plat = parts[-3], parts[-2], parts[-1]
+            minors = _minors(py, abi, versions.start, versions.stop)
+            for tag in plat.split("."):
+                for p in _platforms(tag):
+                    have[p] |= minors
+        missing = {p: [f"3.{v}" for v in versions if v not in have[p]] for p in PLATFORMS}
+        missing = {p: v for p, v in missing.items() if v}
+        if missing:
+            gaps[pkg["name"]] = missing
+    return gaps
 
 
 @pytest.mark.parametrize("project", [MCP, ROOT / "console" / "server"], ids=["mcp", "console"])
-def test_the_python_range_is_what_the_lock_has_wheels_for(project):
+def test_the_python_range_is_what_the_lock_has_wheels_for_on_each_platform(project):
+    """#635, per platform since #642: every compiled package has a wheel for every Python of the
+    range on each supported platform, but for the gaps named in KNOWN_GAPS, which the docs say."""
     spec = tomllib.loads((project / "pyproject.toml").read_text())["project"]["requires-python"]
     lock = tomllib.loads((project / "uv.lock").read_text())
     assert lock["requires-python"].replace(" ", "") == spec.replace(" ", ""), "uv lock after a range change"
-    covered, each = _covered(lock)
-    missing = {f"3.{v}": sorted(n for n, m in each.items() if v not in m) for v in _range(spec) if v not in covered}
-    assert not missing, f"the range admits Pythons the lock has no wheels for: {missing}"
+    gaps = _gaps(lock, _range(spec))
+    found = {name: set(plats) for name, plats in gaps.items()}
+    assert found == {n: p for n, p in KNOWN_GAPS.items() if n in found or n in {x["name"] for x in lock["package"]}}, \
+        f"wheels missing beyond the named gaps, or a named gap closed (drop it and its docs sentence): {gaps}"
+
+
+def test_the_platform_reading():
+    """The tags the per-platform check reads (#642): universal2, a compressed macOS tag, abi3's
+    floor, a free-threaded build, manylinux and musllinux."""
+    assert _platforms("macosx_10_12_universal2") == {"macos-x86_64", "macos-arm64"}
+    assert _platforms("macosx_11_0_arm64") == {"macos-arm64"}
+    assert _platforms("macosx_10_12_x86_64") == {"macos-x86_64"}
+    assert _platforms("manylinux_2_28_aarch64") == {"linux-aarch64"}
+    assert _platforms("musllinux_1_2_x86_64") == set() and _platforms("win_amd64") == set()
+    assert _minors("cp311", "abi3", 11, 15) == {11, 12, 13, 14}
+    assert _minors("cp313", "abi3", 11, 15) == {13, 14}
+    assert _minors("cp313", "cp313t", 11, 15) == set()
+    assert _minors("cp311.cp312", "cp311", 11, 15) == {11, 12}
+    assert _minors("py3", "none", 11, 15) == {11, 12, 13, 14}
+
+
+def test_the_docs_say_the_intel_mac_gap():
+    """The owner's decision on #642: the quick start (site) and the README say that an Intel Mac
+    needs Rust for the first start, as long as KNOWN_GAPS names cryptography there."""
+    assert "macos-x86_64" in KNOWN_GAPS["cryptography"]
+    for doc in ("site/index.html", "README.md"):
+        text = (ROOT / doc).read_text()
+        assert "Intel Mac" in text and "Rust" in text, f"{doc} should say that an Intel Mac needs Rust"
 
 
 def test_the_quick_start_names_the_python_range():

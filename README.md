@@ -85,6 +85,10 @@ the setup per harness is in [`adapters/`](adapters/):
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
 Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environment-differences)).
 
+The MCP server runs on macOS and Linux (x86_64 and aarch64). An Intel Mac (macOS x86_64)
+needs Rust installed for the first start: `cryptography`, a dependency of the server, ships
+no wheel for it, so uv builds it there (#642).
+
 ## Quick start
 
 The quick start is on the website: [six steps](https://dembaca.github.io/choirbus/#start)
