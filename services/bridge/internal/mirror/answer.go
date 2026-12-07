@@ -409,7 +409,7 @@ func (m *Mirror) limitedNote(ctx context.Context, channelID func(context.Context
 	pending.Pending = seq
 	err := m.Answers.SetAnswer(ctx, m.Home, a.Ask, token, pending)
 	if err == nil {
-		line := AnswerNote(who, a.Choice, at)
+		line := AnswerNote(who, a.Choice, m.choiceText(ctx, a), at)
 		if last {
 			line += fmt.Sprintf(" (%d notes this minute: further answers by the same person within it are "+
 				"listed, each ask by name, when the minute is over)", AnswerNotesPerMinute)
@@ -662,11 +662,44 @@ func (m *Mirror) answerNote(ctx context.Context, channelID func(context.Context)
 
 func (m *Mirror) natsID(seq uint64) string { return fmt.Sprintf("n1:%s:%d", m.Home, seq) }
 
-// AnswerNote is the note's text: who answered, the choice as given, and the
-// stream's time of the answer in UTC.
-func AnswerNote(who, choice string, at time.Time) string {
-	return "answered in the console by " + who + ": " + choice + " at " +
+// AnswerNote is the note's text: who answered, the chosen answer's own text with
+// the wire choice after it in brackets where the text is known (#654, ChoiceText;
+// neutralised when the ask's copy kept it, askAnswers), else the choice as given, and
+// the stream's time of the answer in UTC.
+func AnswerNote(who, choice, text string, at time.Time) string {
+	chosen := choice
+	if text != "" {
+		chosen = `"` + text + `" (` + choice + ")" // quoted: the agent's text, not the bridge's word
+	}
+	return "answered in the console by " + who + ": " + chosen + " at " +
 		at.UTC().Format("2006-01-02 15:04:05") + " UTC"
+}
+
+// ChoiceText is the text of the answer a console choice stands for (#654, RT-6.11):
+// for an ask with two answers go and no stand for the first and the second, for one
+// with three or four A to D stand for them in order; "" where the ask's answers are
+// not known or the choice names none of them.
+func ChoiceText(choice string, answers []string) string {
+	var i int
+	switch {
+	case len(answers) == 2 && (choice == "go" || choice == "no"):
+		i = map[string]int{"go": 0, "no": 1}[choice]
+	case len(answers) >= 3 && len(choice) == 1 && choice[0] >= 'A' && int(choice[0]-'A') < len(answers):
+		i = int(choice[0] - 'A')
+	default:
+		return ""
+	}
+	return answers[i]
+}
+
+// choiceText is ChoiceText for the ask a console answer names, from the ask's Store
+// entry; "" when the entry or its answers are not there (an ask mirrored before #654).
+func (m *Mirror) choiceText(ctx context.Context, a ConsoleAnswer) string {
+	p, ok, err := m.Store.Post(ctx, m.Home, a.Ask)
+	if err != nil || !ok {
+		return ""
+	}
+	return ChoiceText(a.Choice, p.Answers)
 }
 
 // answerer is how the note names the person (lookupName). A lookup that keeps

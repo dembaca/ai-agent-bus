@@ -614,7 +614,7 @@ JWS_MIN = 40  # a shorter dotted word (a host name, a version) stays
 PROP_VALUE_MAX = 500
 
 
-def _is_debug(card: object) -> bool:
+def is_debug(card: object) -> bool:
     return (isinstance(card, Mapping) and card.get("title") == DEBUG_TITLE
             and card.get("fallback") == _DEBUG_FALLBACK)
 
@@ -624,7 +624,7 @@ def with_debug(props: Mapping[str, Any] | None, text: str) -> dict[str, Any]:
     last, after any card the post has (an ask's) (RT-6.31 step 5)."""
     out = dict(props or {})
     cards = out.get("attachments")
-    kept = [c for c in cards if not _is_debug(c)] if isinstance(cards, list) else []
+    kept = [c for c in cards if not is_debug(c)] if isinstance(cards, list) else []
     out["attachments"] = [*kept, {"color": _DEBUG_COLOR, "title": DEBUG_TITLE,
                                   "fallback": _DEBUG_FALLBACK, "text": text}]
     return out
@@ -649,7 +649,7 @@ def props_view(props: Mapping[str, Any] | None, *, own: bool = False) -> dict[st
         return f"<{n} chars>"
 
     def counted(card: object) -> bool:
-        return not (own and _is_debug(card))
+        return not (own and is_debug(card))
 
     def cards(value: list[Any]) -> str:
         shown = [c for c in value if counted(c)]
