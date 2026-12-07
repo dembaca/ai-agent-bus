@@ -27,7 +27,7 @@ TODAY = {"asks": asks, "natsbus": natsbus}
 READERS = {"asks": ("card_of",), "natsbus": ("clean_ask", "ask_card_sha256")}
 PROVEN = {
     "asks.py card_of": "1d312e2287608fe61f9cb3fd9bfa07dbcbd935a1f588d3269053a639d3f23e77",
-    "natsbus.py clean_ask+ask_card_sha256": "9a061f5ca85c2451f9d6c4cba7e99a588a3277e47091cf7c882d794805c9f78c",
+    "natsbus.py clean_ask+ask_card_sha256": "bb4b426d12f1a052eae5597b9390eac82f45b748124d891b149bb91e73f73d1f",
 }
 
 

@@ -20,7 +20,7 @@ from choirbus.natsbus import (
 from test_natsbus import _unit_bus
 
 UID = "u" * 26
-NO_CARD = {"context": "", "recommendation": "", "decision": "", "where": "", "answers": [], "chosen": ""}
+NO_CARD = {"context": "", "recommendation": "", "decision": "", "where": "", "answers": [], "chosen": "", "full": True}
 
 
 def _id(i: int) -> str:
@@ -697,7 +697,8 @@ def test_a_reactions_choice_and_the_card_are_kept_for_the_record() -> None:
     asks.answered(UID, _id(7), time.time(), chosen="B")
     row = next(r for r in asks.records(UID) if r[0] == _id(7))
     assert row[5] is True and row[6] == {"context": "why\nnow", "recommendation": "B", "decision": "",
-                                         "where": "", "answers": ["A", "B", "C"], "chosen": "B"}
+                                         "where": "", "answers": ["A", "B", "C"], "chosen": "B",
+                                         "full": True}
 
 
 # --- #667 part 2: each open ask's full card on ASKCARDS ------------------------------------------
@@ -709,7 +710,9 @@ def test_the_bus_publishes_each_open_nats_asks_full_card_once(caplog: pytest.Log
     bus, sent = _bus_with_capture()
     long = "Delete prod? " + "x" * 3000
     open_asks = [OpenAsk("n1:home:7", "approval", "carol", "Merge?", 100, decision=long),
-                 OpenAsk(_id(1), "question", "zed", "Which?", 50), OpenAsk("n1:other:3", "approval", "zed", "x", 1)]
+                 OpenAsk(_id(1), "question", "zed", "Which?", 50), OpenAsk("n1:other:3", "approval", "zed", "x", 1),
+                 # an entry of a release before 0.113.0 (no whole wording) and a ² that isdigit takes
+                 OpenAsk("n1:home:8", "approval", "zed", "Old?", 1, full=False), OpenAsk("n1:home:²", "approval", "zed", "x", 1)]
     bus.ask_source = lambda: list(open_asks)
 
     async def run() -> None:

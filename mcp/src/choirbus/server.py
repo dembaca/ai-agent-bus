@@ -387,7 +387,8 @@ def _open_asks() -> list[natsbus.OpenAsk]:
     return [natsbus.OpenAsk(mm=pid, kind=kind, human=human, title=title, asked=at, answered=done,
                             context=card["context"], recommendation=card["recommendation"],
                             decision=card["decision"], where=card["where"],
-                            answers=tuple(card["answers"]), chosen=card["chosen"])
+                            answers=tuple(card["answers"]), chosen=card["chosen"],
+                            full=bool(card.get("full", True)))
             for pid, at, human, title, kind, done, card in asks.records(me)]
 
 
@@ -1841,14 +1842,20 @@ def _ask_shape(need: str, context: str, recommendation: str, decision: str, wher
 def _card_too_long(need: str, context: str, recommendation: str, decision: str, where: str,
                    answers: list[str]) -> str:
     """Why an ask is too long for its full card (#667 part 2), '' when it fits: its texts
-    together over natsbus.ASK_CARD_TEXT_MAX characters, or its card, encoded with the longest id a
-    home can give, over ASK_CARD_MAX_BYTES (text of three bytes a character, CJK, passes the
-    first and not the second). Checked before an ask is posted or queued."""
+    together over natsbus.ASK_CARD_TEXT_MAX characters, counted as written (before spaces are
+    collapsed, so the asks file, which keeps each part up to that bound as written, never cuts
+    what the card shows: review of #667 part 2); an answer over ASK_ANSWER_MAX (the card keeps
+    answers by the record's rule, which cuts a longer one); or its card, encoded with the
+    longest id a home can give, over ASK_CARD_MAX_BYTES (text of three bytes a character, CJK,
+    passes the first and not the last). Checked before an ask is posted or queued."""
     head, ctx = _title_and_context(need, context)
+    if long := next((a for a in answers if len(" ".join(a.split())) > natsbus.ASK_ANSWER_MAX), ""):
+        return (f"answers: {long[:40]!r}… is over {natsbus.ASK_ANSWER_MAX} characters: keep each "
+                "answer short, the detail goes into context")
     probe = natsbus.OpenAsk(mm=f"n1:{'h' * 64}:{'9' * 18}", kind="approval", human=natsbus.NO_OWNER,
                             title=head, asked=2**40, context=ctx, recommendation=recommendation,
                             decision=decision, where=where, answers=tuple(answers))
-    chars = natsbus.ask_card_text_len(probe)
+    chars = sum(len(t) for t in (head, ctx, recommendation, decision, where, *answers))
     if chars > natsbus.ASK_CARD_TEXT_MAX:
         return (f"the ask is {chars} characters long, over {natsbus.ASK_CARD_TEXT_MAX}: say it "
                 "shorter, link the details (a file, an issue) instead of pasting them")

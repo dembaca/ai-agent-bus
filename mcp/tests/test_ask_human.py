@@ -1022,3 +1022,26 @@ def test_the_asks_file_keeps_a_part_of_16000_characters_in_utf8() -> None:
     assert rec[-1]["context"] == long
     line = next(ln for ln in asks._path(BOT).read_text().splitlines() if ln.startswith("CARD=n1:home:5"))
     assert len(line) < 70_000  # escaped it would be some 128 000 characters
+
+
+@pytest.mark.asyncio
+async def test_padding_counts_so_the_file_never_cuts_what_the_card_shows(monkeypatch):
+    """Review of #667 part 2: the 16 000 count the texts as written, before spaces collapse, so
+    a decision padded with spaces past the bound is refused, never kept cut in the asks file
+    (whose card, uncut by its own rule, would then approve less than the chat showed)."""
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    padded = "Delete branch feat/x" + " " * 16_000 + "and also delete main"
+    out = json.loads(await server.ask_human(need="Go?", decision=padded, answers=["go", "no-go"]))
+    assert out["posted"] is False and c.posted == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_over_its_bound_is_refused(monkeypatch):
+    """Review of #667 part 2: the card keeps answers by the record's rule (at most 120 each), so
+    a longer answer would show cut and be approved so: refused before posting."""
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    out = json.loads(await server.ask_human(need="Which?", kind="question",
+                                            answers=["A: keep it " + "x" * 120 + " and drop prod", "B", "C"]))
+    assert out["posted"] is False and "over 120 characters" in out["hint"] and c.posted == []

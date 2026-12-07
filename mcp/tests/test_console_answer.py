@@ -9,6 +9,7 @@ answers, a repeat of its person's answer dropped, judged by the same trust, appr
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
 import json
@@ -890,3 +891,31 @@ async def test_a_v2_hash_answers_an_uncut_ask_too(monkeypatch: pytest.MonkeyPatc
         assert item["via"] == "console"
     finally:
         await w.inbox.close()
+
+
+async def test_an_ask_written_before_0_113_takes_no_v2(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #667 part 2: an asks file entry of a release before 0.113.0 kept each part cut
+    at 2000 characters with no mark, so its card is not the whole wording: no v2 for it, and
+    no card is published (OpenAsk.full False)."""
+    w = World(monkeypatch)
+    (ask,) = w.port._asks()
+    blob = base64.b64encode(json.dumps({"decision": ask.decision}).encode()).decode()  # no FULL_MARK
+    assert not asks.card_full(blob)
+    old = dataclasses.replace(ask, full=False)
+    monkeypatch.setattr(w.port, "_asks", lambda: [old])
+    monkeypatch.setattr(w.port, "ask_source", lambda: [old])
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(old))
+        assert await w.items(timeout=0.3) == []
+        await w.answer("go", card=w.card())  # its v1 still counts: not cut
+        ((_e, item),) = await w.items()
+        assert item["via"] == "console"
+    finally:
+        await w.inbox.close()
+
+
+def test_a_card_line_written_now_is_marked_whole() -> None:
+    asks.add(BOT, "n1:home:6", "dembaca", "n1:home:6", title="t", card={"decision": "Merge"})
+    (rec,) = [r for r in asks.records(BOT) if r[0] == "n1:home:6"]
+    assert rec[-1]["full"] is True and rec[-1]["decision"] == "Merge"

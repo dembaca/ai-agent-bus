@@ -1014,6 +1014,9 @@ class OpenAsk:
     where: str = ""
     answers: tuple[str, ...] = ()
     chosen: str = ""
+    # #667 part 2: the session's own ask holds its whole wording (written by 0.113.0 or later);
+    # only then is there a full card to publish and a v2 hash to take. Never in a record.
+    full: bool = True
     cut: bool = False
 
 
@@ -1132,6 +1135,7 @@ def ask_card_sha256(a: OpenAsk) -> str:
 ASK_CARD_TEXT_MAX = 16_000
 ASK_CARD_MAX_BYTES = 20_480
 CARD_RETRY_SEC = 600  # a refused card publish is tried again after ten minutes
+_SEQ_RE = re.compile(r"[0-9]{1,18}")  # a NATS ask's sequence: ASCII digits (isdigit takes ²)
 
 
 def ask_card_v2(a: OpenAsk) -> dict[str, Any]:
@@ -2879,6 +2883,8 @@ class NatsBus:
         if self._nc is not nc:
             return
         self._connected = False
+        if self._stopping:
+            return  # a cancel of the bus's own stop: no new connection (review of #667 part 2)
         now = time.monotonic()
         wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
         if wait <= 0:
@@ -3032,7 +3038,7 @@ class NatsBus:
         open_ids: set[str] = set()
         sent = 0
         for a in source():
-            if not a.mm.startswith(prefix) or not a.mm[len(prefix):].isdigit():
+            if not a.full or not a.mm.startswith(prefix) or not _SEQ_RE.fullmatch(a.mm[len(prefix):]):
                 continue
             open_ids.add(a.mm)
             if a.mm in self._cards_sent:
