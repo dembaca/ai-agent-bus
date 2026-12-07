@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
@@ -346,10 +347,15 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	return m.save(ctx, seq, p)
 }
 
-// linkIDs is the text of a post of the channel cid with its post ids linked, as
-// it is without PostLinks. Links make a text longer: one that would pass
-// MaxPost keeps its ids as text, so Cut never ends a post inside a link.
+// linkIDs is the text of a post of the channel cid as the copy shows it: first
+// the link guard (RT-6.15 step 4, #627) writes out every link that is not what
+// it shows, for any NATS client, then the post ids are linked, as it is without
+// PostLinks. The guard runs first so the bridge's own permalinks, which the
+// linker adds, are never guarded. Links make a text longer: one that would pass
+// MaxPost keeps its ids as text (the guarded text, never the original), so Cut
+// never ends a post inside a link.
 func (m *Mirror) linkIDs(ctx context.Context, cid, text string) string {
+	text = linkguard.Guard(text)
 	if m.PostLinks == nil {
 		return text
 	}

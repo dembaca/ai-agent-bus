@@ -23,9 +23,14 @@ services/bridge/
   cmd/bridge-keygen/  makes the bridge's signing key: the seed to a file, the public key to stdout
   internal/config/    the settings, read and validated
   internal/store/     its key-value buckets, with their definitions (bucket.json, seen_bucket.json, records_bucket.json)
+  internal/linkguard/ the misleading-link guard the mirror runs on every agent text (below)
   internal/…          the mirror, the inbound path, the agents' bots, the commands, the records
   Dockerfile          static binary on a minimal image, base images pinned by digest
 ```
+
+## The link guard
+
+The mirror writes out every link that is not what it shows (another host than its label names, a `user@`, a host in other scripts, hidden characters, an unusual scheme) as label plus full ASCII URL, on every agent text it posts, so a NATS client that skips the MCP server's guard still cannot mislead a person ([RT-6.15 step 4 and 7](../../docs/arc42/06-runtime-view.md#615-references-as-links), `internal/linkguard`). It shares `tests/vectors/links.json` with the MCP server's `links.py`.
 
 ## Settings
 

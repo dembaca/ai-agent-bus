@@ -1,6 +1,8 @@
 """RT-6.15: post ids as permalinks; links that are not what they show, written out."""
 
 import json
+import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -437,3 +439,53 @@ async def test_an_asks_card_links_post_ids_and_reads_back_bare(monkeypatch):
     assert back["fields"][0]["value"] == f"see {POST_ID}" and back["text"] == f"also {POST_ID}"
     assert back["title"].endswith(f"after {POST_ID}?")
     assert props["attachments"][0]["fields"][0]["value"] == f"see {POST_ID}"  # the caller's stays
+
+
+# The vectors the MCP server and the bridge share (#627, `tests/vectors/links.json`): `out` is
+# what `links.send(in, post_url="")` gives; the bridge's linkguard package holds to the same.
+LINK_VECTORS = json.loads((Path(__file__).parents[2] / "tests" / "vectors" / "links.json").read_text())
+
+
+@pytest.mark.parametrize("case", LINK_VECTORS, ids=[c["why"] for c in LINK_VECTORS])
+def test_the_shared_link_vectors_hold_for_the_mcp_guard(case):
+    """RT-6.15 step 4, #627: the same texts the bridge's link guard is tested with
+    (the NATS path: no post URL); a change to either side that moves one fails both."""
+    assert links.send(case["in"], post_url="") == case["out"]
+
+
+HOSTILE = ["[a](", "[x](<", "`", "```", "[a][", "<http", "[", "](<", "](", "![", "[\\", "[\\]", "[\\](",
+           "[a](b \"", "[a](b '", "[a](b (", "[a](b ", "[a]: ", "[a]:<", "[a]: b \"", "[a]\n[a]: b\n[a][",
+           "http://", "www.", "<", "[a]", "[a][b", "``` ", "`a ", "`\n", "[a](<b>", "\n```\n[a](", "ask ",
+           "[\\\\](<a> \"t\")", "[\\](<a>)"]
+
+
+@pytest.mark.parametrize("pattern", HOSTILE)
+def test_send_stays_fast_on_long_hostile_input(pattern):
+    """RT-6.15 step 4, #627: the guard reads every agent text, and a bus message may be
+    64 KiB; a text built to make a pattern backtrack from every `[` or backtick takes
+    linear time, as the bridge's guard does (`TestStaysFastOnLongHostileInput`)."""
+    text = (pattern * (65536 // len(pattern) + 1))[:65536]
+    for guard in (links.send, links.read):
+        start = time.perf_counter()
+        guard(text, post_url="")
+        assert time.perf_counter() - start < 1, (guard.__name__, pattern)
+    assert links.send("x\n|\n" + " " * 65000 + "x", post_url="")  # a table rule that never ends
+    short = pattern * (40 // len(pattern) + 1)
+    assert links.send(short, post_url="") == short  # none of these is an odd link
+
+
+def test_reference_usages_cannot_amplify_the_output():
+    """RT-6.15 step 4, #627: a 30 000-character definition used by thousands of `[github.com]`
+    gains at most REF_GROWTH_MAX characters, then the usages say `(link removed)`."""
+    url = "https://evil.example/" + "x" * 30000
+    text = "[github.com] " * 2500 + "\n\n[github.com]: " + url
+    start = time.perf_counter()
+    out = links.send(text, post_url="")
+    assert time.perf_counter() - start < 1
+    assert len(out) <= len(text) + links.REF_GROWTH_MAX + 15 * 2500
+    assert out.count(url) == 1  # only the definition line: one written out would pass the bound
+    assert out.count("github.com (link removed)") == 2500
+    mid = "https://evil.example/" + "x" * 6000
+    out = links.send("[github.com] " * 2500 + "\n\n[github.com]: " + mid, post_url="")
+    assert out.startswith(f"github.com ({mid}) github.com ({mid}) github.com (link removed) ")
+    assert out.count(mid) == 3  # two usages and the definition line

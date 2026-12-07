@@ -59,6 +59,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
@@ -351,7 +352,7 @@ func text(s string) (string, error) {
 	if strings.TrimSpace(s) == "" {
 		return "", errors.New("text is empty")
 	}
-	out := mirror.DefuseMentions(s)
+	out := mirror.DefuseMentions(linkguard.Guard(s)) // RT-6.15 step 4 (#627)
 	if utf8.RuneCountInString(out) > MaxText {
 		return "", fmt.Errorf("text is longer than %d characters", MaxText)
 	}
