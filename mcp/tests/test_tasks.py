@@ -572,7 +572,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # show a waiting login's link and code in the agent's own reply when the human cannot see the
 # machine (a cloud or remote session), never on the bus; runtime-claude-code.md says the hooks
 # hand it to the agent in a Claude Code cloud session.
-_MODEL_TEXT_SHA256 = "03a45984a00c06e1d79560dd005f06d8a25ee68fffd20ffcf51ceea79750ae56"
+_MODEL_TEXT_SHA256 = "1a95e68b5544f595d3d76acfc9231c800bf08c3f9e971222071e38a1bc38398a"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
