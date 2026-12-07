@@ -291,6 +291,8 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
         card = cards.get(r.username) or {}
         meta = card.get("meta") or {}
         row = {"agent": r.username, "status": r.status,
+               # Background work that outlives a turn (#664): "2 subagents, 1 background job".
+               "background": r.background,
                "coordinator": r.coordinator or None,
                # A guest that holds its own home's crown (ADR-002).
                "crown": f"{a2a.symbol(Mark.CROWN)} of ~{r.crown_of}" if r.crown_of else None,

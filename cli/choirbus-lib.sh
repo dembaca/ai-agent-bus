@@ -705,6 +705,27 @@ cb_bus_tie_ok() {
 # For hooks: read the hook's JSON input once into CB_HOOK_INPUT and take the
 # session id from it when the environment has none, so the endpoint lookup
 # (cb_bus_file) keys on this session even then.
+# cb_background_report: the counts of the background work a Stop or SubagentStop input lists
+# (Claude Code's background_tasks, #664, RT-6.37 step 6), posted to this session's server as
+# {"subagents":n,"jobs":m}: a task of type subagent counts as a subagent, any other (shell,
+# monitor, workflow, …) as a job, one that says it ended not at all, each count at most 99.
+# Numbers only: no description, command or prompt leaves the hook. Nothing without jq, without
+# the list (its registry not reachable), or with input jq cannot read. Never fails.
+cb_background_report() {
+  command -v jq >/dev/null 2>&1 || return 0
+  local body
+  body="$(jq -c 'if (.background_tasks | type) == "array" then
+      [.background_tasks[] | objects
+        | select((.status // "running" | tostring | ascii_downcase)
+                 | test("^(completed|done|failed|killed|stopped|cancelled|canceled|error)$") | not)] as $t
+      | {subagents: ([$t[] | select(.type == "subagent")] | length | if . > 99 then 99 else . end),
+         jobs: ([$t[] | select(.type != "subagent")] | length | if . > 99 then 99 else . end)}
+    else empty end' <<<"${CB_HOOK_INPUT:-}" 2>/dev/null)" || return 0
+  [[ -n "$body" ]] || return 0
+  cb_bus POST /v1/background "$body" >/dev/null 2>&1 || true
+  return 0
+}
+
 cb_read_hook_input() {
   CB_HOOK_INPUT="$(cat 2>/dev/null || true)"
   if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]] && command -v jq >/dev/null 2>&1; then

@@ -510,6 +510,10 @@ class Fleet:
             # null for every other agent and from an older MCP server
             "lastPostAt": (last_post_at(stated.last_post, presence[0])
                            if agent in mine else None),
+            # background work that outlives a turn, as the presence states it (#664): counts
+            # only, null when none runs or an older MCP server states none
+            "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}
+                           if stated.background else None),
             "helloPostId": "",
             "tasks": [],
         }

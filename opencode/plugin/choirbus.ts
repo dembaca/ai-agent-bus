@@ -1067,7 +1067,21 @@ export async function setup(ctx: Plugin.Context) {
   // One call at a time: the prompt hook's `working` and an interrupt's `idle`
   // (the event stream) never overtake each other.
   const setPresence = presenceQueue((state) => bus("POST", "/v1/presence", { state, label }))
-  const presence = (state: "working" | "idle") => setPresence(state)
+  const presence = (state: "working" | "idle") => {
+    if (state === "working") kidsSent = -1 // the server drops the count at a turn's start (#664)
+    return setPresence(state)
+  }
+  // Background work (#664, RT-6.37 step 6): the bound session's subagents, the child sessions of its
+  // tree whose execution runs, as a count for the presence card; numbers only, never a prompt.
+  // OpenCode runs no background shell job: jobs stays 0.
+  const kids = new Set<string>()
+  let kidsSent = -1
+  const reportKids = async () => {
+    const n = Math.min(kids.size, 99)
+    if (n === kidsSent) return
+    kidsSent = n
+    await bus("POST", "/v1/background", { subagents: n, jobs: 0 })
+  }
   // Reachable between turns, renewed by the server's heartbeat (RT-6.6 step 1).
   const reachable = () => setPresence("bus")
 
@@ -1379,10 +1393,28 @@ export async function setup(ctx: Plugin.Context) {
     }
   }
 
+  // The bound session's subagents by their executions (#664): one starts, one ends or goes.
+  // After the bound session's own execution ends the count goes again, since its turn's
+  // `working` cleared it on the server while subagents may still run.
+  const KID_ENDS = new Set(["session.deleted", "session.execution.succeeded", "session.execution.failed"])
+  const kidEvent = async (type: string, id: string, d: any) => {
+    if (!id) return
+    if (carries(id)) {
+      if (KID_ENDS.has(type) && kids.size) await reportKids()
+      return
+    }
+    const ended = KID_ENDS.has(type) || (type === "session.execution.interrupted" && d.reason !== "superseded")
+    if (ended && kids.delete(id)) await reportKids()
+    if (type !== "session.execution.started" || tops.get(id) || kids.has(id) || !(await inTree(id))) return
+    kids.add(id)
+    await reportKids()
+  }
+
   const onEvent = async (ev: any) => {
     const d = ev?.data ?? {}
     const id = String(d.sessionID || "")
     const type = String(ev?.type || "")
+    await kidEvent(type, id, d)
     if (split && TRACKED.test(type) && (await mine(id))) counting(() => track(id)?.event(type, d))
     switch (type) {
       case "session.created":

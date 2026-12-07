@@ -1085,10 +1085,30 @@ async def presence(client: ChatPort, query: Mapping[str, str],
         arg = label.strip().replace(" · ", " ")
         if len(arg) > MAX_LABEL or any(c < " " or c == "\x7f" for c in arg):
             raise BadRequest(f"label: one line, at most {MAX_LABEL} characters")
+    if state == "working":
+        from . import background
+
+        background.clear()  # a new turn: its own state says more (#664); its Stop reports again
     await lease.set_status(client, state, arg)
     tools = _tools()
     if state in ("idle", "listening") and tools is not None:
         await tools.permissions_obsolete(client)  # the turn ended (RT-6.13 step 5)
+    return 200, {"ok": True}
+
+
+async def background_route(client: ChatPort, query: Mapping[str, str],
+                           body: Mapping[str, Any]) -> Reply:
+    """Background work that outlives a turn (#664, RT-6.37 step 6): `{"subagents": n, "jobs": m}`,
+    two counts from the harness (Claude Code's Stop and SubagentStop hooks from their
+    `background_tasks`, the OpenCode plugin from its running child sessions), numbers only.
+    A change renews the status, so the presence card carries it (lease.background_changed)."""
+    from . import background
+
+    counts = background.parse(body)
+    if counts is None:
+        raise BadRequest("subagents, jobs: counts from 0")
+    if background.record(counts):
+        await lease.background_changed(client)
     return 200, {"ok": True}
 
 
@@ -1575,6 +1595,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/posts"): posts,
     ("GET", "/v1/ask-reactions"): ask_reactions,
     ("POST", "/v1/presence"): presence,
+    ("POST", "/v1/background"): background_route,
     ("POST", "/v1/usage"): usage_route,
     ("POST", "/v1/stat"): stat,
     ("POST", "/v1/reminded"): reminded,

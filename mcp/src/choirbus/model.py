@@ -249,6 +249,9 @@ class RosterEntry:
     usage: dict[str, Any] = field(default_factory=dict, compare=False)
     # The version its status text names: {version[, source]} (release.from_status, RT-6.30).
     release: dict[str, str] = field(default_factory=dict, compare=False)
+    # Background work its presence states (#664, background.words): "2 subagents, 1 background
+    # job", '' for none; on NATS rows only.
+    background: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
