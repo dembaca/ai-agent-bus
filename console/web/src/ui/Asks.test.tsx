@@ -85,6 +85,13 @@ describe("Asks (#285)", () => {
     for (const caption of [">Context<", ">Recommendation<", ">Where<"]) expect(unfolded(base)).not.toContain(caption)
   })
 
+  it("\"Chat with agent\" comes last, below the card at its left edge (dembaca, 2026-12-07)", () => {
+    const html = unfolded({ ...base, context: "Some context" })
+    expect(html.indexOf("Chat with agent")).toBeGreaterThan(html.indexOf('aria-label="Answer"'))
+    expect(html.indexOf("Chat with agent")).toBeGreaterThan(html.indexOf("Some context"))
+    expect(css).toMatch(/\.asks__unfolded \{[^}]*flex-direction: column;[^}]*align-items: flex-start/)
+  })
+
   it("answer 3: long text wraps at about 78 characters, never cut, never scrolled inside", () => {
     expect(css).toMatch(/\.asks__unfolded-main \{[^}]*max-width: 78ch;[^}]*overflow-wrap: anywhere/)
     expect(css).toMatch(/\.asks__text \{ white-space: pre-wrap; \}/)
@@ -391,6 +398,33 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     expect(await sendAnswer(api, { ...ask, answers: ["a", "b", "c"] }, ["a", "b", "c"], 2))
       .toEqual({ kind: "confirmed" })
     expect(calls[1].choice).toBe("C")
+  })
+
+  it("a login too old to answer: \"Log in again\" stands in place of the buttons (dembaca, 2026-12-07)", () => {
+    const login = { stale: true, href: "/login?fresh=1" }
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, decision: "Merge PR 118" }}
+      fresh={0} onThread={noop} login={login} />)
+    expect(html).toContain("Log in again to answer")
+    expect(html).toContain("Keycloak login of the last 10 minutes")
+    expect(html).toContain('<a class="asks__login-go" href="/login?fresh=1">Log in again</a>')
+    expect(html).not.toContain(">go</span>")
+    expect(html).not.toMatch(/<button[^>]*aria-pressed/)        // no answer button at all
+    expect(html).toContain("This counts as your approval of:")    // what it would approve stays readable
+    // a fresh login: the buttons, no panel
+    const fresh = renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop}
+      login={{ stale: false, href: "/login?fresh=1" }} />)
+    expect(fresh).toMatch(/<button[^>]*aria-pressed="false"/)
+    expect(fresh).not.toContain("Log in again")
+    // an ask the console may not answer keeps its disabled buttons and their reason
+    const elsewhere = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, consoleAnswer: false }}
+      fresh={0} onThread={noop} login={login} />)
+    expect(elsewhere).not.toContain("Log in again")
+    expect(elsewhere).toContain("Disabled:")
+  })
+
+  it("the panel is prominent: an inverse button and a marked edge", () => {
+    expect(css).toMatch(/\.asks__login \{[^}]*border-left: 4px solid var\(--ask-fill\)/)
+    expect(css).toMatch(/\.asks__login-go \{[^}]*background: var\(--btn\)/)
   })
 
   it("a stale login shows the link to log in again; another refusal its words", async () => {

@@ -578,11 +578,11 @@ func tlsFirst(urls string) bool {
 // and a list that mixes would reach a handshake_first server in the classic
 // order, which it refuses.
 //
-// Websockets (ws://, wss://) are refused: the NATS hosts' side accepts them
-// (RT-6.36), the service does not yet. Before it may, the sender-authenticity
-// suite has to run against a server with a websocket listener (the callout's
-// token, the subject rights, the auth callout over the WebSocket transport),
-// and the service's own TLS-first rule has no meaning there.
+// Websockets (ws://, wss://) are refused for the service's own connection: it
+// runs beside NATS, and its TLS-first rule has no meaning inside a WebSocket
+// handshake. Agents' credentials allow the WebSocket listener (#658, RT-6.36;
+// the sender suite runs over it, native_sender_test.go); that is theirs, not this
+// connection's.
 func natsURLSecure(urls string) error {
 	var tlsURLs, others int
 	for raw := range strings.SplitSeq(urls, ",") {

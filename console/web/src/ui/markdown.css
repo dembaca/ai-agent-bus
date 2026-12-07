@@ -1,6 +1,13 @@
 /* An ask's Markdown (#519): compact blocks inside the ask card. */
 .md > * + * { margin-top: 6px; }
 .md p { margin: 0; }
+/* a heading in the card (h3 to h6): bold, a little larger by its written level, never
+   larger than the page's own titles */
+.md .md__h { margin: 0; font-weight: 600; line-height: 1.3; }
+.md * + .md__h { margin-top: 10px; }
+.md .md__h1 { font-size: 1.2em; }
+.md .md__h2 { font-size: 1.1em; }
+.md .md__h3, .md .md__h4, .md .md__h5, .md .md__h6 { font-size: 1em; }
 .md ul, .md ol { margin: 0; padding-left: 1.4em; }
 .md li > * + * { margin-top: 2px; }
 .md code {

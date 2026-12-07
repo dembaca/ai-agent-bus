@@ -5390,6 +5390,37 @@ which each piece reads for itself.
   which the acceptance needs; the shutdown itself (phase 6); several
   tenants.
 
+**Amendment 2026-12-07: agents over the NATS WebSocket listener (#658).**
+Decided by the owner on 2026-12-07 for 0.112.0 (bus ask n1:ai-agent-bus-dev:11082),
+so a cloud agent whose sandbox reaches the internet only through an HTTPS proxy
+gets onto the bus. It widens point 16's credential, not its rights:
+
+- **What changes.** An agent's user JWT allows the connection types `STANDARD`
+  and `WEBSOCKET` (`services/auth/internal/callout/service.go`); until now
+  `STANDARD` alone, so the server refused an agent on its WebSocket listener.
+  The permissions, limits, tags and consumers are the same: NATS checks them
+  per credential, not per listener. A person's credential (the console's
+  server) stays `STANDARD`, as does the login service's own connection, which
+  refuses `ws://` and `wss://`; leafnode, MQTT and in-process stay closed.
+- **The proof.** Point 16's suite (`native_sender_test.go`) runs every test
+  twice, with both agents on the standard listener and on the WebSocket one,
+  and checks which one they are on; a test shows an agent's own publish passing
+  and another agent's subject denied over WebSocket, and one shows a person's
+  credential refused there. The lab's WebSocket listener is plain `ws://` on
+  loopback: TLS on that listener and the HTTPS gateway in front of it are not
+  part of the proof, nor is the testrig, which runs no forgery cases, or the
+  compose stack, which has no WebSocket listener.
+- **What it costs.** Behind a gateway, NATS hands the auth callout the
+  gateway's address as every WebSocket client's (the TCP peer; it writes
+  `X-Forwarded-For` only into its own log line, and its PROXY protocol serves
+  the plain listener only). The theft guard of the amendment of 2026-11-26
+  therefore sees all WebSocket logins from one network, as behind any shared
+  NAT: a copy used over the gateway alone goes unseen, and a host that
+  alternates between `tls://` and the gateway looks like a copy (RISK-26). The
+  limit per source address is the gateway's; NATS has none. The hop from the
+  gateway to the listener carries the access token in the CONNECT, so it stays
+  on the operator's own machine or network (the operator guide's chapter 2).
+
 ---
 
 ## ADR-015: Operator web console
@@ -7089,8 +7120,12 @@ it (`1.` then `5.` reads 1 and 5; `007)` reads `7.`, the browser drawing the
 number); `**bold**` (not closed inside a code span; as in CommonMark, a `**` opens
 only when left-flanking and closes only when right-flanking, so
 `rm logs/** but keep data/**` and `2 ** 10` stay text, while `x**y**z` bolds the
-`y`, #534); `` `code` ``; links.
-Headings, block quotes and italics are not rendered: they stay literal text.
+`y`, #534); `` `code` ``; links; ATX headings (since the owner's read of
+2026-12-07): one to six `#` at most three spaces in, then a space or a tab and some
+text, also right after a line of text, as in CommonMark, shown below the page's own
+title (`#` as an `h3` down to `h6`) with inline Markdown inside; `#566 is open`, seven
+`#` and a heading with no text stay text.
+Block quotes, setext headings and italics are not rendered: they stay literal text.
 Leading tabs count as four spaces, also inside a fenced block. A line that is only
 a list marker (`-`, `2026.`) is no item, and an ordered item interrupts a
 paragraph only from 1.
@@ -7125,14 +7160,16 @@ label holding a `[` is no link, so a linked image stays its source too.
 **Nothing written vanishes.** Every character of the source is shown, in order,
 except this set of dropped markup: white space at a line's ends (a line break
 shows as a break), the backticks or tildes of a fence's lines, a code span's
-backticks (and one padding space each side), the `**` of bold, a backslash that
+backticks (and one padding space each side), a heading's opening `#`s and a closing
+run of `#` after a space (`## Plan ##` shows "Plan", `# C#` keeps its own), the `**`
+of bold, a backslash that
 escapes `\`, a backtick, `*`, `[`, `]` or `!` (any other backslash stays, so
 `C:\_tmp` keeps its own), a link's `[` and `]` (its parentheses are printed again
 around the target), the white space trimmed inside an anchor's parentheses around
 its target and at its label's ends (`[ ok ](  https://a.example/x  )` shows
 "ok (https://a.example/x)"), a list marker (the browser draws the number or
 bullet), and invisible and direction characters in a link's label. A test per
-construct (fence, code span, link, image, list marker, escape, bold) checks
+construct (fence, code span, link, image, list marker, heading, escape, bold) checks
 exactly this.
 The parser stays linear on long or hostile input (no backtracking expression,
 cached searches, lists nested at most eight deep).

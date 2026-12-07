@@ -92,7 +92,11 @@ and a login service that is down or slow alike, so the server retries
 with fresh tokens until the current credential's `exp`; only then does
 the session's reading end, key and tokens wiped, while the session stays
 and `/v1/me` says why in `bus.state` (`reading`, `waiting: …`, `refused: …`, `ended: …`, with
-`bus.name` and `bus.anchor` once the record came). Logout and the end of
+`bus.name` and `bus.anchor` once the record came). `/v1/me` also gives
+`login_fresh_sec`, the whole seconds the login may still answer an ask (0 once its
+Keycloak login is older than 10 minutes), and `fresh_login`, the path of a fresh login:
+the Asks page shows "Log in again" in place of the answer buttons once it runs out
+(RT-6.43 step 14), a hint the answer route checks again. Logout and the end of
 the session (`CB_CONSOLE_SESSION_SEC`) close the connection and drop key and
 tokens the same way. A login from a browser that holds a session ends
 that session first, and one person keeps at most four sessions (by

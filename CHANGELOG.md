@@ -3,6 +3,50 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.112.0
+
+Needs: login service on this release before an agent connects over wss.
+
+**One host name for the bus's addresses, NATS through a cloud sandbox's proxy, and the console's Asks page as the owner read it:** `CB_HOST` gives a host, a cloud agent's included, the NATS, records and console addresses from one name, so where one name serves NATS and the console a host sets three values: `CB_HOST`, `CB_SETTINGS_FINGERPRINT` and `CB_TRUSTED_HUMANS` (#653). A value set by hand or served by the console still wins, the derived console address is fetched only with a fingerprint, and the login's issuer is never derived. A cloud agent whose sandbox reaches the internet only through an HTTPS proxy connects to NATS with `CB_NATS_URL=wss://<host>/nats` through its `HTTPS_PROXY`, and the login service's credentials for agents now allow the NATS WebSocket listener (#658); the operator puts that listener behind the HTTPS gateway with a limit per source address. A proxy that intercepts TLS reads what such an agent sends, its access token included (RISK-43). On the Asks page an ask's Markdown headings render, "Chat with agent" sits below the card, and "Log in again" stands in place of the answer buttons once the Keycloak login is older than ten minutes; the ten-minute rule itself is unchanged (#628). Only the WebSocket needs something first, the `Needs:` line: a login service before 0.112.0 refuses an agent on that listener. Everything else runs in any order: `CB_HOST` and the proxy are read only by the MCP server and only where they are set, the page and the console server ship in one image, and the records hosts read are unchanged (the older hosts' readers pass).
+
+### Added
+
+- **One host name for the bus's addresses, `CB_HOST`** (RT-6.49, #653). `CB_HOST=<name>[:<port>]`
+  gives `CB_NATS_URL=tls://<name>:4222`, `CB_RECORDS_URL=https://<name>[:<port>]` and the
+  console's address `CB_SETTINGS_URL=https://<name>[:<port>]`. A value set by hand wins, then
+  one the console served, then the derived one. The derived console address is fetched only
+  with `CB_SETTINGS_FINGERPRINT`; without one nothing is fetched and the gate stays open, so a
+  host that reaches no console runs on its own values. Anything but a bare host name refuses
+  the start. `bus_info.settings.host` names where each address came from. A cloud agent with a
+  console under that name needs three values: `CB_HOST`, `CB_SETTINGS_FINGERPRINT` and
+  `CB_TRUSTED_HUMANS` (README, "A minimal environment"). The login's issuer is never derived.
+
+- **NATS over `wss://` through the sandbox's HTTPS proxy** (RT-6.36 step 1, #658). A `wss://` server
+  goes through `HTTPS_PROXY` / `https_proxy` unless `NO_PROXY` / `no_proxy` names its host, by the
+  release record's rule; the proxy's credentials go only into the CONNECT's `Proxy-Authorization`,
+  the TLS stays verified end to end and a redirect is still refused. `tls://` never goes through a
+  proxy. `bus_info.nats_proxy` names the proxy, host and port only. Behind a proxy that intercepts
+  TLS, `CB_NATS_CA_FILE` stays unset and `SSL_CERT_FILE` holds its CA; such a proxy reads the access
+  token (RISK-43).
+- **Agents may connect over the NATS WebSocket listener** (RT-6.36 step 1, #658). The login
+  service's credentials for agents allow `WEBSOCKET` beside `STANDARD`, with the same rights;
+  the sender suite runs every test over both listeners. A person's credential (the console)
+  and the login service's own connection stay on the standard listener. Behind an HTTPS
+  gateway the login service sees every WebSocket login from the gateway's address, so its
+  theft guard counts them as one network and the gateway holds the limit per source
+  (RISK-26, the operator guide's chapter 2).
+
+### Changed
+
+- **The console's Asks page, three fixes from the owner's read of 2026-12-07.** An ask
+  card's Markdown headings (`#` to `######` and a space) render, also right after a line
+  of text, as in CommonMark; `#566 is open` stays text. "Chat with agent" sits below the
+  card at its left edge. While the login is too old to answer an ask (a Keycloak login of
+  at most ten minutes), "Log in again" stands in place of the answer buttons: `/v1/me`
+  says how long the login stays fresh (`login_fresh_sec`, `fresh_login`), and a
+  `login_stale` refusal turns every answer box on the page the same way. The ten-minute
+  rule is unchanged (#628).
+
 ## 0.111.0
 
 Needs: images repinned by the digests of the new packages.

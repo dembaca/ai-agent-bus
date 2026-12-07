@@ -92,6 +92,9 @@ RENAMED: dict[str, tuple[str, ...]] = {
     # 2026-12-03; RT-6.48 steps 8 onward): new, no old spelling. Unset: as before.
     "CB_SETTINGS_URL": (),
     "CB_SETTINGS_FINGERPRINT": (),
+    # Release 0.112.0, the host's addresses from one name (RT-6.49, #653): new, no old
+    # spelling. Unset: as before.
+    "CB_HOST": (),
     # Release 0.110.0, set by an OpenCode or pi package (RT-6.20 and RT-6.27 step 1):
     # the commit it started this server from; informs only. New, no old spelling.
     "CB_RUNNING_COMMIT": (),

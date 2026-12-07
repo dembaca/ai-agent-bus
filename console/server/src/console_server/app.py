@@ -606,7 +606,11 @@ class Console:
                  "groups": list(operator.groups),
                  # the session's own reading (RT-6.43): "reading", "waiting: …",
                  # "refused: …", "ended…" — the reason a fleet stays empty
-                 "bus": view.bus(), "build": self.build.as_json()},
+                 "bus": view.bus(), "build": self.build.as_json(),
+                 # how long this login may still answer an ask, and the way to a
+                 # fresh one (RT-6.43 step 14): the page's hint, the route checks again
+                 "login_fresh_sec": answers.login_fresh_sec(operator.auth_time),
+                 "fresh_login": FRESH_LOGIN},
                 headers=API_HEADERS)
         if path == "/v1/fleet":
             return self._stream(self._session_token(headers))

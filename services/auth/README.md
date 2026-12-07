@@ -78,14 +78,22 @@ waits that long for a TLS handshake, then lets a classic client in. Set it
 to `true` once every client speaks TLS first. A loopback `nats://` stays
 plain. `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` are `tls://` throughout or not at
 all: a list that mixes `tls://` with another scheme is refused at the start,
-since it would reach a `handshake_first` server in the classic order. The
-hosts also reach a server over its WebSocket listener (`wss://`), the service
-does not yet: before it may, the sender-authenticity suite has to run against
-a websocket listener, and the TLS-first rule has no meaning inside the
-WebSocket handshake (RT-6.36). Websocket URLs are refused at the start, and the
-credentials the service issues allow standard connections only
-(`AllowedConnectionTypes = STANDARD`, `service.go`), so a websocket listener
-cannot be used end to end until both change.
+since it would reach a `handshake_first` server in the classic order.
+
+**Agents over the WebSocket listener** (#658, RT-6.36). An agent's credential
+allows a plain NATS connection and the server's WebSocket listener
+(`AllowedConnectionTypes = STANDARD, WEBSOCKET`, `service.go`), so a host in a
+cloud sandbox reaches the bus with `wss://` through the HTTPS gateway in front of
+that listener. The rights are the same on both: the sender suite
+(`internal/callout/native_sender_test.go`) runs every test once per listener. A
+person's credential (the console's server) allows the standard listener only, and
+so does the service's own connection: `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` refuse
+`ws://` and `wss://` at the start, since the service runs beside NATS and its
+TLS-first rule has no meaning inside a WebSocket handshake. Behind a gateway,
+NATS hands the callout the gateway's address as the client's (the TCP peer;
+`X-Forwarded-For` goes only into NATS's own connection name), so the theft guard
+sees every WebSocket login from that one network (RISK-26, the operator guide's
+chapter 2).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -412,8 +420,8 @@ signed by the account key, valid 15 minutes from the check:
   on every subject and header, with controls that show the forgery succeeds
   once acknowledgements, schedules or rollups are allowed. An update of the
   NATS server is allowed only after this suite is green on it.
-- **Limits:** 64 subscriptions, 1 MiB per message, plain NATS connections only
-  (no websocket, leafnode or MQTT).
+- **Limits:** 64 subscriptions, 1 MiB per message, plain NATS connections and
+  the WebSocket listener (#658), no leafnode or MQTT.
 
 **Why 15 minutes from the check, not up to the token's `exp`** (decided,
 ADR-014 point 7): every issue checks the Keycloak token and the person again,

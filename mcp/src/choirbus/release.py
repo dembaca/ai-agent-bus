@@ -233,20 +233,28 @@ class Failed(Exception):
     """The record could not be read: why."""
 
 
+def proxy_for(url: str, environ: Mapping[str, str]) -> str | None:
+    """The proxy for an https:// or wss:// URL (NATS over a WebSocket, RT-6.36 step 1,
+    #658): HTTPS_PROXY / https_proxy unless NO_PROXY / no_proxy names its host (`*`, the
+    host, or a domain it ends in); None for any other scheme, or without a proxy."""
+    if not url.startswith(("https://", "wss://")):
+        return None
+    proxy = environ.get("HTTPS_PROXY") or environ.get("https_proxy") or None
+    host = (urlsplit(url).hostname or "").lower()
+    for entry in (environ.get("NO_PROXY") or environ.get("no_proxy") or "").split(","):
+        e = entry.strip().lower().lstrip(".")
+        if e and (e == "*" or host == e or host.endswith("." + e)):
+            proxy = None
+    return proxy
+
+
 def network(url: str, environ: Mapping[str, str]) -> tuple[str | None, ssl.SSLContext | bool]:
     """The proxy and the certificate check for `url`, taken from these
     variables only (httpx reads no environment and no ~/.netrc here): an
     https URL goes through HTTPS_PROXY / https_proxy unless NO_PROXY /
     no_proxy names its host (`*`, the host, or a domain it ends in);
     SSL_CERT_FILE / SSL_CERT_DIR replace the default trust store."""
-    proxy = None
-    if url.startswith("https://"):
-        proxy = environ.get("HTTPS_PROXY") or environ.get("https_proxy") or None
-        host = (urlsplit(url).hostname or "").lower()
-        for entry in (environ.get("NO_PROXY") or environ.get("no_proxy") or "").split(","):
-            e = entry.strip().lower().lstrip(".")
-            if e and (e == "*" or host == e or host.endswith("." + e)):
-                proxy = None
+    proxy = proxy_for(url, environ)
     cafile, capath = environ.get("SSL_CERT_FILE") or None, environ.get("SSL_CERT_DIR") or None
     verify: ssl.SSLContext | bool = (ssl.create_default_context(cafile=cafile, capath=capath)
                                      if cafile or capath else True)
