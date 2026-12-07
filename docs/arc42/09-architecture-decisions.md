@@ -5390,6 +5390,37 @@ which each piece reads for itself.
   which the acceptance needs; the shutdown itself (phase 6); several
   tenants.
 
+**Amendment 2026-12-07: agents over the NATS WebSocket listener (#658).**
+Decided by the owner on 2026-12-07 for 0.112.0 (bus ask n1:ai-agent-bus-dev:11082),
+so a cloud agent whose sandbox reaches the internet only through an HTTPS proxy
+gets onto the bus. It widens point 16's credential, not its rights:
+
+- **What changes.** An agent's user JWT allows the connection types `STANDARD`
+  and `WEBSOCKET` (`services/auth/internal/callout/service.go`); until now
+  `STANDARD` alone, so the server refused an agent on its WebSocket listener.
+  The permissions, limits, tags and consumers are the same: NATS checks them
+  per credential, not per listener. A person's credential (the console's
+  server) stays `STANDARD`, as does the login service's own connection, which
+  refuses `ws://` and `wss://`; leafnode, MQTT and in-process stay closed.
+- **The proof.** Point 16's suite (`native_sender_test.go`) runs every test
+  twice, with both agents on the standard listener and on the WebSocket one,
+  and checks which one they are on; a test shows an agent's own publish passing
+  and another agent's subject denied over WebSocket, and one shows a person's
+  credential refused there. The lab's WebSocket listener is plain `ws://` on
+  loopback: TLS on that listener and the HTTPS gateway in front of it are not
+  part of the proof, nor is the testrig, which runs no forgery cases, or the
+  compose stack, which has no WebSocket listener.
+- **What it costs.** Behind a gateway, NATS hands the auth callout the
+  gateway's address as every WebSocket client's (the TCP peer; it writes
+  `X-Forwarded-For` only into its own log line, and its PROXY protocol serves
+  the plain listener only). The theft guard of the amendment of 2026-11-26
+  therefore sees all WebSocket logins from one network, as behind any shared
+  NAT: a copy used over the gateway alone goes unseen, and a host that
+  alternates between `tls://` and the gateway looks like a copy (RISK-26). The
+  limit per source address is the gateway's; NATS has none. The hop from the
+  gateway to the listener carries the access token in the CONNECT, so it stays
+  on the operator's own machine or network (the operator guide's chapter 2).
+
 ---
 
 ## ADR-015: Operator web console

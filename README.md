@@ -171,9 +171,9 @@ names the host. Behind a proxy that intercepts TLS with its own CA, leave
 `nats_proxy` names the proxy. Such a proxy reads what the agent sends, the NATS
 connection's access token included
 ([the risk register (RISK-43)](docs/arc42/11-risks-and-technical-debt.md#111-risk-register)).
-The login service does not yet issue agents a credential for a WebSocket connection, so
-this works end to end once it does
-([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats) step 1).
+The login service's credentials for agents allow the WebSocket listener
+([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats) step 1);
+the operator puts it behind the HTTPS gateway ([the operator guide](docs/operator-guide.md)).
 
 ## Security
 

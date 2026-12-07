@@ -153,9 +153,15 @@ func (c *cl) consoleToken(owner string, edit func(jwt.MapClaims)) string {
 // bare access token.
 func (c *cl) operator(tok string, key nkeys.KeyPair) (*agent, error) {
 	c.t.Helper()
+	return c.operatorAt(c.url, tok, key)
+}
+
+// operatorAt is operator on another listener of the same server (the websocket one).
+func (c *cl) operatorAt(url, tok string, key nkeys.KeyPair) (*agent, error) {
+	c.t.Helper()
 	pub, _ := key.PublicKey()
 	a := &agent{name: "person-ann~k", errs: make(chan error, 16)}
-	nc, err := nats.Connect(c.url, nats.Nkey(pub, key.Sign), nats.Token(tok),
+	nc, err := nats.Connect(url, nats.Nkey(pub, key.Sign), nats.Token(tok),
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { a.errs <- err }), nats.MaxReconnects(0))
 	if err != nil {
 		return nil, err
@@ -242,6 +248,29 @@ func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 	// larger of the two is all it may send
 	if uc.Limits.Payload != MaxAnswer || uc.Limits.Subs != maxPersonSubs {
 		t.Fatalf("limits %+v", uc.Limits)
+	}
+	// A person's login stays on the standard listener; only agents' credentials allow the
+	// websocket one too (#658).
+	if !uc.AllowedConnectionTypes.Contains(natsjwt.ConnectionTypeStandard) || len(uc.AllowedConnectionTypes) != 1 {
+		t.Fatalf("connection types %v", uc.AllowedConnectionTypes)
+	}
+}
+
+// #658: the console's server connects on the standard listener, and a person's credential
+// allows nothing else, so the server's websocket listener refuses it while the same
+// person's login on the standard listener of the same rig goes through.
+func TestAnOperatorsCredentialIsRefusedOnTheWebsocketListener(t *testing.T) {
+	c, _ := personLab(t)
+	if c.wsURL == "" {
+		t.Fatal("the lab's server has no websocket listener")
+	}
+	key, _ := nkeys.CreateUser()
+	if _, err := c.operatorAt(c.wsURL, c.consoleToken("ann", nil), key); !errors.Is(err, nats.ErrAuthorization) {
+		t.Fatalf("a person's login on the websocket listener: %v, want nats.ErrAuthorization", err)
+	}
+	other, _ := nkeys.CreateUser()
+	if _, err := c.operator(c.consoleToken("ann", nil), other); err != nil {
+		t.Fatalf("the same person on the standard listener: %v", err)
 	}
 }
 
