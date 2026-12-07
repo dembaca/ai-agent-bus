@@ -3,6 +3,7 @@ import type { AgentCard, Ask, GroupsAnswer } from "../api/types"
 import { since } from "../clock"
 import { askerName, openAsksFirst } from "./agents"
 import { AgentLabel, StateBar } from "./AgentList"
+import { AskLink } from "./AskLink"
 import "./Glance.css"
 
 const STATUS_NAMES: ReadonlyArray<[string, string]> = [
@@ -18,14 +19,14 @@ const STATUS_NAMES: ReadonlyArray<[string, string]> = [
  * "Agents" heading, the tiles and the two blocks are the cards. Folded it is a
  * narrow rail with three numbers: the asks for you, the agents reachable and
  * those working, each named in its title (and for a screen reader). */
-export function Glance({ answer, asks, cards, folded, onFold, onOpenAgent, onOpenAsk }: {
+export function Glance({ answer, asks, cards, folded, onFold, onShowAsk }: {
   answer: GroupsAnswer | null
   asks: Ask[]
   cards: AgentCard[]
   folded: boolean
   onFold: (folded: boolean) => void
-  onOpenAgent: (card: AgentCard) => void
-  onOpenAsk: (ask: Ask) => void
+  /** A click on an ask in "Needs you": the Asks page with that ask unfolded (#669). */
+  onShowAsk: (ask: Pick<Ask, "id" | "by">) => void
 }) {
   const mine = answer?.glance.mine
   const flock = answer?.glance.flock
@@ -69,11 +70,9 @@ export function Glance({ answer, asks, cards, folded, onFold, onOpenAgent, onOpe
           : (
             <ul className="glance__needs">
               {needs.map((ask) => {
-                const card = cards.find((c) => c.name === ask.by)
                 return (
                   <li key={ask.id}>
-                    <button type="button" className="glance__need"
-                      onClick={() => (card ? onOpenAgent(card) : onOpenAsk(ask))}>
+                    <AskLink ask={ask} onShow={onShowAsk} className="glance__need">
                       <span className="glance__need-top">
                         <span className="glance__need-text">{ask.need}</span>
                         <span className="glance__need-age small">{since(ask.at)} ago</span>
@@ -83,7 +82,7 @@ export function Glance({ answer, asks, cards, folded, onFold, onOpenAgent, onOpe
                         {" "}{ask.forMe ? <span className="chip chip--for-me">for you</span>
                           : <span className="chip chip--may-answer">may answer</span>}
                       </span>
-                    </button>
+                    </AskLink>
                   </li>
                 )
               })}

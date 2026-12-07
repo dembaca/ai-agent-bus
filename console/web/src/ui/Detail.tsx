@@ -7,6 +7,7 @@ import {
   rowTokensToday, stateClass, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
+import { AskLink } from "./AskLink"
 import { CrownIcon } from "./icons"
 import { MarkdownInline } from "./markdown"
 import "./Detail.css"
@@ -26,7 +27,7 @@ const helloFact = (at: number | null): string => (at === null ? "n/a" : `${clock
  * asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: {
+export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, onShowAsk }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
@@ -36,6 +37,9 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
   stats?: ReadonlyMap<string, AgentStatsRow> | null
   onClose: () => void
   onFail: Fail
+  /** A click on an ask here: the Asks page with that ask unfolded (#669); without
+   * it the ask's link loads that address. */
+  onShowAsk?: (ask: Pick<Ask, "id" | "by">) => void
 }) {
   // #199: the agent's name; its id on the bus in the title and the facts
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
@@ -128,7 +132,8 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
         </div>
 
         <aside className="detail__side">
-          {ask && <AskBlock ask={ask} by={card && card.name === ask.by ? agentName(card) : askerName(ask, [])} />}
+          {ask && <AskBlock ask={ask} by={card && card.name === ask.by ? agentName(card) : askerName(ask, [])}
+            onShow={onShowAsk} />}
           {card && others.length > 0 && (
             <section className={"panel detail__asks" + (othersForYou ? " detail__asks--for-you" : "")}
               aria-label={othersForYou ? "Waiting on you" : "Its open asks"}>
@@ -136,7 +141,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
               <ul>
                 {others.map((a) => (
                   <li key={a.id}>
-                    <span>{a.need}</span>
+                    <AskLink ask={a} onShow={onShowAsk} className="detail__ask-link">{a.need}</AskLink>
                     <span className="muted nowrap">
                       {a.forMe && <span className="chip chip--for-me">for you</span>} {since(a.at)}
                     </span>
@@ -233,9 +238,14 @@ function Facts({ card }: { card: AgentCard }) {
   )
 }
 
-/** One ask on the page: its title, kind, who asked whom. Read-only:
- * nothing here answers it — that stays in its thread in the chat. */
-function AskBlock({ ask, by }: { ask: Ask; by: { text: string; shared: boolean; id: string } }) {
+/** One ask on the page: its title, kind, who asked whom. Read-only: it is
+ * answered on the Asks page, where its link leads (#669), or in its thread in
+ * the chat. */
+function AskBlock({ ask, by, onShow }: {
+  ask: Ask
+  by: { text: string; shared: boolean; id: string }
+  onShow?: (ask: Pick<Ask, "id" | "by">) => void
+}) {
   return (
     <section className="detail__ask" aria-label="The ask">
       <h2 className="section-title detail__ask-title">
@@ -259,6 +269,7 @@ function AskBlock({ ask, by }: { ask: Ask; by: { text: string; shared: boolean; 
           ? "Answer it in its thread in the chat; the console shows it until the agent ends it."
           : "Another human's ask, shown read-only."}
       </span>
+      <AskLink ask={ask} onShow={onShow} className="detail__ask-open">Open on the Asks page</AskLink>
     </section>
   )
 }

@@ -21,6 +21,13 @@ before 0.5.0 are described in the git history.
   `cb_*` (source `cli/choirbus-lib.sh` and call `cb_*`); and the MCP server's console script
   `mattermost-ai-agent-bus-mcp` (an MCP configuration written by hand starts `choirbus-mcp`).
 
+**A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
+the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page
+with that ask unfolded, marked and scrolled to; before, the drawer's ask did nothing and the
+panel's opened the agent. The address is `?view=asks&agent=<asker>&ask=<id>`, so a new tab or
+a shared link opens the same. An ask no longer in the operator's view gets a short note there
+with "Show all asks".
+
 **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
 
 ### Security

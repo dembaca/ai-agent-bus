@@ -564,6 +564,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #635: the OpenCode plugin's and pi's "no Python" note names Python 3.11 to 3.14.
 # #653 (RT-6.49): SKILL.md's console bullet names `CB_HOST` beside `CB_SETTINGS_URL`.
 # #658 (RT-6.36 step 1): bus_info's description names `nats_proxy`.
+# #622: the OpenCode plugin no longer puts the login line or the login command's lines into
+# the session (they go to its TUI entry), so its sentences for them are gone.
 # #673: the shell clients moved to cli/; the instructions and SKILL.md name bus_info.cli for their folder, runtime-claude-code.md the listen path the hook names.
 _MODEL_TEXT_SHA256 = "e813ada416de3a92d519fd0883aaf05c6f0bacf5745b40e3bcb6d606baf78fb5"
 _ROOT = Path(__file__).resolve().parents[2]

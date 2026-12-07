@@ -17,7 +17,8 @@ import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { Progress } from "./ui/Progress"
 import { isOpen, statsByAgent } from "./ui/agents"
-import { agentOf, asPlace, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace, type Place } from "./nav"
+import { agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace,
+  type Place } from "./nav"
 import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
 
@@ -151,12 +152,15 @@ export function App({ api }: { api: ConsoleApi }) {
   // Each read is numbered: an older answer that comes late never overwrites
   // a newer one.
   const asksRead = useRef(0)
+  // the asks were read once: a link's ask that matches none is then "not in view" (#669)
+  const [asksLoaded, setAsksLoaded] = useState(false)
   const loadAsks = useCallback(async () => {
     const mine = ++asksRead.current
     try {
       const rows = await api.asks()
       if (mine !== asksRead.current) return
       setAsks(rows)
+      setAsksLoaded(true)
       syncingSince.current = null  // a load that answered: no longer syncing
     } catch (error: unknown) {
       if (mine === asksRead.current) fail("asks", error)
@@ -247,18 +251,17 @@ export function App({ api }: { api: ConsoleApi }) {
     window.addEventListener("popstate", back)
     return () => { window.removeEventListener("popstate", back) }
   }, [])
-  const askRow = place.ask ? asks.find((a) => a.id === place.ask) ?? null : null
-  const agent = agentOf(place, cards, askRow?.by)
+  const { focus, askRow, agent } = placeShows(place, asks, cards)
   const [asksSeen, setAsksSeen] = useState(false)
   useEffect(() => { if (asks.length > 0) setAsksSeen(true) }, [asks])
   // a drawer for an agent that is not in the flock (a stale link, an agent
   // that left) closes; an ask whose agent is gone stays, alone
   useEffect(() => {
-    if (!fleetSeen || agent !== null) return
+    if (!fleetSeen || agent !== null || focus !== null) return
     if (place.ask ? askRow === null && asksSeen : place.agent !== undefined) {
       go({ view: place.view }, false)
     }
-  }, [fleetSeen, agent, askRow, asksSeen, place, go])
+  }, [fleetSeen, agent, askRow, asksSeen, place, focus, go])
 
   const openAgent = useCallback((card: AgentCard) => {
     const now = placeNow.current
@@ -266,10 +269,11 @@ export function App({ api }: { api: ConsoleApi }) {
     setThreadAsk(null)
     go(now.agent === card.name && !now.ask ? { view: now.view } : { view: now.view, agent: card.name })
   }, [go])
-  const openAsk = useCallback((row: Ask) => {
-    const now = placeNow.current
+  // a click on an ask (the panel's "Needs you", the drawer): the Asks page with
+  // that ask unfolded and scrolled to (#669); the drawer closes with the view
+  const showAsk = useCallback((row: Pick<Ask, "id" | "by">) => {
     setThreadAsk(null)
-    go(now.ask === row.id ? { view: now.view } : { view: now.view, ask: row.id, agent: row.by })
+    go(askPlace(row))
   }, [go])
   // The thread drawer of an ask (#285, read only): the ask's id, not in the
   // address; it takes the drawer's place and closes with it.
@@ -401,7 +405,7 @@ export function App({ api }: { api: ConsoleApi }) {
               <div className={"agents-page" + (panelFolded ? " agents-page--rail" : "")}>
                 <Glance answer={answer} asks={asks} cards={cards} folded={panelFolded}
                   onFold={(folded) => setPrefs({ panel: folded ? "folded" : "open" })}
-                  onOpenAgent={openAgent} onOpenAsk={openAsk} />
+                  onShowAsk={showAsk} />
                 <div className="agents-page__list">
                   <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
@@ -418,7 +422,8 @@ export function App({ api }: { api: ConsoleApi }) {
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               notices={<Notices notices={notices} onSeen={seeNotice} />}
-              onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }} />}
+              onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
+              focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }} />}
             <ProgressOrStats view={view} api={api} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
           </div>
         </div>
@@ -430,12 +435,22 @@ export function App({ api }: { api: ConsoleApi }) {
           {threadRow
             ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
             : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats}
-                onClose={closeDetail} onFail={fail} />}
+                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} />}
         </aside>
       )}
       <Footer build={me?.build ?? null} />
     </div>
   )
+}
+
+/** What a place shows: on the Asks page the ask to unfold (#669), never a drawer;
+ * elsewhere the drawer's ask and its agent, looked up live. */
+function placeShows(place: Place, asks: readonly Ask[], cards: readonly AgentCard[]):
+  { focus: ReturnType<typeof focusOf>; askRow: Ask | null; agent: AgentCard | null } {
+  const focus = focusOf(place)
+  if (focus) return { focus, askRow: null, agent: null }
+  const askRow = asks.find((a) => a.id === place.ask) ?? null
+  return { focus, askRow, agent: agentOf(place, cards, askRow?.by) }
 }
 
 /** The list's order = the state words in AGENT_STATES' order (the server's

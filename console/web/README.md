@@ -154,6 +154,10 @@ image.
     next agent of the list. The open agent is part of the address
     (`?agent=<name>`, an ask `&ask=<id>`, a view other than Agents
     `&view=asks`), so a link or reload opens the same drawer (`src/nav.ts`).
+    On the Asks view an ask in the address opens no drawer: it is the row to
+    unfold, mark and scroll to (`?view=asks&agent=<asker>&ask=<id>`,
+    `askPlace`, #669), the target of every ask link ("Needs you", the drawer's
+    asks), with a note when that ask is not in view.
     It shows the full card, the task rows the agent holds, the session's age
     ("on the bus since", the MCP server's bus start, `helloAt`; n/a from an older
     MCP server, #367), the time since its last post, a "Today" block (its tokens in input-token

@@ -6,7 +6,8 @@ import type { View } from "./ui/TopBar"
 // never the objects: those change with the live flock). The open agent is
 // part of the address (`?agent=<name>`, an ask `&ask=<id>`, a view other than
 // the start page `&view=asks`), so a link or a reload opens the same drawer;
-// the path stays "/" because the server serves the app there alone. Every
+// the path stays "/" because the server serves the app there alone. On the
+// Asks view the ask is not a drawer but the row to unfold (`askPlace`, #669). Every
 // move pushes a place, the browser's Back and Forward come back through
 // popstate.
 
@@ -67,6 +68,21 @@ export function searchOf(place: Place): string {
   if (place.ask) q.set("ask", place.ask)
   const text = q.toString()
   return text ? `?${text}` : ""
+}
+
+/** The place of one ask on the Asks page (#669): the Asks view with that ask
+ * unfolded and scrolled to, no drawer. The asker is part of it, since two agents'
+ * records may list the same id (Asks.askKey); a link with the id alone (a notice
+ * later) finds the first ask of that id. */
+export function askPlace(ask: { id: string; by: string }): Place {
+  return { view: "asks", ask: ask.id, agent: ask.by }
+}
+
+/** The ask an Asks page place points at, or null: on the Asks view `ask` (with
+ * `agent` as its asker) is the ask to unfold, never a drawer. */
+export function focusOf(place: Place): { id: string; by?: string } | null {
+  if (place.view !== "asks" || !place.ask) return null
+  return place.agent ? { id: place.ask, by: place.agent } : { id: place.ask }
 }
 
 /** The agent of an open drawer: the one the place names, else the asker of

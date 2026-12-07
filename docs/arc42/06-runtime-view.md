@@ -2036,6 +2036,18 @@ The rule that an operator reads the guest channels of agents that trust them onl
     rest by name; the status groups in their fixed order. An unknown `by` or
     `scope` is a 400. The route is behind the operator's login like every `/v1`
     route and counted under its own bucket.
+    **An ask's link** (#669): an ask on the Agents page, in the panel's "Needs you"
+    and in an agent's drawer (its open asks; an ask whose agent is gone shows "Open
+    on the Asks page"), is a link to the Asks page with that ask, the address
+    `?view=asks&agent=<asker>&ask=<id>` (`nav.askPlace`): the asker names whose record,
+    since two agents' records may list the same id, and a link with the id alone
+    finds the first. A click moves there without a reload and closes the drawer; a
+    middle click or a new tab opens the same place. The Asks page unfolds that ask,
+    marks it and scrolls it below the top bar, once, so the operator may fold it
+    again and a later read of the asks leaves it be; it opens no drawer there. Once
+    the asks were read and none matches (answered and ended, outside the scope, not
+    the operator's to see), the page says so above the list with "Show all asks",
+    never nothing. The same address serves a later notice.
     **The readable name** (#522, ADR-018): a card (`alias`), an ask row (`alias`) and a
     goal's writer and estimator (`writtenByAlias`, the estimate's `byAlias`, step 13) carry
     the alias of the agent's fresh attest record, "" for none. The MCP server's strict
