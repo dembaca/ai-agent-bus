@@ -409,6 +409,74 @@ def _sibling_of(session: str, suffix: str) -> str:
     key = hashlib.sha256(session.lower().encode()).hexdigest()[:12]
     return f"{key}.{suffix}"
 
+def _git_untracked(ws: Path) -> list[str]:
+    import subprocess
+
+    r = subprocess.run(["git", "-C", str(ws), "status", "--porcelain", "--untracked-files=all"],
+                       capture_output=True, text=True, check=True, timeout=60)
+    return [line for line in r.stdout.splitlines() if line]
+
+
+async def test_the_outbox_s_parent_brings_its_own_ignore(tmp_path, monkeypatch):
+    """#648: the outbox is `.choirbus-outbox/` (no `mm` after the rename) and its parent gets an
+    ignore file of its own holding `*`, so neither a copied file nor a stale sibling's leftover
+    shows as untracked; the workspace's own `.gitignore` is never written."""
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    root = tmp_path / ".choirbus-outbox"
+    assert box.path.parent == root
+    assert (root / ".gitignore").read_bytes() == outbox._MARKER + b"*\n"
+    assert os.stat(root / ".gitignore").st_mode & 0o777 == 0o600
+    (box.path / "chart.png").write_bytes(PNG)
+    leftover = root / "not-a-session-dir"
+    leftover.mkdir()
+    (leftover / "left.txt").write_text("x")
+    assert _git_untracked(tmp_path) == []
+    assert not (tmp_path / ".gitignore").exists()
+
+
+async def test_a_parent_ignore_that_is_there_is_left_as_it_is(tmp_path, monkeypatch):
+    """#648: the parent's ignore file is made only where none is (O_EXCL), never rewritten or
+    followed: a link there stays a link and its target is untouched; the outbox works."""
+    root = tmp_path / ".choirbus-outbox"
+    root.mkdir(mode=0o700)
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("mine\n")
+    (root / ".gitignore").symlink_to(target)
+    _, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    assert (root / ".gitignore").is_symlink() and target.read_text() == "mine\n"
+    assert box.path.is_dir()
+
+
+async def test_a_workspace_that_ignores_the_outbox_itself_still_works(tmp_path, monkeypatch):
+    """#648 (the crown's point): a workspace whose own `.gitignore` already names the outbox
+    keeps it unchanged, and attaching from the outbox works as before."""
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    (tmp_path / ".gitignore").write_text(".choirbus-outbox/\n")
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    (box.path / "chart.png").write_bytes(PNG)
+    fd = outbox.open_file(box, "chart.png")
+    os.close(fd)
+    assert (tmp_path / ".gitignore").read_text() == ".choirbus-outbox/\n"
+    assert _git_untracked(tmp_path) == ["?? .gitignore"]
+
+
+async def test_an_old_mm_outbox_is_left_alone(tmp_path, monkeypatch):
+    """#648: an outbox of before 0.113.0 (`.mm-outbox/`) is never read, swept or adopted: the
+    server makes `.choirbus-outbox/` beside it, and the old files stay for the person to delete."""
+    old = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "deadbeef")
+    old.mkdir(parents=True, mode=0o700)
+    (old / "old.png").write_bytes(PNG)
+    os.utime(old, (1, 1))
+    _, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    assert box.path.parent == tmp_path / ".choirbus-outbox"
+    assert (old / "old.png").read_bytes() == PNG
+
+
 async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch):
     """#508's plan read, 1: a fresh `<session>.<random>` per server start,
     0700, empty, with the marker ignore file that keeps every copied file
@@ -416,7 +484,7 @@ async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch)
     forged, files inside — is never adopted: it is emptied as a stale
     sibling, never read."""
     outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
-    assert box.path.parent == tmp_path / ".mm-outbox"
+    assert box.path.parent == tmp_path / ".choirbus-outbox"
     name = box.path.name
     assert name == _sibling_of("kohry2", name.split(".")[1])  # <hash12>.<8 hex>
     st = os.stat(box.path)
@@ -434,7 +502,7 @@ async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch)
     assert r.returncode == 0, "the outbox's file is not ignored by git"
     os.unlink(box.path / "chart.png")
     # a planted sibling of the same session with a forged marker: not adopted
-    planted = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "aaaa1111")
+    planted = tmp_path / ".choirbus-outbox" / _sibling_of("kohry2", "aaaa1111")
     planted.mkdir()
     (planted / ".gitignore").write_bytes(outbox._MARKER + outbox._IGNORE)
     (planted / "key.txt").write_text("secret = hunter2\n")
@@ -444,7 +512,7 @@ async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch)
     assert box2.path != planted and box2.path != box.path
     assert not planted.exists()  # emptied as a stale sibling, never read
     # a prefix of another session's name never sweeps it (M4)
-    other = tmp_path / ".mm-outbox" / _sibling_of("kohry2x", "aaaa1111")
+    other = tmp_path / ".choirbus-outbox" / _sibling_of("kohry2x", "aaaa1111")
     other.mkdir()
     os.utime(other, (0, 0))
     (other / "x.txt").write_text("x")
@@ -454,7 +522,7 @@ async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch)
 
 
 async def test_a_planted_mm_outbox_link_is_refused(tmp_path, monkeypatch):
-    """#508's plan read, 1: a `.mm-outbox` that is a symlink is refused, never
+    """#508's plan read, 1: a `.choirbus-outbox` that is a symlink is refused, never
     followed — `path` is off, the session goes on."""
     from choirbus import outbox
 
@@ -463,7 +531,7 @@ async def test_a_planted_mm_outbox_link_is_refused(tmp_path, monkeypatch):
     (outside / "id_ed25519").write_text("a key\n")
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path / "work"))
     (tmp_path / "work").mkdir()
-    (tmp_path / "work" / ".mm-outbox").symlink_to(outside)
+    (tmp_path / "work" / ".choirbus-outbox").symlink_to(outside)
     outbox._held = None
     with pytest.raises(outbox.NotAllowed, match="no plain directory"):
         outbox.hold("kohry2")
@@ -614,11 +682,11 @@ async def test_stale_siblings_of_the_session_are_emptied(tmp_path, monkeypatch):
     from choirbus import outbox
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
-    stale = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "deadbeef")
+    stale = tmp_path / ".choirbus-outbox" / _sibling_of("kohry2", "deadbeef")
     stale.mkdir(parents=True)
     (stale / "old.txt").write_text("old")
     os.utime(stale, (0, 0))
-    other = tmp_path / ".mm-outbox" / _sibling_of("another", "ffffaaaa")
+    other = tmp_path / ".choirbus-outbox" / _sibling_of("another", "ffffaaaa")
     other.mkdir()
     (other / "keep.txt").write_text("keep")
     outbox._held = None
@@ -751,7 +819,7 @@ async def test_bus_info_names_and_makes_the_outbox(monkeypatch, tmp_path):
     outbox._held = None
     out = json.loads(await server.bus_info())
     named = out["outbox"]
-    assert named.startswith(str(tmp_path / ".mm-outbox")) and os.path.isdir(named)
+    assert named.startswith(str(tmp_path / ".choirbus-outbox")) and os.path.isdir(named)
     assert os.stat(named).st_mode & 0o777 == 0o700  # made, not merely named
 
 
@@ -764,13 +832,13 @@ async def test_a_live_sibling_of_the_same_session_is_left_alone(tmp_path, monkey
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     from choirbus import outbox
 
-    live = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "11ee00aa")
+    live = tmp_path / ".choirbus-outbox" / _sibling_of("kohry2", "11ee00aa")
     live.mkdir(parents=True)
     ign = os.open(str(live / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600)
     os.write(ign, outbox._MARKER + outbox._IGNORE)
     _fcntl.flock(ign, _fcntl.LOCK_EX | _fcntl.LOCK_NB)  # the other server holds it
     os.utime(live, (0, 0))  # idle far beyond FRESH_SEC: the lock alone protects it
-    dead = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "dead00bb")
+    dead = tmp_path / ".choirbus-outbox" / _sibling_of("kohry2", "dead00bb")
     dead.mkdir()
     os.write(os.open(str(dead / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600),
              outbox._MARKER + outbox._IGNORE)
@@ -845,8 +913,8 @@ async def test_a_recreated_outbox_path_gets_a_fresh_one(tmp_path, monkeypatch):
     import shutil
 
     shutil.rmtree(box.path)
-    (tmp_path / ".mm-outbox" / box.path.name).mkdir()  # the name back, another dir
-    (tmp_path / ".mm-outbox" / box.path.name / "planted.txt").write_text("planted")
+    (tmp_path / ".choirbus-outbox" / box.path.name).mkdir()  # the name back, another dir
+    (tmp_path / ".choirbus-outbox" / box.path.name / "planted.txt").write_text("planted")
     # note.txt is gone with the old directory: the read fails closed, the
     # refusal names the outbox — and the next hold is a fresh directory,
     # never the old descriptor reading a path that is not its own
@@ -854,7 +922,7 @@ async def test_a_recreated_outbox_path_gets_a_fresh_one(tmp_path, monkeypatch):
         await attach.read_file("kohry2", "note.txt")
     fresh = outbox.hold("kohry2")
     assert fresh.path != box.path
-    assert (tmp_path / ".mm-outbox" / box.path.name / "planted.txt").exists()
+    assert (tmp_path / ".choirbus-outbox" / box.path.name / "planted.txt").exists()
 
 
 async def test_the_bounds_stop_at_the_limit(tmp_path, monkeypatch):
@@ -925,14 +993,14 @@ async def test_the_sweep_pins_each_guard(tmp_path, monkeypatch):
     # the exact form: anything else stays, however old — the sweep takes
     # only <key>.<8 hex>
     for bad in (f"{key}aaaa1111x", f"{key}aaaa1111.extra", f"{key}xaaaa111", "other.1111aaaa"):
-        d = tmp_path / ".mm-outbox" / bad
+        d = tmp_path / ".choirbus-outbox" / bad
         d.mkdir(parents=True)
         (d / "keep.txt").write_text("keep")
         os.utime(d, (0, 0))
     outbox._held = None
     box = outbox.hold("kohry2")
     for bad in (f"{key}aaaa1111x", f"{key}aaaa1111.extra", f"{key}xaaaa111", "other.1111aaaa"):
-        assert (tmp_path / ".mm-outbox" / bad / "keep.txt").exists(), bad
+        assert (tmp_path / ".choirbus-outbox" / bad / "keep.txt").exists(), bad
     # the server's own lock: the held box's marker is flocked by this server
     ign = os.open(str(box.path / ".gitignore"), os.O_RDONLY | os.O_NOFOLLOW)
     try:
@@ -944,12 +1012,12 @@ async def test_the_sweep_pins_each_guard(tmp_path, monkeypatch):
         os.close(ign)
     # the uid guard (mutation: the st_uid check dropped would sweep every
     # sibling): from the eyes of another uid nothing of ours is swept
-    honest = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "2222bbbb")
+    honest = tmp_path / ".choirbus-outbox" / _sibling_of("kohry2", "2222bbbb")
     honest.mkdir()
     (honest / "keep.txt").write_text("keep")
     os.utime(honest, (0, 0))
     monkeypatch.setattr(os, "geteuid", lambda: -1)
-    rootfd = os.open(tmp_path / ".mm-outbox", os.O_RDONLY | os.O_DIRECTORY)
+    rootfd = os.open(tmp_path / ".choirbus-outbox", os.O_RDONLY | os.O_DIRECTORY)
     try:
         outbox._stale(rootfd, key, box.path.name)
     finally:

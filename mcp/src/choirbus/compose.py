@@ -126,7 +126,8 @@ def client_from_env() -> BusClient:
     the bus's own (#255). A home named in CB_NATS_HOMES runs its agents' posts,
     threads and reactions over NATS (nats_port.py, RT-6.36): the adapter is then
     wrapped in a NatsPort first, inside the wrapper. Raises RuntimeError without
-    a chat URL, and while the served settings keep the session off the bus (RT-6.48)."""
+    a chat URL in a session that needs a bot (one that may run without a bot needs none,
+    #612), and while the served settings keep the session off the bus (RT-6.48)."""
     from . import hostsettings
     from .client import MattermostAdapter
 

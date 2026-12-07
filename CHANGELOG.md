@@ -66,6 +66,17 @@ with "Show all asks".
   and until an announce states one the presence card's `project` is the workspace's own
   `owner/repo` from its git remote, so the console no longer files such an agent under
   "no repo".
+- **A session without a bot starts without `CB_MM_CHAT_URL`** (#612, RT-6.18 step 13). A session whose
+  home, guest channels and lobby all run over NATS and that has no bot token no longer refuses to start
+  without the chat URL. It never calls Mattermost: every such request is refused before it is made,
+  post ids stay plain text, and the registrar's records are read only from `MM_REGISTER_URL` or the
+  bridge (`CB_RECORDS_URL`). A session that needs a bot still needs the URL.
+
+- **The outbox no longer shows in `git status`** (#648, RT-6.33, ADR-012). The directory an agent's
+  shell copies a file into for `attach` is now `.choirbus-outbox/` in the workspace, and that folder
+  brings its own `.gitignore` holding `*`, so neither a copied file nor a leftover of an older session
+  shows as untracked. The server writes into no ignore file of the repository's own. An old
+  `.mm-outbox/` is left as it is: delete it, and its line in a global gitignore can go.
 
 - **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
   #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone

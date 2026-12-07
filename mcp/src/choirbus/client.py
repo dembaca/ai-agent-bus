@@ -381,6 +381,10 @@ def unique_name(base: str) -> str:
     return f"{base[: 32 - 1 - len(suffix)].rstrip('-')}-{suffix}"
 
 
+class NoChatURL(httpx.HTTPError):
+    """A Mattermost request in a session without a chat URL (#612): refused before it is made."""
+
+
 def ws_url_from_http(http_url: str) -> str:
     """Convert an HTTP(S) Mattermost base URL to a WebSocket API URL."""
     parsed = urlparse(http_url.strip().rstrip("/"))
@@ -507,6 +511,15 @@ class MattermostAdapter:
             return self.session.user_id
         return (self._me.id if self._me else "") or env("CB_MM_BOT_USER_ID")
 
+    def _chat(self, path: str) -> str:
+        """Mattermost's address for `path` (`/api/v4/…`). Without a chat URL (#612: a session
+        that runs without a bot) it raises NoChatURL, an httpx.HTTPError, before any request:
+        no Mattermost request goes out, and a caller that takes a failed request takes it."""
+        if not self.base_url:
+            raise NoChatURL(f"no chat URL (CB_MM_CHAT_URL) in a session without a bot: {path.split('?')[0]} "
+                            "is not requested (#612)")
+        return f"{self.base_url}{path}"
+
     @property
     def work_channel_name(self) -> str:
         """The agent's home (ADR-002), the channel it posts to: the project
@@ -515,11 +528,15 @@ class MattermostAdapter:
 
     @classmethod
     def from_env(cls) -> MattermostAdapter:
+        from . import login
+
         base = env("CB_MM_CHAT_URL").rstrip("/")
-        if not base:
+        # #612: a session that may run without a bot (every channel over NATS, no token)
+        # needs no chat URL; without one no Mattermost request can go out (_chat).
+        if not base and not login.botless_expected():
             raise RuntimeError("CB_MM_CHAT_URL is required")
         token = env("CB_MM_BOT_TOKEN") or None
-        reg = env("MM_REGISTER_URL") or f"{base}/register/v1/agents"
+        reg = env("MM_REGISTER_URL") or (f"{base}/register/v1/agents" if base else "")
         return cls(
             base_url=base,
             token=token,
@@ -557,7 +574,7 @@ class MattermostAdapter:
         json: dict[str, Any] | list[str] | None = None,
         params: dict[str, Any] | None = None,
     ) -> Any:
-        url = f"{self.base_url}{path}"
+        url = self._chat(path)
         resp = await self._http().request(
             method,
             url,
@@ -798,6 +815,9 @@ class MattermostAdapter:
         """The registrar's `…/register/v1`, found the way the keys helper used to
         find its keys: MM_REGISTER_URL without `/agents`, else CB_MM_CHAT_URL +
         `/register/v1`."""
+        if not self.register_url and not self.base_url:
+            # #612: a session without a bot and without a chat URL: no registrar to read
+            raise ValueError("no registrar address: neither MM_REGISTER_URL nor CB_MM_CHAT_URL is set")
         reg = (self.register_url or f"{self.base_url}/register/v1/agents").rstrip("/")
         return reg.removesuffix("/agents")
 
@@ -968,6 +988,8 @@ class MattermostAdapter:
         if not data:
             return None
         url = (config.value(data, "CB_MM_CHAT_URL") or self.base_url).rstrip("/")
+        if not url:
+            return None  # #612: no chat URL, no bot to take over
         try:
             with httpx.Client(timeout=5.0) as http:
                 me = http.get(f"{url}/api/v4/users/me",
@@ -1151,7 +1173,7 @@ class MattermostAdapter:
             how = "claude --continue" if session_file.session_id() else "the workspace's next server"
             try:
                 with httpx.Client(timeout=0.3) as http:
-                    http.put(f"{self.base_url}/api/v4/users/{mm_id(self.session.user_id, 'user')}/status",
+                    http.put(self._chat(f"/api/v4/users/{mm_id(self.session.user_id, 'user')}/status"),
                              headers=headers,
                              json={"user_id": self.session.user_id, "status": "offline"})
             except (httpx.HTTPError, InvalidId):
@@ -1164,7 +1186,7 @@ class MattermostAdapter:
                 if self.session:
                     short = self.session.name
                 else:
-                    me = http.get(f"{self.base_url}/api/v4/users/me", headers=headers)
+                    me = http.get(self._chat("/api/v4/users/me"), headers=headers)
                     me.raise_for_status()
                     user = me.json()
                     username = user.get("username", "")
@@ -1175,7 +1197,7 @@ class MattermostAdapter:
                     # Gone before unregistered, so a failed delete does not
                     # leave a bot that looks available.
                     http.put(
-                        f"{self.base_url}/api/v4/users/{mm_id(user['id'], 'user')}/status",
+                        self._chat(f"/api/v4/users/{mm_id(user['id'], 'user')}/status"),
                         headers=headers,
                         json={"user_id": user["id"], "status": "offline"},
                     )
@@ -1261,8 +1283,9 @@ class MattermostAdapter:
 
     @property
     def permalink_base(self) -> str:
-        """A post's permalink is this plus its id (RT-6.15)."""
-        return f"{self.base_url}/{self.team_name}/pl/"
+        """A post's permalink is this plus its id (RT-6.15); '' without a chat URL (#612: a
+        session without a bot), so ids stay plain text (links.send)."""
+        return f"{self.base_url}/{self.team_name}/pl/" if self.base_url else ""
 
     def with_links(self, post: Post) -> Post:
         """A post read with channel_posts or posts_after, its links read as
@@ -1536,7 +1559,7 @@ class MattermostAdapter:
         attachments off, no permission)."""
         try:
             resp = await self._http().post(
-                f"{self.base_url}/api/v4/files", headers=self._auth_headers(),
+                self._chat("/api/v4/files"), headers=self._auth_headers(),
                 data={"channel_id": mm_id(channel_id, "channel")},
                 files={"files": (name, data, "application/octet-stream")}, timeout=120.0)
             resp.raise_for_status()
@@ -1642,7 +1665,7 @@ class MattermostAdapter:
         if props:
             body["props"] = props
         with httpx.Client(timeout=timeout) as http:
-            resp = http.post(f"{self.base_url}/api/v4/posts", json=body,
+            resp = http.post(self._chat("/api/v4/posts"), json=body,
                              headers=self._auth_headers())
             resp.raise_for_status()
             return post_of(resp.json())
@@ -1653,7 +1676,7 @@ class MattermostAdapter:
         harmless, a non-member cannot post. False when there is no such
         channel; raises when a request fails."""
         headers = self._auth_headers()
-        api = f"{self.base_url}/api/v4"
+        api = self._chat("/api/v4")
         with httpx.Client(timeout=5.0) as http:
             team = http.get(f"{api}/teams/name/{mm_name(self.team_name, 'team')}", headers=headers)
             team.raise_for_status()
@@ -1740,7 +1763,7 @@ class MattermostAdapter:
         image), read through the bot's token on this server, never written
         anywhere (RT-6.23). At most limit + 1 bytes: more says it is longer."""
         path = f"/api/v4/files/{mm_id(file_id, 'file')}" + ("/preview" if preview else "")
-        async with self._http().stream("GET", f"{self.base_url}{path}",
+        async with self._http().stream("GET", self._chat(path),
                                        headers=self._auth_headers()) as resp:
             if resp.is_error:
                 await resp.aread()  # its message says why
