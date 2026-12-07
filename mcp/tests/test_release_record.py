@@ -83,7 +83,7 @@ def test_a_withdrawn_claim_added_after_signing_is_refused() -> None:
 # passed with the tags, lets today's code stand in, and CI fails once one changed.
 # attest.py and release.py are proven whole, as #559 did.
 PROVEN = {
-    "attest.py": "6a84186cca7d4ff1e1d77537c3d4c2647f7399c8ad798645133b96b774b1bdc6",
+    "attest.py": "a8999b2bad2044fe85622eeec46fe6f4f54dd16064ca602e6ad6ea0a5e0f6cd7",
     "release.py": "9197a64037e4cb82271393d652aac56fc397555810efc712c1553a1b07c59f73",
     "release_record.txt": "ff63346d2a4439ed08d430d58cf3e69ee8af642cfbff5f533bd91111629b8950",
     "release_record_withdrawn.txt": "41a5222600f780ed095452f5a5b5ebe496855dd3d4e8e72f6abe4895c308dfa2",

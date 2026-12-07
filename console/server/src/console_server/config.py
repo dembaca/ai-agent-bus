@@ -67,6 +67,11 @@ def _old_names() -> None:
     _grace_names()
 
 
+def _with_grace(given: Callable[[str], str]) -> Callable[[str], str]:
+    """`given`, a GRACE name falling back to its old one (#671; _grace_names checked both)."""
+    return lambda name: given(name) or (given(GRACE[name]) if name in GRACE else "")
+
+
 def _grace_names() -> None:
     """GRACE (#671): the old name is still read until GRACE_UNTIL, with one warning per
     process; both set with different values refuse the start, as above. Names only."""
@@ -230,7 +235,7 @@ def find() -> Settings:
         metrics_token_file=given("CB_CONSOLE_METRICS_TOKEN_FILE"),
         metrics_listen_host=mhost,
         metrics_listen_port=mport,
-        served=served_settings(lambda n: given(n) or (given(GRACE[n]) if n in GRACE else "")),
+        served=served_settings(_with_grace(given)),
         trusted_proxies=proxies(given("CB_CONSOLE_TRUSTED_PROXIES")),
         pin_tag=given("CB_CONSOLE_PIN_TAG"),
         pin_commit=given("CB_CONSOLE_PIN_COMMIT").lower(),

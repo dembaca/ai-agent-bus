@@ -300,12 +300,7 @@ def lookup(name: str, environ: Mapping[str, str] | None = None, *, quiet: bool =
         raise EnvConflict(f"{listed} are set to different values; set only {new}")
     first, value = found[0]
     if first != new:
-        if quiet or new in INTERNAL:
-            return value
-        if new in GRACE:
-            _warn_once(first, f"{first} is read only until {GRACE_UNTIL}, which refuses it: set {new} instead")
-            return value
-        raise EnvRefused(refusal(first, new, env))
+        return _old_alone(first, new, value, env, quiet)
     if quiet or new in INTERNAL or keyless_sandbox(env):
         return value
     for old, _ in found[1:]:
@@ -313,6 +308,17 @@ def lookup(name: str, environ: Mapping[str, str] | None = None, *, quiet: bool =
                          if new in GRACE else
                          f"{old} is no longer read since {REMOVED_IN} and holds the same value as {new}: remove {old}"))
     return value
+
+
+def _old_alone(old: str, new: str, value: str, env: Mapping[str, str], quiet: bool) -> str:
+    """lookup for an old name set without its new one: read quietly (a file of the bus's own,
+    INTERNAL), read with a notice (GRACE, #671), else refused (EnvRefused)."""
+    if quiet or new in INTERNAL:
+        return value
+    if new in GRACE:
+        _warn_once(old, f"{old} is read only until {GRACE_UNTIL}, which refuses it: set {new} instead")
+        return value
+    raise EnvRefused(refusal(old, new, env))
 
 
 def _warn_once(old: str, text: str) -> None:
