@@ -200,7 +200,7 @@ func PersonAskCardsName(person, login string) string {
 	return person + "_" + login + "_askcards"
 }
 
-// EnsurePersonAskCards makes or keeps the login's askcards consumer on ASKCARDS (#667):
+// EnsurePersonAskCards makes or keeps the login's askcards consumer on ASKCARDS (#667, RT-6.43 step 3):
 // the cards of exactly the channels it is handed, the ones whose ask records the login's
 // presence consumer reads (<presence>.ask.<ch>.*, personFilters) and nothing wider, each
 // as <askcards>.<ch>.*.*, from a day back (AskCardsMaxAge: the whole stream), delivered on

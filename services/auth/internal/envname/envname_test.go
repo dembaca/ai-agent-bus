@@ -261,11 +261,11 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 		}
 		want[m[2]] = []string{m[1]}
 	}
-	if len(want) != 52 {
-		t.Fatalf("the doc's login table has %d rows, want 52: %v", len(want), want)
+	if len(want) != 53 {
+		t.Fatalf("the doc's login table has %d rows, want 53: %v", len(want), want)
 	}
-	if n := len(Service()) + len(Authd()); n != 52 {
-		t.Fatalf("Service and Authd list %d names, want 52", n)
+	if n := len(Service()) + len(Authd()); n != 53 {
+		t.Fatalf("Service and Authd list %d names, want 53", n)
 	}
 	if !reflect.DeepEqual(renamed, want) {
 		t.Fatalf("the rename table is %v\nthe doc says %v", renamed, want)

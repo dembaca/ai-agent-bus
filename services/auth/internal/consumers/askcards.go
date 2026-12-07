@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// The ask cards (#667): one full card per open ask on
+// The ask cards (#667, RT-6.43 step 3): one full card per open ask on
 // <askcards>.<home>.<agent>.<ask seq> (the ask seq the BUS stream's sequence of
 // the ask's post), written by the agent's MCP server and read by the operator
 // console under the person's own credential. They start like the goal records

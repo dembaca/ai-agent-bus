@@ -5,6 +5,17 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+**The login service makes a stream for the asks' full cards, `ASKCARDS`** (#667, the first
+part; RT-6.43 step 3). An agent may publish the full card of each of its open asks on
+`<askcards>.<home>.<agent>.<ask seq>` (`CB_AUTH_ASKCARDS_PREFIX`, default `askcards`), in its home
+alone, and reads none; a console login gets a consumer of the cards of the homes it sees
+(`deliver.person.<login>.askcards`, denied when the consumer was not made). One card per subject,
+24 hours, 20 KiB each, 64 MiB with the oldest discarded: a flood of cards pushes out only cards,
+never a presence. The login service's JetStream user needs `$JS.API.STREAM.CREATE.ASKCARDS`,
+`$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>`;
+without them it starts as before, with the cards off, and tries again. Nothing publishes or
+reads the cards yet: the MCP server and the console follow in the second part of #667.
+
 **A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
 the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page
 with that ask unfolded, marked and scrolled to; before, the drawer's ask did nothing and the

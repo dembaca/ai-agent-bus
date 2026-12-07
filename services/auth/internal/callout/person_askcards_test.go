@@ -13,7 +13,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 )
 
-// #667: the full ask cards. An agent publishes the card of each of its open asks on
+// #667, RT-6.43 step 3: the full ask cards. An agent publishes the card of each of its open asks on
 // askcards.<home>.<agent>.<ask seq>, in its home alone; a person's login makes one askcards
 // consumer on ASKCARDS for exactly the channels its presence consumer reads the ask records
 // of, delivered on deliver.person.<login>.askcards, and the credential reads that subject only
