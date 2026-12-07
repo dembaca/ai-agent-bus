@@ -53,6 +53,24 @@ before 0.5.0 are described in the git history.
   person's own script could source, and with it the `mm_*` shell functions it defined beside
   `cb_*` (source `cli/choirbus-lib.sh` and call `cb_*`); and the MCP server's console script
   `mattermost-ai-agent-bus-mcp` (an MCP configuration written by hand starts `choirbus-mcp`).
+- **The rename's old names are read no more** (#356, as 0.111.0's entry promised: "read until
+  0.113.0"). The state folder `~/.local/state/mm-agent-bus` and the keychain service
+  `mm-agent-bus-login` are not read; the old folder's `login/` (refresh tokens, the nkey seed)
+  and the old service's keychain items are removed once at the server's start, never through a
+  link, logged by path, never by content. A host that comes straight from 0.110.0 or older never
+  had its login copied into `choirbus/` (0.111.0 and 0.112.0 did that), so its person logs in
+  to Keycloak again. The plugin's old keys `ai-agent-bus` and `mattermost-ai-agent-bus` no longer
+  count as this plugin (the update notice, the stale-copy guard, a `--channels plugin:…` entry, the
+  turn hook's channel tag, an OpenCode MCP entry written by hand): an MCP
+  server or permission rule written by hand names `choirbus`. Only the count of old transcripts
+  (`overhead`, the usage reports) still knows the old names. The emergency brake holds by a
+  person's `sub` or anchor alone: a line with a username that is no anchor holds nobody, so
+  rewrite such lines as the anchor or `sub:<sub>` that the login service's `held by the username
+  alone` log lines named (#336). The tests and the fault-run rig read `CB_TEST_NATS` and
+  `CB_NATS_SERVER` alone (#703 holds the workflows' last old names). For the release's entry, the
+  lines `Needs: hosts on 0.111.0 or newer first, or each person logs in again.`, `Needs: brake
+  lines as anchors or subs, no username alone.` and `Needs: mcp server entries written by hand
+  renamed choirbus.`
 
 **A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
 the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page

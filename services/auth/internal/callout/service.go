@@ -154,18 +154,18 @@ func (s *Service) anchorOf(ctx context.Context, id token.Identity) (string, erro
 			return "", fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
 		}
 	}
-	if by := s.brake.Holds("", anchor, ""); by != "" {
+	if by := s.brake.Holds("", anchor); by != "" {
 		s.logHold(by, id, anchor)
 		return anchor, ErrStopped
 	}
 	return anchor, nil
 }
 
-// braked refuses an identity the emergency brake holds (RT-6.39 step 4): by its `sub`, by the
-// anchor the directory holds for it (without a directory its username, as before ADR-016), and
-// while holdsByName is on by today's username. It reads the directory only when the brake has a
-// line, and a read that fails refuses the login. A hold by the username alone is logged with the
-// line that keeps holding the identity once the name match is gone (0.113.0).
+// braked refuses an identity the emergency brake holds (RT-6.39 step 4): by its `sub` and by the
+// anchor the directory holds for it (without a directory its username, as before ADR-016). Since
+// 0.113.0 today's username alone holds nothing (#336): a new identity is held once its first anchor
+// is written. It reads the directory only when the brake has a line, and a read that fails refuses
+// the login.
 func (s *Service) braked(ctx context.Context, id token.Identity) error {
 	if !s.brake.Keyed() {
 		return nil
@@ -183,7 +183,7 @@ func (s *Service) braked(ctx context.Context, id token.Identity) error {
 			}
 		}
 	}
-	by := s.brake.Holds(id.Subject, known, id.Owner)
+	by := s.brake.Holds(id.Subject, known)
 	if by == "" {
 		return nil
 	}
@@ -191,22 +191,10 @@ func (s *Service) braked(ctx context.Context, id token.Identity) error {
 	return ErrStopped
 }
 
-// logHold logs a hold of the brake with the key that matched; a hold by the
-// username alone also with the identity's anchor and the line that keeps
-// holding it once the name match is gone (0.113.0). Agent and console logins
-// alike (#336).
+// logHold logs a hold of the brake with the key that matched. Agent and console
+// logins alike (#336).
 func (s *Service) logHold(by string, id token.Identity, anchor string) {
 	s.log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor)
-	switch {
-	case by == ByName && anchor == "":
-		// A new identity: its first login takes this name as its anchor when the name is free,
-		// so the line holds it then too; the sub line holds it in any case.
-		s.log.Warn("emergency brake: held by the username alone; a new identity, whose first anchor is this name when it is free",
-			"owner", id.Owner, "line", subPrefix+id.Subject)
-	case by == ByName:
-		s.log.Warn("emergency brake: held by the username alone; from 0.113.0 only the anchor or the sub holds",
-			"owner", id.Owner, "anchor", anchor, "line", subPrefix+id.Subject)
-	}
 }
 
 // reconcile makes the agent's consumers and, when this login did not make or check its goals

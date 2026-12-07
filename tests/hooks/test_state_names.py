@@ -1,8 +1,7 @@
-"""#356, the rename to Choirbus: the scripts find another process's files in both state folders,
-`choirbus` and `mm-agent-bus` (read until 0.113.0), the newer file where both hold it,
-and write `choirbus` since the second step. Each folder counts only as this user's real one, the
-other folder also closed to group and others, judged by `stat` that fails closed (RT-6.17). The
-plugin's install under the name `choirbus` counts."""
+"""#356, the rename to Choirbus, its last step (0.113.0): the scripts write and read the state
+folder `choirbus` alone; `mm-agent-bus`, read until 0.112.0, is not looked at any more. The folder
+counts only as this user's real one (RT-6.17). The plugin's install under the name `choirbus`
+alone counts."""
 from __future__ import annotations
 
 import hashlib
@@ -31,29 +30,13 @@ def _at(path: Path, text: str, mtime: int) -> Path:
     return path
 
 
-def test_the_scripts_write_the_new_folder_and_list_both(tmp_path):
+def test_the_scripts_write_and_list_the_new_folder_alone(tmp_path):
     r = _lib("cb_state_dir; echo; cb_state_dirs", tmp_path)
     assert r.stdout.splitlines() == [f"{tmp_path}/s/choirbus"]  # no folder there yet: none listed
     (tmp_path / "s" / "choirbus").mkdir(parents=True, mode=0o700)
-    (tmp_path / "s" / "mm-agent-bus").mkdir(mode=0o700)
+    (tmp_path / "s" / "mm-agent-bus").mkdir(mode=0o700)  # a folder before 0.111.0: never listed
     r = _lib("cb_state_dirs", tmp_path)
-    assert r.stdout.splitlines() == [f"{tmp_path}/s/choirbus", f"{tmp_path}/s/mm-agent-bus"]
-
-
-def test_another_folder_open_to_others_or_a_link_is_not_read(tmp_path):
-    """session_file.other_state_dirs' rule: a folder this release does not write counts only
-    as this user's real directory that group and others cannot write."""
-    s = tmp_path / "s"
-    f = _at(s / "mm-agent-bus" / f"endpoint-sid-{KEY}.env", "CB_BUS_KEY=old\n", 2000)
-    find = lambda: _lib("cb_bus_file", tmp_path, CLAUDE_CODE_SESSION_ID=SID)  # noqa: E731
-    assert find().stdout == str(f)
-    for mode in (0o777, 0o775, 0o757):
-        os.chmod(s / "mm-agent-bus", mode)
-        assert find().returncode == 1, oct(mode)
-    os.chmod(s / "mm-agent-bus", 0o755)
-    (s / "mm-agent-bus").rename(tmp_path / "real")
-    (s / "mm-agent-bus").symlink_to(tmp_path / "real")
-    assert find().returncode == 1
+    assert r.stdout.splitlines() == [f"{tmp_path}/s/choirbus"]
 
 
 def test_the_written_folder_may_be_open_to_the_group_but_not_a_link(tmp_path):
@@ -69,32 +52,15 @@ def test_the_written_folder_may_be_open_to_the_group_but_not_a_link(tmp_path):
     assert find().returncode == 1
 
 
-def test_a_mode_stat_cannot_tell_counts_as_open(tmp_path):
-    """cb_state_dirs fails closed: without a working stat the other folder is not read."""
-    (tmp_path / "s" / "mm-agent-bus").mkdir(parents=True, mode=0o700)
-    fake = tmp_path / "fakebin"
-    fake.mkdir()
-    (fake / "stat").write_text("#!/bin/sh\nexit 1\n")
-    (fake / "stat").chmod(0o755)
-    assert _lib("cb_state_dirs", tmp_path).stdout.splitlines() == [f"{tmp_path}/s/mm-agent-bus"]
-    r = _lib("cb_state_dirs", tmp_path, PATH=f"{fake}:{os.environ['PATH']}")
-    assert r.stdout == ""
-
-
-def test_the_endpoint_file_is_found_in_either_folder_the_newer_one_first(tmp_path):
-    """RT-6.17 step 2 (cb_bus_file): an old-only host, a new-only one, and both."""
+def test_the_endpoint_file_is_found_in_the_new_folder_alone(tmp_path):
+    """RT-6.17 step 2 (cb_bus_file): a file only in `mm-agent-bus` (a server before 0.111.0) is
+    no endpoint since 0.113.0; the one in `choirbus` is, whatever the old one's age."""
     s = tmp_path / "s"
     find = lambda: _lib("cb_bus_file", tmp_path, CLAUDE_CODE_SESSION_ID=SID)  # noqa: E731
     assert find().returncode == 1
-    old = _at(s / "mm-agent-bus" / f"endpoint-sid-{KEY}.env", "CB_BUS_KEY=old\n", 1000)
-    assert find().stdout == str(old)
+    _at(s / "mm-agent-bus" / f"endpoint-sid-{KEY}.env", "CB_BUS_KEY=old\n", 3000)
+    assert find().returncode == 1
     new = _at(s / "choirbus" / f"endpoint-sid-{KEY}.env", "CB_BUS_KEY=new\n", 2000)
-    assert find().stdout == str(new)
-    os.utime(old, (3000, 3000))
-    assert find().stdout == str(old)
-    os.utime(new, (3000, 3000))  # a tie goes to the newer name
-    assert find().stdout == str(new)
-    old.unlink()
     assert find().stdout == str(new)
 
 
@@ -107,13 +73,13 @@ def test_a_workspace_s_endpoint_file_is_found_in_the_new_folder(tmp_path):
     assert r.returncode == 0 and r.stdout == str(f)
 
 
-def test_the_status_line_finds_a_session_file_in_the_old_folder(run):
+def test_the_status_line_reads_no_session_file_of_the_old_folder(run):
     d = run.state_dir.parent / "mm-agent-bus"
     d.mkdir(parents=True, mode=0o700)
     (d / f"mcp-sid-{KEY}.env").write_text(f"CB_MM_BOT_USERNAME=agent-new-1\nCB_MM_BOT_USER_ID={ME}\n")
     r = run("cli/choirbus-statusline.sh", stdin=json.dumps({"session_id": SID}),
             CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
-    assert r.stdout == "@agent-new-1"
+    assert "agent-new-1" not in r.stdout
 
 
 def _session(d: Path, name: str, pid: str) -> None:
@@ -122,16 +88,14 @@ def _session(d: Path, name: str, pid: str) -> None:
                                    f"MM_BOT_TOKEN=bot-token-for-tests\nMM_SESSION_PID={pid}\n")
 
 
-def test_the_sweep_counts_a_live_session_of_the_old_folder_and_its_bot_is_no_orphan(mm, run):
-    """A session of a release that writes `mm-agent-bus` is live: its bot is left alone, not
-    unregistered as an orphan with no session file."""
+def test_the_sweep_reads_no_session_of_the_old_folder(mm, run):
+    """A session file in `mm-agent-bus` (a release before 0.111.0) is not read since 0.113.0: its
+    bot counts as one without a session, shown in the dry run (the operator applies it)."""
     (run.state_dir.parent / "mm-agent-bus").mkdir(parents=True, mode=0o700)
     _session(run.state_dir.parent / "mm-agent-bus", "live", str(os.getpid()))
     mm.agent("o" * 26, "agent-live", 1000)
     r = run("cli/choirbus-sweep.sh", MM_REG_SECRET="s")
-    assert "ACTIVE  live" in r.stderr and "would unregister agent-live" not in r.stdout
-    run("cli/choirbus-sweep.sh", "--apply", MM_REG_SECRET="s")
-    assert [p for m, p, _ in mm.writes if m == "DELETE"] == []
+    assert "ACTIVE  live" not in r.stderr and "would unregister agent-live" in r.stdout
 
 
 def test_the_sweep_unregisters_a_dead_session_of_the_written_folder(mm, run):
@@ -148,8 +112,13 @@ def test_an_install_under_the_new_plugin_name_is_seen(tmp_path):
     (tree / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.112.0"}))
     reg = tmp_path / ".claude" / "plugins" / "installed_plugins.json"
     reg.parent.mkdir(parents=True)
+    old = tmp_path / "cache" / "ai-agent-bus" / "0.120.0"
+    (old / ".claude-plugin").mkdir(parents=True)
+    (old / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.120.0"}))
     reg.write_text(json.dumps({"plugins": {"choirbus@choirbus": [{"installPath": str(tree)}],
-                                           "choirbus-other@x": [{"installPath": "/nowhere"}]}}))
+                                           "choirbus-other@x": [{"installPath": "/nowhere"}],
+                                           # the name before 0.111.0: no longer this plugin (#356)
+                                           "ai-agent-bus@ai-agent-bus": [{"installPath": str(old)}]}}))
     assert _lib("cb_newest_plugin_version", tmp_path).stdout.strip() == "0.112.0"
 
 

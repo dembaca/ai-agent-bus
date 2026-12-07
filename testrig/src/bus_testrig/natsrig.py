@@ -5,7 +5,7 @@ real MCP server posts with `post_message`, another receives with
 `wait_for_events` — for sessions whose home runs over NATS (`CB_NATS_HOMES`,
 RT-6.36). What stands in for what:
 
-* **nats-server** is the real binary (`CB_NATS_SERVER` or `MM_NATS_SERVER`, else
+* **nats-server** is the real binary (`CB_NATS_SERVER`, else
   `nats-server` on `PATH`; version 2.15.3 as in CI). Without it a run says so
   and does not start (`Unavailable`).
 * **The login service** is two things here. Its credential is a static nkey
@@ -251,12 +251,11 @@ class Unavailable(RuntimeError):
 
 
 def server_binary() -> str | None:
-    """The nats-server the rig runs: CB_NATS_SERVER, MM_NATS_SERVER (the old name,
-    as mcp/tests/test_natsbus.py reads it), else `nats-server` on PATH."""
-    for name in ("CB_NATS_SERVER", "MM_NATS_SERVER"):
-        value = os.environ.get(name, "").strip()
-        if value and Path(value).exists():
-            return value
+    """The nats-server the rig runs: CB_NATS_SERVER, else `nats-server` on PATH
+    (MM_NATS_SERVER, its old name, was read until 0.112.0, #356)."""
+    value = os.environ.get("CB_NATS_SERVER", "").strip()
+    if value and Path(value).exists():
+        return value
     return shutil.which("nats-server")
 
 

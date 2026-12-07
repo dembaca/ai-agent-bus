@@ -61,9 +61,9 @@ BROADCAST = ("@channel", "@all", "@here")
 _TAG = re.compile(r"<(?=/?channel)", re.I)
 
 
-# The channel entries that name this plugin: today's name and its name after the rename to
-# Choirbus (#356), so a session started with `--channels plugin:choirbus@…` is one as well.
-PLUGINS = ("plugin:ai-agent-bus@", "plugin:choirbus@")
+# The channel entry that names this plugin: `choirbus` alone since 0.113.0 (#356; the old
+# `plugin:ai-agent-bus@…` was read until 0.112.0).
+PLUGINS = ("plugin:choirbus@",)
 FLAGS = ("--channels", "--dangerously-load-development-channels")
 
 

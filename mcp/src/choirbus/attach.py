@@ -142,12 +142,13 @@ def _denied_dirs() -> list[Path]:
     from . import session_file
     from . import keystore
 
-    # Every state folder's name (#356): a server of another release keeps its endpoint key
-    # and login store in the folder it writes.
-    dirs = [session_file.state_dir(), *session_file.state_dirs()]
+    # The state folder, and the one before the rename (#356): a server before 0.111.0 kept its
+    # endpoint key and login store there, and a login copy may remain where its removal failed.
+    old = session_file.state_base() / session_file.OLD_STATE_DIR_NAME
+    dirs = [session_file.state_dir(), *session_file.state_dirs(), old]
     try:
         dirs.append(keystore.store_directory())
-        dirs += [keystore.store_directory(folder=name) for name in session_file.STATE_DIR_NAMES]
+        dirs.append(keystore.store_directory(folder=session_file.OLD_STATE_DIR_NAME))
     except Exception:  # noqa: BLE001 — unreadable: deny nothing less
         pass
     try:

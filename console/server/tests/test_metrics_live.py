@@ -5,7 +5,7 @@ delivering onto the two deliver subjects, so the **server** publishes the
 round's grammar finding). What it proves, on the wire, with no fakes: the
 dial in nats-py's own shape (`nkeys_seed_str`, coroutine callbacks), both
 consumer names in the ack metadata, and the two subjects feeding the service
-view's books. Needs ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``CB_NATS_SERVER`` (``MM_NATS_SERVER``, its old name)
+view's books. Needs ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, was read until 0.112.0) and a binary in ``CB_NATS_SERVER`` (``MM_NATS_SERVER``, its old name, was read until 0.112.0)
 (the same gate as test_nats_live.py)."""
 from __future__ import annotations
 
@@ -28,11 +28,11 @@ from choirbus.natsbus import agent_name, encode_presence
 from test_asks_stats import LINE, SPLIT    # the house STATS line and its split
 
 
-# the nats-server binary: CB_NATS_SERVER, or MM_NATS_SERVER, its old name
-NATS_SERVER = os.environ.get("CB_NATS_SERVER") or os.environ.get("MM_NATS_SERVER", "")
+# the nats-server binary: CB_NATS_SERVER (MM_NATS_SERVER, its old name, was read until 0.112.0)
+NATS_SERVER = os.environ.get("CB_NATS_SERVER", "")
 
 pytestmark = pytest.mark.skipif(
-    (os.environ.get("CB_TEST_NATS") or os.environ.get("MM_TEST_NATS")) != "1" or not (
+    os.environ.get("CB_TEST_NATS") != "1" or not (
         os.path.exists(NATS_SERVER)),
     reason="needs CB_TEST_NATS=1 and a nats-server binary")
 

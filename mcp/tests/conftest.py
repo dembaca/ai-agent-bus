@@ -109,6 +109,9 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_keystore, "_chosen", _keystore.HostFile(tmp_path / "login-store"))
     monkeypatch.setattr(_keystore, "_chosen_info", None)
     monkeypatch.setattr(_keystore, "_file_warned", False)
+    # The old login's removal (#356) at a store's choice: never in a test, which could reach the
+    # real keychain's items of the old service; test_state_names calls the real one with fakes.
+    monkeypatch.setattr(_keystore, "remove_old_login", lambda *a, **k: True)
     # The served settings of this start (RT-6.48): none, the gate open, in every test.
     from choirbus import hostsettings as _hostsettings
 

@@ -412,10 +412,9 @@ class HookAPI:
             self.conflict = None
             log.warning("hook API: %s", self.warning())
             return
-        # The twin of this file in the other state folders too (#356): a server of a release
-        # that writes another folder is just as much a second server of this workspace.
-        self.conflict = self._foreign(path) or next(
-            (c for other in session_file.elsewhere(path) if (c := self._foreign(other))), None)
+        # One state folder since 0.113.0 (#356): a server of a release before 0.111.0, which
+        # wrote `mm-agent-bus`, is no longer found here.
+        self.conflict = self._foreign(path)
         if self.conflict:
             log.warning("hook API: %s", self.warning())
             return

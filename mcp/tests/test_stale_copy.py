@@ -58,19 +58,18 @@ def test_a_cache_copy_older_than_every_entry_is_stale(home):
 def test_the_tree_of_any_entry_is_current_whatever_the_others_say(home):
     """Scopes: a project install elsewhere (newer) or a pin (older) must not make the user's session stale."""
     user, project, pin = _cache(home, "0.71.9"), _cache(home, "0.72.0", "other"), _cache(home, "0.70.0", "pin")
-    _registry(home, **{KEY: [("user", user), ("project", project)], "ai-agent-bus@pin": [("local", pin)]})
+    _registry(home, **{KEY: [("user", user), ("project", project)], "choirbus@pin": [("local", pin)]})
     for tree, version in ((user, "0.71.9"), (project, "0.72.0"), (pin, "0.70.0")):
         assert server._stale_reason(_code(tree), version) == ""
 
 
-def test_an_install_under_the_old_plugin_name_counts(home):
-    """Issue #5: the plugin was mattermost-ai-agent-bus before 0.96.0. An install
-    registered under that name is this plugin's tree, or a session on it would be
-    called stale and keep itself off the bus."""
-    old_name = _cache(home, "0.95.0", "mattermost-ai-agent-bus")
-    _registry(home, **{"mattermost-ai-agent-bus@old": [("user", old_name)]})
-    assert server._registered_trees() == [(old_name.resolve(), "0.95.0")]
-    assert server._stale_reason(_code(old_name), "0.95.0") == ""
+def test_an_install_under_an_old_plugin_name_counts_no_more(home):
+    """#356's last step (0.113.0): `mattermost-ai-agent-bus` (before 0.96.0) and `ai-agent-bus`
+    (before 0.111.0) were read until 0.112.0; an install under either is no tree of this plugin."""
+    for name in ("mattermost-ai-agent-bus", "ai-agent-bus"):
+        old_name = _cache(home, "0.95.0", name)
+        _registry(home, **{f"{name}@old": [("user", old_name)]})
+        assert server._registered_trees() == []
 
 
 def test_an_install_under_the_name_after_the_rename_counts(home):

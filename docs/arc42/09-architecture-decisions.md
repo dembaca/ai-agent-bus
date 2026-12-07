@@ -3245,7 +3245,10 @@ switched by `CB_NATS_HOMES` (RT-6.36), owner and presence (RT-6.37) and the
 crown (RT-6.38) over NATS; after 0.97.0 the login service's attestation of
 owner and trust list (RT-6.41). Phase 1 built in part, after 0.103.0: the
 fault-run rig (`testrig/`) runs against the bus over NATS and hard-stops the
-coordinator (below, phase 1). Not built: the central adapter and the
+coordinator (below, phase 1); it, the MCP server's and the console's live NATS
+tests take the nats-server from `CB_NATS_SERVER` and run with `CB_TEST_NATS=1`
+alone since 0.113.0 (`MM_NATS_SERVER` and `MM_TEST_NATS` were read until 0.112.0,
+#356). Not built: the central adapter and the
 shutdown of the registrar, the pod path (point 8), role addressing, files
 and DMs over NATS, the visibility setting, the signed human-origin events
 and `MM_BUS_SIGNER_KEYS`. Amended on 2026-11-26 by the owner's one operating

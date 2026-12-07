@@ -1,6 +1,6 @@
 """#588: the taker of a handover holds the crown from the release on (RT-6.6, RT-6.38 step 12).
 
-Three sessions over a real nats-server (MM_TEST_NATS=1, CB_NATS_SERVER), each with its own
+Three sessions over a real nats-server (CB_TEST_NATS=1, CB_NATS_SERVER), each with its own
 NatsPort and bus, peers by their login records (plan B piece 4, as test_planb_piece4.py's real
 server test): H holds the crown, C claimed after H, B claimed last (C is older in the claim
 order than B). H releases to B: release(to=B), a plain release after a HANDOVER naming B, or a

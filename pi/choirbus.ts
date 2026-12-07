@@ -195,15 +195,11 @@ function real(dir: string): string | null {
 // step 2; the name as cb_bus_file in cli/choirbus-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
-// The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
-// release writes (STATE_DIR_NAME): a server of a release that writes `choirbus` is found as well
-// as one that writes `mm-agent-bus`, which is read until 0.113.0. Each folder counts
-// only as a real directory of this user; the one this release writes may be open to the group (a
-// shell's `mkdir -p` under umask 002 makes it 0775: session_file.written_dir_problem), every other
-// one must be closed to group and others (session_file.other_state_dirs). Where several hold the
-// file, the newer by mtime in whole seconds, a tie going to the newer name (cb_state_pick, the
-// same rule).
-export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
+// The state folder (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME): `choirbus` alone since
+// 0.113.0; `mm-agent-bus`, written before 0.111.0, was read until 0.112.0. It counts only as a real
+// directory of this user, which may be open to the group (a shell's `mkdir -p` under umask 002
+// makes it 0775: session_file.written_dir_problem).
+export const STATE_NAMES = ["choirbus"]
 export const STATE_NAME = "choirbus"
 
 const trustedDir = (dir: string, mask: number): boolean => {
@@ -594,7 +590,8 @@ export const COORDINATION = 2
 export const CHARS_PER_TOKEN = 4
 export type Shares = [number, number, number]
 const CATS = [TASK, OVERHEAD, COORDINATION]
-// The bus's MCP server keys; a release after the rename to Choirbus (#356) runs under `choirbus`.
+// The bus's MCP server keys, for the count of a session's turns, also old ones: `ai-agent-bus`
+// (before 0.111.0) and `mattermost-agent-bus` (before 0.96.0) stay here alone (#356's last step).
 const BUS_KEYS = ["ai-agent-bus", "mattermost-agent-bus", "choirbus"]
 // a2a.WORDS; HELLO, IDLE and BYE are overhead (overhead.OVERHEAD_WORDS).
 const BUS_WORDS = new Set(["TASK", "DELEGATE", "ACK", "PROGRESS", "BLOCKED", "WAITING", "RESULT", "DONE", "NO",
@@ -622,7 +619,8 @@ export function busTool(name: string): string | null {
 }
 const isBus = (name: string) => busTool(name) !== null
 // pi's read tool on the bus skill's folder (relative or absolute).
-// The skill's folder under its name and under its name before the rename to Choirbus (#356).
+// The skill's folder under its name and, for the count of old sessions, its name before the
+// rename to Choirbus (#356).
 const SKILL_PATH = new RegExp(`(^|[/\\\\])skills[/\\\\](${SKILL}|ai-agent-bus)[/\\\\]`)
 export const isWait = (name: string) => busTool(name) === "wait_for_events"
 
@@ -739,7 +737,7 @@ export class Segments {
 }
 
 // The extension's own custom messages: SERVER, and the name before the rename to Choirbus (#356)
-// in a session an earlier release wrote.
+// in a session an earlier release wrote: that session's history, not a setting, so it stays.
 const OWN_TYPES = new Set([SERVER, "ai-agent-bus"])
 
 const anyUsage = (u: any) => !!u && [u.input, u.output, u.cacheRead, u.cacheWrite].some((x) => Number(x) > 0)

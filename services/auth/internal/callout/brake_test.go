@@ -41,14 +41,6 @@ func setBrake(t *testing.T, path, text string) {
 	}
 }
 
-// byName turns the brake's old key, today's username, on or off for one test.
-func byName(t *testing.T, on bool) {
-	t.Helper()
-	was := holdsByName.Load()
-	holdsByName.Store(on)
-	t.Cleanup(func() { holdsByName.Store(was) })
-}
-
 // RT-6.39 step 4: "sub:" lines compare as they are, other lines as anchors in
 // lower case; a line that is neither is reported with its number once per
 // reading and holds nobody; a missing file stops everyone.
@@ -58,35 +50,31 @@ func TestTheBrakeReadsSubsAndAnchors(t *testing.T) {
 	var warned []int
 	b := NewBrake(path, func(n int, _ string) { warned = append(warned, n) })
 	for range 2 {
-		if by := b.Holds("0b6f-AB_c=", "", ""); by != BySub {
+		if by := b.Holds("0b6f-AB_c=", ""); by != BySub {
 			t.Errorf("the sub: %q", by)
 		}
 	}
-	if by := b.Holds("0B6F-ab_c=", "", ""); by != "" {
+	if by := b.Holds("0B6F-ab_c=", ""); by != "" {
 		t.Errorf("a sub in another case held: %q", by)
 	}
-	if by := b.Holds("", "ALICE", ""); by != ByAnchor {
+	if by := b.Holds("", "ALICE"); by != ByAnchor {
 		t.Errorf("the anchor: %q", by)
 	}
 	if !slices.Equal(warned, []int{4, 5, 6, 8}) {
 		t.Errorf("warned about lines %v, want 4, 5, 6 and 8, once", warned)
 	}
-	byName(t, true)
-	if by := b.Holds("sub-other", "other", "alice"); by != ByName {
-		t.Errorf("today's username, while the old key counts: %q", by)
-	}
-	byName(t, false)
-	if by := b.Holds("sub-other", "other", "alice"); by != "" {
-		t.Errorf("today's username held after the old key: %q", by)
+	// today's username is no key since 0.113.0 (#356): only the sub and the anchor hold
+	if by := b.Holds("sub-other", "other"); by != "" {
+		t.Errorf("an identity held without its sub or anchor: %q", by)
 	}
 	if !b.Keyed() || b.Stopped() != nil {
 		t.Errorf("keyed %v, stopped %v", b.Keyed(), b.Stopped())
 	}
-	if off := NewBrake("", nil); off.Keyed() || off.Holds("x", "x", "x") != "" || off.Stopped() != nil {
+	if off := NewBrake("", nil); off.Keyed() || off.Holds("x", "x") != "" || off.Stopped() != nil {
 		t.Error("a brake without a file holds")
 	}
 	_ = os.Remove(path)
-	if b.Stopped() != ErrStopped || b.Holds("", "", "") != ByAll || !b.Keyed() {
+	if b.Stopped() != ErrStopped || b.Holds("", "") != ByAll || !b.Keyed() {
 		t.Error("a missing brake file does not stop everyone")
 	}
 }
@@ -129,7 +117,6 @@ func TestTheBrakeHoldsAnIdentityAcrossARename(t *testing.T) {
 	if err := renamed(); err != nil {
 		t.Fatalf("renamed, without the brake: %v", err)
 	}
-	byName(t, false)
 	for _, c := range []struct{ line, by string }{{"alice\n", ByAnchor}, {"sub:sub-alice\n", BySub}} {
 		setBrake(t, l.brake, c.line)
 		if renamed() == nil {
@@ -141,44 +128,22 @@ func TestTheBrakeHoldsAnIdentityAcrossARename(t *testing.T) {
 	}
 	setBrake(t, l.brake, "alice2\n")
 	if err := renamed(); err != nil {
-		t.Fatalf("held by the new username after the old key: %v", err)
-	}
-	byName(t, true)
-	if renamed() == nil {
-		t.Fatal("not held by today's username while the old key counts")
-	}
-	logs := l.logs.String()
-	if !strings.Contains(logs, "held by the username alone") || !strings.Contains(logs, `"anchor":"alice"`) ||
-		!strings.Contains(logs, `"line":"sub:sub-alice"`) {
-		t.Errorf("the hold by name alone is not logged with the anchor and the line: %s", logs)
+		t.Fatalf("held by the new username, which is no key since 0.113.0: %v", err)
 	}
 }
 
-// RT-6.39 step 4: a new identity whose free username a line holds is refused
-// before anything is written while the old key counts; once it is gone, its
-// first anchor is written (the name was free) and then held.
-func TestABrakedNewIdentityIsRefusedBeforeAnythingIsWritten(t *testing.T) {
+// RT-6.39 step 4 (#336, since 0.113.0): a new identity whose free username a line
+// holds gets that name as its first anchor and is then held by it, before
+// anything else of the login is written; its username alone holds nothing.
+func TestABrakedNewIdentityIsHeldByItsFirstAnchor(t *testing.T) {
 	l, dir := directoryLab(t)
 	if err := dir.MarkImported(ctx5(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"dave", "erin"} {
-		l.chat.Users[n] = token.User{Username: n, ID: testrealm.ChatID(n), AuthKnown: true,
-			AuthService: token.OpenIDService, AuthData: "sub-" + n}
-		l.chat.Channels[n] = []string{"home"}
-	}
-	setBrake(t, l.brake, "dave\nerin\n")
-	byName(t, true)
-	if _, err := l.connect("dave", l.realm.Token("dave", nil), Hello{Home: "home"}, nil); err == nil {
-		t.Fatal("dave connected")
-	}
-	if _, _, ok, err := dir.Identity(ctx5(t), "sub-dave"); err != nil || ok {
-		t.Fatalf("dave's identity written before the refusal: %v %v", ok, err)
-	}
-	if !strings.Contains(l.logs.String(), "a new identity, whose first anchor is this name when it is free") {
-		t.Errorf("the hold of a new identity by its name does not say so: %s", l.logs.String())
-	}
-	byName(t, false)
+	l.chat.Users["erin"] = token.User{Username: "erin", ID: testrealm.ChatID("erin"), AuthKnown: true,
+		AuthService: token.OpenIDService, AuthData: "sub-erin"}
+	l.chat.Channels["erin"] = []string{"home"}
+	setBrake(t, l.brake, "erin\n")
 	if _, err := l.connect("erin", l.realm.Token("erin", nil), Hello{Home: "home"}, nil); err == nil {
 		t.Fatal("erin connected")
 	}
@@ -188,6 +153,9 @@ func TestABrakedNewIdentityIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	if !strings.Contains(l.logs.String(), `"by":"anchor","owner":"erin","sub":"sub-erin","anchor":"erin"`) {
 		t.Errorf("erin's hold by her first anchor not logged: %s", l.logs.String())
 	}
+	if strings.Contains(l.logs.String(), `"by":"name"`) {
+		t.Errorf("a hold by the username: %s", l.logs.String())
+	}
 }
 
 // RT-6.35 step 5: an agent's consumers carry its anchor and `sub`, and the
@@ -196,7 +164,6 @@ func TestABrakedNewIdentityIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 func TestTheBrakeSweepsByIdentity(t *testing.T) {
 	c := newConsumerLab(t, func(cfg *consumers.Config) { cfg.BrakeInterval = 50 * time.Millisecond })
 	c.setup()
-	byName(t, false)
 	alice, err := c.login("alice", newHost(), Hello{Home: "home"})
 	if err != nil {
 		t.Fatal(err)
@@ -294,20 +261,10 @@ func TestTheBrakeHoldsAConsoleLogin(t *testing.T) {
 		_, err := c.operator(c.consoleToken("ann", nil), newHost())
 		return err
 	}
-	byName(t, false)
-	setBrake(t, c.brake, "ann\n") // her username, not her anchor
+	setBrake(t, c.brake, "ann\n") // her username, not her anchor: no key since 0.113.0
 	if err := login(); err != nil {
-		t.Fatalf("held by the username after the old key: %v", err)
+		t.Fatalf("held by the username: %v", err)
 	}
-	byName(t, true)
-	if login() == nil {
-		t.Fatal("not held by today's username while the old key counts")
-	}
-	if logs := c.logs.String(); !strings.Contains(logs, "held by the username alone") ||
-		!strings.Contains(logs, `"anchor":"ann.k","line":"sub:sub-ann"`) {
-		t.Errorf("the console's hold by name alone is not logged with the anchor and the line: %s", logs)
-	}
-	byName(t, false)
 	for _, line := range []string{"ann.k\n", "sub:sub-ann\n"} {
 		setBrake(t, c.brake, line)
 		if login() == nil {
