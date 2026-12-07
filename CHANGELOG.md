@@ -42,6 +42,16 @@ with "Show all asks".
 
 ### Fixed
 
+- **An ask's copy in Mattermost never loses its question** (#621). The bridge left a card out
+  whole when it broke a rule, and three more ways left it out without a log line, so the copy
+  showed only `🙋 @<person>`. Now a card over 16 000 characters is fitted (the debug card after
+  it goes first, then the longest texts are cut, marked ` … (cut)`); a card the bridge cannot
+  take is replaced by one holding only its question; the debug card's own text, which made
+  every ask with debug on lose its card, is taken; and every copy without its card is logged
+  with the post's id and why. A queued ask is posted exactly as a direct one, now tested.
+- **The console answer's note names the chosen answer** (#654). `answered in the console by
+  @<person>: ok (go) at …` instead of `go`: the bridge keeps an ask's own alternatives with its
+  copy and maps `go`/`no` and `A` to `D` to their text; an ask copied before keeps the choice alone.
 - **`bus_info` without a bot shows the home's records, and an agent that skipped `announce` is
   reminded** (#672, #665). A session without a Mattermost bot, every session over NATS, now
   shows `ask_mode`, `mandate`, `debug` and `mandate_holds` with their `why`, as one with a bot

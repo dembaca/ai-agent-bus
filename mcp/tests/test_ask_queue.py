@@ -172,6 +172,27 @@ async def test_a_queued_ask_keeps_its_lines_like_a_direct_one(bus):
 
 
 @pytest.mark.asyncio
+async def test_a_queued_ask_posts_exactly_as_a_direct_one(bus):
+    """#621: a dequeued ask is the direct ask's post: top-level, the same text and card
+    (its props with the ask's kind, which the NATS port turns into ask_card), and its
+    thread linked from root_id by a pointer of its own, never posted as a reply there."""
+    fields = dict(need="Quality goals: keep the four as listed?", context="See the list.",
+                  recommendation="Yes.", decision="Keep the four", where="#600", blocking=True,
+                  answers=["go", "no-go"], root_id="t" * 26)
+    first = await _ask(**fields)
+    direct = [p for p in bus.posted if p["props"].get("a2a", {}).get("kind") == a2a.ASK]
+    out = await _ask(**fields)
+    assert out["queued"] is True
+    await server.resolve_ask(first["ask"])
+    asked = [p for p in bus.posted if p["props"].get("a2a", {}).get("kind") == a2a.ASK]
+    assert len(direct) == 1 and len(asked) == 2
+    assert asked[1]["root_id"] in (None, "") and asked[1]["message"] == direct[0]["message"]
+    assert asked[1]["props"] == direct[0]["props"]
+    links = [p for p in bus.posted if p["props"].get("a2a", {}).get("kind") == a2a.ASK_LINK]
+    assert [p["root_id"] for p in links] == ["t" * 26, "t" * 26]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("by", ["reaction", "reply"])
 async def test_an_answer_on_the_bus_posts_the_next_on_the_heartbeat(bus, by):
     first = await _ask(need="Merge #61?")

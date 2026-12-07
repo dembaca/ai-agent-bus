@@ -209,7 +209,6 @@
   "services/bridge/internal/inbound/inbound.go::reaction": [18],
   "services/bridge/internal/message/message.go::Decode": [43],
   "services/bridge/internal/message/message.go::noDuplicateKeys": [20],
-  "services/bridge/internal/mirror/ask.go::ask": [16],
   "services/bridge/internal/mirror/files.go::copyFiles": [17],
   "services/bridge/internal/mirror/mirror.go::Handle": [43],
   "services/bridge/internal/permission/permission.go::prompt": [16],
