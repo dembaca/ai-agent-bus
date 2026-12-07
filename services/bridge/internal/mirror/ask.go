@@ -197,6 +197,33 @@ func (m *Mirror) askKind(msg message.Msg) string {
 	return ""
 }
 
+// askAnswers are an ask's own alternatives (ask_answers, a JSON list of texts) for its
+// Store entry (#654): two to four, each neutralised for the bridge's own note before it
+// is kept (one line, links checked, no sender mark, no mention: a sender's text must not
+// forge a second note line, a misleading link or the mark) and cut to maxAnswerText
+// characters; none for any other post or a list that is not one.
+func (m *Mirror) askAnswers(msg message.Msg) []string {
+	raw, ok := msg.Props[m.Prefix+askAnswers].(string)
+	if !ok || m.askKind(msg) != "ask" {
+		return nil
+	}
+	var got []string
+	if json.Unmarshal([]byte(raw), &got) != nil || len(got) < 2 || len(got) > 4 {
+		return nil
+	}
+	for i, s := range got {
+		s = DefuseMentions(unmark(linkguard.Guard(strings.Join(strings.Fields(s), " "))))
+		if r := []rune(s); len(r) > maxAnswerText {
+			s = string(r[:maxAnswerText])
+		}
+		got[i] = s
+	}
+	return got
+}
+
+// maxAnswerText bounds one kept answer text: the note names it, nothing more.
+const maxAnswerText = 200
+
 // withoutAsk is props without the ask's own keys, which the bridge reads
 // itself and never passes through.
 func (m *Mirror) withoutAsk(props map[string]any) map[string]any {
@@ -227,18 +254,14 @@ func (m *Mirror) ask(ctx context.Context, sender, msgID string, msg message.Msg)
 	text, props := msg.Text, msg.Props
 	kind := m.askKind(msg)
 	if kind == "" {
+		if _, ok := props[m.Prefix+askCard]; ok {
+			m.cardSkipped(msgID, "the post is no top-level ask (its kind, or it has a root)")
+		}
 		return "", nil, nil
 	}
 	var cards []any
 	if kind == "ask" {
-		if raw, ok := props[m.Prefix+askCard].(string); ok {
-			got, err := Card(raw)
-			if err != nil {
-				m.Log.Warn("bridge: an ask's card is left out", "home", m.Home, "error", err)
-			} else {
-				cards = got
-			}
-		}
+		cards = m.askCards(msgID, props)
 	}
 	name, _ := props[m.Prefix+askTo].(string)
 	name = strings.ToLower(name)
@@ -271,6 +294,70 @@ func (m *Mirror) ask(ctx context.Context, sender, msgID string, msg message.Msg)
 		return "", cards, nil
 	}
 	return name, cards, nil
+}
+
+// askCards is the copy's attachments from an ask's card (Card), or the stand-in
+// holding its question when the bridge cannot take it (TitleCard, #621); logged
+// whenever the card is left out.
+func (m *Mirror) askCards(msgID string, props map[string]any) []any {
+	raw, ok := props[m.Prefix+askCard].(string)
+	if !ok {
+		m.cardSkipped(msgID, "the ask carries no card")
+		return nil
+	}
+	got, err := Card(raw)
+	if err != nil {
+		// #621: the copy keeps the question all the same, as a card of its own
+		cards := TitleCard(raw)
+		m.Log.Warn("bridge: an ask's card is left out", "home", m.Home, "post", msgID,
+			"error", err, "question_kept", cards != nil)
+		return cards
+	}
+	return got
+}
+
+// cardOff logs a post that carries an ask's card where the copy takes none because
+// asks are off in the home (#621); asks says the copy reads them.
+func (m *Mirror) cardOff(asks bool, natsID string, msg message.Msg) {
+	if _, ok := msg.Props[m.Prefix+askCard]; ok && !asks && msg.Kind == message.Post {
+		m.cardSkipped(natsID, "asks are off in this home (plan B piece 6)")
+	}
+}
+
+// maxQuestionLine bounds the question the copy's text repeats.
+const maxQuestionLine = 300
+
+// questionLine is an ask's text with its question after the mention on the first line,
+// `🙋 @dembaca — <question>` (#621): Mattermost's search and a mention's notification
+// read only a post's text, never its card, so a question only in the card could not be
+// found. The question is the card's title as the copy shows it (neutralised by Card or
+// TitleCard), cut to maxQuestionLine; the text as it is for a reminder, a card without
+// a title, or a first line that holds the question already.
+func (m *Mirror) questionLine(msg message.Msg, text string, cards []any) string {
+	if m.askKind(msg) != "ask" || len(cards) == 0 {
+		return text
+	}
+	c, _ := cards[0].(map[string]any)
+	q, _ := c["title"].(string)
+	// the text is neutralised again when posted: the title's own defusing would double
+	q = strings.Join(strings.Fields(strings.ReplaceAll(q, "\u200b", "")), " ")
+	first, rest, _ := strings.Cut(text, "\n")
+	if q == "" || strings.Contains(first, q) {
+		return text
+	}
+	if r := []rune(q); len(r) > maxQuestionLine {
+		q = string(r[:maxQuestionLine]) + "…"
+	}
+	if rest != "" {
+		rest = "\n" + rest
+	}
+	return first + " — " + q + rest
+}
+
+// cardSkipped logs an ask's card the copy goes without for a reason Card does not
+// give (#621): before, such a copy showed only the mention, with nothing in the log.
+func (m *Mirror) cardSkipped(natsID, why string) {
+	m.Log.Warn("bridge: an ask's card is left out", "home", m.Home, "post", natsID, "why", why)
 }
 
 // transient says whether a failed lookup may succeed when tried again: a
@@ -353,6 +440,7 @@ type card struct {
 	Color    string      `json:"color"`
 	Fallback string      `json:"fallback"`
 	Title    string      `json:"title"`
+	Text     string      `json:"text"` // the debug card's body (RT-6.31 step 5): an ask's has none
 	Fields   []cardField `json:"fields"`
 }
 
@@ -361,7 +449,8 @@ type card struct {
 // optional title and at most maxCardFields fields of a title, a value and
 // short; no other key. Every text is neutralised as a post's is (no
 // mention, no sender mark), and all of them together hold at most MaxCard
-// characters. The result is the attachments prop of the copy.
+// characters: a longer one loses its debug card first, then its longest texts
+// are cut (fitCard, #621). The result is the attachments prop of the copy.
 func Card(raw string) ([]any, error) {
 	if !utf8.ValidString(raw) {
 		return nil, errors.New("the card is not valid UTF-8")
@@ -378,6 +467,66 @@ func Card(raw string) ([]any, error) {
 	if len(cards) == 0 || len(cards) > 2 {
 		return nil, errors.New("one or two cards")
 	}
+	for _, c := range cards {
+		if !cardColors[c.Color] {
+			return nil, errors.New("a card's colour is not an ask's")
+		}
+		if len(c.Fields) > maxCardFields {
+			return nil, errors.New("too many fields")
+		}
+	}
+	return fitCard(cards)
+}
+
+// cutMark ends a text the bridge cut to fit a card into MaxCard.
+const cutMark = " … (cut)"
+
+// fitCard is the copy's cards within MaxCard (#621): as they are when they fit; else
+// without the debug card after the ask's; else with the longest of the ask card's
+// texts cut, marked cutMark, until they fit. Never the ask's card dropped for its
+// length: a copy without it would show only the mention, and the question is lost.
+func fitCard(cards []card) ([]any, error) {
+	for range 64 {
+		out, total := cleanCards(cards)
+		if total <= MaxCard {
+			return out, nil
+		}
+		if len(cards) == 2 {
+			cards = cards[:1]
+			continue
+		}
+		s := longestText(&cards[0])
+		n := utf8.RuneCountInString(*s)
+		keep := n - (total - MaxCard) - utf8.RuneCountInString(cutMark)
+		if keep < 0 || n <= utf8.RuneCountInString(cutMark) {
+			// the longest text is a stub: what is too long is the many short ones
+			return nil, errors.New("the card is too long")
+		}
+		*s = string([]rune(*s)[:keep]) + cutMark
+	}
+	return nil, errors.New("the card is too long")
+}
+
+// longestText is the longest of a card's texts a person reads at length: its
+// title, its fallback, its text and its fields' values (the field titles are the server's own).
+func longestText(c *card) *string {
+	best := &c.Title
+	for _, s := range []*string{&c.Fallback, &c.Text} {
+		if utf8.RuneCountInString(*s) > utf8.RuneCountInString(*best) {
+			best = s
+		}
+	}
+	for i := range c.Fields {
+		if s := &c.Fields[i].Value; utf8.RuneCountInString(*s) > utf8.RuneCountInString(*best) {
+			best = s
+		}
+	}
+	return best
+}
+
+// cleanCards are the cards as the copy's attachments, each text neutralised as a
+// post's is (no mention, no sender mark), and how many characters they hold.
+func cleanCards(cards []card) ([]any, int) {
 	total := 0
 	clean := func(s string) string {
 		s = linkguard.Guard(s) // RT-6.15 step 4 (#627): a card's link is checked like a post's
@@ -386,12 +535,6 @@ func Card(raw string) ([]any, error) {
 	}
 	out := make([]any, 0, len(cards))
 	for _, c := range cards {
-		if !cardColors[c.Color] {
-			return nil, errors.New("a card's colour is not an ask's")
-		}
-		if len(c.Fields) > maxCardFields {
-			return nil, errors.New("too many fields")
-		}
 		fields := make([]any, 0, len(c.Fields))
 		for _, f := range c.Fields {
 			fields = append(fields, map[string]any{"title": clean(f.Title), "value": clean(f.Value), "short": f.Short})
@@ -400,10 +543,40 @@ func Card(raw string) ([]any, error) {
 		if c.Title != "" {
 			a["title"] = clean(c.Title)
 		}
+		if c.Text != "" {
+			a["text"] = clean(c.Text)
+		}
 		out = append(out, a)
 	}
-	if total > MaxCard {
-		return nil, errors.New("the card is too long")
+	return out, total
+}
+
+// maxTitleCard bounds the question the stand-in card carries.
+const maxTitleCard = 2000
+
+// TitleCard is the stand-in for an ask's card the bridge cannot take (#621): one amber
+// card with only the question, its title or else its fallback, neutralised as a
+// post's text is, so the copy never shows the mention alone; nil when the raw text
+// names neither.
+func TitleCard(raw string) []any {
+	var cards []struct {
+		Title    any `json:"title"`
+		Fallback any `json:"fallback"`
 	}
-	return out, nil
+	if !utf8.ValidString(raw) || json.Unmarshal([]byte(raw), &cards) != nil {
+		return nil
+	}
+	for _, c := range cards {
+		for _, v := range []any{c.Title, c.Fallback} {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				if r := []rune(s); len(r) > maxTitleCard {
+					s = string(r[:maxTitleCard]) + cutMark
+				}
+				s = DefuseMentions(unmark(linkguard.Guard(s)))
+				return []any{map[string]any{"color": "#e8a317", "fallback": s, "title": s}}
+			}
+		}
+		break // the first card is the ask's own
+	}
+	return nil
 }
