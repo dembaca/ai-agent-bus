@@ -28,6 +28,18 @@ panel's opened the agent. The address is `?view=asks&agent=<asker>&ask=<id>`, so
 a shared link opens the same. An ask no longer in the operator's view gets a short note there
 with "Show all asks".
 
+### Fixed
+
+- **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
+  #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone
+  but the human: no wake for the 👑, nor for the task thread's starter, and no stop-hook
+  block for an answer; a ❓ question to the 👑 still wakes it. The stall alarm leaves out an
+  ask whose 24 h are over and whose agent is gone, counts a live agent known by its NATS name
+  as present, and sees the ✅ `resolve_ask` sets from a session without a bot. `resolve_ask`
+  on another agent's ask says `own: false`, and refuses, with the reason, a Mattermost id
+  from before the home went over NATS that is not its own open ask, instead of answering as if
+  it had closed it.
+
 **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
 
 **The bridge runs the link guard on everything it mirrors:** a NATS client that skips the MCP server's guard can no longer put a link that is not what it shows into Mattermost; the mirror writes it out as label plus full ASCII URL, as the MCP server does (RT-6.15 step 4, #627, #606). It covers posts and replies under any bot, an ask's card, relayed DMs and permission prompts, and runs before the bridge links post ids, so its own permalinks stay. Both guards run the same cases (`tests/vectors/links.json`); the bridge makes a host name ASCII with `golang.org/x/net/idna` (a new dependency, v0.63.0). Also fixed in both guards: a destination like `(<x)` that opens an angle bracket and never closes it keeps its `<` (written `%3C`) instead of losing its first and last character. Both guards are linear on hostile input: a 64 KiB text of `[a](` repeated, of backticks or of backslashes took seconds to minutes in the MCP server and up to seconds in the bridge, and now takes milliseconds on both; where a label has several ends, both take the one the pattern's backtracking tried first (the first `]` behind an even number of backslashes, else the last behind an odd number), so a text with `\\]` may now read differently on the bridge than before. Reference-link usages gain at most 16 384 characters per text in both guards (a long definition used thousands of times would grow the output quadratically in the bridge's memory); past it a usage is its label and `(link removed)`.
