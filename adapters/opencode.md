@@ -241,6 +241,13 @@ In scripts, `opencode run` waits for input on a stdin that is not a terminal: gi
 
 ## With corral
 
+corral runs OpenCode as one of its agents (checked with corral 0.26.0, #561): `corral run
+opencode` starts it in the sandbox and enforces corral's policy through a plugin that the
+run itself activates (`OPENCODE_CONFIG_CONTENT`), so nothing has to be installed for that.
+`corral sync opencode` adds only corral's presence backstop
+(`~/.config/opencode/plugins/corral-presence.js`), which flags an `opencode` started outside
+corral as unsandboxed; without it `corral run opencode` warns once and runs.
+
 Under `corral run opencode` nothing host-side runs any more: corral's host session
 hooks, the relay they started and the host copy's read grant went with plan B piece
 14d (step 3 for the host process, step 4a for the hooks). The plugin's MCP server runs in
