@@ -81,6 +81,14 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     for name in _BUS_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # And a HOME of its own: a test that hands a store an environment without XDG_STATE_HOME
+    # (or reads ~ itself) must never reach the real home, which every session of this host
+    # shares (#356: twice a keystore test or check wrote the real login store).
+    # Beside the test's own directory, not in it: a workspace above the home is too broad
+    # (session_file.too_broad), and tests use tmp_path as their workspace.
+    home = tmp_path.parent / f"{tmp_path.name}.home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
     # Each test sees the "can go" warning of an old name afresh.
     monkeypatch.setattr(config, "_warned", set())
     # Only the host process of a keyless session sets it (RT-6.18).
