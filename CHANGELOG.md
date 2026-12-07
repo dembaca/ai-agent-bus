@@ -64,6 +64,11 @@ with "Show all asks".
 - **`coordinator("tasks")` agrees with the stall check on old asks** (#520). An ask whose 24 h are
   over and whose agent is gone is left out of the tasks view and the overview, as the 👑's stall
   check already did since #651, and counted as `gone_asks`.
+- **An Intel Mac needs Rust for the first start, and the docs say so** (#642). `cryptography`, a
+  dependency of the MCP server, ships no wheel for macOS x86_64, so uv builds it there from
+  source. The quick start, the harness matrix and the README say it (the owner's choice over
+  pinning an older version). The test of the Python range now checks every supported platform
+  on its own and names this gap.
 
 - **The login link in a cloud session reaches the human** (#670, RT-6.34). Where the person
   sees only the agent's replies (Claude Code on the web, OpenCode without its TUI), the skill,

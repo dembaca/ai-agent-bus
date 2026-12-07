@@ -102,7 +102,8 @@ check holds to the installed one) and takes the skill from the package.
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
 --require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
 with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a virtual
-environment (`uv python install 3.13` installs one), network to
+environment (`uv python install 3.13` installs one; an Intel Mac also needs Rust,
+[an Intel Mac needs Rust](../docs/arc42/07-deployment-view.md#an-intel-mac-needs-rust)), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
 environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
 delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
