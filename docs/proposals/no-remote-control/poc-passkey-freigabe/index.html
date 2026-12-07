@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PoC: Freigaben mit Passkey</title>
+<style>
+  :root { --bg:#f6f5f1; --card:#fff; --ink:#1c1b19; --mute:#6b675f; --line:#dcd8cf; --ok:#1d6b3a; --no:#a12a22; --acc:#2a4d8f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#191816; --card:#24221f; --ink:#ece9e2; --mute:#a39e93; --line:#3a3732; --ok:#6fcf8e; --no:#f08a80; --acc:#8fb0f0; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; } h2 { font-size: 1.1rem; margin: 0 0 8px; }
+  p { margin: 0 0 10px; } .mute { color: var(--mute); font-size: .92rem; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-top:16px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--acc); background: var(--acc); color: #fff; cursor: pointer; margin: 4px 6px 4px 0; }
+  button.alt { background: transparent; color: var(--acc); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .ask { border-top: 1px solid var(--line); padding: 12px 0; } .ask:first-of-type { border-top: 0; }
+  .tag { display:inline-block; font-size:.8rem; padding:1px 8px; border-radius:99px; border:1px solid var(--line); margin-left:6px; }
+  code, pre { font: 13px/1.45 ui-monospace, Menlo, monospace; }
+  pre { background: var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; overflow-x:auto; margin:8px 0 0; white-space: pre-wrap; word-break: break-word; }
+  #log div { padding: 6px 0; border-top: 1px solid var(--line); } #log div:first-child { border-top: 0; }
+  .ok { color: var(--ok); font-weight: 600; } .no { color: var(--no); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Freigaben mit Passkey</h1>
+  <p class="mute">Ein Versuch, kein Entwurf für den Einbau. Diese Seite spielt die Konsole. Das Prüfprogramm im Terminal spielt den Rechner, auf dem der Agent läuft: Es vertraut nur dem angehefteten Schlüssel, nicht dieser Seite.</p>
+
+  <section>
+    <h2>1. Selten: Schlüssel anlegen und am Rechner anheften</h2>
+    <p>Einmal je Person und Rechner. Danach vergleichst du den Fingerabdruck hier mit dem im Terminal.</p>
+    <button id="register">Passkey anlegen und anheften</button>
+    <p id="pinned" class="mute">Noch kein Schlüssel angeheftet.</p>
+  </section>
+
+  <section>
+    <h2>2. Der Mittelweg: einmal am Tag den Sitzungsschlüssel beglaubigen</h2>
+    <p>Eine Geste. Danach sind Freigaben niedriger und mittlerer Klasse ein Klick ohne Systemdialog, acht Stunden lang. Der Schlüssel lebt nur in diesem Tab.</p>
+    <button id="delegate" disabled>Sitzungsschlüssel für heute beglaubigen</button>
+    <p id="delegated" class="mute">Kein Sitzungsschlüssel.</p>
+  </section>
+
+  <section>
+    <h2>3. Häufig: Anfragen beantworten</h2>
+    <p class="mute">Signiert wird die typisierte Handlung, nicht der Text, den der Agent geschrieben hat.</p>
+    <div id="asks"></div>
+  </section>
+
+  <section>
+    <h2>4. Was passiert, wenn jemand dazwischen fälscht</h2>
+    <p>Beide Versuche nutzen die Anfrage zum Merge.</p>
+    <button class="alt" id="forge" disabled>Überbringer ändert die Freigabe nach dem Signieren</button>
+    <button class="alt" id="mislead" disabled>Seite zeigt den Merge an, lässt aber die Installation signieren</button>
+    <p class="mute">Der erste Versuch zeigt, wovor die Signatur schützt (Bridge, Login-Dienst, Chat). Der zweite zeigt, wovor sie nicht schützt: Eine übernommene Seite bekommt deine Geste für etwas anderes. Der Rechner führt dann aus, was signiert wurde.</p>
+  </section>
+
+  <section>
+    <h2>Urteile des Rechners</h2>
+    <div id="log"><div class="mute">Noch nichts.</div></div>
+  </section>
+</main>
+
+<script type="module">
+import { canon, b64u, unb64u, utf8 } from "/canon.mjs";
+
+const $ = (id) => document.getElementById(id);
+const state = { credentialId: null, session: null, asks: [], sessionKey: null, delegation: null, delegationAssertion: null };
+const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+const nonce = () => b64u(crypto.getRandomValues(new Uint8Array(16)));
+const now = () => Math.floor(Date.now() / 1000);
+
+async function post(path, value) {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
+  return r.json();
+}
+
+function log(title, result, shown) {
+  const el = $("log");
+  if (el.firstElementChild?.classList.contains("mute")) el.innerHTML = "";
+  const row = document.createElement("div");
+  const verdict = result.ok
+    ? `<span class="ok">angenommen</span> (${result.how}): „${result.answer}" zu ${result.action.type} „${result.action.target}", ${result.action.scope}`
+    : `<span class="no">abgelehnt</span>: ${result.reason}`;
+  row.innerHTML = `<strong>${title}</strong><br>${verdict}` + (shown ? `<pre>${shown}</pre>` : "");
+  el.prepend(row);
+}
+
+// Eine Passkey-Signatur über ein Objekt: Herausforderung = Hashwert der eindeutigen Kodierung.
+async function passkeySign(object) {
+  const cred = await navigator.credentials.get({ publicKey: {
+    challenge: await sha256(utf8(canon(object))),
+    rpId: "localhost",
+    allowCredentials: [{ type: "public-key", id: unb64u(state.credentialId) }],
+    userVerification: "required",
+  } });
+  return {
+    authenticatorData: b64u(cred.response.authenticatorData),
+    clientDataJSON: b64u(cred.response.clientDataJSON),
+    signature: b64u(cred.response.signature),
+  };
+}
+
+function approvalFor(ask) {
+  return { v: 1, kind: "approval", ask_id: ask.id, session: state.session, action: ask.action,
+    answer: "ja", exp: now() + 300, nonce: nonce() };
+}
+
+async function answer(ask, mode) {
+  const approval = approvalFor(ask);
+  const shown = `signiert wird:\n${canon(approval)}`;
+  try {
+    if (mode === "gesture") {
+      const assertion = await passkeySign(approval);
+      log(`${ask.text} (Geste)`, await post("/verify", { approval, assertion }), shown);
+    } else {
+      const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, state.sessionKey.privateKey, utf8(canon(approval)));
+      log(`${ask.text} (ein Klick)`, await post("/verify", { approval, sessionSignature: b64u(sig),
+        delegation: state.delegation, delegationAssertion: state.delegationAssertion }), shown);
+    }
+  } catch (e) { log(ask.text, { ok: false, reason: `im Browser abgebrochen: ${e.message}` }); }
+}
+
+function renderAsks() {
+  $("asks").innerHTML = "";
+  for (const ask of state.asks) {
+    const div = document.createElement("div");
+    div.className = "ask";
+    div.innerHTML = `<strong>${ask.text}</strong><span class="tag">Klasse ${ask.action.class}</span>
+      <pre>${ask.action.type}: ${ask.action.target}\n${ask.action.scope}</pre>`;
+    const g = document.createElement("button");
+    g.textContent = "Ja, mit Geste"; g.disabled = !state.credentialId; g.onclick = () => answer(ask, "gesture");
+    const s = document.createElement("button");
+    s.textContent = "Ja, ein Klick"; s.className = "alt"; s.disabled = !state.delegation; s.onclick = () => answer(ask, "session");
+    div.append(g, s);
+    $("asks").append(div);
+  }
+  for (const id of ["delegate", "forge", "mislead"]) $(id).disabled = !state.credentialId;
+}
+
+$("register").onclick = async () => {
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { id: "localhost", name: "PoC Freigaben" },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "versuch", displayName: "Versuch" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+      attestation: "none",
+    } });
+    state.credentialId = b64u(cred.rawId);
+    const { fingerprint } = await post("/pin", { spki: b64u(cred.response.getPublicKey()) });
+    $("pinned").innerHTML = `Angeheftet. Fingerabdruck: <code>${fingerprint}</code>`;
+    renderAsks();
+  } catch (e) { $("pinned").textContent = `Abgebrochen: ${e.message}`; }
+};
+
+$("delegate").onclick = async () => {
+  try {
+    state.sessionKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    const spki = await crypto.subtle.exportKey("spki", state.sessionKey.publicKey);
+    const delegation = { v: 1, kind: "session-key", key: b64u(spki), iat: now(), exp: now() + 8 * 3600,
+      classes: ["niedrig", "mittel"], nonce: nonce() };
+    state.delegationAssertion = await passkeySign(delegation);
+    state.delegation = delegation;
+    $("delegated").textContent = `Beglaubigt bis ${new Date(delegation.exp * 1000).toLocaleTimeString()} für die Klassen niedrig und mittel.`;
+    renderAsks();
+  } catch (e) { $("delegated").textContent = `Abgebrochen: ${e.message}`; }
+};
+
+$("forge").onclick = async () => {
+  const merge = state.asks.find((a) => a.id === "ask-102");
+  const approval = approvalFor(merge);
+  try {
+    const assertion = await passkeySign(approval);
+    const forged = { ...approval, action: state.asks.find((a) => a.id === "ask-103").action, ask_id: "ask-103" };
+    log("Überbringer tauscht die Handlung nach dem Signieren", await post("/verify", { approval: forged, assertion }),
+      `signiert wurde:\n${canon(approval)}\n\nvorgelegt wird:\n${canon(forged)}`);
+  } catch (e) { log("Fälschung", { ok: false, reason: `im Browser abgebrochen: ${e.message}` }); }
+};
+
+$("mislead").onclick = async () => {
+  const merge = state.asks.find((a) => a.id === "ask-102");
+  const install = state.asks.find((a) => a.id === "ask-103");
+  const approval = approvalFor(install);
+  try {
+    alert(`Die Seite zeigt dir:\n\n${merge.text}\n\nGleich fragt der Systemdialog nach deiner Geste. Er nennt die Handlung nicht.`);
+    const assertion = await passkeySign(approval);
+    log("Seite zeigt den Merge, signiert die Installation", await post("/verify", { approval, assertion }),
+      `angezeigt wurde: ${merge.text}\n\nsigniert wurde:\n${canon(approval)}`);
+  } catch (e) { log("Täuschung", { ok: false, reason: `im Browser abgebrochen: ${e.message}` }); }
+};
+
+const start = await (await fetch("/asks")).json();
+state.session = start.session; state.asks = start.asks;
+renderAsks();
+</script>
+</body>
+</html>
