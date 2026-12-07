@@ -175,7 +175,7 @@
   "services/auth/internal/callout/theft.go::publishNotices": [16],
   "services/auth/internal/consumers/manager.go::ensureConsumer": [25],
   "services/auth/internal/consumers/stats.go::Update": [25],
-  "services/auth/internal/consumers/streams.go::checkStream": [30],
+  "services/auth/internal/consumers/streams.go::checkStream": [27],
   "services/auth/internal/dircli/dircli.go::check": [27],
   "services/auth/internal/dircli/dircli.go::checkAccount": [16],
   "services/auth/internal/dircli/dircli.go::command": [46],
