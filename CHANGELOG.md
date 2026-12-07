@@ -48,7 +48,14 @@ with "Show all asks".
   it goes first, then the longest texts are cut, marked ` … (cut)`); a card the bridge cannot
   take is replaced by one holding only its question; the debug card's own text, which made
   every ask with debug on lose its card, is taken; and every copy without its card is logged
-  with the post's id and why. A queued ask is posted exactly as a direct one, now tested.
+  with the post's id and why. The copy's text repeats the question after the mention
+  (`🙋 @dembaca — <question>`), so Mattermost's search and the mention's notification show it:
+  dembaca could not find an open ask whose question stood only in its card. The agent's own
+  post is unchanged. A queued ask is posted exactly as a direct one, now tested.
+- **The debug card over NATS on every post** (#608, RT-6.31 step 5). A post or reply that is
+  no ask sends its debug card as the prop `debug_card`, and the bridge shows it in grey under
+  its copy; before, only an ask's reached Mattermost. A bridge before 0.113.0 passes the prop
+  on unseen or, over its bound, drops that copy's own props: update the bridge first.
 - **The console answer's note names the chosen answer** (#654). `answered in the console by
   @<person>: ok (go) at …` instead of `go`: the bridge keeps an ask's own alternatives with its
   copy and maps `go`/`no` and `A` to `D` to their text; an ask copied before keeps the choice alone.

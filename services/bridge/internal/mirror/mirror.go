@@ -225,8 +225,10 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		}
 		m.logOutsider(ctx, cid, sender, keep)
 		in = m.withoutAsk(msg.Props)
+		text = m.questionLine(msg, text, cards)
 	}
 	m.cardOff(asks, id, msg)
+	cards = m.withDebugCard(cards, id, msg)
 	props := m.senderProps(in)
 	props[m.Prefix+"nats_id"] = id
 	props[m.Prefix+"shown_as"] = shown
@@ -497,7 +499,7 @@ func (m *Mirror) senderProps(in map[string]any) map[string]any {
 			continue
 		}
 		switch strings.TrimPrefix(k, m.Prefix) {
-		case "system", "nats_id", "shown_as", "nats_root":
+		case "system", "nats_id", "shown_as", "nats_root", debugCard:
 			continue
 		}
 		out[k] = v

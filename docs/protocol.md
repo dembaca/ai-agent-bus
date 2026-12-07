@@ -172,8 +172,11 @@ a NATS post on `<bus>.ch.<home>.<agent>` like any other, with three more props
 after the props prefix: `ask_card`, the card's attachments as JSON text,
 `ask_answers`, the alternatives as JSON text, and `ask_to`, the username its first
 line mentions; a reminder carries `ask_to` alone. The bridge posts the copy with the
-card and keeps that one mention when the username is an active person's account; the
-three props never reach Mattermost. People's answers come back as their events
+card and the card's question after the mention, and keeps that one mention when the
+username is an active person's account; the three props never reach Mattermost. A post
+that is no ask carries its debug card, if any, as `debug_card`, JSON text of the one grey
+card, which the bridge posts under its copy
+([arc42 §6.31 step 5](arc42/06-runtime-view.md#631-mcp-debug)). People's answers come back as their events
 (below), naming the ask by `root` and `ref`
 ([arc42 §6.11 step 7](arc42/06-runtime-view.md#611-asking-a-human)).
 

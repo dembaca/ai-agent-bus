@@ -320,6 +320,36 @@ func (m *Mirror) cardOff(asks bool, natsID string, msg message.Msg) {
 	}
 }
 
+// maxQuestionLine bounds the question the copy's text repeats.
+const maxQuestionLine = 300
+
+// questionLine is an ask's text with its question after the mention on the first line,
+// `🙋 @dembaca — <question>` (#621): Mattermost's search and a mention's notification
+// read only a post's text, never its card, so a question only in the card could not be
+// found. The question is the card's title as the copy shows it (neutralised by Card or
+// TitleCard), cut to maxQuestionLine; the text as it is for a reminder, a card without
+// a title, or a first line that holds the question already.
+func (m *Mirror) questionLine(msg message.Msg, text string, cards []any) string {
+	if m.askKind(msg) != "ask" || len(cards) == 0 {
+		return text
+	}
+	c, _ := cards[0].(map[string]any)
+	q, _ := c["title"].(string)
+	// the text is neutralised again when posted: the title's own defusing would double
+	q = strings.Join(strings.Fields(strings.ReplaceAll(q, "\u200b", "")), " ")
+	first, rest, _ := strings.Cut(text, "\n")
+	if q == "" || strings.Contains(first, q) {
+		return text
+	}
+	if r := []rune(q); len(r) > maxQuestionLine {
+		q = string(r[:maxQuestionLine]) + "…"
+	}
+	if rest != "" {
+		rest = "\n" + rest
+	}
+	return first + " — " + q + rest
+}
+
 // cardSkipped logs an ask's card the copy goes without for a reason Card does not
 // give (#621): before, such a copy showed only the mention, with nothing in the log.
 func (m *Mirror) cardSkipped(natsID, why string) {

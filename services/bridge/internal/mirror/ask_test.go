@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -366,7 +367,7 @@ func TestTheOwnBotKeepsTheAsksMentionToo(t *testing.T) {
 	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca, see @bob", nil)); err != nil {
 		t.Fatal(err)
 	}
-	if len(own.posts) != 1 || own.posts[0].text != "❓ @dembaca, see @​bob" {
+	if len(own.posts) != 1 || own.posts[0].text != "❓ @dembaca, see @​bob — Merge #42?" {
 		t.Fatalf("own bot: %+v", own.posts)
 	}
 	if _, ok := own.posts[0].props["attachments"]; !ok {
@@ -511,5 +512,76 @@ func TestEverySkippedCardIsLogged(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "left out") {
 		t.Fatalf("a good card logged: %q", buf.String())
+	}
+}
+
+// An ask's copy repeats its question after the mention (#621): Mattermost's search and a
+// mention's notification read the text, never the card. Neutralised as the card's title,
+// cut to maxQuestionLine; not for a reminder or a first line that holds it already.
+func TestAnAsksCopyCarriesItsQuestionInItsText(t *testing.T) {
+	m, sink, _ := askMirror(t, true)
+	card := func(title string) string {
+		return `[{"color":"#e8a317","fallback":"f","title":` + strconv.Quote(title) + `,"fields":[]}]`
+	}
+	for seq, c := range map[uint64]struct{ text, card, want string }{
+		7:  {"👑 🙋 @dembaca", card("Quality goals: keep\nthe four, @all?"), "👑 🙋 @dembaca — Quality goals: keep the four, @\u200ball?"},
+		8:  {"🙋 @dembaca — **Merge #42?**", card("Merge #42?"), "🙋 @dembaca — **Merge #42?**"},
+		9:  {"🙋 @dembaca", `[{"color":"#e8a317","fallback":"f","fields":[]}]`, "🙋 @dembaca"},
+		10: {"🙋 @dembaca\nmore", card(strings.Repeat("q", 400)), "🙋 @dembaca — " + strings.Repeat("q", maxQuestionLine) + "…\nmore"},
+		// a card the bridge cannot take: its stand-in's question, the same line
+		11: {"🙋 @dembaca", `[{"color":"#000000","title":"Go?","fallback":"f","fields":[]}]`, "🙋 @dembaca — Go?"},
+	} {
+		if err := m.Handle(context.Background(), channel, "agent-a", seq, askMsg(c.text, map[string]any{"x_ask_card": c.card})); err != nil {
+			t.Fatal(err)
+		}
+		got := sink.posts[len(sink.posts)-1].text
+		if !strings.HasSuffix(got, c.want) {
+			t.Errorf("seq %d: %q, want it to end %q", seq, got, c.want)
+		}
+	}
+}
+
+// A post that is no ask carries its debug card as `debug_card` (RT-6.31 step 5, #608):
+// the copy shows it in grey, neutralised; the prop itself never reaches Mattermost, and
+// a card of another shape is left out.
+func TestAPostsDebugCardIsPostedInGrey(t *testing.T) {
+	m, sink, _ := askMirror(t, true)
+	good := `{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"woken by @dembaca"}`
+	for seq, c := range map[uint64]struct {
+		raw  string
+		kept bool
+	}{
+		7:  {good, true},
+		8:  {`{"color":"#e8a317","title":"debug","fallback":"MCP debug","text":"x"}`, false},
+		9:  {`{"color":"#8b8b8b","title":"Merge?","fallback":"MCP debug","text":"x"}`, false},
+		10: {`{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"x","fields":[{"title":"a","value":"b","short":false}]}`, false},
+		11: {`{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"` + strings.Repeat("x", MaxDebugCard+1) + `"}`, false},
+		12: {`[` + good + `]`, false},
+		13: {good + ` x`, false},
+	} {
+		msg := message.Msg{Kind: message.Post, Text: "RESULT done",
+			Props: map[string]any{"x_a2a_kind": "RESULT", "x_debug_card": c.raw}}
+		if err := m.Handle(context.Background(), channel, "agent-a", seq, msg); err != nil {
+			t.Fatal(err)
+		}
+		p := sink.posts[len(sink.posts)-1]
+		if _, ok := p.props["x_debug_card"]; ok {
+			t.Fatalf("seq %d: the prop reached Mattermost", seq)
+		}
+		got, ok := p.props["attachments"].([]any)
+		if ok != c.kept {
+			t.Errorf("seq %d: attachments %v, want kept %v", seq, got, c.kept)
+			continue
+		}
+		if ok && got[0].(map[string]any)["text"] != "woken by @\u200bdembaca" {
+			t.Errorf("seq %d: the card %v", seq, got)
+		}
+	}
+	// an ask's own card holds its debug card: a debug_card beside it adds nothing
+	if err := m.Handle(context.Background(), channel, "agent-a", 20, askMsg("🙋 @dembaca", map[string]any{"x_debug_card": good})); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.posts[len(sink.posts)-1].props["attachments"].([]any); len(got) != 1 || got[0].(map[string]any)["color"] != "#e8a317" {
+		t.Fatalf("the ask's cards: %v", got)
 	}
 }
