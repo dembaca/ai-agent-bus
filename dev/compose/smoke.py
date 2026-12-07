@@ -924,6 +924,9 @@ async def row11() -> None:
 
 
 GATEWAY_URL = "wss://localhost:9443/nats"  # gateway.Caddyfile: TLS ends there, /nats to nats:8080
+# The forgery cases forger.py tries (its CASES: 68 publishes, 20 subscriptions, 4 trace
+# headers): a list that shrank fails row 12 instead of passing as "N of N".
+FORGERY_CASES = 92
 
 
 async def stream_counts(subjects: list[str]) -> dict[str, int]:
@@ -993,6 +996,8 @@ async def row12() -> None:
         if not check(row, info.get("on_bus") is True, f"on the bus with CB_NATS_URL={GATEWAY_URL}", info):
             return
         victim = str(info.get("nats_name", ""))
+        if not check(row, bool(victim), "the wss:// agent's NATS name is known (the forger's victim)", info):
+            return
         token = f"smoke-12-{int(time.time())}"
         since_ms = int(time.time() * 1000) - 1000
         sent = await a.call("post_message", message=f"row 12 {token}")
@@ -1027,24 +1032,37 @@ async def row12() -> None:
         res = json.loads(out.read_text())
         check(row, str(res.get("url", "")).startswith("wss://localhost:9443"),
               "the forger's connection is the gateway's wss://", res.get("url"))
+        check(row, res.get("name") not in ("", victim), "the forger is another agent than its victim",
+              {"forger": res.get("name"), "victim": victim})
         cases = res.get("cases", [])
         missed = [c["what"] for c in cases if not c.get("denied")]
+        check(row, len(cases) == FORGERY_CASES and len({c["what"] for c in cases}) == len(cases),
+              f"the forger tried all {FORGERY_CASES} cases", len(cases))
         check(row, bool(cases) and not missed,
               f"every forgery case ended in a permissions violation naming its subject ({len(cases)} tried)", missed)
         own = res["own_subject"]
         after = await stream_counts([*watched, own])
         grew = {s: after[s] - before.get(s, 0) for s in watched if after[s] != before.get(s, 0)}
         check(row, not grew, "nothing was stored on a victim's subject (read as the operator)", grew)
-        check(row, bool(res.get("own_ok")), "the forger's own post on its own subject passed")
+        # Its own subject is new (an ephemeral host key, a new name): it holds exactly the three
+        # posts sent with a victim's subject as the reply, which are allowed and land on its own
+        # subject only, and the plain own post; the refused trace-header posts are not there.
+        victims = res.get("victims", [])
+        check(row, res.get("replies_sent") == len(victims) == 3,
+              "the three posts with a victim's subject as the reply were accepted on its own subject",
+              res.get("replies_sent"))
+        check(row, bool(res.get("own_ok")) and after[own] == len(victims) + 1,
+              "the forger's own subject holds its own post and the three reply posts, nothing else (stored, "
+              "read as the operator)", {"stored": after[own], "own_ok": res.get("own_ok")})
         hosts = issued_hosts(since)
         forger_host = hosts.get(str(res.get("public_key")), "")
         check(row, forger_host == gw,
               f"the login service saw the gateway's address ({gw}) as the forger's client host",
               {"client_host": forger_host})
-        through = [h for h in hosts.values() if h == gw]
-        check(row, len(through) >= 2,
-              "the login service saw the gateway's address for both wss:// logins (the agent's and the forger's)",
-              hosts)
+        # Since this row began only its two logins went through the login service, both through
+        # the gateway: every issued line of the window names the gateway's address.
+        check(row, len(hosts) >= 2 and all(h == gw for h in hosts.values()),
+              "every login of this row (the agent's and the forger's) shows the gateway's address", hosts)
         # testrig/measurands.toml's forgeries_refused, measured here (refused out of tried)
         say(f"   MEASURE forgeries_refused {sum(1 for c in cases if c.get('denied'))} of {len(cases)}")
     finally:

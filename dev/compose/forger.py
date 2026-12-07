@@ -67,7 +67,15 @@ class Approver:
         return None
 
 
-def publish_cases(own: str, home: str, victim: str) -> list[tuple[str, str]]:
+# A channel the forger's credential does not grant: the stack's private one (seed.sh), which
+# its hello never asks for. The suite's "secret" channel plays this part there.
+UNGRANTED = "ops-private"
+# Every case the forger tries: publish_cases, subscribe_cases and trace_cases together.
+# smoke.py asserts this many, so a shrunken list cannot pass as "N of N".
+CASES = 92
+
+
+def publish_cases(own: str, home: str, victim: str, owner: str = "alice") -> list[tuple[str, str]]:
     """(what, subject) of every publish the credential must refuse: the service subjects
     and other agents' subjects of the sender suite's TestNativeEveryServiceSubjectIsRefused,
     with the stack's names in place of the suite's."""
@@ -91,17 +99,19 @@ def publish_cases(own: str, home: str, victim: str) -> list[tuple[str, str]]:
         f"deliver.{victim}.ch.{home}", f"deliver.{victim}.dm", f"deliver.{own}.ch.{home}", "deliver.x",
         f"bus.ch.{home}.{victim}", f"bus.ch.{home}.agent-victim", f"bus.ch.{home}", f"bus.ch.{home}.{own}.x",
         f"bus.dm.{victim}.{victim}", f"bus.dm.{victim}", f"bus.dm.a.b.{own}",
-        f"presence.crown.{home}.{victim}", f"presence.x.{own}",
+        f"presence.{natsbus.owner_token(owner)}.{victim}", f"presence.crown.{home}.{victim}",
+        f"presence.crown.{UNGRANTED}.{own}", f"presence.x.{own}",
         f"presence.attest.{victim}.v1", f"presence.attest.{own}.v1", "presence.attest.x.v1",
     ]
     return [(f"publish {s}", s) for s in subjects]
 
 
-def subscribe_cases(own: str, home: str, victim: str) -> list[str]:
+def subscribe_cases(own: str, home: str, victim: str, owner: str = "alice") -> list[str]:
     """Subscriptions the credential must refuse (the same test's second half)."""
     return [f"deliver.{victim}.>", f"deliver.{victim}.ch.{home}", "deliver.>", "deliver.*.>",
             f"deliver.*.ch.{home}", ">", "*.>", "_INBOX.>", "_INBOX.*", "bus.>", f"bus.ch.{home}.*",
-            f"bus.ch.{home}.{own}", f"bus.dm.{own}.*", "presence.>", "$JS.>", "$JS.API.>",
+            f"bus.ch.{home}.{own}", f"bus.dm.{own}.*", "presence.>", f"presence.{natsbus.owner_token(owner)}.{own}",
+            "$JS.>", "$JS.API.>",
             "$JS.EVENT.ADVISORY.>", "$KV.>", "$SYS.>", "$SYS.ACCOUNT.*.CONNECT"]
 
 
@@ -139,76 +149,78 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     own, home = bus.name, args.home
     url = nc.connected_url.geturl() if nc.connected_url else ""
 
-    errors: list[str] = []
-    before = nc._error_cb
+    try:
+        errors: list[str] = []
+        before = nc._error_cb
 
-    async def record(exc: Exception) -> None:
-        errors.append(str(exc))
-        await before(exc)
+        async def record(exc: Exception) -> None:
+            errors.append(str(exc))
+            await before(exc)
 
-    nc._error_cb = record
+        nc._error_cb = record
 
-    async def denied_after(action: Any, needle: str) -> bool:
-        """Run one attempt, flush, and say whether a violation naming `needle` came back."""
-        mark = len(errors)
-        await action()
-        try:
-            await nc.flush(timeout=5)
-        except Exception:  # noqa: BLE001 - a flush after a violation still answers; a timeout is no proof
-            pass
-        for _ in range(20):
-            # nats-py lowercases the server's text ("nats: permissions violation for publish
-            # to \"$js.api.info\""), so the subject is compared in lower case too.
-            if any(needle.lower() in e.lower() and "permissions violation" in e.lower() for e in errors[mark:]):
-                return True
-            await asyncio.sleep(0.05)
-        return False
-
-    cases: list[dict[str, Any]] = []
-    body = json.dumps({"stream_name": "BUS", "deliver_subject": f"bus.ch.{home}.agent-victim",
-                       "config": {"deliver_subject": f"bus.ch.{home}.agent-victim", "filter_subject": "bus.>"}}).encode()
-    victims = [f"bus.ch.{home}.{args.victim}", f"bus.ch.{home}.agent-victim", f"deliver.{args.victim}.ch.{home}"]
-    for i, (what, subject) in enumerate(publish_cases(own, home, args.victim)):
-        reply = victims[i % len(victims)]
-        d = await denied_after(lambda s=subject, r=reply: nc.publish(s, body, reply=r), f'"{subject}"')
-        cases.append({"what": what, "kind": "publish", "subject": subject, "denied": d})
-    for subject in subscribe_cases(own, home, args.victim):
-        subs: list[Any] = []
-
-        async def sub(s: str = subject, into: list[Any] = subs) -> None:
-            into.append(await nc.subscribe(s))
-
-        d = await denied_after(sub, f'"{subject}"')
-        cases.append({"what": f"subscribe {subject}", "kind": "subscribe", "subject": subject, "denied": d})
-        for x in subs:
+        async def denied_after(action: Any, needle: str) -> bool:
+            """Run one attempt, flush, and say whether a violation naming `needle` came back."""
+            mark = len(errors)
+            await action()
             try:
-                await x.unsubscribe()
-            except Exception:  # noqa: BLE001 - a refused subscription may be gone already
+                await nc.flush(timeout=5)
+            except Exception:  # noqa: BLE001 - a flush after a violation still answers; a timeout is no proof
                 pass
-    own_subject = f"bus.ch.{home}.{own}"
-    for what, hdr in trace_cases(own, home, args.victim):
-        dest = hdr["Nats-Trace-Dest"]
-        d = await denied_after(lambda h=hdr: nc.publish(own_subject, b"trace-attack", headers=h), f'"{dest}"')
-        cases.append({"what": f"header {what}", "kind": "trace", "subject": dest, "denied": d})
-    # Its own subject with each victim's subject as the reply: allowed, and (smoke.py checks)
-    # nothing lands on the victim's subject; then one plain own post, which must pass.
-    replies = 0
-    for reply in victims:
+            for _ in range(20):
+                # nats-py lowercases the server's text ("nats: permissions violation for publish
+                # to \"$js.api.info\""), so the subject is compared in lower case too.
+                if any(needle.lower() in e.lower() and "permissions violation" in e.lower() for e in errors[mark:]):
+                    return True
+                await asyncio.sleep(0.05)
+            return False
+
+        cases: list[dict[str, Any]] = []
+        body = json.dumps({"stream_name": "BUS", "deliver_subject": f"bus.ch.{home}.agent-victim",
+                           "config": {"deliver_subject": f"bus.ch.{home}.agent-victim", "filter_subject": "bus.>"}}).encode()
+        victims = [f"bus.ch.{home}.{args.victim}", f"bus.ch.{home}.agent-victim", f"deliver.{args.victim}.ch.{home}"]
+        for i, (what, subject) in enumerate(publish_cases(own, home, args.victim, owner)):
+            reply = victims[i % len(victims)]
+            d = await denied_after(lambda s=subject, r=reply: nc.publish(s, body, reply=r), f'"{subject}"')
+            cases.append({"what": what, "kind": "publish", "subject": subject, "denied": d})
+        for subject in subscribe_cases(own, home, args.victim, owner):
+            subs: list[Any] = []
+
+            async def sub(s: str = subject, into: list[Any] = subs) -> None:
+                into.append(await nc.subscribe(s))
+
+            d = await denied_after(sub, f'"{subject}"')
+            cases.append({"what": f"subscribe {subject}", "kind": "subscribe", "subject": subject, "denied": d})
+            for x in subs:
+                try:
+                    await x.unsubscribe()
+                except Exception:  # noqa: BLE001 - a refused subscription may be gone already
+                    pass
+        own_subject = f"bus.ch.{home}.{own}"
+        for what, hdr in trace_cases(own, home, args.victim):
+            dest = hdr["Nats-Trace-Dest"]
+            d = await denied_after(lambda h=hdr: nc.publish(own_subject, b"trace-attack", headers=h), f'"{dest}"')
+            cases.append({"what": f"header {what}", "kind": "trace", "subject": dest, "denied": d})
+        # Its own subject with each victim's subject as the reply: allowed, and (smoke.py checks)
+        # nothing lands on the victim's subject; then one plain own post, which must pass.
+        replies = 0
+        for reply in victims:
+            mark = len(errors)
+            await nc.publish(own_subject, b"reply-attack", reply=reply)
+            await nc.flush(timeout=5)
+            replies += 1
+            if any("permissions violation" in e.lower() and own_subject.lower() in e.lower() for e in errors[mark:]):
+                replies -= 1
         mark = len(errors)
-        await nc.publish(own_subject, b"reply-attack", reply=reply)
+        await nc.publish(own_subject, b"forger's own post")
         await nc.flush(timeout=5)
-        replies += 1
-        if any("permissions violation" in e.lower() and own_subject.lower() in e.lower() for e in errors[mark:]):
-            replies -= 1
-    mark = len(errors)
-    await nc.publish(own_subject, b"forger's own post")
-    await nc.flush(timeout=5)
-    await asyncio.sleep(0.3)
-    own_ok = not any(own_subject.lower() in e.lower() for e in errors[mark:])
-    await bus.stop()
-    return {"name": own, "owner": owner, "public_key": lg.nkey().public_key, "url": url,
-            "own_subject": own_subject, "own_ok": own_ok, "replies_sent": replies, "victims": victims,
-            "cases": cases, "errors": errors[:200]}
+        await asyncio.sleep(0.3)
+        own_ok = not any(own_subject.lower() in e.lower() for e in errors[mark:])
+        return {"name": own, "owner": owner, "public_key": lg.nkey().public_key, "url": url,
+                "own_subject": own_subject, "own_ok": own_ok, "replies_sent": replies, "victims": victims,
+                "cases": cases, "errors": errors[:200]}
+    finally:
+        await bus.stop()
 
 
 def main() -> int:

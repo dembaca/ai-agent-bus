@@ -164,6 +164,7 @@ EXT
         -CA "$SECRETS/ca.pem" -CAkey "$SECRETS/ca-key.pem" -CAcreateserial \
         -extfile "$SECRETS/gateway.ext" -out "$SECRETS/gateway.pem" >/dev/null 2>&1
     rm -f "$SECRETS/gateway.csr" "$SECRETS/gateway.ext"
+    chmod 0600 "$SECRETS/gateway-key.pem"
 fi
 
 # --- the rendered NATS configuration ---------------------------------------
