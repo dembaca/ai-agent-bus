@@ -14,7 +14,7 @@
   "console/server/src/console_server/notices.py::decode_record": [25],
   "console/server/src/console_server/stats_view.py::_activity": [17],
   "console/server/src/console_server/stats_view.py::_reports": [26],
-  "console/web/src/App.tsx::App": [20],
+  "console/web/src/App.tsx::App": [18],
   "console/web/src/prefs.ts::loadPrefs": [18],
   "console/web/src/ui/AgentList.tsx::AgentList": [28],
   "console/web/src/ui/AgentList.tsx::AgentRow": [33],

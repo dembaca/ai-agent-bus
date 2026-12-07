@@ -5589,12 +5589,16 @@ The console is the operators' view of the bus itself.
    in check), compact rows, soft shadows, 2 px corners; dark follows the system until the operator
    picks one with the toggle, which this browser keeps. A footer names the
    console's release version and source commit, both from the image build
-   (#182). A click on an agent (a row, an entry of the panel "Needs you",
-   an ask) opens its detail as a drawer from the right, about half the
+   (#182). A click on an agent (a row of the list or the graph) opens its
+   detail as a drawer from the right, about half the
    width and the whole width on a narrow window, starting below the top
    bar at its real height (the bar wraps on a narrow window, #367); it is not modal, so the
    page behind stays usable. The open agent is part of the address
    (`?agent=<name>`), so a link or a reload opens the same drawer. A
+   click on an ask (an entry of the panel "Needs you", an ask in the
+   drawer) opens the Asks page with that ask unfolded and scrolled to,
+   `?view=asks&agent=<asker>&ask=<id>`, and a note there when it is not in
+   view (#669, RT-6.43 step 11). A
    channel header's link (#541, RT-6.6 step 7) opens the Agents page with
    `?group=home&open=<home>`: the list grouped by home and that home
    unfolded, for that page load only: never stored, since anyone who may
