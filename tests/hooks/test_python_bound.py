@@ -60,8 +60,10 @@ def _minors(py: str, abi: str, lo: int, hi: int) -> set[int]:
         if not m or m[2] != "3":
             continue
         floor = int(m[3]) if m[3] else lo
-        if m[1] == "py" or abi in ("none", "abi3"):
+        if m[1] == "py" or abi == "abi3":
             out |= set(range(max(floor, lo), hi))  # a pure wheel, or abi3 from its floor up
+        elif abi == "none":
+            out.add(floor)  # cpXY-none: for 3.XY alone (7jy3's read of #705)
         elif not abi.endswith("t"):  # a free-threaded build is another interpreter
             out.add(floor)
     return out
@@ -116,15 +118,28 @@ def test_the_platform_reading():
     assert _minors("cp313", "cp313t", 11, 15) == set()
     assert _minors("cp311.cp312", "cp311", 11, 15) == {11, 12}
     assert _minors("py3", "none", 11, 15) == {11, 12, 13, 14}
+    assert _minors("cp311", "none", 11, 15) == {11}
+
+
+def test_every_known_gap_is_a_package_of_a_lock():
+    """A gap whose package left both locks (dropped, replaced) would leave its docs sentence
+    standing with no test failing (7jy3's read of #705)."""
+    names = {p["name"] for proj in (MCP, ROOT / "console" / "server")
+             for p in tomllib.loads((proj / "uv.lock").read_text()).get("package", [])}
+    assert set(KNOWN_GAPS) <= names, f"a known gap's package is in no lock: {set(KNOWN_GAPS) - names}"
 
 
 def test_the_docs_say_the_intel_mac_gap():
-    """The owner's decision on #642: the quick start (site) and the README say that an Intel Mac
-    needs Rust for the first start, as long as KNOWN_GAPS names cryptography there."""
+    """The owner's decision on #642: the deployment view says it once (07, "An Intel Mac needs
+    Rust"), the site's quick start says it, and the README and the three guides link there, as
+    long as KNOWN_GAPS names cryptography on an Intel Mac."""
     assert "macos-x86_64" in KNOWN_GAPS["cryptography"]
-    for doc in ("site/index.html", "README.md"):
-        text = (ROOT / doc).read_text()
-        assert "Intel Mac" in text and "Rust" in text, f"{doc} should say that an Intel Mac needs Rust"
+    for doc in ("docs/arc42/07-deployment-view.md", "site/index.html"):
+        text = " ".join((ROOT / doc).read_text().split())
+        assert "Intel Mac (macOS x86_64)" in text and "Rust" in text, f"{doc} should say that an Intel Mac needs Rust"
+    for doc in ("README.md", "adapters/claude.md", "adapters/opencode.md", "adapters/pi.md"):
+        assert "07-deployment-view.md#an-intel-mac-needs-rust" in (ROOT / doc).read_text(), \
+            f"{doc} should link the Intel Mac note"
 
 
 def test_the_quick_start_names_the_python_range():
