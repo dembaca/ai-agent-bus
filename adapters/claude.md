@@ -23,6 +23,11 @@ arrive together — no absolute paths, no symlinks:
 /plugin install choirbus@choirbus
 ```
 
+This installs the head of the repository's default branch, which may be past the last
+release tag (#632): the version `bus_info` shows is the plugin's number in
+`.claude-plugin/plugin.json`, not proof of the tagged code. The tagged code comes from a
+console's marketplace (its verified pin, above) or from a checkout of the tag.
+
 `/plugin update` keeps it current. Auto-update stays off, the project's rule: Claude Code checks no signature before a new plugin version loads, so an automatic update would run whatever the marketplace serves. An update applies to the next session; a running one names it in the turn-end banner ([arc42 §6.2](../docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)). The bundled MCP server resolves its own location via
 `${CLAUDE_PLUGIN_ROOT}`, so nothing points at your clone.
 

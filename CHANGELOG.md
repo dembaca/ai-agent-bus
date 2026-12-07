@@ -469,8 +469,9 @@ Needs: plugin choirbus installed, old plugin removed, permission rules renamed.
     rename ends `dembaca.github.io/ai-agent-bus/` for good, since GitHub Pages does not
     redirect a project site, and the site lives at `dembaca.github.io/choirbus/`. GitHub
     forwards the old repository's git and web addresses.
-  - *This entry's head* carries the line
-    `Needs: plugin choirbus installed, old plugin removed, permission rules renamed, images repinned.`
+  - *This entry's head* carries the lines, the images first and the plugin's steps last:
+    `Needs: images repinned by the digests of the new packages.` and
+    `Needs: plugin choirbus installed, old plugin removed, permission rules renamed.`
 
 ### Fixed
 
