@@ -545,13 +545,35 @@ def store_directory(environ: Mapping[str, str] | None = None, folder: str | None
     sandbox's private one; else `login/` in the host's one per-user state
     directory (`session_file.host_state_dir`, from the process environment).
     `folder`: the state folder's name, by default the one this release writes
-    (session_file.STATE_DIR_NAME); remove_old_login names the one before the rename."""
+    (session_file.STATE_DIR_NAME); _login_dirs names the one before the rename."""
     env = os.environ if environ is None else environ
     name = folder or session_file.STATE_DIR_NAME
     if under_corral(env):
         home = env.get("HOME") or str(Path.home())
         return Path(home) / ".local" / "state" / name / "login"
     return session_file.state_base() / name / "login"
+
+
+def _login_dirs(environ: Mapping[str, str] | None) -> tuple[Path, Path] | None:
+    """(this release's `login/`, the old folder's) for remove_old_login (#356): from the process
+    environment without `environ` (store_directory), else from `environ` alone, never the
+    process's, so a caller or test that names an environment cannot reach a real home: its
+    sandbox home under corral, its `XDG_STATE_HOME`, else its `HOME`'s `.local/state`. None when
+    it names neither XDG_STATE_HOME nor HOME."""
+    old_name = session_file.OLD_STATE_DIR_NAME
+    if environ is None:
+        return store_directory(None), store_directory(None, old_name)
+    if under_corral(environ):
+        if not environ.get("HOME"):
+            return None
+        base = Path(environ["HOME"]) / ".local" / "state"
+    elif environ.get("XDG_STATE_HOME"):
+        base = Path(environ["XDG_STATE_HOME"])
+    elif environ.get("HOME"):
+        base = Path(environ["HOME"]) / ".local" / "state"
+    else:
+        return None
+    return base / session_file.STATE_DIR_NAME / "login", base / old_name / "login"
 
 
 # The marker in store_directory() that the old login copies were removed (#356, once per host).
@@ -569,15 +591,20 @@ def remove_old_login(environ: Mapping[str, str] | None = None, *, platform: str 
     a real directory of this user, opened with O_NOFOLLOW at every step, never through a link;
     and the keychain's items of the exact service `mm-agent-bus-login`. Logged by path or
     service, never by content. A failure is logged and stops nothing; the marker is written only
-    when both are done, so a failed removal is tried at the next start. Whether it is done."""
+    when both are done, so a failed removal is tried at the next start; a link or another user's
+    folder in the old place is left, logged once, and counts as done. Whether it is done.
+    Every path comes from `environ` when one is given (_login_dirs), never the process's: an
+    environment that names neither `XDG_STATE_HOME` nor `HOME` removes nothing."""
+    dirs = _login_dirs(environ)
+    if dirs is None:
+        return False
+    new, old = dirs
     env = os.environ if environ is None else environ
-    new = store_directory(env)
     try:
         if HostFile(new).load(OLD_LOGIN_REMOVED):
             return True
     except (KeyStoreError, OSError):
         pass  # unreadable: try, the removal is idempotent
-    old = store_directory(env, folder=session_file.OLD_STATE_DIR_NAME)
     ok = _remove_old_folder(old)
     if not under_corral(env):
         ok = _remove_old_items(platform, runner, find_tool or _find_tool) and ok
@@ -593,8 +620,9 @@ def _remove_old_folder(login: Path) -> bool:
     """Remove `login` (the old state folder's `login/`) and what is in it, by descriptors: its
     parent and it each opened with O_NOFOLLOW and judged this user's real directory (fstat), every
     entry removed relative to its directory's descriptor, a subdirectory only when it is a real
-    one (never a link followed). True when it is gone or never was; a link or another user's
-    directory is left and logged."""
+    one (never a link followed). True when it is gone or never was, and when a link or another
+    user's directory stands there: that is left, logged once, and not tried again (not ours);
+    False when a removal failed, to be tried at the next start."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         base = os.open(login.parent.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -608,16 +636,24 @@ def _remove_old_folder(login: Path) -> bool:
             parent = os.open(login.parent.name, flags, dir_fd=base)
         except FileNotFoundError:
             return True
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                return _left(login.parent)  # the old state folder is a link
+            raise
         try:
             if session_file.dir_problem(os.fstat(parent), 0):
-                raise PermissionError(errno.EPERM, "not this user's own directory")
+                return _left(login.parent)
             try:
                 fd = os.open(login.name, flags, dir_fd=parent)
             except FileNotFoundError:
                 return True
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    return _left(login)  # a link or no directory at `login/`
+                raise
             try:
                 if session_file.dir_problem(os.fstat(fd), 0):
-                    raise PermissionError(errno.EPERM, "not this user's own directory")
+                    return _left(login)
                 _empty_dir(fd)
             finally:
                 os.close(fd)
@@ -631,6 +667,13 @@ def _remove_old_folder(login: Path) -> bool:
         return False
     finally:
         os.close(base)
+
+
+def _left(path: Path) -> bool:
+    """A link or another user's directory where the old login would be: not ours to remove.
+    Logged (once: the caller then marks the removal done) and left as it is."""
+    log.warning("key store: %s is a link or not this user's own directory: left, not removed (#356)", path)
+    return True
 
 
 def _empty_dir(fd: int) -> None:

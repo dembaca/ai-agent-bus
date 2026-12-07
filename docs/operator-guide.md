@@ -720,6 +720,14 @@ The order:
 3. **The hosts** then update their plugin as the
    [harness guides](../adapters/) say.
 
+**The old login copies (0.113.0, #356).** A host's MCP server removes the old state
+folder's `login/` (`~/.local/state/mm-agent-bus/login`) and its keychain items once at its
+start. Where it cannot, logged as `the old keychain items of mm-agent-bus-login were not all
+removed`, a host that ran the old host login before plan B removes them by hand:
+`security delete-generic-password -s mm-agent-bus-login` (macOS, once per item, until it
+says none is found) or `secret-tool clear service mm-agent-bus-login` (Linux). The new
+service, `choirbus-login`, stays as it is.
+
 ### Hosts before a bridge that makes readable bots
 
 One exception to that order. From 0.109.0 on, the bridge makes an agent's new bot

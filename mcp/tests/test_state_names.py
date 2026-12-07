@@ -125,7 +125,8 @@ def _old_login(base: Path) -> Path:
 
 
 def _remove(cli, platform="darwin"):
-    return REMOVE_OLD_LOGIN({}, platform=platform, runner=cli,
+    """The removal with its paths from the environment given (the test's XDG_STATE_HOME)."""
+    return REMOVE_OLD_LOGIN({"XDG_STATE_HOME": os.environ["XDG_STATE_HOME"]}, platform=platform, runner=cli,
                                      find_tool=lambda n: "/usr/bin/security" if n == "security" else "/usr/bin/secret-tool")
 
 
@@ -149,9 +150,11 @@ def test_a_linked_old_login_is_left_alone_and_logged(base, tmp_path, caplog):
     _at(target / "refresh_a", "SECRET", 1000)
     (base / "mm-agent-bus").mkdir(parents=True, mode=0o700)
     (base / "mm-agent-bus" / "login").symlink_to(target)
-    assert _remove(_Cli()) is False  # not marked: tried again at the next start
+    assert _remove(_Cli()) is True  # not ours: left, logged once, marked done
     assert (target / "refresh_a").exists() and (base / "mm-agent-bus" / "login").is_symlink()
-    assert "not removed" in caplog.text
+    assert "left, not removed" in caplog.text
+    caplog.clear()
+    assert _remove(_Cli()) is True and "left" not in caplog.text  # no warning at every start
 
 
 def test_a_linked_old_state_folder_is_never_followed(base, tmp_path):
@@ -159,7 +162,7 @@ def test_a_linked_old_state_folder_is_never_followed(base, tmp_path):
     _at(target / "login" / "refresh_a", "SECRET", 1000)
     base.mkdir(parents=True, exist_ok=True)
     (base / "mm-agent-bus").symlink_to(target)
-    assert _remove(_Cli()) is False and (target / "login" / "refresh_a").exists()
+    assert _remove(_Cli()) is True and (target / "login" / "refresh_a").exists()
 
 
 def test_a_link_inside_the_old_login_is_removed_never_its_target(base, tmp_path):
@@ -274,3 +277,22 @@ def test_the_count_of_old_transcripts_still_knows_the_old_names():
     assert overhead.SKILLS == ("choirbus", "ai-agent-bus")
     assert overhead.LISTENERS == ("choirbus-listen.sh", "mm-agent-listen.sh")
     assert overhead._skill_dir("Base directory for this skill: /p/skills/ai-agent-bus\n") == "/p/skills/ai-agent-bus"
+
+
+def test_the_removal_takes_every_path_from_the_environment_it_is_given(tmp_path, monkeypatch):
+    """The crown's trap (#356): the process's own state base (here a stand-in for a person's real
+    one) stays untouched when the removal is given another environment; one that names neither
+    XDG_STATE_HOME nor HOME removes nothing."""
+    real, given = tmp_path / "real-state", tmp_path / "given-state"
+    for b in (real, given):
+        _at(b / "mm-agent-bus" / "login" / "refresh_a", "SECRET", 1000)
+        os.chmod(b / "mm-agent-bus", 0o700)
+    monkeypatch.setenv("XDG_STATE_HOME", str(real))
+    find = lambda n: "/usr/bin/security"  # noqa: E731
+    assert REMOVE_OLD_LOGIN({"XDG_STATE_HOME": str(given)}, platform="darwin", runner=_Cli(), find_tool=find)
+    assert not (given / "mm-agent-bus" / "login").exists()
+    assert (real / "mm-agent-bus" / "login" / "refresh_a").read_text() == "SECRET"
+    assert (given / "choirbus" / "login").is_dir() and not (real / "choirbus").exists()
+    cli = _Cli()
+    assert REMOVE_OLD_LOGIN({"PATH": "/usr/bin"}, platform="darwin", runner=cli, find_tool=find) is False
+    assert cli.calls == [] and (real / "mm-agent-bus" / "login" / "refresh_a").exists()
