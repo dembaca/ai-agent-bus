@@ -14,6 +14,9 @@ from choirbus import ownpost, server, session_file, workspace_project
     ("git@github.com:dembaca/choirbus.git", "dembaca/choirbus"),
     ("ssh://git@github.com/dembaca/choirbus.git", "dembaca/choirbus"),
     ("https://gitlab.example.org/group/sub/project.git\n", "sub/project"),
+    # credentials and a port in the URL never reach the card: only owner/repo comes out
+    ("https://user:token@github.com/dembaca/choirbus.git", "dembaca/choirbus"),
+    ("ssh://git@host.example:2222/dembaca/choirbus", "dembaca/choirbus"),
     ("/srv/git/choirbus.git", ""),
     ("../choirbus", ""),
     ("", ""),
