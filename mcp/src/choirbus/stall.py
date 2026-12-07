@@ -14,7 +14,7 @@ trusted human (the ask reminders of remind.py are none), no answer on an
 ask (a yes, no or choice emoji by the human asked or a trusted one, as
 ends its shield: the task the ask shielded gets that long before it is
 due) and no agent with the
-status `working`; the crown holder's own posts and status are none either (its
+status `working` or with background work still running after its turn (#664); the crown holder's own posts and status are none either (its
 nudges would start a new quiet period), they only push the next wake to
 CB_STALL_SEC after them. Without any activity in the window the quiet period
 starts with the oldest open item. An ask within its 24 h whose asking agent is
@@ -137,6 +137,12 @@ def _last(thread: Sequence[Post], names: Mapping[str, str]) -> tuple[int, str]:
     p = max(thread, key=_at)
     who = names.get(p.user_id, "")
     return _at(p), f"{who} {p.kind or 'post'} {_hhmm(_at(p))}".strip()
+
+
+def _busy(row: Any) -> bool:
+    """An agent at work: in a turn (`working`), or with background work still running after
+    one (its presence's subagents and background jobs, #664); either is activity."""
+    return row.status == "working" or bool(getattr(row, "background", ""))
 
 
 def _reachable(roster: Sequence[Any]) -> set[str]:
@@ -373,7 +379,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     # RT-6.19 step 2 (0.71.33): a human's answer on an ask is activity like
     # their post: the task it shielded gets CB_STALL_SEC before it is due.
     quiet = max(quiet, answered_since(posts, names, trusted, now_ms, unapproved))
-    if any(r.status == "working" and r.username != names.get(uid) for r in roster):
+    if any(_busy(r) and r.username != names.get(uid) for r in roster):
         quiet = now_ms
     untrusted: set[str] = set()
     gated = await gate.active(client)  # in doubt on (ADR-016), not "trusted resolved"

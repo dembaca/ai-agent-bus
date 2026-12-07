@@ -17,7 +17,7 @@
   "console/web/src/App.tsx::App": [18],
   "console/web/src/prefs.ts::loadPrefs": [18],
   "console/web/src/ui/AgentList.tsx::AgentList": [28],
-  "console/web/src/ui/AgentList.tsx::AgentRow": [33],
+  "console/web/src/ui/AgentList.tsx::AgentRow": [30],
   "console/web/src/ui/Detail.tsx::Detail": [38],
   "console/web/src/ui/Detail.tsx::Today": [17],
   "console/web/src/ui/graph/model.ts::toFlow": [30],
