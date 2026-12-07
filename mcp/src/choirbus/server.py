@@ -36,7 +36,7 @@ from .a2a import attachment_props, props_view, with_debug
 from .buserror import BusError
 from .compose import BusClient
 from .homes import guest_ids
-from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
+from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Refused
 from .nats_port import NatsPortError
 from .natsbus import NatsBusError
@@ -3060,6 +3060,15 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
         return _refused("resolve_ask", bad)
     client = _get_client()
     me = await identity.self_me(client)
+    own = asks.is_open(me.id, post_id)
+    if not own and lease.nats_visibility() and not NATS_POST.fullmatch(post_id):
+        # #651: an ask from before this home went over NATS, not open in this session's own
+        # asks (another agent's, or its own long closed or expired). Its Mattermost post is in
+        # no channel this session marks over NATS, and the bridge would drop the ✅ silently:
+        # say so, rather than an answer that looks done (RT-6.11, RT-6.19).
+        return _refused("resolve_ask", "an ask from before this home went over NATS (a Mattermost id) "
+                        "cannot be marked from here; the stall alarm leaves it out once its 24 h are "
+                        "over and its agent is gone")
     # The mark is the visible close; the ask closes here whatever it does (#470's read): a post the
     # session's channels cannot place, or a bridge that does not answer, must not keep the ask open.
     mark_not_set = ""
@@ -3088,6 +3097,8 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
                               root_id=post_id,
                               props=a2a.props(note))
     return _out("resolve_ask", {"ask": post_id, "was_open": was_open,
+                                # #651: another agent's ask, closed by the ✅ (tasks.resolved)
+                                **({} if own else {"own": False}),
                                 **({"mark_not_set": mark_not_set} if mark_not_set else {})})
 
 
@@ -3386,6 +3397,29 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
         ownpost.delivered(uid)
 
 
+def _agent_marks(cls: str, post: Any) -> dict[str, Any]:
+    """An agent's post's marks on its delivered item. fyi (RT-6.14): it needs no answer; only
+    an agent's props count, anyone can write them. ask (RT-6.6 step 5, RT-6.11, #666): an
+    agent's ask to a human or its link post in a task thread is the asking agent's: fyi too,
+    and it wakes nobody it does not name (channel.wake_reason). A ❓ question to the 👑 is none."""
+    if cls not in gate.AGENTS:
+        return {}
+    if _ask_for_human(post):
+        return {"intent": a2a.FYI, "human_ask": True}  # `ask` is a reaction's ask id
+    return {"intent": a2a.FYI} if post.intent == a2a.FYI else {}
+
+
+def _ask_for_human(post: Any) -> bool:
+    """An ask to a human (kind ask, its head 🙋, not a ❓ question to the 👑, RT-6.25)
+    or an ask's link post (kind ask_link): the asking agent's own, nobody else's (#666)."""
+    if post.kind == a2a.ASK_LINK:
+        return True
+    if post.kind != a2a.ASK:
+        return False
+    head = a2a.ask_head(post.message)
+    return head is None or head[0] != "question"
+
+
 # Posts the server writes on its own or that only point elsewhere: no one waits
 # for an answer to them (RT-6.2 step 2).
 _NO_ANSWER_KINDS = (*a2a.SERVER_OWN, a2a.ASK_LINK, a2a.ASK_MODE, a2a.MANDATE)
@@ -3586,9 +3620,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             item["replayed"] = True  # RT-6.42 step 12: read back after an outage, late
         if e.post.to == a2a.ALL:
             item["to"] = a2a.ALL  # for every agent (RT-6.11); no word on who wrote it
-        if cls in gate.AGENTS and e.post.intent == a2a.FYI:
-            # RT-6.14: needs no answer. Only an agent's props count: anyone can write them.
-            item["intent"] = a2a.FYI
+        item.update(_agent_marks(cls, e.post))
         if cls in gate.AGENTS and e.post.kind in a2a.QUIET:
             item["quiet"] = True  # RT-6.6 step 9: no push, no digest
         if e.kind == "reaction" and e.raw:
