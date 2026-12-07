@@ -1011,6 +1011,24 @@ def _why(exc: BaseException) -> str:
     return (str(exc).split(" for url ")[0] or type(exc).__name__)[:120]
 
 
+async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], trusted: Mapping[str, str],
+                     foreign: set[str], roster: Sequence[Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """The open asks someone can still act on, and `{"gone_asks": n}` for those left out ({}
+    for none, #520): an expired ask whose agent is neither this session nor on the roster, as
+    the stall check leaves it out (tasks.actionable, RT-6.19 step 2). Counted, so they are
+    never hidden without a word."""
+    found = tasks.open_asks(posts, names, trusted, foreign, await client.unapproved(posts))
+    if not roster:
+        # unknown, not "nobody live": a live caller is on its own roster, so an empty one is a
+        # read that failed or a session whose status is not mirrored (7jy3's review)
+        return found, {}
+    uid = await _my_id(client)
+    live = tasks.actionable(found, {p.id: p for p in posts}, tasks.reachable(roster),
+                            names.get(uid, "") if uid else "", int(time.time() * 1000))
+    gone = len(found) - len(live)
+    return live, {"gone_asks": gone} if gone else {}
+
+
 async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
     """coordinator(action, scope="all"), RT-6.14 step 9: per channel the bot
     is in (home, guests, lobby: _own_channels, RT-6.22 step 4) its crown and
@@ -1042,7 +1060,8 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                            if await gate.active(client) else {})
                 row["tasks"] = await _tasks(client, posts, names, {crown} - {""},
                                             home=ch["role"] == "home")
-                row["asks"] = tasks.open_asks(posts, names, trusted, set(foreign), await client.unapproved(posts))
+                row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents)
+                row.update(gone)
                 at = {p.id: p.create_at for p in posts}
                 queue += [(at.get(a["ask"], 0), ch["name"], a) for a in row["asks"]]
         except Exception as exc:  # noqa: BLE001 — that channel as an error row
@@ -3174,10 +3193,10 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
             # as an approval would be - never by a post's time (#438).
             foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                        if await gate.active(client) else {})
+            live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
             return _out("coordinator", {
                 "tasks": await _tasks(client, posts, names),
-                "asks": tasks.open_asks(posts, names, trusted, set(foreign), await client.unapproved(posts))
-                + await _queued_rows(client)})
+                "asks": live + await _queued_rows(client), **gone})
         rows = await lease.roster(client)
         return _out("coordinator", {"roster": tasks.roster(
             rows, posts, names, await _owners_of(client, rows), await _usage_of(client, rows)),

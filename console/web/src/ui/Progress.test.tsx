@@ -8,7 +8,7 @@ import { mockApi } from "../api/mock"
 import type { Goal } from "../api/types"
 import { DEFAULT_PREFS } from "../prefs"
 import {
-  GoalCard, Progress, byText, currentStep, endNote, endText, goalFolded, linkText, startText, waitsText, whereOf,
+  GoalCard, Progress, byText, currentStep, endNote, endText, goalFolded, linkText, startText, stepAsk, waitsText, whereOf,
 } from "./Progress"
 
 const AT = Date.parse("2026-11-29T12:00:00Z")
@@ -69,6 +69,27 @@ describe("Progress (#326)", () => {
     // folded: only the title line and the bar
     expect(html).not.toContain("goal__steps")
     expect(html).toContain('aria-expanded="false"')
+  })
+
+  it("links a waiting step to the ask its name names, else says none is asked yet (#694)", () => {
+    expect(stepAsk("approve the drop, ask n1:ai-agent-bus-dev:11759")).toBe("n1:ai-agent-bus-dev:11759")
+    expect(stepAsk("two: n1:home:7 then n1:home:9")).toBe("n1:home:7") // the first wins
+    expect(stepAsk("no ask here, only #694 and 11759")).toBeNull()
+    expect(stepAsk("xn1:home:7 or n1:home:7:8")).toBeNull() // only a whole id
+    expect(stepAsk("n1:a.b:7, n1:home:0 and n1:home:7")).toBe("n1:home:7") // only a real id (NATS_POST_ID)
+    const redesign = byId("console-redesign")
+    const waiting = (name: string): Goal => ({
+      ...redesign, steps: [{ name, state: "waits-human", weight: 1, who: "dembaca", links: [] }],
+    })
+    const linked = renderToStaticMarkup(
+      <GoalCard goal={waiting("dembaca's go, ask n1:ai-agent-bus-dev:11759")} by="home" now={AT}
+        folded={false} onFold={() => {}} />)
+    expect(linked).toContain('href="?view=asks&amp;ask=n1%3Aai-agent-bus-dev%3A11759"')
+    expect(linked).toContain("Answer its ask on the Asks page")
+    const none = renderToStaticMarkup(
+      <GoalCard goal={waiting("dembaca's go")} by="home" now={AT} folded={false} onFold={() => {}} />)
+    expect(none).toContain("No ask yet: the 👑 will ask.")
+    expect(none).not.toContain("view=asks")
   })
 
   it("draws the steps numbered, as wide as their weight, the current one's details below", () => {

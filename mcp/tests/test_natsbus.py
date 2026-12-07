@@ -538,6 +538,37 @@ async def test_the_heartbeat_checks_the_own_echo() -> None:
         task.cancel()
 
 
+async def test_an_early_presence_asked_while_disconnected_goes_out_on_the_reconnect(monkeypatch) -> None:
+    """#699: presence_soon while the bus is not connected is kept, not consumed: once the bus is
+    back, the presence goes out within PRESENCE_RETRY_SEC, not at the next heartbeat (an hour
+    here). Before, the pass cleared the request and sent nothing."""
+    monkeypatch.setattr(natsbus, "PRESENCE_RETRY_SEC", 0.05)
+    bus, _ = _unit_bus(heartbeat_sec=3600)
+    sent: list[str] = []
+
+    class Nc:
+        async def publish(self, subject: str, data: bytes) -> None:
+            sent.append(subject)
+
+    bus._nc = Nc()  # type: ignore[assignment]
+    bus._connected = False
+    bus._own_echo = time.monotonic()
+    bus._loop = asyncio.get_running_loop()
+    task = asyncio.create_task(bus._heartbeat())
+    try:
+        bus.presence_soon()
+        await asyncio.sleep(0.2)
+        assert sent == []  # not connected: nothing out, and the request kept
+        bus._connected = True
+        for _ in range(40):
+            if sent:
+                break
+            await asyncio.sleep(0.05)
+        assert sent == [bus._presence_subject]
+    finally:
+        task.cancel()
+
+
 async def test_forgetting_the_claims_unsyncs_until_the_replay_is_read() -> None:
     """RT-6.38 step 1: after the consumer is made anew the view is not synced until a
     delivery with pending 0, so a tick in the replay window does not claim."""

@@ -496,6 +496,40 @@ async def test_an_early_presence_carries_the_shown_status(rig: Rig) -> None:
         await sub.unsubscribe()
 
 
+async def test_an_early_presence_kept_across_an_outage_goes_out_once_on_the_reconnect(rig: Rig) -> None:
+    """#699 (7jy3's review): a status change asked for while the bus is not connected is kept, and
+    the reconnect's own presence states it: one presence comes, not that one and the kept one."""
+    bus, _ = await rig.agent("alice", bus_kw={"heartbeat_sec": 120})
+    got: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def seen(msg: Any) -> None:
+        got.put_nowait(json.loads(msg.data))
+
+    sub = await rig.admin.subscribe(f"presence.*.{bus.name}", cb=seen)
+    await rig.admin.flush()
+    await wait_until(lambda: bus.connected and bus.synced, 10, "the bus connected and synced")
+    try:
+        old = bus._nc
+        bus._connected = False  # the outage, as the connection's lost callback marks it
+        until = int(time.time()) + 600
+        bus.shown_source = lambda: {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
+        bus.presence_soon()
+        await asyncio.sleep(3 * natsbus.PRESENCE_RETRY_SEC)  # kept: nothing goes out meanwhile
+        while not got.empty():
+            got.get_nowait()
+        await bus._open()  # the reconnect: its own presence states the changed status
+        if old is not None:
+            await old.close()
+        await asyncio.sleep(2 * natsbus.PRESENCE_RETRY_SEC + 0.5)
+        bodies = []
+        while not got.empty():
+            bodies.append(got.get_nowait())
+        shown = [b for b in bodies if b.get("shown", {}).get("until") == until]
+        assert len(shown) == 1, bodies
+    finally:
+        await sub.unsubscribe()
+
+
 async def test_the_header_line_is_a_request_to_the_bridge(rig: Rig) -> None:
     """`<req>.header.<agent>`, answered on deliver.<agent>.req.<request id>; an error answer
     raises, so the line is tried again."""

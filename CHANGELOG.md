@@ -53,6 +53,18 @@ with "Show all asks".
 
 ### Fixed
 
+- **A status change during a reconnect is no longer held back until the next heartbeat** (#699,
+  RT-6.6). An early presence asked for while the bus was not connected was dropped, so a change
+  of status reached the others only up to 300 s later; it now goes out within a second of the
+  reconnect.
+- **The Progress page says where a waiting step is answered** (#694, RT-6.43). A step that waits
+  on a human links to its ask on the Asks page when the 👑 named the ask in the step's name
+  (`ask n1:<home>:<seq>`); without one it says that no ask is out yet. The page itself still
+  approves and drops nothing, and the goal record is unchanged.
+- **`coordinator("tasks")` agrees with the stall check on old asks** (#520). An ask whose 24 h are
+  over and whose agent is gone is left out of the tasks view and the overview, as the 👑's stall
+  check already did since #651, and counted as `gone_asks`.
+
 - **The login link in a cloud session reaches the human** (#670, RT-6.34). Where the person
   sees only the agent's replies (Claude Code on the web, OpenCode without its TUI), the skill,
   the MCP instructions and `bus_info.login`'s new `tell_human` say to show a waiting login's
