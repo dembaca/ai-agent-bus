@@ -335,6 +335,34 @@ async def test_coordinator_reads_tasks_and_asks_not_history(bus):
 
 
 @pytest.mark.asyncio
+async def test_a_gone_agents_expired_ask_is_counted_not_listed(bus, monkeypatch):
+    """#520 (RT-6.19 step 2, as the stall reads it since #651): coordinator("tasks") leaves out
+    an ask whose 24 h are over and whose agent is no longer on the roster, and counts it in
+    `gone_asks`; the same ask of an agent still on the roster stays listed."""
+    bus([P("q", A, "\U0001F64B @dembaca — **Merge #57?**", at=40)])
+    monkeypatch.setattr(server.time, "time", lambda: (NOW + 2 * 86_400_000) / 1000)
+    roster: list[RosterEntry] = []
+
+    async def rows(_client):
+        return roster
+    monkeypatch.setattr(server.lease, "roster", rows)
+    # an empty roster is unknown (a failed read, a session not mirrored), never "nobody live":
+    # every ask stays listed (7jy3's review)
+    unknown = json.loads(await server.coordinator("tasks"))
+    assert [a["ask"] for a in unknown["asks"]] == ["q"] and "gone_asks" not in unknown
+    roster.append(RosterEntry("agent-someone-else", "idle"))
+    out = json.loads(await server.coordinator("tasks"))
+    assert out["asks"] == [] and out["gone_asks"] == 1
+    monkeypatch.setattr(server.time, "time", lambda: NOW / 1000)  # within its 24 h: listed
+    live = json.loads(await server.coordinator("tasks"))
+    assert [a["ask"] for a in live["asks"]] == ["q"] and "gone_asks" not in live
+    roster.append(RosterEntry(live["asks"][0]["by"], "idle"))  # its agent back on the roster
+    monkeypatch.setattr(server.time, "time", lambda: (NOW + 2 * 86_400_000) / 1000)
+    back = json.loads(await server.coordinator("tasks"))
+    assert [a["ask"] for a in back["asks"]] == ["q"] and "gone_asks" not in back
+
+
+@pytest.mark.asyncio
 async def test_coordinator_roster(bus, monkeypatch):
     """RT-6.14 step 4: lease rows from lease.roster (RT-6.6), cards from HELLO."""
     bus(_leitstand_thread())
@@ -452,7 +480,7 @@ def test_static_budget():
     # + 1,050: the goal record and its update rule (RT-6.46)
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
-    assert len((skill / "coordinator.md").read_text()) <= 10_180  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 10_340  # + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -572,7 +600,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # show a waiting login's link and code in the agent's own reply when the human cannot see the
 # machine (a cloud or remote session), never on the bus; runtime-claude-code.md says the hooks
 # hand it to the agent in a Claude Code cloud session.
-_MODEL_TEXT_SHA256 = "1a95e68b5544f595d3d76acfc9231c800bf08c3f9e971222071e38a1bc38398a"
+# #694: coordinator.md says a waits-human step names its ask in its name, which the console links.
+_MODEL_TEXT_SHA256 = "fe42ca4f89cbb0754ce8e9e733b0d04c9657da0a5a2f6144a7b176f3bef40f2b"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

@@ -110,6 +110,8 @@ attention and tokens.
   `title`, `state` (proposed, active, done, dropped), its `steps` (`name`,
   `state`: open, in-progress, in-check, waits-human, done; `weight`, `who`,
   `links`; a step's `who` is the person's bare login, e.g. `dion`) and your `estimate` (`percent`, `end`, `by`, `at`).
+  Mark a step `waits-human` only once its ask is out, naming it in the step's `name`
+  (`ask n1:<home>:<seq>`): the console links it (#694).
   Draft from `tasks`, `ASSIGNMENTS`, and with a repo its open issues and pulls;
   ask the owner while it is `proposed` (never `active` before the yes). Write
   when the ask goes out, the owner answers, a step changes and hourly while the

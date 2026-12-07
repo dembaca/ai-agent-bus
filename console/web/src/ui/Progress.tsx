@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react"
 import type { ConsoleApi, Goal, GoalBy, GoalPoint, GoalsAnswer, GoalStep, Scope, StepState } from "../api/types"
-import { STEP_STATES } from "../api/types"
+import { NATS_POST_ID, STEP_STATES } from "../api/types"
 import { since } from "../clock"
 import type { Prefs } from "../prefs"
 import { SCOPE_LABEL } from "./AgentList"
+import { AskLink } from "./AskLink"
 import { aliasText } from "./agents"
 import "./Progress.css"
 
@@ -89,6 +90,17 @@ export function endNote(trend: readonly GoalPoint[]): string {
 export function currentStep(steps: readonly GoalStep[]): number {
   const i = steps.findIndex((s) => s.state !== "done")
   return i >= 0 ? i : Math.max(0, steps.length - 1)
+}
+
+/** The ask a step names (#694): the first `n1:<home>:<seq>` in its name that is a real NATS post id
+ * (types.ts NATS_POST_ID), where the 👑 names the ask a `waits-human` step waits on
+ * (coordinator.md); null when the name holds none. The goal record carries no field for it, so
+ * every bridge and console reads the record as before. */
+export function stepAsk(name: string): string | null {
+  for (const m of name.matchAll(/(?<![\w:.-])n1:[^\s:]+:\d+(?![\w:])/g)) {
+    if (NATS_POST_ID.test(m[0])) return m[0]
+  }
+  return null
 }
 
 /** A link's text: "PR #301", "Issue #285" for GitHub, else the host and path. */
@@ -377,6 +389,7 @@ function StepDetail({ step, sel }: { step: GoalStep | undefined; sel: number }) 
       <div className="goal__who">
         {step.who ?? (step.state === "open" ? "nobody yet" : step.state === "done" ? "finished" : "nobody named")}
       </div>
+      {step.state === "waits-human" && <StepWait name={step.name} />}
       {step.links.length > 0 && (
         <div className="goal__links">
           {step.links.map((l) => l.startsWith("https://")
@@ -384,6 +397,19 @@ function StepDetail({ step, sel }: { step: GoalStep | undefined; sel: number }) 
             : <span key={l}>{l}</span>)}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Where a waiting step is answered (#694): its ask on the Asks page when the step's name
+ * names one, else that there is none yet. Nothing here approves or drops. */
+function StepWait({ name }: { name: string }) {
+  const ask = stepAsk(name)
+  return (
+    <div className="goal__note">
+      {ask
+        ? <AskLink ask={{ id: ask, by: "" }}>Answer its ask on the Asks page ({ask})</AskLink>
+        : "No ask yet: the 👑 will ask."}
     </div>
   )
 }

@@ -62,6 +62,7 @@ CLOSE_SEC = 5.0
 MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
 PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon)
+PRESENCE_RETRY_SEC = 1.0  # #699: how often an early presence not yet sent (no connection) is tried
 PRESENCE_FRESH_SEC = 90.0  # a holder's last presence must be younger than this
 # The crown's handover (RT-6.38 step 12, #454): a claim marked `take` is a pending take for this
 # long; a handover a holder's re-claim named (`to`) makes the claims ahead of its taker step
@@ -2543,6 +2544,9 @@ class NatsBus:
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if refused:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
+            # #699: this presence states the status now, so an early one still kept from the
+            # outage is sent by it; a change after it is asked for anew
+            self._presence_soon.clear()
             await nc.publish(self._presence_subject, self._presence_body("online"))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
@@ -2707,12 +2711,21 @@ class NatsBus:
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
             nc = self._nc
+            sent = False
             if nc is not None and self._connected:
                 try:
                     await nc.publish(self._presence_subject, self._presence_body("online"))
+                    sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             self._check_own_echo()
+            if soon and not sent and not (self._stopping or self._fatal):
+                # #699: an early presence asked for while the bus is not connected is kept, not
+                # consumed: asked again, the next pass sends it once the bus is back, within
+                # PRESENCE_RETRY_SEC of the reconnect, not at the next heartbeat
+                self._presence_soon.set()
+                await asyncio.sleep(PRESENCE_RETRY_SEC)
+                continue
             if soon:
                 await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
 

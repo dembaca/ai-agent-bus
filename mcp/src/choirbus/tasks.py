@@ -274,6 +274,30 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
     return out
 
 
+def reachable(roster: Sequence[Any]) -> set[str]:
+    """Who is on the roster: a row names an agent by its bot record's username and by its
+    NATS name (its user id), and an ask's author over NATS is the NATS name (#651)."""
+    return {r.username for r in roster} | {r.user_id for r in roster if r.user_id}
+
+
+def gone(ask: Mapping[str, Any], by_id: Mapping[str, Post], reachable: Collection[str], me: str,
+         now_ms: int) -> bool:
+    """An open ask nobody can act on any more: its 24 h are over (asks.APPROVAL_SEC) and its
+    agent is neither `me` nor reachable. It approves nothing and nobody resolves it for its
+    agent (RT-6.19 step 2, #651, #520)."""
+    post = by_id.get(ask["ask"])
+    by = ask.get("by", "")
+    return (post is not None and now_ms - post.create_at >= asks.APPROVAL_SEC * 1000
+            and not (by and (by == me or by in reachable)))
+
+
+def actionable(open_asks: list[dict[str, Any]], by_id: Mapping[str, Post], reachable: Collection[str],
+               me: str, now_ms: int) -> list[dict[str, Any]]:
+    """The open asks someone can still act on (not `gone`): what the stall check lists and
+    coordinator("tasks") shows, alike (#520)."""
+    return [a for a in open_asks if not gone(a, by_id, reachable, me, now_ms)]
+
+
 def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, str],
            owners: Mapping[str, Mapping[str, Any]] | None = None,
            usage: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
