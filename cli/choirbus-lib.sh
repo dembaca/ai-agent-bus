@@ -760,6 +760,9 @@ cb_bus() {
   # The session's file first (#610): it names the server that runs now.
   if f="$(cb_bus_file)"; then
     CB_BUS_FROM="$f"
+    # A file there but not readable: something is wrong with it, so no fallback to the
+    # environment (as busTarget in the plugins); the call finds no server.
+    [[ -r "$f" ]] || return 1
     while IFS='=' read -r k v; do
       # The new keys first, the old ones from a server before 0.103.0 (#169).
       case "$k" in

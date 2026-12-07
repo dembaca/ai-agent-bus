@@ -66,3 +66,17 @@ def test_a_file_with_only_an_endpoint_takes_no_key_from_the_env(tmp_path):
     key, beside an env pair, uses the env pair whole."""
     out = _call(_env(tmp_path, f"CB_BUS_ENDPOINT={LIVE}\n", CB_BUS_ENDPOINT=STALE, CB_BUS_KEY="stale-key"))
     assert out == f"rc=0 from=env body={STALE}/v1/me stale-key"
+
+
+def test_an_unreadable_file_takes_nothing_from_the_env(tmp_path):
+    """#610 (the review's nit): a file of this session's server that cannot be read means
+    something is wrong; no fallback to the environment, as the plugins' busTarget."""
+    env = _env(tmp_path, f"CB_BUS_ENDPOINT={LIVE}\nCB_BUS_KEY=live-key\n",
+               CB_BUS_ENDPOINT=STALE, CB_BUS_KEY="stale-key")
+    f = next((tmp_path / "s" / "choirbus").glob("endpoint-sid-*.env"))
+    f.chmod(0)
+    try:
+        out = _call(env)
+    finally:
+        f.chmod(0o600)
+    assert out.startswith("rc=1 from=") and "endpoint-sid-" in out and out.endswith("body=")
