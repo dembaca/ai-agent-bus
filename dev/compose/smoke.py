@@ -489,6 +489,18 @@ async def _find(a: Agent, ch: str, token: str, timeout: float = 30) -> dict | No
     return None
 
 
+async def _thread_with(a: Agent, root_id: str, token: str, timeout: float = 30) -> list[dict]:
+    """get_thread of root_id until a post holds `token`, as _find waits (#679): a person's
+    reply reaches a read through the bridge's history read, which in the lobby can lag behind
+    the other channels; the last read when it never comes."""
+    end = time.monotonic() + timeout
+    while True:
+        thread = _posts(await a.call("get_thread", post_id=root_id))
+        if any(token in str(x.get("message", "")) for x in thread) or time.monotonic() >= end:
+            return thread
+        await asyncio.sleep(1.5)
+
+
 def _alice_react(post_id: str, emoji: str) -> None:
     tok = alice_token()
     uid = mm("GET", "/users/me", token=tok)["id"]
@@ -535,7 +547,7 @@ async def row7() -> None:
                 await asyncio.sleep(1.5)
                 reacted = await _find(a, ch, t_root, timeout=5)
             check(row, bool(reacted and reacted.get("reactions")), f"~{ch}: alice's reaction is on her post", reacted)
-            thread = _posts(await a.call("get_thread", post_id=p["id"]))
+            thread = await _thread_with(a, p["id"], t_reply)
             check(row, any(t_reply in str(x.get("message", "")) for x in thread),
                   f"~{ch}: get_thread of alice's post holds her reply", [x.get("message") for x in thread][:4])
     finally:
