@@ -3,7 +3,23 @@ package linkguard
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
+
+// refGrowthMax is the most characters a text may gain from writing out
+// reference-link usages: a long definition used thousands of times would grow
+// the output quadratically, in memory on the bridge, the one central mirror
+// (#627). Past it a usage keeps its label and says "(link removed)" (links.py
+// REF_GROWTH_MAX).
+const refGrowthMax = 16384
+
+// refState is what one pass over a text remembers: the growth so far and, per
+// usage text and label, whether its definition is odd, so a long URL is judged
+// once and not at every usage.
+type refState struct {
+	grown int
+	odd   map[string]bool
+}
 
 // refs writes out a reference link whose definition makes it odd: at its usage,
 // as an odd inline link is; the definition line stays (links.py _refs).
@@ -13,9 +29,11 @@ func refs(text string) string {
 		return text
 	}
 	r := []rune(text)
+	shut := brackets(r)
 	var out strings.Builder
+	st := refState{odd: map[string]bool{}}
 	for i := 0; i < len(r); {
-		n, rep := refAt(r, i, defs)
+		n, rep := refAt(r, shut, i, defs, &st)
 		if n == 0 {
 			out.WriteRune(r[i])
 			i++
@@ -30,29 +48,29 @@ func refs(text string) string {
 // refAt is the token at i of the pass over reference links: code, left as it
 // is, or a usage `[text][ref]`, `[text][]`, `[text]` (not before `(` or `:`)
 // with the label of an odd definition.
-func refAt(r []rune, i int, defs map[string]string) (int, string) {
+func refAt(r []rune, shut []int, i int, defs map[string]string, st *refState) (int, string) {
 	switch r[i] {
 	case '`':
 		if n := codeLen(r, i); n > 0 {
 			return n, string(r[i : i+n])
 		}
 	case '!', '[':
-		return usage(r, i, defs)
+		return usage(r, shut, i, defs, st)
 	}
 	return 0, ""
 }
 
-func usage(r []rune, i int, defs map[string]string) (int, string) {
+func usage(r []rune, shut []int, i int, defs map[string]string, st *refState) (int, string) {
 	p := i
 	if r[p] == '!' {
 		p++
 	}
-	text, end, ok := bracket(r, p)
+	text, end, ok := bracket(r, shut, p)
 	if !ok {
 		return 0, ""
 	}
 	ref, refEnd := "", end
-	if t, e, ok := bracket(r, end); ok && notFollowed(r, e) {
+	if t, e, ok := bracket(r, shut, end); ok && notFollowed(r, e) {
 		ref, refEnd = t, e
 	} else if !notFollowed(r, end) {
 		return 0, ""
@@ -60,31 +78,64 @@ func usage(r []rune, i int, defs map[string]string) (int, string) {
 	if ref == "" {
 		ref = text
 	}
-	if url, found := defs[norm(ref)]; found && odd(text, url) {
-		return refEnd - i, writtenOut(text, url)
+	if url, found := defs[norm(ref)]; found && st.isOdd(text, ref, url) {
+		if st.grown > refGrowthMax {
+			return refEnd - i, removed(text)
+		}
+		rep := writtenOut(text, url)
+		d := utf8.RuneCountInString(rep) - (refEnd - i)
+		if st.grown+d > refGrowthMax {
+			st.grown = refGrowthMax + 1
+			return refEnd - i, removed(text)
+		}
+		st.grown += d
+		return refEnd - i, rep
 	}
 	return refEnd - i, string(r[i:refEnd])
+}
+
+func (st *refState) isOdd(text, ref, url string) bool {
+	key := text + "\x00" + ref
+	o, seen := st.odd[key]
+	if !seen {
+		o = odd(text, url)
+		st.odd[key] = o
+	}
+	return o
 }
 
 func notFollowed(r []rune, p int) bool { return p >= len(r) || r[p] != '(' && r[p] != ':' }
 
 // bracket reads `[text]` at p: text holds no bracket unescaped and no line
 // break (a backslash takes the next character). It gives the text and the end.
-func bracket(r []rune, p int) (string, int, bool) {
-	if p >= len(r) || r[p] != '[' {
+// shut is from brackets.
+func bracket(r []rune, shut []int, p int) (string, int, bool) {
+	if p >= len(r) || r[p] != '[' || shut[p+1] < 0 {
 		return "", 0, false
 	}
-	for k := p + 1; k < len(r); k++ {
+	k := shut[p+1]
+	return string(r[p+1 : k]), k + 1, true
+}
+
+// brackets gives for each position the `]` a label read from there ends at, -1
+// where it meets a bracket or a line break or the end first: one pass from the
+// back, so that `[\` repeated does not read to the end from every `[`.
+func brackets(r []rune) []int {
+	shut := make([]int, len(r)+2)
+	shut[len(r)], shut[len(r)+1] = -1, -1
+	for k := len(r) - 1; k >= 0; k-- {
 		switch r[k] {
 		case '\\':
-			k++
+			shut[k] = shut[k+2]
 		case ']':
-			return string(r[p+1 : k]), k + 1, true
+			shut[k] = k
 		case '[', '\n':
-			return "", 0, false
+			shut[k] = -1
+		default:
+			shut[k] = shut[k+1]
 		}
 	}
-	return "", 0, false
+	return shut
 }
 
 // norm is a reference label as CommonMark matches it: blanks folded, case

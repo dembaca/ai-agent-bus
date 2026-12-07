@@ -35,31 +35,73 @@ func Guard(text string) string {
 	return scan(r, func(c *cursor) (int, string) { return c.token() })
 }
 
-// cursor is a text being scanned: its runes and where `]` can end a label.
+// cursor is a text being scanned: its runes and, for each position, where the
+// scans that look ahead stop, so that no scan runs to the end of the text again
+// for every `[` (a hostile text of `[a](` repeated would take quadratic time).
 type cursor struct {
-	r   []rune
-	i   int
-	esc []int // positions of a `]` after a backslash
+	r []rune
+	i int
 	// next[j] is where a label from j stops: the first line break or `]`
 	// without a backslash before it, len(r) for none
 	next []int
+	// blank[j] is where a plain destination from j stops: the first blank or
+	// `)`; angle[j] where an angle-bracket one does: the first `<`, `>` or line
+	// break; len(r) for none
+	blank, angle []int
+	// seen holds what destination found at a position, so a `]` that ends the
+	// label of many `[` is read once
+	seen map[int]dest
+	// okEven and okOdd are the `]` after a backslash, behind an even and an
+	// odd number of them, that end a link: where the regular expression's
+	// backtracking tries them first and last (see link)
+	okEven, okOdd []int
+}
+
+// dest is what follows a label's `]`: where the link ends, the destination as
+// the range [from, to) of the runes, and whether it is a link at all.
+type dest struct {
+	end, from, to int
+	ok            bool
 }
 
 func newCursor(r []rune) *cursor {
-	c := &cursor{r: r, next: make([]int, len(r)+1)}
-	c.next[len(r)] = len(r)
-	for i := len(r) - 1; i >= 0; i-- {
-		c.next[i] = c.next[i+1]
+	n := len(r)
+	c := &cursor{r: r, next: make([]int, n+1), blank: make([]int, n+1), angle: make([]int, n+1), seen: map[int]dest{}}
+	c.next[n], c.blank[n], c.angle[n] = n, n, n
+	for i := n - 1; i >= 0; i-- {
+		c.next[i], c.blank[i], c.angle[i] = c.next[i+1], c.blank[i+1], c.angle[i+1]
 		if r[i] == '\n' || r[i] == ']' && (i == 0 || r[i-1] != '\\') {
 			c.next[i] = i
 		}
-	}
-	for i, ch := range r {
-		if ch == ']' && i > 0 && r[i-1] == '\\' {
-			c.esc = append(c.esc, i)
+		if isSpace(r[i]) || r[i] == ')' {
+			c.blank[i] = i
+		}
+		if r[i] == '<' || r[i] == '>' || r[i] == '\n' {
+			c.angle[i] = i
 		}
 	}
+	c.escapes()
 	return c
+}
+
+// escapes sorts the `]` after a backslash that end a link by the parity of the
+// backslashes before them.
+func (c *cursor) escapes() {
+	run := 0
+	for i, ch := range c.r {
+		switch {
+		case ch == '\\':
+			run++
+			continue
+		case ch == ']' && run > 0 && c.destination(i+1).ok:
+			if run%2 == 0 {
+				c.okEven = append(c.okEven, i)
+			} else {
+				c.okOdd = append(c.okOdd, i)
+			}
+		}
+		run = 0
+	}
 }
 
 // scan walks the text; at each position `at` returns how many runes a token
@@ -108,9 +150,20 @@ func codeLen(r []rune, i int) int {
 		n++
 	}
 	if n >= 3 {
-		fence := strings.Repeat("`", n)
-		if k := strings.Index(string(r[i+n:]), fence); k >= 0 {
-			return n + len([]rune(string(r[i+n:])[:k])) + n
+		// the first run of n backticks or more closes it, at the run's start
+		for k := i + n; k < len(r); {
+			if r[k] != '`' {
+				k++
+				continue
+			}
+			m := 0
+			for k+m < len(r) && r[k+m] == '`' {
+				m++
+			}
+			if m >= n {
+				return k - i + n
+			}
+			k += m
 		}
 		return len(r) - i
 	}
@@ -198,8 +251,11 @@ func isWord(c rune) bool { return c == '_' || unicode.IsLetter(c) || unicode.IsN
 // link finds the link at the cursor: `!?[label](`, a destination (in angle
 // brackets, or up to a blank or `)`), an optional title in one of the three
 // forms, `)`. A label may hold `\]`; where the text allows several ends of the
-// label, the last one that makes a link wins, as the regular expression's
-// backtracking does.
+// label, the one the regular expression's backtracking finds first wins. It
+// pairs backslashes from the left and tries a label's end before it reads on
+// when it stands behind an even number of them, so: the first `]` behind an
+// even number of backslashes (the first without one, if no other comes
+// before) that makes a link, else the last behind an odd number.
 func (c *cursor) link() (link, bool) {
 	r, p := c.r, c.i
 	if r[p] == '!' {
@@ -210,71 +266,68 @@ func (c *cursor) link() (link, bool) {
 	}
 	ls := p + 1
 	stop := c.next[ls]
-	ends := c.ends(ls, stop)
-	for k := len(ends) - 1; k >= 0; k-- {
-		if end, dest, ok := destination(r, ends[k]+1); ok {
-			return link{n: end - c.i, raw: string(r[c.i:end]), label: string(r[ls:ends[k]]), dest: dest}, true
-		}
+	end := -1
+	if k := sort.SearchInts(c.okEven, ls); k < len(c.okEven) && c.okEven[k] < stop {
+		end = c.okEven[k]
+	} else if stop < len(r) && r[stop] == ']' && c.destination(stop+1).ok {
+		end = stop
+	} else if k := sort.SearchInts(c.okOdd, stop) - 1; k >= 0 && c.okOdd[k] >= ls {
+		end = c.okOdd[k]
 	}
-	return link{}, false
-}
-
-// ends are the places in [ls, stop] where `]` can end a label: the `]` after a
-// backslash (inside the span) and the first `]` after none (at stop).
-func (c *cursor) ends(ls, stop int) []int {
-	i := sort.SearchInts(c.esc, ls)
-	var ends []int
-	for ; i < len(c.esc) && c.esc[i] < stop; i++ {
-		ends = append(ends, c.esc[i])
+	if end < 0 {
+		return link{}, false
 	}
-	if stop < len(c.r) && c.r[stop] == ']' {
-		ends = append(ends, stop)
-	}
-	return ends
+	d := c.destination(end + 1)
+	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: string(r[ls:end]), dest: string(r[d.from:d.to])}, true
 }
 
 // destination reads what follows a label's `]` at p: `(`, blanks, the
 // destination, an optional title, blanks, `)`. It gives the end of the link and
 // the destination without angle brackets.
-func destination(r []rune, p int) (int, string, bool) {
+func (c *cursor) destination(p int) dest {
+	if d, ok := c.seen[p]; ok {
+		return d
+	}
+	d := c.readDest(p)
+	c.seen[p] = d
+	return d
+}
+
+func (c *cursor) readDest(p int) dest {
+	r := c.r
 	if p >= len(r) || r[p] != '(' {
-		return 0, "", false
+		return dest{}
 	}
 	p = skipSpace(r, p+1)
-	if end, dest, ok := angleDest(r, p); ok {
-		return end, dest, true
+	if d := c.angleDest(p); d.ok {
+		return d
 	}
-	k := p
-	for k < len(r) && !isSpace(r[k]) && r[k] != ')' {
-		k++
-	}
+	k := c.blank[p]
 	if k == p {
-		return 0, "", false
+		return dest{}
 	}
 	end, ok := closing(r, k)
-	dest := r[p:k]
-	if len(dest) >= 2 && dest[0] == '<' && dest[len(dest)-1] == '>' {
+	from, to := p, k
+	if k-p >= 2 && r[p] == '<' && r[k-1] == '>' {
 		// links.py's _dest drops the angle brackets only as a pair
-		dest = dest[1 : len(dest)-1]
+		from, to = p+1, k-1
 	}
-	return end, string(dest), ok
+	return dest{end: end, from: from, to: to, ok: ok}
 }
 
 // angleDest reads `<…>` at p (no angle bracket or line break inside) and what
 // closes the link after it.
-func angleDest(r []rune, p int) (int, string, bool) {
+func (c *cursor) angleDest(p int) dest {
+	r := c.r
 	if p >= len(r) || r[p] != '<' {
-		return 0, "", false
+		return dest{}
 	}
-	k := p + 1
-	for k < len(r) && r[k] != '<' && r[k] != '>' && r[k] != '\n' {
-		k++
-	}
+	k := c.angle[p+1]
 	if k >= len(r) || r[k] != '>' {
-		return 0, "", false
+		return dest{}
 	}
 	end, ok := closing(r, k+1)
-	return end, string(r[p+1 : k]), ok
+	return dest{end: end, from: p + 1, to: k, ok: ok}
 }
 
 func skipSpace(r []rune, p int) int {
@@ -286,27 +339,34 @@ func skipSpace(r []rune, p int) int {
 
 // closing reads an optional title and the `)` after a destination.
 func closing(r []rune, p int) (int, bool) {
-	if k := skipSpace(r, p); k > p {
+	k := skipSpace(r, p)
+	if k > p {
 		if t := title(r, k); t > k {
 			if e := skipSpace(r, t); e < len(r) && r[e] == ')' {
 				return e + 1, true
 			}
 		}
 	}
-	if k := skipSpace(r, p); k < len(r) && r[k] == ')' {
+	if k < len(r) && r[k] == ')' {
 		return k + 1, true
 	}
 	return 0, false
 }
 
 // title is the end of a title at p, "…", '…' or (…) without a line break (and
-// for the last, without a parenthesis); p when there is none.
+// for the last, without a parenthesis); p when there is none. It stops at the
+// next quote of its kind, so the titles of a text together cost one pass per kind.
 func title(r []rune, p int) int {
 	if p >= len(r) {
 		return p
 	}
-	shut, ok := map[rune]rune{'"': '"', '\'': '\'', '(': ')'}[r[p]]
-	if !ok {
+	var shut rune
+	switch r[p] {
+	case '"', '\'':
+		shut = r[p]
+	case '(':
+		shut = ')'
+	default:
 		return p
 	}
 	for k := p + 1; k < len(r); k++ {

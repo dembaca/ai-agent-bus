@@ -3,7 +3,12 @@ package linkguard
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
 // vector is one case of tests/vectors/links.json: `out` is what the MCP
@@ -70,5 +75,57 @@ func TestKnownDifferencesFromPythonIDNA(t *testing.T) {
 		if got := ascii("http://" + in + "/p"); got != "http://"+want+"/p" {
 			t.Errorf("ascii(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestStaysFastOnLongHostileInput: the guard runs on every agent text the mirror
+// posts, and a bus message may be message.MaxBody long, so no text of that size
+// may take more than a loose bound (RT-6.15 step 4, #627). Each pattern is
+// repeated to the size; its short form must come out as it went in.
+func TestStaysFastOnLongHostileInput(t *testing.T) {
+	patterns := []string{
+		"[a](", "[x](<", "`", "```", "[a][", "<http", "[", "](<", "](", "![", "[\\", "[\\]", "[\\](",
+		"[a](b \"", "[a](b '", "[a](b (", "[a](b ", "[a]: ", "[a]:<", "[a]: b \"", "[a]\n[a]: b\n[a][",
+		"http://", "www.", "<", "[a]", "[a][b", "``` ", "`a ", "`\n", "[a](<b>", "\n```\n[a](",
+	}
+	for _, p := range patterns {
+		short := strings.Repeat(p, 40/len(p)+1)
+		if got := Guard(short); got != short {
+			t.Errorf("Guard(%q) = %q, want it unchanged", short, got)
+		}
+		long := strings.Repeat(p, message.MaxBody/len(p)+1)[:message.MaxBody]
+		start := time.Now()
+		Guard(long)
+		if d := time.Since(start); d > 500*time.Millisecond {
+			t.Errorf("Guard of %d bytes of %q took %v, want linear time", len(long), p, d)
+		}
+	}
+}
+
+// TestReferenceUsagesCannotAmplifyTheOutput: a long definition used thousands of
+// times gains at most refGrowthMax characters, then the usages say "(link
+// removed)" (RT-6.15 step 4, #627).
+func TestReferenceUsagesCannotAmplifyTheOutput(t *testing.T) {
+	url := "https://evil.example/" + strings.Repeat("x", 30000)
+	const usages = 2500
+	text := strings.Repeat("[github.com] ", usages) + "\n\n[github.com]: " + url
+	start := time.Now()
+	out := Guard(text)
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("took %v, want linear time", d)
+	}
+	if n := utf8.RuneCountInString(out); n > utf8.RuneCountInString(text)+refGrowthMax+15*usages {
+		t.Errorf("output of %d characters from %d", n, utf8.RuneCountInString(text))
+	}
+	if strings.Count(out, url) != 1 { // only the definition line: one written out would pass the bound
+		t.Errorf("want no usage written out, got %d copies of the URL", strings.Count(out, url))
+	}
+	if n := strings.Count(out, "github.com (link removed)"); n != usages {
+		t.Errorf("%d usages removed, want %d", n, usages)
+	}
+	mid := "https://evil.example/" + strings.Repeat("x", 6000)
+	out = Guard(strings.Repeat("[github.com] ", usages) + "\n\n[github.com]: " + mid)
+	if !strings.HasPrefix(out, "github.com ("+mid+") github.com ("+mid+") github.com (link removed) ") || strings.Count(out, mid) != 3 {
+		t.Errorf("want two usages written out, then removed; %d copies of the URL", strings.Count(out, mid))
 	}
 }

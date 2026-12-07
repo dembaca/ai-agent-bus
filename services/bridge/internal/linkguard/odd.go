@@ -58,6 +58,14 @@ func writtenOut(label, url string) string {
 	return full
 }
 
+// removed is the label alone, for a usage past the growth bound.
+func removed(label string) string {
+	if label = trimSpace(hidden.ReplaceAllString(label, "")); label != "" {
+		return label + " (link removed)"
+	}
+	return "(link removed)"
+}
+
 func trimSpace(s string) string { return strings.TrimFunc(s, isSpace) }
 
 // isPostID is a 26-character id of lower-case letters and digits with both.

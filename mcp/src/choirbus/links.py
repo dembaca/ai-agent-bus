@@ -32,9 +32,16 @@ looks up, so `send` itself makes no request.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import quote, urlsplit
+
+# Most characters a text may gain from writing out reference-link usages: a long
+# definition used thousands of times would otherwise grow the output
+# quadratically, in memory on the bridge, the one central mirror (#627). Past it
+# a usage keeps its label and says `(link removed)`; no link stays clickable.
+REF_GROWTH_MAX = 16384
 
 # Words a post id after them folds into its link's label (RT-6.15 step 2).
 FOLD = ("ask", "thread", "post", "reply", "result")
@@ -44,15 +51,27 @@ _POST_ID = r"(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{26}"
 # before it (`pre`) to fold; other code is left alone (a fence ends only at a
 # fence as long); then bare URLs. `tid` and code both start at a backtick, so
 # `tid` comes first; an id in double backticks is code.
-_TOKEN = re.compile(
-    rf"(?P<pre>\b(?P<word>(?i:{'|'.join(FOLD)}))[ \t]+)?"
-    r"(?:(?P<link>!?\[(?P<label>(?:\\[\\\[\]]|[^\]\n])*)\]\(\s*(?P<url><[^<>\n]*>|[^\s)]+)(?:\s+(?:\"(?P<title>[^\"\n]*)\"|'[^'\n]*'|\([^()\n]*\)))?\s*\))"
+#
+# The regular expression finds all of it but the link: the backtracking of a
+# regular expression reads from every `[` to the end of a text of `[a](`
+# repeated, so `_Links` finds the links in one linear pass (#627) and `_each`
+# merges both, leftmost first.
+# A fence (`_FENCE_BODY`) is read in runs for the same reason: the first run of
+# backticks as long as the opening one closes it.
+_FENCE_BODY = r"(?:[^`]++|(?!(?P=fence))`+)*+"
+_CODE = rf"(?P<code>(?P<fence>`{{3,}}){_FENCE_BODY}(?:(?P=fence)|\Z)|`[^`\n]+`)"
+_PRE = rf"(?P<pre>\b(?P<word>(?i:{'|'.join(FOLD)}))[ \t]+)"
+_NO_LINK = r"(?P<link>(?!)(?P<label>)(?P<url>)(?P<title>))"
+_REST = re.compile(
+    rf"{_PRE}?"
+    rf"(?:{_NO_LINK}"
     rf"|(?P<id>(?<![@<#/\w-]){_POST_ID}(?![\w-]))"
     rf"|(?<!`)`(?P<tid>{_POST_ID})`(?!`))"
-    r"|(?P<code>(?P<fence>`{3,}).*?(?:(?P=fence)|\Z)|`[^`\n]+`)"
+    rf"|{_CODE}"
     r"|(?P<bare><?(?<![\w.])(?:https?://|www\.)[^\s<>]+>?)",
     re.S,
 )
+_BEFORE_LINK = re.compile(_PRE)
 LABEL = "Post"
 # An ask's link shows the ask's headline (its bold title, cut), or ASK_LABEL
 # when the server does not know it; the link title "ask" marks it, so every
@@ -73,14 +92,13 @@ _SAFE = "/?#[]@!$&'()*+,;=:%~"
 _MARKUP = "`*_~ \t"
 _LABEL = r"(?:\\.|[^\[\]\\\n])*"
 # Reference links: a usage `[text][ref]`, `[text][]` or `[text]` (not `[x](…)`,
-# not a definition line `[x]: …`), the code spans and fences skipped.
-_REF = re.compile(
-    r"(?P<code>(?P<fence>`{3,}).*?(?:(?P=fence)|\Z)|`[^`\n]+`)"
-    rf"|!?\[(?P<text>{_LABEL})\](?:\[(?P<ref>{_LABEL})\])?(?![(:])", re.S)
+# not a definition line `[x]: …`), the code spans and fences skipped; `_refs`
+# reads them with `_brackets`, one pass (the label is `(?:\\.|[^\[\]\\\n])*`).
+_REF = re.compile(rf"{_CODE}|!?\[", re.S)
 _DEFINITION = re.compile(
     r"^ {0,3}\[(?P<ref>[^\]\n]+)\]:[ \t]*(?:<(?P<angle>[^<>\n]*)>|(?P<bare>\S+))"
     r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$", re.M)
-_FENCED = re.compile(r"(`{3,}).*?(?:\1|\Z)", re.S)
+_FENCED = re.compile(rf"(?P<fence>`{{3,}}){_FENCE_BODY}(?:(?P=fence)|\Z)", re.S)
 
 
 def headline(text: str) -> str:
@@ -154,7 +172,12 @@ def _written_out(label: str, url: str) -> str:
     return f"{label} ({full})" if label and label != full else full
 
 
-def _dest(m: re.Match[str]) -> str:
+def _removed(label: str) -> str:
+    label = _HIDDEN.sub("", label).strip()
+    return f"{label} (link removed)" if label else "(link removed)"
+
+
+def _dest(m: _Hit) -> str:
     """An inline link's destination without its angle brackets."""
     url: str = m["url"]
     return url[1:-1] if url.startswith("<") and url.endswith(">") else url
@@ -173,6 +196,201 @@ def _definitions(message: str) -> dict[str, str]:
     return defs
 
 
+class _Hit(Protocol):
+    """What `send` and `read` need of a token: a regular expression's match or a link."""
+    @property
+    def string(self) -> str: ...
+    def start(self) -> int: ...
+    def __getitem__(self, key: int | str) -> Any: ...
+
+
+_WHITE = re.compile(r"\s*")
+_QUOTED = {'"': re.compile(r'"[^"\n]*"'), "'": re.compile(r"'[^'\n]*'"),
+           "(": re.compile(r"\([^()\n]*\)")}
+
+
+class _Link:
+    """An inline link found by `_Links`, with the groups of a match."""
+
+    def __init__(self, text: str, start: int, end: int, pre_start: int, label: tuple[int, int],
+                 url: tuple[int, int], title: str | None) -> None:
+        self.string, self._start, self._end = text, pre_start, end
+        self._group = {"link": text[start:end], "label": text[label[0]:label[1]],
+                       "url": text[url[0]:url[1]], "title": title,
+                       "pre": text[pre_start:start] if pre_start < start else None}
+        word = _BEFORE_LINK.match(text, pre_start) if pre_start < start else None
+        self._group["word"] = word["word"] if word else None
+
+    def start(self) -> int:
+        return self._start
+
+    def end(self) -> int:
+        return self._end
+
+    def __getitem__(self, key: int | str) -> str | None:
+        return self._group.get(key) if isinstance(key, str) else self.string[self._start:self._end]
+
+
+class _Links:
+    """The inline links of a text, found without reading from every `[` to the
+    end: where a label, a destination or an angle destination stops is looked
+    up in sorted positions, and what follows a `]` is read once (RT-6.15 step
+    4, #627). It finds what the pattern
+    `!?\\[label\\]\\(\\s*(<[^<>\\n]*>|[^\\s)]+)(\\s+title)?\\s*\\)` finds, with the
+    label's `\\]` taken both ways, in the order the pattern's backtracking tries
+    them: backslashes pair from the left, so the first `]` behind an even number of
+    them (none counts) that makes a link wins, else the last behind an odd number."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        found = re.finditer
+        self._label = [m.start() for m in found(r"\n|(?<!\\)\]", text)]
+        self._blank = [m.start() for m in found(r"[\s)]", text)]
+        self._angle = [m.start() for m in found(r"[<>\n]", text)]
+        self._seen: dict[int, tuple[int, int, int, str | None] | None] = {}
+        # the `]` after backslashes that end a link, behind an even and an odd number of them
+        self._ok_even: list[int] = []
+        self._ok_odd: list[int] = []
+        for m in found(r"(\\+)\]", text):
+            if self._after(m.end()):
+                (self._ok_odd if len(m[1]) % 2 else self._ok_even).append(m.end() - 1)
+        self._hit: _Link | None = None
+        self._done = False
+
+    def _next(self, stops: list[int], i: int) -> int:
+        k = bisect_left(stops, i)
+        return stops[k] if k < len(stops) else len(self.text)
+
+    def _title(self, k: int) -> int:
+        quoted = _QUOTED.get(self.text[k]) if k < len(self.text) else None
+        m = quoted.match(self.text, k) if quoted else None
+        return m.end() if m else k
+
+    def _closing(self, p: int) -> tuple[int, str | None] | None:
+        """An optional title and the `)` after a destination: the link's end and its `"` title."""
+        text = self.text
+        k = _WHITE.match(text, p).end()  # type: ignore[union-attr]
+        if k > p and (t := self._title(k)) > k:
+            e = _WHITE.match(text, t).end()  # type: ignore[union-attr]
+            if e < len(text) and text[e] == ")":
+                return e + 1, text[k + 1:t - 1] if text[k] == '"' else None
+        return (k + 1, None) if k < len(text) and text[k] == ")" else None
+
+    def _after(self, p: int) -> tuple[int, int, int, str | None] | None:
+        """What follows a label's `]` at p: `(`, blanks, the destination, an
+        optional title, blanks, `)`: where the link ends, the destination's
+        range and the title in `"`."""
+        if p in self._seen:
+            return self._seen[p]
+        self._seen[p] = found = self._read(p)
+        return found
+
+    def _read(self, p: int) -> tuple[int, int, int, str | None] | None:
+        text = self.text
+        if p >= len(text) or text[p] != "(":
+            return None
+        p = _WHITE.match(text, p + 1).end()  # type: ignore[union-attr]
+        if p < len(text) and text[p] == "<":
+            k = self._next(self._angle, p + 1)
+            if k < len(text) and text[k] == ">" and (rest := self._closing(k + 1)):
+                return rest[0], p, k + 1, rest[1]
+        k = self._next(self._blank, p)
+        if k == p or not (rest := self._closing(k)):
+            return None
+        return rest[0], p, k, rest[1]
+
+    def link_at(self, q: int, pos: int) -> _Link | None:
+        """The link at q (a `!` or `[`), the word before it that `pre` folds
+        too when that starts at pos or later."""
+        text = self.text
+        ls = q + 1 + (text[q] == "!")
+        stop = self._next(self._label, ls)
+        end = -1
+        if (k := bisect_left(self._ok_even, ls)) < len(self._ok_even) and self._ok_even[k] < stop:
+            end = self._ok_even[k]
+        elif stop < len(text) and text[stop] == "]" and self._after(stop + 1):
+            end = stop
+        elif (k := bisect_left(self._ok_odd, stop) - 1) >= 0 and self._ok_odd[k] >= ls:
+            end = self._ok_odd[k]
+        found = self._after(end + 1) if end >= 0 else None
+        if not found:
+            return None
+        stop_at, d_from, d_to, title = found
+        return _Link(text, q, stop_at, self._pre_start(q, pos), (ls, end), (d_from, d_to), title)
+
+    def _pre_start(self, q: int, pos: int) -> int:
+        """Where a word of `FOLD` and the blanks up to q start, else q."""
+        j = q
+        while j > pos and self.text[j - 1] in " \t":
+            j -= 1
+        for s in range(max(pos, j - 6), j - 2) if j < q else ():
+            m = _BEFORE_LINK.match(self.text, s, q)
+            if m and m.end() == q:
+                return s
+        return q
+
+    def next(self, pos: int) -> _Link | None:
+        """The first link that starts at pos or later."""
+        if self._hit and self._hit.start() >= pos:
+            return self._hit
+        q = pos
+        while not self._done and (m := _OPENER.search(self.text, q)):
+            if link := self.link_at(m.start(), pos):
+                self._hit = link
+                return link
+            q = m.start() + 1
+        self._done, self._hit = True, None
+        return None
+
+
+_OPENER = re.compile(r"!?\[")
+
+
+def _each(message: str, one: Callable[[Any], str]) -> str:
+    """`one` of every token, the rest as it was: the leftmost token wins, a link
+    (from `_Links`) or what `_REST` finds."""
+    if "](" not in message:
+        return _REST.sub(lambda m: m["code"] or one(m), message)
+    links, out, pos = _Links(message), [], 0
+    while True:
+        rest, link = _REST.search(message, pos), links.next(pos)
+        if link and not (rest and rest.start() < link.start()):
+            out += [message[pos:link.start()], one(link)]
+            pos = link.end()
+        elif rest:
+            out += [message[pos:rest.start()], rest["code"] or one(rest)]
+            pos = rest.end()
+        else:
+            return "".join(out) + message[pos:]
+
+
+def _brackets(text: str) -> list[int]:
+    """For each position the `]` that a label read from there ends at, -1 where
+    it meets a bracket or a line break or the end first: one pass from the back,
+    so that `[\\` repeated does not read to the end from every `[`."""
+    shut = [-1] * (len(text) + 2)
+    for k in range(len(text) - 1, -1, -1):
+        c = text[k]
+        shut[k] = (shut[k + 2] if c == "\\" else k if c == "]"
+                   else -1 if c in "[\n" else shut[k + 1])
+    return shut
+
+
+def _usage(text: str, shut: list[int], i: int) -> tuple[str, str, int] | None:
+    """The reference link `[text][ref]`, `[text][]` or `[text]` (not before `(` or
+    `:`) at i, with an optional `!`: its text, its ref and where it ends."""
+    p = i + (text[i] == "!")
+    if shut[p + 1] < 0:
+        return None
+    label, end = text[p + 1:shut[p + 1]], shut[p + 1] + 1
+
+    def plain(e: int) -> bool:
+        return e >= len(text) or text[e] not in "(:"
+    if end < len(text) and text[end] == "[" and shut[end + 1] >= 0 and plain(shut[end + 1] + 1):
+        return label, text[end + 1:shut[end + 1]], shut[end + 1] + 1
+    return (label, "", end) if plain(end) else None
+
+
 def _refs(message: str, own: str) -> str:
     """A reference link whose definition makes it odd is written out like an
     odd inline link: label plus full URL, at the usage. The definition line stays
@@ -180,17 +398,30 @@ def _refs(message: str, own: str) -> str:
     defs = _definitions(message)
     if not defs:
         return message
-
-    def one(m: re.Match[str]) -> str:
+    shut, out, pos, seen, grown = _brackets(message), [], 0, 0, 0
+    judged: dict[tuple[str, str], bool] = {}  # a long URL is judged once per usage text
+    while m := _REF.search(message, pos):
         if m["code"]:
-            return m[0]
-        url = defs.get(_norm(m["ref"] or m["text"]))
-        return _written_out(m["text"], url) if url is not None and _odd(m["text"], url, own) else m[0]
-    return _REF.sub(one, message)
-
-
-def _each(message: str, one: Callable[[re.Match[str]], str]) -> str:
-    return _TOKEN.sub(lambda m: m["code"] or one(m), message)
+            pos = m.end()
+            continue
+        use = _usage(message, shut, m.start())
+        if not use:
+            pos = m.start() + 1
+            continue
+        text, ref, end = use
+        url = defs.get(_norm(ref or text))
+        if url is not None and (text, ref) not in judged:
+            judged[text, ref] = _odd(text, url, own)
+        if url is not None and judged[text, ref]:
+            rep = _written_out(text, url) if grown <= REF_GROWTH_MAX else ""
+            if rep and grown + len(rep) - (end - m.start()) <= REF_GROWTH_MAX:
+                grown += len(rep) - (end - m.start())
+            else:
+                rep, grown = _removed(text), REF_GROWTH_MAX + 1
+            out += [message[seen:m.start()], rep]
+            seen = end
+        pos = end
+    return "".join(out) + message[seen:]
 
 
 def _bare(text: str) -> str:
@@ -200,7 +431,7 @@ def _bare(text: str) -> str:
 
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 _ROW = re.compile(r"\s*\|")
-_RULE = re.compile(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*")
+_RULE = re.compile(r"\s*(?:\|\s*)?:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*(?:\|\s*)?")
 
 
 def _tables(message: str) -> str:
@@ -227,7 +458,7 @@ def send(message: str, *, post_url: str,
     odd links written out, a blank line before a table. `ask_title` gives an
     ask's headline by its id ('' when unknown), asked only for `ask <id>`."""
     message = _refs(_tables(message), post_url)
-    def one(m: re.Match[str]) -> str:
+    def one(m: _Hit) -> str:
         if m["bare"]:
             return _bare(m["bare"])
         pre, label = m["pre"] or "", (m["label"] or "").strip().strip("`")
@@ -237,7 +468,7 @@ def send(message: str, *, post_url: str,
                           if _odd(m["label"], _dest(m), post_url) else m["link"])
         pid = m["id"] or m["tid"] or label
         if not post_url:
-            return m[0]
+            return str(m[0])
         # RT-6.15 step 2: a short label, the id in the URL. A word at the
         # post's start is its bus word (a2a.word): it stays outside the link.
         if pre and m.string[:m.start()].strip():
@@ -264,18 +495,18 @@ def asks_in(message: str, *, post_url: str) -> list[str]:
 def read(message: str, *, post_url: str) -> str:
     """A post as an agent reads it: the bus's permalinks as bare ids, odd links
     written out."""
-    def one(m: re.Match[str]) -> str:
+    def one(m: _Hit) -> str:
         if m["bare"]:
             return _bare(m["bare"])
         pre, url = m["pre"] or "", _dest(m) if m["url"] else ""
         if m["id"] or m["tid"]:
-            return m[0]
+            return str(m[0])
         label = m["label"].strip("`")
         pid = url[len(post_url):] if post_url and url.startswith(post_url) else ""
         if _ID.fullmatch(pid) and not m["link"].startswith("!"):
             # RT-6.15 step 3: the short labels of step 2 read as the id again.
             if label == pid:
-                return pre + m["label"]
+                return pre + str(m["label"])
             if label == LABEL:
                 return pre + pid
             if label.lower() in FOLD:
