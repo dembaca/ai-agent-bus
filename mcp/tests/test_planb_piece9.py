@@ -476,13 +476,22 @@ async def test_an_early_presence_carries_the_shown_status(rig: Rig) -> None:
     try:
         until = int(time.time()) + 600
         bus.shown_source = lambda: {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
-        while not got.empty():  # a presence of the start-up (a reconnect's) is not the early one
-            got.get_nowait()
-        bus.presence_soon()
+        want = {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
         # Far below the 120 s heartbeat: what comes is the early presence, not the next beat.
-        body = await asyncio.wait_for(got.get(), 15)
-        assert body["status"] == "online"
-        assert body["shown"] == {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
+        # #649: a start-up presence still in flight is skipped by its content, and the ask is
+        # repeated each PRESENCE_SOON_SEC + 1 s, since one that lands while a slow runner
+        # reconnects is consumed without a send (_heartbeat publishes only while connected).
+        end = time.monotonic() + 15
+        body: dict[str, Any] = {}
+        while body.get("shown") != want:
+            left = end - time.monotonic()
+            assert left > 0, f"no early presence with the shown status within 15 s: {body}"
+            bus.presence_soon()
+            try:
+                body = await asyncio.wait_for(got.get(), min(left, natsbus.PRESENCE_SOON_SEC + 1))
+            except asyncio.TimeoutError:
+                continue
+        assert body["status"] == "online" and body["shown"] == want
     finally:
         await sub.unsubscribe()
 
