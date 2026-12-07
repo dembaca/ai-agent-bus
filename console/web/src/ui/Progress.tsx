@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import type { ConsoleApi, Goal, GoalBy, GoalPoint, GoalsAnswer, GoalStep, Scope, StepState } from "../api/types"
-import { STEP_STATES } from "../api/types"
+import { NATS_POST_ID, STEP_STATES } from "../api/types"
 import { since } from "../clock"
 import type { Prefs } from "../prefs"
 import { SCOPE_LABEL } from "./AgentList"
@@ -92,14 +92,18 @@ export function currentStep(steps: readonly GoalStep[]): number {
   return i >= 0 ? i : Math.max(0, steps.length - 1)
 }
 
-/** A link's text: "PR #301", "Issue #285" for GitHub, else the host and path. */
-/** The ask a step names (#694): the first `n1:<home>:<seq>` in its name, where the 👑 names the
- * ask a `waits-human` step waits on (coordinator.md); null when the name holds none. The goal
- * record carries no field for it, so every bridge and console reads the record as before. */
+/** The ask a step names (#694): the first `n1:<home>:<seq>` in its name that is a real NATS post id
+ * (types.ts NATS_POST_ID), where the 👑 names the ask a `waits-human` step waits on
+ * (coordinator.md); null when the name holds none. The goal record carries no field for it, so
+ * every bridge and console reads the record as before. */
 export function stepAsk(name: string): string | null {
-  return /(?<![\w:])n1:[a-z0-9][a-z0-9._-]*:\d+(?![\w:])/.exec(name)?.[0] ?? null
+  for (const m of name.matchAll(/(?<![\w:.-])n1:[^\s:]+:\d+(?![\w:])/g)) {
+    if (NATS_POST_ID.test(m[0])) return m[0]
+  }
+  return null
 }
 
+/** A link's text: "PR #301", "Issue #285" for GitHub, else the host and path. */
 export function linkText(url: string): string {
   try {
     const u = new URL(url)

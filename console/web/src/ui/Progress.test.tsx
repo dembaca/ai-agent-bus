@@ -76,6 +76,7 @@ describe("Progress (#326)", () => {
     expect(stepAsk("two: n1:home:7 then n1:home:9")).toBe("n1:home:7") // the first wins
     expect(stepAsk("no ask here, only #694 and 11759")).toBeNull()
     expect(stepAsk("xn1:home:7 or n1:home:7:8")).toBeNull() // only a whole id
+    expect(stepAsk("n1:a.b:7, n1:home:0 and n1:home:7")).toBe("n1:home:7") // only a real id (NATS_POST_ID)
     const redesign = byId("console-redesign")
     const waiting = (name: string): Goal => ({
       ...redesign, steps: [{ name, state: "waits-human", weight: 1, who: "dembaca", links: [] }],

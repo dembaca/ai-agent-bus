@@ -1018,6 +1018,10 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
     the stall check leaves it out (tasks.actionable, RT-6.19 step 2). Counted, so they are
     never hidden without a word."""
     found = tasks.open_asks(posts, names, trusted, foreign, await client.unapproved(posts))
+    if not roster:
+        # unknown, not "nobody live": a live caller is on its own roster, so an empty one is a
+        # read that failed or a session whose status is not mirrored (7jy3's review)
+        return found, {}
     uid = await _my_id(client)
     live = tasks.actionable(found, {p.id: p for p in posts}, tasks.reachable(roster),
                             names.get(uid, "") if uid else "", int(time.time() * 1000))

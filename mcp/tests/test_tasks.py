@@ -346,6 +346,11 @@ async def test_a_gone_agents_expired_ask_is_counted_not_listed(bus, monkeypatch)
     async def rows(_client):
         return roster
     monkeypatch.setattr(server.lease, "roster", rows)
+    # an empty roster is unknown (a failed read, a session not mirrored), never "nobody live":
+    # every ask stays listed (7jy3's review)
+    unknown = json.loads(await server.coordinator("tasks"))
+    assert [a["ask"] for a in unknown["asks"]] == ["q"] and "gone_asks" not in unknown
+    roster.append(RosterEntry("agent-someone-else", "idle"))
     out = json.loads(await server.coordinator("tasks"))
     assert out["asks"] == [] and out["gone_asks"] == 1
     monkeypatch.setattr(server.time, "time", lambda: NOW / 1000)  # within its 24 h: listed

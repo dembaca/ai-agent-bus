@@ -2544,6 +2544,9 @@ class NatsBus:
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if refused:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
+            # #699: this presence states the status now, so an early one still kept from the
+            # outage is sent by it; a change after it is asked for anew
+            self._presence_soon.clear()
             await nc.publish(self._presence_subject, self._presence_body("online"))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
@@ -2716,7 +2719,7 @@ class NatsBus:
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             self._check_own_echo()
-            if soon and not sent:
+            if soon and not sent and not (self._stopping or self._fatal):
                 # #699: an early presence asked for while the bus is not connected is kept, not
                 # consumed: asked again, the next pass sends it once the bus is back, within
                 # PRESENCE_RETRY_SEC of the reconnect, not at the next heartbeat
