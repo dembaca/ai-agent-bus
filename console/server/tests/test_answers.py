@@ -194,6 +194,17 @@ def test_a_login_is_fresh_for_ten_minutes() -> None:
     assert not answers.login_fresh(NOW + 3600, NOW)     # a clock far ahead
 
 
+def test_the_page_learns_how_long_the_login_stays_fresh() -> None:
+    """RT-6.43 step 14: /v1/me's hint, so the page shows "log in again" in place of the
+    buttons once the window ends; 0 wherever login_fresh says no."""
+    assert answers.login_fresh_sec(NOW, NOW) == 600
+    assert answers.login_fresh_sec(NOW - 590.5, NOW) == 9
+    assert answers.login_fresh_sec(NOW + 30, NOW) == 600   # a clock a little ahead: never above the window
+    assert answers.login_fresh_sec(NOW - 601, NOW) == 0
+    assert answers.login_fresh_sec(0, NOW) == 0
+    assert answers.login_fresh_sec(NOW + 3600, NOW) == 0
+
+
 def test_the_token_names_its_auth_time() -> None:
     """auth._check_claims keeps the verified token's auth_time; a missing or odd one is 0,
     and 0 is never fresh."""

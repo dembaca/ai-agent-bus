@@ -52,15 +52,16 @@
 }
 .asks__thread .asks__new { position: absolute; top: -8px; right: -8px; }
 
-/* unfolded: everything aligned with the need's left edge */
+/* unfolded: everything aligned with the need's left edge, "Chat with agent" last, below
+   the card at its left edge */
 .asks__unfolded {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: flex-start;
   gap: 14px;
   padding: 4px 14px 14px calc(14px + 96px + 12px);
 }
-.asks__unfolded-main { flex: 0 1 78ch; max-width: 78ch; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 8px; }
+.asks__unfolded-main { width: 100%; max-width: 78ch; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 8px; }
 .asks__box {
   display: flex;
   flex-direction: column;
@@ -112,6 +113,32 @@
   background: var(--surface);
 }
 .asks__confirm button:first-of-type { border-color: var(--accent); }
+
+/* RT-6.43 step 14: a login too old to answer, in place of the answer buttons */
+.asks__login {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 78ch;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ask-fill);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.asks__login p { margin: 0; }
+.asks__login-title { font-weight: 600; font-size: 15px; }
+.asks__login-go {
+  margin-top: 4px;
+  padding: 8px 18px;
+  border-radius: var(--radius);
+  background: var(--btn);
+  color: var(--on-btn);
+  font-weight: 600;
+  text-decoration: none;
+}
+.asks__login-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* "Chat with agent": inverse, like go */
 .asks__chat {

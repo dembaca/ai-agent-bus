@@ -150,6 +150,18 @@ def login_fresh(auth_time: float, now: float | None = None) -> bool:
     return auth_time > 0 and -LOGIN_SKEW_SEC <= at - auth_time <= LOGIN_FRESH_SEC
 
 
+def login_fresh_sec(auth_time: float, now: float | None = None) -> int:
+    """The whole seconds left until the login is no longer fresh enough to answer
+    (login_fresh), 0 when it is not fresh now. `/v1/me` hands it to the page, which
+    shows "log in again" in place of the answer buttons once it runs out (RT-6.43
+    step 14): a hint the browser counts down; the route checks every answer again,
+    `answer_until` included."""
+    at = time.time() if now is None else now
+    if not login_fresh(auth_time, at):
+        return 0
+    return int(min(LOGIN_FRESH_SEC, auth_time + LOGIN_FRESH_SEC - at))
+
+
 @dataclass(frozen=True)
 class Result:
     status: int

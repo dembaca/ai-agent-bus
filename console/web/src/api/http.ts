@@ -71,6 +71,10 @@ export interface WireMe {
   display_name: string
   groups: string[]
   build?: { version: string | null; revision: string | null }
+  /** Seconds this login may still answer an ask (RT-6.43 step 14); absent from an older server. */
+  login_fresh_sec?: number
+  /** The path of a fresh login; absent from an older server. */
+  fresh_login?: string
 }
 
 interface WireThread {
@@ -212,6 +216,12 @@ export function httpApi(base: string): ConsoleApi {
         username: me.username, displayName: me.display_name, groups: me.groups,
         // an older server sends no build: the footer says n/a
         build: { version: me.build?.version ?? null, revision: me.build?.revision ?? null },
+        // an older server says nothing of the login's age: the page learns it from a refusal
+        ...(typeof me.login_fresh_sec === "number" && Number.isFinite(me.login_fresh_sec)
+          ? { loginFreshUntil: Date.now() + Math.max(0, me.login_fresh_sec) * 1000 } : {}),
+        // a path on this origin only: no `//host` or `/\host`, which a browser reads as another
+        ...(typeof me.fresh_login === "string" && /^\/(?![/\\])/.test(me.fresh_login)
+          ? { freshLogin: me.fresh_login } : {}),
       }
     },
     watchFleet(onEvent: (event: FleetEvent) => void,

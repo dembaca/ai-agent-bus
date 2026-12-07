@@ -7089,8 +7089,12 @@ it (`1.` then `5.` reads 1 and 5; `007)` reads `7.`, the browser drawing the
 number); `**bold**` (not closed inside a code span; as in CommonMark, a `**` opens
 only when left-flanking and closes only when right-flanking, so
 `rm logs/** but keep data/**` and `2 ** 10` stay text, while `x**y**z` bolds the
-`y`, #534); `` `code` ``; links.
-Headings, block quotes and italics are not rendered: they stay literal text.
+`y`, #534); `` `code` ``; links; ATX headings (since the owner's read of
+2026-12-07): one to six `#` at most three spaces in, then a space or a tab and some
+text, also right after a line of text, as in CommonMark, shown below the page's own
+title (`#` as an `h3` down to `h6`) with inline Markdown inside; `#566 is open`, seven
+`#` and a heading with no text stay text.
+Block quotes, setext headings and italics are not rendered: they stay literal text.
 Leading tabs count as four spaces, also inside a fenced block. A line that is only
 a list marker (`-`, `2026.`) is no item, and an ordered item interrupts a
 paragraph only from 1.
@@ -7125,14 +7129,16 @@ label holding a `[` is no link, so a linked image stays its source too.
 **Nothing written vanishes.** Every character of the source is shown, in order,
 except this set of dropped markup: white space at a line's ends (a line break
 shows as a break), the backticks or tildes of a fence's lines, a code span's
-backticks (and one padding space each side), the `**` of bold, a backslash that
+backticks (and one padding space each side), a heading's opening `#`s and a closing
+run of `#` after a space (`## Plan ##` shows "Plan", `# C#` keeps its own), the `**`
+of bold, a backslash that
 escapes `\`, a backtick, `*`, `[`, `]` or `!` (any other backslash stays, so
 `C:\_tmp` keeps its own), a link's `[` and `]` (its parentheses are printed again
 around the target), the white space trimmed inside an anchor's parentheses around
 its target and at its label's ends (`[ ok ](  https://a.example/x  )` shows
 "ok (https://a.example/x)"), a list marker (the browser draws the number or
 bullet), and invisible and direction characters in a link's label. A test per
-construct (fence, code span, link, image, list marker, escape, bold) checks
+construct (fence, code span, link, image, list marker, heading, escape, bold) checks
 exactly this.
 The parser stays linear on long or hostile input (no backtracking expression,
 cached searches, lists nested at most eight deep).

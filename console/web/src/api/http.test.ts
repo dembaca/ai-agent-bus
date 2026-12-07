@@ -182,3 +182,35 @@ describe("an answer from the console (RT-6.43 step 14)", () => {
     await expect(http.httpApi("").answerAsk(ask, "go")).rejects.toMatchObject({ login: null })
   })
 })
+
+describe("/v1/me's login window (RT-6.43 step 14)", () => {
+  const meWith = (extra: Record<string, unknown>) => vi.stubGlobal("fetch", vi.fn(async () =>
+    new Response(JSON.stringify({ username: "dion", display_name: "Dion", groups: [], ...extra }),
+                 { status: 200, headers: { "Content-Type": "application/json" } })))
+
+  it("counts the server's seconds from when the answer came, and keeps its fresh login path", async () => {
+    meWith({ login_fresh_sec: 120, fresh_login: "/login?fresh=1" })
+    const before = Date.now()
+    const me = await (await fresh()).httpApi("").me()
+    expect(me.loginFreshUntil).toBeGreaterThanOrEqual(before + 120_000)
+    expect(me.loginFreshUntil).toBeLessThanOrEqual(Date.now() + 120_000)
+    expect(me.freshLogin).toBe("/login?fresh=1")
+  })
+
+  it("a stale login is a window already past; an older server names none", async () => {
+    meWith({ login_fresh_sec: 0 })
+    const stale = await (await fresh()).httpApi("").me()
+    expect(stale.loginFreshUntil).toBeLessThanOrEqual(Date.now())
+    meWith({})
+    const older = await (await fresh()).httpApi("").me()
+    expect(older.loginFreshUntil).toBeUndefined()
+    expect(older.freshLogin).toBeUndefined()
+  })
+
+  it("takes no other origin's path as the way to a fresh login", async () => {
+    for (const path of ["https://elsewhere.example/login", "//elsewhere.example/login", "/\\elsewhere.example"]) {
+      meWith({ login_fresh_sec: 60, fresh_login: path })
+      expect((await (await fresh()).httpApi("").me()).freshLogin).toBeUndefined()
+    }
+  })
+})

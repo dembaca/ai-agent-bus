@@ -10,15 +10,17 @@ import "./markdown.css"
  * every other tag stay escaped text, and nothing here uses dangerouslySetInnerHTML.
  * It knows paragraphs (the ask's line breaks kept), fenced code blocks (kept whole,
  * verbatim, the info string shown above), ordered and unordered lists with nesting
- * (the written numbers kept), `**bold**`, `` `code` `` and links; headings, block
- * quotes and italics stay literal text.
+ * (the written numbers kept), ATX headings (`#` to `######` and a space, also right
+ * after a line of text, as in CommonMark), `**bold**`, `` `code` `` and links; block
+ * quotes, setext headings and italics stay literal text.
  *
  * Nothing written may vanish. A link becomes an anchor only for a plain `https://`
  * target (safeHref), and its full target is printed beside its label; every other
  * link and every image shows its whole source as text, so nothing loads and no
  * target is hidden. What is dropped is markup alone (DROPPED in the ADR): white
  * space at a line's ends, the fence lines' backticks or tildes, a code span's
- * backticks, the `**` of bold, an escaping backslash, a link's `[`, `]` and its
+ * backticks, a heading's opening `#`s and its closing ones, the `**` of bold, an
+ * escaping backslash, a link's `[`, `]` and its
  * target's parentheses (printed again around it), a list marker (the browser draws
  * the number), and invisible or direction characters in a link's label. The
  * parser is linear: no regular expression that can backtrack, every search either
@@ -27,6 +29,7 @@ import "./markdown.css"
 type Block =
   | { t: "p"; lines: string[] }
   | { t: "code"; info: string; text: string }
+  | { t: "h"; level: number; text: string }
   | { t: "list"; ordered: boolean; nums: number[]; items: Block[][] }
 
 /** Lists nested deeper than this are shown as their text. */
@@ -125,6 +128,11 @@ function parseOne(lines: string[], i: number, depth: number, out: Block[]): numb
   if (isBlank(line)) return i + 1
   const fence = fenceOf(line)
   if (fence) return parseFence(lines, i, fence, out)
+  const heading = headingOf(line)
+  if (heading) {
+    out.push(heading)
+    return i + 1
+  }
   if (depth < MAX_DEPTH && markerOf(line)) return parseList(lines, i, depth, out)
   return parsePara(lines, i, depth, out)
 }
@@ -144,6 +152,31 @@ function fenceOf(line: string): Fence | null {
   const info = line.slice(n).trim()
   if (n - ind < 3 || (ch === "`" && info.includes("`"))) return null
   return { marker: line.slice(ind, n), info }
+}
+
+/** An ATX heading: at most three spaces in, one to six `#`, then a space or a tab and
+ * some text; a closing run of `#` after a space is markup and goes, as in CommonMark.
+ * `#566 is open` (no space) and `####### x` (seven) are no heading, and a heading with
+ * no text (`#`, `## ##`) stays its line of text, so nothing written vanishes. */
+function headingOf(line: string): Block | null {
+  const ind = indentOf(line)
+  if (ind > 3) return null
+  let n = ind
+  while (n < line.length && line[n] === "#") n++
+  const level = n - ind
+  if (level < 1 || level > 6 || (line[n] !== " " && line[n] !== "\t")) return null
+  const text = withoutClosing(line.slice(n).trim())
+  return text === "" ? null : { t: "h", level, text }
+}
+
+/** The heading's text without its closing run of `#`: the run goes only when a space or
+ * tab stands before it (`# C#` keeps its `#`), or when the text is the run alone. */
+function withoutClosing(text: string): string {
+  let end = text.length
+  while (end > 0 && text[end - 1] === "#") end--
+  if (end === text.length) return text
+  if (end === 0) return ""
+  return text[end - 1] === " " || text[end - 1] === "\t" ? text.slice(0, end).trimEnd() : text
 }
 
 function closesFence(line: string, fence: Fence): boolean {
@@ -170,7 +203,8 @@ function parsePara(lines: string[], i: number, depth: number, out: Block[]): num
 }
 
 function endsPara(line: string, depth: number): boolean {
-  return isBlank(line) || fenceOf(line) !== null || (depth < MAX_DEPTH && interruptsPara(line))
+  return isBlank(line) || fenceOf(line) !== null || headingOf(line) !== null ||
+    (depth < MAX_DEPTH && interruptsPara(line))
 }
 
 /** As in CommonMark, an ordered item interrupts a paragraph only when it starts at 1,
@@ -260,7 +294,8 @@ function continueItem(lines: string[], j: number, head: Marker, col: number, ite
     item.push(line.slice(Math.min(ind, col)))
     return j + 1
   }
-  const lazy = !isBlank(item[item.length - 1]) && markerOf(line) === null && fenceOf(line) === null
+  const lazy = !isBlank(item[item.length - 1]) && markerOf(line) === null && fenceOf(line) === null &&
+    headingOf(line) === null
   if (!lazy) return j
   item.push(line.trim())
   return j + 1
@@ -279,6 +314,7 @@ function renderBlocks(blocks: Block[]): ReactNode[] {
 function renderBlock(b: Block, key: number): ReactNode {
   if (b.t === "code") return renderCode(b.info, b.text, key)
   if (b.t === "p") return <p key={key}>{withBreaks(b.lines)}</p>
+  if (b.t === "h") return renderHeading(b.level, b.text, key)
   if (!b.ordered) return <ul key={key}>{b.items.map((it, i) => <li key={i}>{renderBlocks(it)}</li>)}</ul>
   // each item keeps the number written for it (`1.` then `5.` reads 1 and 5)
   return <ol key={key}>{b.items.map((it, i) => <li key={i} value={b.nums[i]}>{renderBlocks(it)}</li>)}</ol>
@@ -292,6 +328,18 @@ function renderCode(info: string, text: string, key: number): ReactNode {
       <code>{text}</code>
     </pre>
   )
+}
+
+/** A heading inside the ask card, below the page's own `h1` and the card's captions:
+ * `#` is an `h3`, `##` an `h4`, `###` an `h5`, deeper ones `h6`; the written level stays
+ * in the class, so the card's sizes follow it. Its text is inline Markdown. */
+function renderHeading(level: number, text: string, key: number): ReactNode {
+  const className = `md__h md__h${level}`
+  const body = inline(text, false)
+  if (level === 1) return <h3 key={key} className={className}>{body}</h3>
+  if (level === 2) return <h4 key={key} className={className}>{body}</h4>
+  if (level === 3) return <h5 key={key} className={className}>{body}</h5>
+  return <h6 key={key} className={className}>{body}</h6>
 }
 
 /** The paragraph's lines, the ask's own line breaks kept as `<br>`. */
