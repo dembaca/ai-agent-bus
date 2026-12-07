@@ -564,7 +564,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #635: the OpenCode plugin's and pi's "no Python" note names Python 3.11 to 3.14.
 # #653 (RT-6.49): SKILL.md's console bullet names `CB_HOST` beside `CB_SETTINGS_URL`.
 # #658 (RT-6.36 step 1): bus_info's description names `nats_proxy`.
-_MODEL_TEXT_SHA256 = "dfb9871fa9bfedf86e0d71a1b86b9a09ab21eebf76103ee0e8fbd2028c939bb2"
+# #622: the OpenCode plugin no longer puts the login line or the login command's lines into
+# the session (they go to its TUI entry), so its sentences for them are gone.
+_MODEL_TEXT_SHA256 = "2804df2fc98aaa688780e3e275e77789ff7e443d86bdd62ad0b3edb52ea7ab69"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
