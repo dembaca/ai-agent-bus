@@ -11,9 +11,11 @@ before 0.5.0 are described in the git history.
   plugin with a `bin/` folder. The `mm-agent-*.sh` forwarders of the rename are gone (#356). What a
   person changes: a status line command that names `…/bin/choirbus-statusline.sh` (or
   `…/bin/mm-agent-statusline.sh`) names `…/cli/choirbus-statusline.sh`, and a permission rule that
-  names a `…/bin/…` script names `…/cli/choirbus-…`. Claude Code no longer puts the scripts on the
-  PATH: an agent runs them from the folder `bus_info.cli` names, and the skill and the MCP
-  instructions say so.
+  names a `…/bin/…` script names `…/cli/choirbus-…`. A script run by its bare name
+  (`choirbus-post.sh …`) is no longer found: Claude Code put the plugin's `bin/` on the PATH and
+  puts no `cli/` there, so a person, a script of their own or an agent runs it by its path; an
+  agent takes the folder from `bus_info.cli`, as the skill and the MCP instructions say. An old
+  status line command just prints nothing for the bus part.
 
 **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
 

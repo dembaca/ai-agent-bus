@@ -410,8 +410,8 @@ jobs:
                 .github/workflows/publish.yml) pkg=true ;;
                 .github/actions/*) py=true; con=true ;;
                 mcp/*) py=true; oc=true; pi=true; con=true ;;
-                # the plugin's test reads cli/choirbus-lib.sh; pi imports the plugin
-                cli/*) py=true; oc=true; pi=true ;;
+                # the plugin's test reads bin/choirbus-lib.sh; pi imports the plugin
+                bin/*) py=true; oc=true; pi=true ;;
                 # the Python tests hash the plugins' sentences, scan opencode/**/*.ts and
                 # copy both directories; pi imports the OpenCode plugin
                 opencode/*) py=true; oc=true; pi=true ;;
