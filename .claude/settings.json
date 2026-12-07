@@ -1,0 +1,6 @@
+{
+  "extraKnownMarketplaces": {
+    "choirbus": { "source": { "source": "github", "repo": "dembaca/choirbus" } }
+  },
+  "enabledPlugins": { "choirbus@choirbus": true }
+}
