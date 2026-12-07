@@ -642,27 +642,25 @@ async def row8() -> None:
 
 
 async def _row8_reactions(row: str, a: Agent, unseen: dict[str, dict]) -> None:
-    """#470, the reactions: an agent's reaction on a Mattermost post goes over NATS naming the
-    post's channel (piece 7). resolve_ask's ✅ is the reaction an agent puts on a post by id, so it
-    stands in for any: on a post never seen in the guest channel, the bridge's read places it there;
-    on a post in a channel the session is in none of, it is refused, and nothing lands anywhere."""
+    """#470, the reactions, as #651 (#683) left them: resolve_ask's ✅ was the reaction an agent puts
+    on a post by id. In a home over NATS it now refuses a Mattermost id that is no open ask of the
+    session's own (an ask from before the switch, or anyone's post), with the reason and nothing
+    sent, rather than an answer that looks done while the bridge drops the mark: so on the post in
+    the guest channel and on the one in the private channel alike, refused, and no ✅ lands on either.
+    The piece 7 path for a session's own open ask by its Mattermost id stays in the unit tests
+    (test_nats_port's reactions, test_ask_queue)."""
     done = "white_check_mark"
-    post = unseen["core-infra"]
-    await a.call("resolve_ask", post_id=post["id"])
-    mark = None
-    for _ in range(20):
-        mark = next((r for r in mm("GET", f"/posts/{post['id']}/reactions") or [] if r.get("emoji_name") == done), None)
-        if mark:
-            break
-        await asyncio.sleep(1)
-    check(row, mark is not None, "~core-infra: a reaction on a post the session never saw lands on it there")
-    private = unseen[PRIVATE_CH]
-    sent = await a.call("resolve_ask", post_id=private["id"])
-    say(f"   (resolve_ask on the private post: {str(sent)[:200]})")
-    check(row, "nothing sent" in str(sent), f"~{PRIVATE_CH}: a reaction no read can place is refused, nothing sent", sent)
+    for ch in ("core-infra", PRIVATE_CH):
+        post = unseen[ch]
+        sent = await a.call("resolve_ask", post_id=post["id"])
+        say(f"   (resolve_ask on the ~{ch} post: {str(sent)[:200]})")
+        check(row, "cannot be marked from here" in str(sent),
+              f"~{ch}: resolve_ask on a Mattermost post that is no ask of this session is refused (#651)", sent)
     await asyncio.sleep(3)
-    stray = [r for r in mm("GET", f"/posts/{private['id']}/reactions") or [] if r.get("emoji_name") == done]
-    check(row, not stray, f"~{PRIVATE_CH}: and no reaction is on the post", stray)
+    for ch in ("core-infra", PRIVATE_CH):
+        post = unseen[ch]
+        stray = [r for r in mm("GET", f"/posts/{post['id']}/reactions") or [] if r.get("emoji_name") == done]
+        check(row, not stray, f"~{ch}: and no reaction is on the post", stray)
 
 
 async def row9() -> None:
