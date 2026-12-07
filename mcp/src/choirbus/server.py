@@ -28,7 +28,7 @@ from . import config
 from . import (
     __version__, a2a, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
-    hostsettings, keystore, lease, life, login, mandate, overhead,
+    hellocard, hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
     workspace_project,
@@ -394,7 +394,7 @@ def _open_asks() -> list[natsbus.OpenAsk]:
 # What this session's last HELLO stated (announce): model, task, branch, for the presence
 # of a NATS home (RT-6.37). Empty until this process announces; the presence then falls
 # back to what an earlier server of the session kept for this home (ownpost.hello_card), else none.
-_hello: dict[str, str] = {}
+_hello: dict[str, str] = hellocard.CARD  # #688: one dict, the usage route keeps its model current
 # When this process's NATS bus started (wire_nats), epoch seconds: the presence card's `since`,
 # the console's HELLO time (#367, RT-6.37 step 6). None before, and stated as none.
 _bus_since: int | None = None
@@ -2188,7 +2188,7 @@ async def announce(
     placeholders), model ("Claude Code · Opus 5.5"), capabilities (names only),
     branch or PR, role ("coordinator" or "member"). The server adds, from the
     session's configuration, for (responsible human, "autonomous" if so) and
-    trusts. Later changes go in replies to this post.
+    trusts. Again: a reply in your HELLO thread, the card updated.
     """
     if role not in ("coordinator", "member"):
         return _refused("announce", 'role must be "coordinator" or "member"')
@@ -2219,20 +2219,39 @@ async def announce(
     )
     _done_typing()
     stats.set_user(me.id)
-    text = a2a.styled("\n".join(lines))  # `HELLO`, a blank line, the two lines
-    stats.record("post", chars=len(text), w="HELLO")
-    post = await client.post(lease.with_crown(_unbroadcast(text)[0], me.id,
-                                              here=await lease.crown_here(client, me.id)),
-                             props=a2a.props("HELLO", card=card))
+    stated = {"model": _one_line(model), "task": _one_line(task), "branch": _one_line(branch),
+              "project": _one_line(project), "capabilities": _one_line(capabilities)}
+    if not _hello:  # a restarted server: what the session's last announce kept (#352, #688)
+        _hello.update(ownpost.hello_card(me.id, await client.work_channel_id()))
+    post = await _hello_post(client, me.id, lines, card, stated)
     # the card's data for the next presence of a NATS home (RT-6.37), once the HELLO is out
-    _hello.update(model=_one_line(model), task=_one_line(task), branch=_one_line(branch),
-                 project=_one_line(project))
+    _hello.update(stated)
     ownpost.keep_hello(me.id, **_hello)
+    await lease.card_changed(client)  # a NATS home's presence states the new card now (#688)
     out = await slim.post(client, post)
     warning = await _foreign_coordinator(client, me.id)
     if warning:
         out["warning"] = warning
     return _out("announce", out)
+
+
+async def _hello_post(client: ChatPort, uid: str, lines: list[str], card: dict[str, Any],
+                      stated: Mapping[str, str]) -> Post:
+    """The HELLO, or, when this session has one in its home already, a reply in that thread
+    with the new card and what changed (#688): one HELLO per session, its thread the history."""
+    rec = ownpost.read(uid)
+    hello, channel_id = rec.get("HELLO"), rec.get("CHANNEL")
+    here = await lease.crown_here(client, uid)
+    if hello and channel_id and channel_id == await client.work_channel_id():
+        changed = hellocard.changes(stated) or ["no change"]
+        text = a2a.styled("PROGRESS · announce: " + "; ".join(changed))
+        stats.record("post", chars=len(text), w="other")
+        return await client.post(lease.with_crown(_unbroadcast(text)[0], uid, here=here),
+                                 channel_id=channel_id, root_id=hello, props=a2a.props("PROGRESS", card=card))
+    text = a2a.styled("\n".join(lines))  # `HELLO`, a blank line, the two lines
+    stats.record("post", chars=len(text), w="HELLO")
+    return await client.post(lease.with_crown(_unbroadcast(text)[0], uid, here=here),
+                             props=a2a.props("HELLO", card=card))
 
 
 async def _foreign_coordinator(client: ChatPort, me: str) -> str:

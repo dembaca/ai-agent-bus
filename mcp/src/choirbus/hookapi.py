@@ -1111,6 +1111,33 @@ async def background_route(client: ChatPort, query: Mapping[str, str],
     return 200, {"ok": True}
 
 
+async def _model_reported(client: ChatPort, body: Mapping[str, Any]) -> None:
+    """#688: the report's `model` (Claude Code's status line, the OpenCode plugin) keeps the card
+    current; a real switch posts its line at most once a minute (hellocard.reported)."""
+    from . import hellocard, ownpost
+
+    model = hellocard.model_of(body)
+    if not model:
+        return
+    try:
+        uid = await lease._user_id(client)
+    except Exception as exc:  # noqa: BLE001 — no identity yet: the card waits for the next report
+        log.info("model not taken: %s", exc)
+        return
+    if not hellocard.CARD:  # a restarted server: the card the session's announce kept (#352)
+        hellocard.CARD.update(ownpost.hello_card(uid))
+    changed, line = hellocard.reported(model)
+    if not changed:
+        return
+    try:
+        ownpost.keep_hello(uid, **hellocard.CARD)
+    except Exception as exc:  # noqa: BLE001 — the card in memory holds; the file is for a restart
+        log.info("model not kept: %s", exc)
+    await lease.card_changed(client)
+    if line:
+        await lease.model_line(client, line)
+
+
 async def usage_route(client: ChatPort, query: Mapping[str, str],
                       body: Mapping[str, Any]) -> Reply:
     """The status line's numbers (ADR-008, RT-6.10 step 3): the valid fields
@@ -1119,6 +1146,7 @@ async def usage_route(client: ChatPort, query: Mapping[str, str],
     (usage.band_due) writes the status once, lease.py; the context at
     usage.CTX_LINE_AT posts one line in the HELLO thread (RT-6.6 step 9)."""
     usage.record(body)
+    await _model_reported(client, body)
     if usage.band_due():
         await lease.usage_crossed(client)
     if usage.ctx_line_due():

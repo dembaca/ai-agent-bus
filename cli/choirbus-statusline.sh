@@ -20,7 +20,7 @@
 #
 # Its second duty (ADR-008): the same JSON carries the context and limit
 # numbers, which no hook gets. It reports them to the session's MCP server
-# (POST /v1/usage), only the numbers that are there, when one moved by a point
+# (POST /v1/usage), only the numbers that are there, and the turn's model (#688), when one moved by a point or the model changed
 # or every 60 s, detached with 1 s at most, output discarded: the status line
 # never waits for it and never fails by it. --usage-only is for a status line
 # script of your own that passes the JSON on and prints the name itself.
@@ -82,14 +82,17 @@ usage_tap() {
       five_hour: ({used: (.rate_limits.five_hour.used_percentage? | n),
                    resets_at: (.rate_limits.five_hour.resets_at? | n)} | clean),
       seven_day: ({used: (.rate_limits.seven_day.used_percentage? | n),
-                   resets_at: (.rate_limits.seven_day.resets_at? | n)} | clean)}
+                   resets_at: (.rate_limits.seven_day.resets_at? | n)} | clean),
+      # #688: the model of this turn, so the card follows a switch (the server posts one line)
+      model: ((.model.display_name? // .model.id?) | if type == "string" and length <= 80 then . else null end)}
      | with_entries(select(.value != null and .value != {}))) as $b
-    | {ctx: $b.ctx, five: $b.five_hour.used, seven: $b.seven_day.used, cost: $b.cost_usd} as $cur
+    | {ctx: $b.ctx, five: $b.five_hour.used, seven: $b.seven_day.used, cost: $b.cost_usd, model: $b.model} as $cur
     | ($old | fromjson? // {}) as $o
     | def moved(k; step): (($cur[k] == null) != ($o[k] == null))
         or ($cur[k] != null and $o[k] != null and (($cur[k] - $o[k]) | fabs) >= step);
       if ($b | length) == 0 then empty
       elif moved("ctx"; 1) or moved("five"; 1) or moved("seven"; 1) or moved("cost"; 0.0999)
+           or ($cur.model != $o.model)
            or (($o.at // 0) + 60 <= $now)
       then ($b, ($cur + {at: $now})) else empty end' <<<"$input" 2>/dev/null)
   [[ -n "${body:-}" && -n "${st:-}" ]] || return 0

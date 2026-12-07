@@ -1484,7 +1484,8 @@ def entry(row: Mapping[str, Any], crown_of: str = "") -> RosterEntry:
                        crown_of=crown_of, user_id=str(row.get("id") or ""),
                        usage=usage.from_status(str(row.get("text", ""))),
                        release=release.from_status(str(row.get("text", ""))),
-                       background=str(row.get("background") or ""))
+                       background=str(row.get("background") or ""),
+                       stated={k: str(v) for k, v in (row.get("stated") or {}).items() if v})
 
 
 # --- the crown --------------------------------------------------------------------------
@@ -2934,6 +2935,33 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     except Exception as exc:  # noqa: BLE001 — the next heartbeat tries again
         log.debug("channel header: %s", exc)
     return None
+
+
+async def card_changed(client: ChatPort) -> None:
+    """The card's data changed (#688: an announce, a reported model): the status now, so a NATS
+    home's presence states it; as background_changed. Never raises."""
+    await background_changed(client)
+
+
+async def model_line(client: ChatPort, line: str) -> None:
+    """One fyi line in the agent's HELLO thread for a model switch its harness reported (#688,
+    hellocard.reported decides when), as ctx_line posts its line. Not before the agent announced
+    itself. Never raises."""
+    try:
+        if not _beats(client):
+            return
+        uid = await _user_id(client)
+        rec = ownpost.read(uid)
+        hello, channel_id = rec.get("HELLO"), rec.get("CHANNEL")
+        if not (hello and channel_id):
+            return
+        message = with_crown(line, uid, here=await crown_here(client, uid, channel_id))
+        stats.record("post", chars=len(message), w="other")
+        await client.post(message, channel_id=channel_id, root_id=hello, props=a2a.props(kind=a2a.USAGE))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.info("model line not posted: %s", exc)
 
 
 async def background_changed(client: ChatPort) -> None:

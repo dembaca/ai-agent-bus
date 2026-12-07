@@ -143,7 +143,6 @@
   "mcp/src/choirbus/tasks.py::_apply": [21],
   "mcp/src/choirbus/tasks.py::build": [23],
   "mcp/src/choirbus/tasks.py::open_asks": [17],
-  "mcp/src/choirbus/tasks.py::roster": [19],
   "mcp/src/choirbus/turnend.py::wake": [37],
   "mcp/src/choirbus/unread.py::after": [30],
   "mcp/src/choirbus/usage.py::from_status": [17],

@@ -12,7 +12,7 @@ import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { loginLines, LOGIN_COMMAND } from "../plugin/choirbus.ts"
+import { loginLines, LOGIN_COMMAND, modelName } from "../plugin/choirbus.ts"
 import { LOGIN_RPC } from "../plugin/login-rpc.ts"
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
@@ -1263,6 +1263,21 @@ test("RT-6.6 step 14, #664: a running subagent of the bound session is counted f
   await fx.ended("kid")
   await settle()
   assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }, { subagents: 0, jobs: 0 }])
+  await fx.cleanup()
+})
+
+test("#688: the bound session's model selection is reported for its card, another session's not", async () => {
+  const fx = await start({}, { other: {} })
+  await fx.prompt("s1") // binds the bus to s1
+  calls = []
+  const reported = () => calls.filter((c) => c.path === "/v1/usage").map((c) => c.body)
+  await fx.emit("session.model.selected", { sessionID: "s1", model: { id: "claude-opus-5-5", providerID: "anthropic" } })
+  await fx.emit("session.model.selected", { sessionID: "other", model: { id: "gpt-x", providerID: "openai" } })
+  await settle()
+  assert.deepEqual(reported(), [{ model: "anthropic/claude-opus-5-5" }])
+  assert.equal(modelName({ id: "x".repeat(81) }), "")
+  assert.equal(modelName({ id: "a\u0007b" }), "")
+  assert.equal(modelName({ id: "m" }), "m")
   await fx.cleanup()
 })
 
