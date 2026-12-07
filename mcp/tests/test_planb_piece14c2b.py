@@ -313,6 +313,22 @@ async def test_without_the_mirror_nothing_runs_and_bus_info_says_why(
     assert b.calls == []
 
 
+async def test_bus_info_without_a_bot_shows_the_homes_records(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.25, RT-6.26 step 6, RT-6.31 step 8 (#672): bus_info without a bot shows the ask
+    mode, the mandate and the debug categories as the bot path does, each with its why when
+    none holds, read over NATS alone: no Mattermost call."""
+    import json
+    monkeypatch.setattr(server, "_get_client", lambda: bl.port)
+    info = json.loads(await server.bus_info())
+    assert info["bot"] is None
+    for key in ("ask_mode", "mandate", "debug"):
+        assert isinstance(info.get(key), dict) and info[key], (key, info.get(key))
+        assert not str(info[key].get("why", "")).startswith("not read"), (key, info[key])
+    assert "mode" in info["ask_mode"]
+    assert info["announced"] is False  # #665: no announce in this session
+    assert bl.calls == []
+
+
 async def test_the_heartbeat_ticks_without_a_token(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.6 step 13: the heartbeat's guard is lease._beats, not the token."""
     ticks: list[str] = []

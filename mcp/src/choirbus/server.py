@@ -31,6 +31,7 @@ from . import (
     hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
+    workspace_project,
 )
 from .a2a import attachment_props, props_view, with_debug
 from .buserror import BusError
@@ -415,7 +416,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     hello = _hello or ownpost.hello_card(me, home)
     return natsbus.PresenceCard(harness=stats.harness(), model=hello.get("model"),
                                 task=hello.get("task"), branch=hello.get("branch"),
-                                project=hello.get("project"),
+                                # #665: until an announce states one, the workspace's own remote
+                                project=hello.get("project") or workspace_project.from_workspace() or None,
                                 asks=len(asks.waiting(me)) if me else None,
                                 last_post=_last_post_sec(me, home),
                                 usage=" · ".join(usage.segments()) or None,
@@ -1343,6 +1345,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "version": VERSION, "on_bus": up, "login": state,
         **({} if up else {"reason": f"the NATS bus is not up yet{why}"}),
         "bot": None, "no_bot": no_bot,
+        "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
@@ -1373,6 +1376,28 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
             except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
                 log.info("bus_info: the crown was not read (%s)", exc)
         out |= {"crown": f"~{client.work_channel_name}" if held else False}
+        out |= await _home_records(client, name or "")
+    return out
+
+
+async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
+    """The home's signed records as the bot path shows them (#672): the ask mode (RT-6.25),
+    the mandate (RT-6.26 step 6), the debug categories (RT-6.31 step 8) and the guest
+    channels held under a mandate (RT-6.26 step 9). Each says why when none holds; one the
+    client cannot read says so in its `why`, never fails bus_info."""
+    out: dict[str, Any] = {}
+    reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
+             ("debug", lambda: debug.info(client)))
+    for key, read in reads:
+        try:
+            out[key] = await read()
+        except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+            out[key] = {"why": f"not read: {_cause_text(exc)[:200]}"}
+    try:
+        if holds := await mandate.holds(client, uid):
+            out["mandate_holds"] = holds
+    except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+        log.info("bus_info: the mandate's held guest channels were not read (%s)", exc)
     return out
 
 
@@ -1571,6 +1596,7 @@ async def bus_info() -> str:
         "crown": f"~{client.work_channel_name}" if await lease.crown_here(client, me.id) else False,
         # ADR-008 step 3: the last report, and why it does or does not reach the roster.
         "usage": usage.info(),
+        "announced": _announced(me.id),  # #665: the HELLO stated, so the roster knows the project
         # RT-6.25: direct or coordinator, from CB_ASK_ROUTE ("env"), the switching post,
         # or the registrar's signed record ("registrar", with set_by; step 8).
         "ask_mode": await askroute.info(client, me.id),
@@ -3699,7 +3725,22 @@ async def channel_ok(code: str) -> str:
     if uid:
         _confirmed = channel.confirmed_file(uid)
         session_file.write_private(_confirmed, f"CONFIRMED={int(time.time())}\n")
-    return _out("channel_ok", {"ok": True})
+    return _out("channel_ok", {"ok": True, **_announce_reminder(uid)})
+
+
+ANNOUNCE_REMINDER = ("not yet: call announce(project, task, model, capabilities, branch) once, so the "
+                     "roster and the console show this session's project, task and model")
+
+
+def _announced(uid: str) -> bool:
+    """This session stated its HELLO (announce), in this process or one before it (#665)."""
+    return bool(_hello) or bool(uid and ownpost.hello_card(uid))
+
+
+def _announce_reminder(uid: str) -> dict[str, str]:
+    """The reminder channel_ok carries while the session has not announced (#665): once per
+    confirmation, which a session makes once."""
+    return {} if _announced(uid) else {"announce": ANNOUNCE_REMINDER}
 
 
 def _channel_lost() -> None:
