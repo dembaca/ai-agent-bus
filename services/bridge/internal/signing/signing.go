@@ -3,7 +3,7 @@
 // the bridge's user alone: a group- or world-readable copy is a leaked copy.
 //
 // The bridge signs the mode, mandate and debug records with this key (issue
-// #151 step 3); its kid and public key go to every host's MM_REGISTRAR_KEYS,
+// #151 step 3); its kid and public key go to every host's CB_RECORD_SIGNERS,
 // as the registrar's did.
 package signing
 

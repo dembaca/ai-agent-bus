@@ -109,8 +109,9 @@ in [the corral adapter](adapters/corral.md#the-way-back) and in the
 
 ## Configuration
 
-The bus reads only names that start with `CB_`; the key list `MM_REGISTRAR_KEYS` keeps
-its old name. An old name from before 0.103.0 refuses the start; the mapping and every
+The bus reads only names that start with `CB_`. The key list `CB_RECORD_SIGNERS` was
+`MM_REGISTRAR_KEYS` until 0.113.0; that name is still read until 0.114.0, with a notice
+(#671). Any other old name from before 0.103.0 refuses the start; the mapping and every
 component's names are in [docs/env-names.md](docs/env-names.md). The settings of the
 MCP server beyond the quick start:
 

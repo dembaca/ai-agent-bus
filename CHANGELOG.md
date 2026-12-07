@@ -17,6 +17,17 @@ before 0.5.0 are described in the git history.
   agent reachable; the 👑's stall check counts it as activity. Codex,
   Cursor and Vibe have no turn hooks, pi none yet.
 
+### Changed
+
+- **`MM_REGISTRAR_KEYS` is now `CB_RECORD_SIGNERS`** (#671, RT-6.24, RT-6.48). The setting holds the
+  public keys a host checks the bridge's signed records against (release, ask mode, mandate, debug,
+  attestations), and its old name still named the registrar, gone since 0.106.0. The old name is still
+  read until 0.114.0, which refuses it, with a notice at each start; both names set to different values
+  refuse the start. The console's own setting is now `CB_CONSOLE_SERVE_RECORD_SIGNERS` under the same
+  rule. The console still serves the keys under the label `MM_REGISTRAR_KEYS`, which the host applies as
+  `CB_RECORD_SIGNERS`, so no host's `CB_SETTINGS_FINGERPRINT` changes. `bridge-keygen` prints a
+  `CB_RECORD_SIGNERS entry:`.
+
 ### Breaking
 
 - **The plugin's shell clients moved from `bin/` to `cli/`** (#673, ADR-019): claude.ai refuses a

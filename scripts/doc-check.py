@@ -479,7 +479,7 @@ def check_env_names() -> None:
     except ValueError as exc:
         error(ENV_PAGE, None, str(exc))
         return
-    if len(page["old"]) < 100 or len(page["registrar"]) != 10:
+    if len(page["old"]) < 100 or len(page["registrar"]) != 9:  # #671: MM_REGISTRAR_KEYS left for CB_RECORD_SIGNERS
         error(ENV_PAGE, None, f"parsed {len(page['old'])} mapped and "
                               f"{len(page['registrar'])} registrar names: the tables did not read")
         return
