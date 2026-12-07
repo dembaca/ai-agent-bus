@@ -44,7 +44,8 @@ whose volumes the new name does not reuse: throw it away with
 
 Ports, all on `127.0.0.1`: Mattermost `8065`, Keycloak `8081` (realm `bus`), NATS
 `4222` and its monitor `8222`, the login service `8090` (`DEV_AUTHD_PORT`) and its
-directory admin API `8443`, the bridge `8095`, the console `8747`.
+directory admin API `8443`, the bridge `8095`, the console `8747`, and the HTTPS gateway in
+front of NATS's WebSocket listener `9443` (`gateway.Caddyfile`, `wss://localhost:9443/nats`).
 
 People: Mattermost's `admin` (system admin), `alice` and `bob`; Keycloak's `alice` and
 `mallory`, from the test realm (`mcp/tests/keycloak/realm.json`) with this stack's
@@ -109,6 +110,11 @@ settings or state), its device login answered as alice, every channel in
 | 9 | the post ids in an agent's post become readable permalinks in its Mattermost copy: alice's post and the agent's own NATS id; a code span and a 26-character id that is no post stay as written; in another channel the link says where and when and quotes nothing of the post (#476) | pass |
 | 10 | the goal record end to end (#326, RT-6.46), in `web-app` (public) and `ops-private` (private): the crown's `goal write` with two steps is stored and a non-crown session is refused naming the crown; a second agent reads it through `goal read`, and neither its ordinary post nor the goal record is marked foreign (the owner is bound by the account records); alice (a member) logs in at the console (Keycloak's form) and `/v1/goals` shows both goals with their steps, the writer and her estimate; bob (an operator, no member of `ops-private`) sees web-app's goal, as a public channel's and marked as written by an agent of another owner, and not the private one; mallory (no operator) gets none; the login service's log has no "goal records are off" line, the console's no refused subject | pass (33 checks) |
 | 11 | one host name for the bus's addresses (`CB_HOST`, RT-6.49, #653): with `CB_HOST=localhost` and no `CB_NATS_URL` the agent logs in, gets on the bus and its post reaches Mattermost; `bus_info.settings.host` says the NATS and the records address came from the name and the console's address was derived but not fetched (no fingerprint), the gate open; `CB_HOST=https://localhost` refuses the server's start in one line. It proves the start and where each address came from, not a records read through the derived address: the stack serves no records route on `https://localhost` | pass (8 checks) |
+| 12 | `wss://` through an HTTPS gateway (#660, RT-6.36 step 1): the gateway (`gateway.Caddyfile`) ends TLS with a certificate of the stack's CA and passes `/nats` to NATS's WebSocket listener (`nats:8080`, plain inside the network). An agent with `CB_NATS_URL=wss://localhost:9443/nats` logs in, gets on the bus and its post reaches Mattermost. A forging agent of the release (`forger.py`: choirbus's `Login` and `NatsBus`, the same `wss://` path, logged in as alice through the device flow) tries the sender suite's cases (`native_sender_test.go`): another agent's and the service subjects (JetStream, key-value, system, inbox, deliver, presence, attestations) with a victim's subject as the reply, the subscriptions it has no right to, and the trace headers that would copy its post elsewhere. Each must end in a permissions violation naming that subject: no error is no proof. The operator's stream counts show nothing stored on a victim's subject, and the forger's own post passes. The login service's `issued` lines show the gateway container's address as the client host of both logins (ADR-014's amendment of 2026-12-07, RISK-26). It prints `MEASURE forgeries_refused <refused> of <tried>` (`testrig/measurands.toml`). Two logins through the gateway, well under a limit per source; once the login service limits callout requests per source (#652), this row is where a case with many logins through the gateway belongs | pass (12 checks; 89 of 89 forgeries refused) |
+
+Run on 2026-12-07, against `main` at `0a13da82` (the 0.112.0 release) with row 12 and the gateway added, on a fresh
+stack: 130 checks passed, none failed, 2 not run (row 5's remaining negative checks and row 6), no known failure;
+`forgeries_refused` 89 of 89.
 
 Run on 2026-12-07, against `release/0.112.0` at `fcc6c5d8` (#655, #656) with row 11 added, on a fresh stack: 118 checks
 passed, none failed, 2 not run (row 5's negative checks and row 6, as below), no known failure.
@@ -162,9 +168,9 @@ certificates carry the key identifiers), one Keycloak issuer (`127.0.0.1`, since
 `authd dir` takes http only on a loopback IP), the console's client and group.
 Still open:
 
-1. **Negative checks not yet rows:** an agent publishing on another agent's
-   subject, the emergency brake (`CB_AUTH_BRAKE_FILE`), a channel outside the
-   credential's membership, a home not in `CB_NATS_HOMES`.
+1. **Negative checks not yet rows:** the emergency brake (`CB_AUTH_BRAKE_FILE`), a
+   channel outside the credential's membership, a home not in `CB_NATS_HOMES`. An agent
+   publishing on another agent's subject, and the other forgery cases, run in row 12.
 2. **The bridge's slash commands** (`/agent-*`): their listener is off until a row
    needs it; they need Mattermost's command tokens.
 3. **The stats channel import and the console's unattended metrics page**: the

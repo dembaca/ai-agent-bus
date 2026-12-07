@@ -146,6 +146,26 @@ EXT
     rm -f "$SECRETS/server.csr" "$SECRETS/server.ext"
 fi
 
+# The HTTPS gateway's certificate (gateway.Caddyfile, smoke row 12, #660): the same CA,
+# for the name a host dials, localhost.
+if [ ! -f "$SECRETS/gateway.pem" ]; then
+    openssl req -newkey rsa:2048 -nodes \
+        -subj "/CN=localhost" \
+        -keyout "$SECRETS/gateway-key.pem" -out "$SECRETS/gateway.csr" >/dev/null 2>&1
+    cat > "$SECRETS/gateway.ext" <<'EXT'
+subjectAltName=DNS:localhost,IP:127.0.0.1
+extendedKeyUsage=serverAuth
+keyUsage=critical,digitalSignature,keyEncipherment
+basicConstraints=critical,CA:FALSE
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
+EXT
+    openssl x509 -req -days 30 -in "$SECRETS/gateway.csr" \
+        -CA "$SECRETS/ca.pem" -CAkey "$SECRETS/ca-key.pem" -CAcreateserial \
+        -extfile "$SECRETS/gateway.ext" -out "$SECRETS/gateway.pem" >/dev/null 2>&1
+    rm -f "$SECRETS/gateway.csr" "$SECRETS/gateway.ext"
+fi
+
 # --- the rendered NATS configuration ---------------------------------------
 # From the repository's example, so the two never drift: every placeholder gets
 # the key or path this stack uses.
@@ -179,6 +199,17 @@ awk -v ops="$OPS_USER" '
     }
     /auth_users: \[ / { sub(/auth_users: \[ /, "auth_users: [ \"" ops "\", ") }
     { print }' > "$CONF"
+# The WebSocket listener the HTTPS gateway passes /nats to (gateway.Caddyfile, smoke row
+# 12, #660): plain inside the compose network, its port not published; agents' credentials
+# allow it (the login service, #658), a person's do not.
+cat >> "$CONF" <<'WS'
+
+# The NATS WebSocket listener behind the stack's HTTPS gateway (dev/compose/seed.sh, #660)
+websocket {
+  port: 8080
+  no_tls: true
+}
+WS
 grep -q "$OPS_USER" "$CONF" || { say "the operator did not get into $CONF"; exit 1; }
 ! grep -q '<HOME>' "$CONF" || { say "a <HOME> was left in $CONF"; exit 1; }
 chmod 0644 "$CONF"

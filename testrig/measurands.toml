@@ -116,7 +116,7 @@ name = "Forgery cases refused"
 source = "Identity, ADR-014 phase 4"
 unit = "cases"
 status = "not_yet_measurable"
-why = "The forgery cases need the login service and the NATS permission model."
+why = "The testrig's NATS side has no login service (static users, no auth callout), so it cannot run them. The compose stack's smoke row 12 measures them over wss:// through an HTTPS gateway, against the real login service, and prints MEASURE forgeries_refused <refused> of <tried> (dev/compose/README.md, #660)."
 what = "Forgery and replay cases refused out of those tried."
 
 # The plan's coordinator row also asks for 100 human posts under fault and, per
