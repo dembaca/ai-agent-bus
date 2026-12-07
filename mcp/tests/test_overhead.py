@@ -89,7 +89,7 @@ def test_requests_the_bus_caused_count_whole(tmp_path):
     t.results(("m1", '{"id":"p"}'))
     t.request()                                   # after a bus result only
     t.user("Stop hook feedback:\nBefore this turn ends: … Reply in your HELLO thread", meta=True)
-    t.request(("l1", "Bash", {"command": "bin/choirbus-listen.sh --until 1", "run_in_background": True}))
+    t.request(("l1", "Bash", {"command": "cli/choirbus-listen.sh --until 1", "run_in_background": True}))
     t.results(("l1", "Command running in background with ID: x"))
     t.request()
     t.user("<task-notification>\n<tool-use-id>l1</tool-use-id>\n<status>completed</status>",

@@ -33,7 +33,7 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        ask_human on one line, posted when the
                                        open one is answered or resolved
 
-The background listener (bin/choirbus-listen.sh) wakes the agent for any
+The background listener (cli/choirbus-listen.sh) wakes the agent for any
 reaction on an open ask that is not SEEN. resolve() drops the ask and its SEEN
 lines. A yes approves only within APPROVAL_SEC of the ask: a later answer is
 handed to the agent as expired. Asks older than MAX_AGE_SEC are forgotten.

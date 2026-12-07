@@ -20,8 +20,8 @@ surface a mention (`@agent-smoke-… ping` from a human account) via WebSocket
 without polling. Before `session_end`, from the agent's shell (no token there):
 
 ```bash
-./bin/choirbus-post.sh "smoke: hello from the shell"   # through the MCP server
-./bin/choirbus-poll.sh --once                           # shows the mention too
+./cli/choirbus-post.sh "smoke: hello from the shell"   # through the MCP server
+./cli/choirbus-poll.sh --once                           # shows the mention too
 ```
 
 ## Checklist

@@ -365,8 +365,8 @@ test("RT-6.20: finds only its own server: the file keyed on OpenCode's directory
   writeFileSync(join(tmp, "state", "choirbus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
   const claude = { ...env, CLAUDE_CODE_SESSION_ID: "abc", CLAUDE_PROJECT_DIR: join(ws, "sub"), CB_WORKSPACE: join(ws, "sub") }
   assert.equal(busFile(claude, ws), want)
-  // The name the server and the shell write (bin/choirbus-lib.sh) for that workspace.
-  const shell = execFileSync("bash", ["-c", `source "${REPO}/bin/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
+  // The name the server and the shell write (cli/choirbus-lib.sh) for that workspace.
+  const shell = execFileSync("bash", ["-c", `source "${REPO}/cli/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
     { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }).toString()
   assert.equal(shell, want)
 })

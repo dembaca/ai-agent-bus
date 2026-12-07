@@ -1,7 +1,7 @@
 """Hook API: the turn hooks and the shell scripts ask the MCP server, not
 Mattermost (RT-6.17 in docs/arc42/06-runtime-view.md).
 
-The hooks (hooks/*.sh) and the scripts an agent runs (bin/choirbus-listen.sh,
+The hooks (hooks/*.sh) and the scripts an agent runs (cli/choirbus-listen.sh,
 -post, -poll, -status) hold no bot token. They call this small HTTP API
 instead, served next to the WebSocket inbox in the server's event loop:
 
@@ -237,7 +237,7 @@ def served(client: ChatPort) -> bool:
 
 
 def file_path() -> Path:
-    """Where the hooks find endpoint and key (cb_bus in bin/choirbus-lib.sh)."""
+    """Where the hooks find endpoint and key (cb_bus in cli/choirbus-lib.sh)."""
     return session_file.keyed_path(FILE_PREFIX)
 
 
@@ -1107,7 +1107,7 @@ async def usage_route(client: ChatPort, query: Mapping[str, str],
     return 200, {"ok": True}
 
 
-# The counters the hooks and the listener note (bin/choirbus-lib.sh cb_stat).
+# The counters the hooks and the listener note (cli/choirbus-lib.sh cb_stat).
 STAT_KINDS = frozenset({"turn", "turn_end", "block", "compact", "wake", "transcript", "inject", "usage"})
 MAX_STAT_FIELDS = 4
 MAX_STAT_VALUE = 4096

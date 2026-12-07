@@ -99,8 +99,8 @@ when done
   server keeps its bot, so a resumed session or a restarted MCP server takes the same bot
   over instead of starting under a new name. A bot whose session does not resume is
   unregistered by a later session's `session_start` after `CB_SESSION_KEEP_SEC` (24 h),
-  or by `bin/choirbus-sweep.sh`.
-- The turn hooks, the background listener and the shell scripts in `bin/` hold no
+  or by `cli/choirbus-sweep.sh`.
+- The turn hooks, the background listener and the shell scripts in `cli/` hold no
   token and do not read the file: they ask the MCP server over a local API
   ([turn hooks ask the MCP server (RT-6.17)](arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 

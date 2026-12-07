@@ -22,7 +22,7 @@ A reminder the server sends on its own (remind.py, RT-6.19), or its context
 line (lease.ctx_line, RT-6.6 step 9), is not the agent's post: it is not
 remembered, so it neither undoes a sign-off nor opens a new listen window.
 
-Written by the MCP server (client.post) and bin/choirbus-post.sh; a reader
+Written by the MCP server (client.post) and cli/choirbus-post.sh; a reader
 without a file asks the channel as before.
 
 The threads the agent took part in in guest channels (RT-6.22) live next to

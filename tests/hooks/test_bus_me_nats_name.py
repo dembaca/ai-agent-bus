@@ -1,7 +1,7 @@
 """RT-6.17, RT-6.2 step 9 (plan B piece 14c-2b): a session without a Mattermost bot answers
-/v1/me with its NATS name. cb_bus_me in bin/choirbus-lib.sh takes it (a state key,
+/v1/me with its NATS name. cb_bus_me in cli/choirbus-lib.sh takes it (a state key,
 cb_state_key_re) so the hooks are not quiet, keys the turn and listen files by it, and never
-exports it as CB_MM_BOT_USER_ID: cb_bus_uid and bin/choirbus-statusline.sh read that variable
+exports it as CB_MM_BOT_USER_ID: cb_bus_uid and cli/choirbus-statusline.sh read that variable
 as a bot id and ignore a NATS name. A 503 names the server's reason (no_bot)."""
 import json
 import os
@@ -11,7 +11,7 @@ import time
 from conftest import ROOT
 from test_state_key_shell import NATS25, _fake_api, _key_env, _lib
 
-STATUSLINE = ROOT / "bin" / "choirbus-statusline.sh"
+STATUSLINE = ROOT / "cli" / "choirbus-statusline.sh"
 
 
 def _me_env(tmp_path, srv, **extra: str) -> dict[str, str]:
@@ -62,7 +62,7 @@ def test_the_status_line_takes_no_nats_name_for_a_bot_id(tmp_path):
 
 
 def test_a_503_names_the_servers_reason(tmp_path):
-    lib = ROOT / "bin" / "choirbus-lib.sh"
+    lib = ROOT / "cli" / "choirbus-lib.sh"
     env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "CB_BUS_FROM": "x", "CB_BUS_STATUS": "503",
            "CB_BUS_BODY": json.dumps({"error": "no bus session", "no_bot": "the bus is not up yet"})}
     r = subprocess.run(["bash", "-c", 'source "$1"; cb_bus_explain', "_", str(lib)], env=env,

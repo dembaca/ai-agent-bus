@@ -5,6 +5,22 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Breaking
+
+- **The plugin's shell clients moved from `bin/` to `cli/`** (#673, ADR-019): claude.ai refuses a
+  plugin with a `bin/` folder. The `mm-agent-*.sh` forwarders of the rename are gone (#356). What a
+  person changes: a status line command that names `…/bin/choirbus-statusline.sh` (or
+  `…/bin/mm-agent-statusline.sh`) names `…/cli/choirbus-statusline.sh`, and a permission rule that
+  names a `…/bin/…` script names `…/cli/choirbus-…`. A script run by its bare name
+  (`choirbus-post.sh …`) is no longer found: Claude Code put the plugin's `bin/` on the PATH and
+  puts no `cli/` there, so a person, a script of their own or an agent runs it by its path; an
+  agent takes the folder from `bus_info.cli`, as the skill and the MCP instructions say. An old
+  status line command just prints nothing for the bus part.
+- **The rename's other old script names are gone too** (#356): `bin/mm-agent-lib.sh`, which a
+  person's own script could source, and with it the `mm_*` shell functions it defined beside
+  `cb_*` (source `cli/choirbus-lib.sh` and call `cb_*`); and the MCP server's console script
+  `mattermost-ai-agent-bus-mcp` (an MCP configuration written by hand starts `choirbus-mcp`).
+
 **A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
 the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page
 with that ask unfolded, marked and scrolled to; before, the drawer's ask did nothing and the
