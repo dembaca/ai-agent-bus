@@ -647,8 +647,7 @@ async def _row8_reactions(row: str, a: Agent, unseen: dict[str, dict]) -> None:
     session's own (an ask from before the switch, or anyone's post), with the reason and nothing
     sent, rather than an answer that looks done while the bridge drops the mark: so on the post in
     the guest channel and on the one in the private channel alike, refused, and no ✅ lands on either.
-    The positive case stays, by an n1: id: the ✅ on the agent's own NATS post reaches the bridge's
-    copy. The piece 7 path for a session's own open ask by its Mattermost id stays in the unit tests
+    The positive case stays, by an n1: id: the ✅ on the agent's own ask reaches the bridge's copy. The piece 7 path for a session's own open ask by its Mattermost id stays in the unit tests
     (test_nats_port's reactions)."""
     done = "white_check_mark"
     for ch in ("core-infra", PRIVATE_CH):
@@ -662,13 +661,14 @@ async def _row8_reactions(row: str, a: Agent, unseen: dict[str, dict]) -> None:
         post = unseen[ch]
         stray = [r for r in mm("GET", f"/posts/{post['id']}/reactions") or [] if r.get("emoji_name") == done]
         check(row, not stray, f"~{ch}: and no reaction is on the post", stray)
-    # The positive case the row used to prove, now by an n1: id: an agent's reaction over NATS
-    # reaches Mattermost on the bridge's copy of the post (its ✅ through resolve_ask).
+    # The positive case the row used to prove, now by an n1: id (a3k7's proposal): the agent's own
+    # ask, resolved by its NATS id; its ✅ over NATS reaches the ask's Mattermost copy (piece 7).
     since = int(time.time() * 1000) - 1000
     token = f"smoke-8x-{int(time.time())}"
-    sent = await a.call("post_message", message=f"row 8 reaction target {token}")
-    nid = sent.get("id") if isinstance(sent, dict) else ""
-    if not check(row, str(nid).startswith("n1:"), "the agent's post has a NATS id", sent):
+    asked = await a.call("ask_human", need=f"Row 8: keep the reaction check {token}?",
+                         answers=["go", "no-go"])
+    nid = asked.get("ask") if isinstance(asked, dict) else ""
+    if not check(row, str(nid).startswith("n1:"), "the agent's own ask has a NATS id", asked):
         return
     copy = None
     for _ in range(30):
@@ -676,17 +676,18 @@ async def _row8_reactions(row: str, a: Agent, unseen: dict[str, dict]) -> None:
         if copy:
             break
         await asyncio.sleep(1)
-    if not check(row, copy is not None, "the post has its copy in Mattermost"):
+    if not check(row, copy is not None, "the ask has its copy in Mattermost, its question in the text (#621)"):
         return
     marked = await a.call("resolve_ask", post_id=nid)
-    say(f"   (resolve_ask on the agent's own n1: post: {str(marked)[:200]})")
+    say(f"   (resolve_ask on the agent's own ask {nid}: {str(marked)[:200]})")
     mark = None
-    for _ in range(30):
+    for _ in range(20):
         mark = next((r for r in mm("GET", f"/posts/{copy['id']}/reactions") or [] if r.get("emoji_name") == done), None)
         if mark:
             break
         await asyncio.sleep(1)
-    check(row, mark is not None, "an agent's ✅ by an n1: id reaches the post's copy in Mattermost", marked)
+    check(row, mark is not None, "an agent's ✅ on its own ask by its n1: id reaches the ask's Mattermost copy",
+          marked)
 
 
 async def row9() -> None:
