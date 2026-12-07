@@ -455,7 +455,8 @@ def test_the_shared_link_vectors_hold_for_the_mcp_guard(case):
 
 HOSTILE = ["[a](", "[x](<", "`", "```", "[a][", "<http", "[", "](<", "](", "![", "[\\", "[\\]", "[\\](",
            "[a](b \"", "[a](b '", "[a](b (", "[a](b ", "[a]: ", "[a]:<", "[a]: b \"", "[a]\n[a]: b\n[a][",
-           "http://", "www.", "<", "[a]", "[a][b", "``` ", "`a ", "`\n", "[a](<b>", "\n```\n[a](", "ask "]
+           "http://", "www.", "<", "[a]", "[a][b", "``` ", "`a ", "`\n", "[a](<b>", "\n```\n[a](", "ask ",
+           "[\\\\](<a> \"t\")", "[\\](<a>)"]
 
 
 @pytest.mark.parametrize("pattern", HOSTILE)

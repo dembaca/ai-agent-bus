@@ -352,8 +352,14 @@ def _each(message: str, one: Callable[[Any], str]) -> str:
     if "](" not in message:
         return _REST.sub(lambda m: m["code"] or one(m), message)
     links, out, pos = _Links(message), [], 0
+    rest = _REST.search(message, pos)
     while True:
-        rest, link = _REST.search(message, pos), links.next(pos)
+        # The last `_REST` match is still the leftmost from `pos` while it starts at or
+        # after it (search tries the starts in order), so search again only then: a
+        # round that takes a link would otherwise rescan to the end every time (#627).
+        if rest is not None and rest.start() < pos:
+            rest = _REST.search(message, pos)
+        link = links.next(pos)
         if link and not (rest and rest.start() < link.start()):
             out += [message[pos:link.start()], one(link)]
             pos = link.end()

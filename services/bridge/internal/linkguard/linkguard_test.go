@@ -87,6 +87,7 @@ func TestStaysFastOnLongHostileInput(t *testing.T) {
 		"[a](", "[x](<", "`", "```", "[a][", "<http", "[", "](<", "](", "![", "[\\", "[\\]", "[\\](",
 		"[a](b \"", "[a](b '", "[a](b (", "[a](b ", "[a]: ", "[a]:<", "[a]: b \"", "[a]\n[a]: b\n[a][",
 		"http://", "www.", "<", "[a]", "[a][b", "``` ", "`a ", "`\n", "[a](<b>", "\n```\n[a](",
+		"[\\\\](<a> \"t\")", "[\\](<a>)",
 	}
 	for _, p := range patterns {
 		short := strings.Repeat(p, 40/len(p)+1)
