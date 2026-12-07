@@ -2,7 +2,7 @@
 
 **Bot setup only:** this harness has no login path yet; it needs a registrar bot ([legacy page](../docs/legacy-bot-setup.md)). Today that means an installation must still run the registrar for it, and it cannot join the bus from a corral sandbox, where the MCP server registers no bot at all.
 
-The MCP server is required: it holds the bot, and the shell scripts in `bin/` are its
+The MCP server is required: it holds the bot, and the shell scripts in `cli/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 Codex reads MCP servers from `~/.codex/config.toml`.
 

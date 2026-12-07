@@ -17,7 +17,7 @@ a green row, that nothing was reached at all. The shell clients run as their own
 against a local recording chat server, so their direct api/v4 paths fail their rows too. When
 a gate lands, its rows fail with the exact difference and the KNOWN entry comes off; a new
 site fails its row at once. Guard tests keep the rows in step with `server._tools()`,
-`hookapi._ROUTES` and the shell clients of `bin/`.
+`hookapi._ROUTES` and the shell clients of `cli/`.
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ FILE_ID, OTHER_FILE_ID = "f" * 26, "z" * 26
 OTHER_AGENT = "m" * 25  # another agent's NATS name, for the hand_over row
 STATS_CHANNEL = "agents-stats"
 CHAT = "https://chat.invalid"
-ROOT = Path(__file__).resolve().parents[2]  # the repo, for bin/'s shell clients
+ROOT = Path(__file__).resolve().parents[2]  # the repo, for cli/'s shell clients
 
 # The shell clients of a session's shell, derived from bin/'s scripts (the guard below fails
 # when one appears without a row, or a row goes stale): the token-free clients of the hook API
@@ -94,7 +94,7 @@ def shell_clients() -> list[str]:
     """bin/'s shell clients a session's shell runs: the cb_bus and cb_api users, minus lib
     itself and the registration side's scripts."""
     out = []
-    for path in sorted((ROOT / "bin").glob("choirbus-*.sh")):
+    for path in sorted((ROOT / "cli").glob("choirbus-*.sh")):
         text = path.read_text()
         if (
             "cb_bus " in text or "cb_bus(" in text or "cb_api " in text
@@ -388,7 +388,7 @@ class Audit:
         env = dict(os.environ)
         env.update(CB_BUS_ENDPOINT=self.api.endpoint, CB_BUS_KEY=self.api.key)
         return subprocess.run(
-            ["bash", str(ROOT / "bin" / script), *args],
+            ["bash", str(ROOT / "cli" / script), *args],
             env=env,
             capture_output=True,
             timeout=60,
@@ -1255,3 +1255,16 @@ def test_every_shell_client_has_a_row() -> None:
     assert not rows - expect, (
         f"audit rows no shell client backs: {sorted(rows - expect)}"
     )
+
+
+def test_bus_info_names_the_cli_folder_beside_the_server():
+    """#673: the shell clients moved from bin/ (which Claude Code put on the PATH and claude.ai
+    refuses) to cli/; bus_info's `cli` is that folder's absolute path, so an agent runs
+    `<cli>/choirbus-post.sh --file …` without the PATH, and the skill and the instructions say so."""
+    from choirbus import server
+
+    line = server._cli_line()
+    assert line == {"cli": str(ROOT / "cli")}
+    assert (Path(line["cli"]) / "choirbus-post.sh").is_file()
+    assert "bus_info.cli/choirbus-post.sh --file" in server._instructions()
+    assert "bus_info.cli" in (ROOT / "skills" / "choirbus" / "SKILL.md").read_text()

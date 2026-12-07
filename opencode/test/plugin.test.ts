@@ -351,8 +351,8 @@ test("RT-6.20: finds only its own server: the file keyed on OpenCode's directory
   writeFileSync(join(tmp, "state", "choirbus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
   const claude = { ...env, CLAUDE_CODE_SESSION_ID: "abc", CLAUDE_PROJECT_DIR: join(ws, "sub"), CB_WORKSPACE: join(ws, "sub") }
   assert.equal(busFile(claude, ws), want)
-  // The name the server and the shell write (bin/choirbus-lib.sh) for that workspace.
-  const shell = execFileSync("bash", ["-c", `source "${REPO}/bin/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
+  // The name the server and the shell write (cli/choirbus-lib.sh) for that workspace.
+  const shell = execFileSync("bash", ["-c", `source "${REPO}/cli/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
     { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }).toString()
   assert.equal(shell, want)
 })
@@ -1544,7 +1544,7 @@ test("RT-6.34: the waiting login approval is one synthetic line, without a token
   answers["/v1/login"] = undefined
 })
 
-// The login command (RT-6.34 step 10, #555): the lines of bin/choirbus-login.sh for the same
+// The login command (RT-6.34 step 10, #555): the lines of cli/choirbus-login.sh for the same
 // answer (tests/vectors/login-lines.json). The server plugin API has no output for the person
 // alone, so they go into the session as the login line does, with no turn started (#622).
 const LOGIN_CASES = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "login-lines.json"), "utf8")).cases

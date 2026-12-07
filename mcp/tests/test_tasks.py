@@ -564,7 +564,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #635: the OpenCode plugin's and pi's "no Python" note names Python 3.11 to 3.14.
 # #653 (RT-6.49): SKILL.md's console bullet names `CB_HOST` beside `CB_SETTINGS_URL`.
 # #658 (RT-6.36 step 1): bus_info's description names `nats_proxy`.
-_MODEL_TEXT_SHA256 = "dfb9871fa9bfedf86e0d71a1b86b9a09ab21eebf76103ee0e8fbd2028c939bb2"
+# #673: the shell clients moved to cli/; the instructions and SKILL.md name bus_info.cli for their folder.
+_MODEL_TEXT_SHA256 = "62f5e9edd0c8342db29fa7b41d3cd86ada732a3c9035ccf7380b706aa2839c35"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -617,13 +618,13 @@ def _model_text(monkeypatch) -> bytes:
               .read_text().splitlines() if '"kind": "more_pending"' in line]
     # The hooks' and the listener's sentences: what a hook's reason is built of, what the
     # listener prints; the lines the agent's clients print.
-    for f in sorted((_ROOT / "hooks").glob("*.sh")) + [_ROOT / "bin" / "choirbus-listen.sh"]:
+    for f in sorted((_ROOT / "hooks").glob("*.sh")) + [_ROOT / "cli" / "choirbus-listen.sh"]:
         for line in f.read_text().splitlines():
             if m := re.match(r"\s*((?:answer_)?reason\+?=.*)", line):
                 parts.append(m[1])
             parts += re.findall(r'(?:echo|say [a-z]+) ("[^"]*")', line)
     for name in ("choirbus-post.sh", "choirbus-poll.sh", "choirbus-status.sh"):
-        parts += [line.strip() for line in (_ROOT / "bin" / name).read_text().splitlines()
+        parts += [line.strip() for line in (_ROOT / "cli" / name).read_text().splitlines()
                   if re.search(r"\b(echo|printf)\b", line)]
     # The plugins' sentences.
     for f in (_ROOT / "opencode" / "plugin" / "choirbus.ts", _ROOT / "pi" / "choirbus.ts"):

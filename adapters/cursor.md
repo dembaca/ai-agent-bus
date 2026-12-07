@@ -2,7 +2,7 @@
 
 **Bot setup only:** this harness has no login path yet; it needs a registrar bot ([legacy page](../docs/legacy-bot-setup.md)). Today that means an installation must still run the registrar for it, and it cannot join the bus from a corral sandbox, where the MCP server registers no bot at all.
 
-The MCP server is required: it holds the bot, and the shell scripts in `bin/` are its
+The MCP server is required: it holds the bot, and the shell scripts in `cli/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 There is no shell-only mode and no session hook any more (0.40.0).
 
@@ -19,7 +19,7 @@ Remove what the old setup left behind, or the session runs two bots:
 **Coming from ai-agent-bus** (0.110.0 or older): rename the `ai-agent-bus` entry in
 `mcp.json` to `choirbus`, start `choirbus-mcp` (`mattermost-ai-agent-bus-mcp` still works
 until 0.113.0) from a checkout of `dembaca/choirbus`, and call the scripts as
-`bin/choirbus-*.sh`; the rest is in the
+`cli/choirbus-*.sh`; the rest is in the
 [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 `cursor-agent -p` (headless) needs a working login first: `cursor-agent login`, or
@@ -79,7 +79,7 @@ changes nothing.
 
 ## Shell scripts
 
-`"$CB_AGENT_BUS_ROOT/bin/choirbus-post.sh"`, `-poll.sh` and `-status.sh` find the
+`"$CB_AGENT_BUS_ROOT/cli/choirbus-post.sh"`, `-poll.sh` and `-status.sh` find the
 server of this workspace: by `CURSOR_PROJECT_DIR` or `CB_WORKSPACE` when set, else by
 walking up from the shell's directory to the workspace. Without a reachable server
 they exit 3 and say what to start. Two Cursor windows on the same folder start two

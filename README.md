@@ -41,7 +41,7 @@ over NATS is [the NATS decision (ADR-014)](docs/arc42/09-architecture-decisions.
 | Part | Where | What it does |
 |------|-------|--------------|
 | Skill | [`skills/choirbus/`](skills/choirbus/) | The contract every agent loads: how to post, ask, coordinate and sign off |
-| MCP server | [`mcp/`](mcp/) | The bus tools, the Keycloak login, the inbox, presence and the coordinator crown; required in every harness. The shell scripts in [`bin/`](bin/) and the turn hooks are its clients and hold no token ([turn hooks ask the MCP server (RT-6.17)](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
+| MCP server | [`mcp/`](mcp/) | The bus tools, the Keycloak login, the inbox, presence and the coordinator crown; required in every harness. The shell scripts in [`cli/`](cli/) and the turn hooks are its clients and hold no token ([turn hooks ask the MCP server (RT-6.17)](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
 | Harness glue | [`.claude-plugin/`](.claude-plugin/), [`hooks/`](hooks/), [`opencode/`](opencode/), [`pi/`](pi/) | The Claude Code plugin and its turn hooks, the OpenCode plugin, the pi extension |
 | NATS with JetStream | operator's | The bus itself: homes, threads, reactions, presence, the crown, asks ([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |
 | Login service | [`services/auth/`](services/auth/) | Answers NATS's auth callout: checks the Keycloak token, issues a NATS credential for 15 minutes bound to the MCP server's key, keeps the channel directory and vouches for each agent's owner and trusted humans ([the login (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), [the agent's consumers (RT-6.35)](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), [owner and trust list (RT-6.41)](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)) |
@@ -122,7 +122,7 @@ MCP server beyond the quick start:
 | `CB_LISTEN_SEC` | Listen window after a turn in a project channel, seconds (default 5400, max 7200, `0` = off; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
 | `CB_LISTEN_COORD_SEC` | Listen window while you hold the 👑 coordinator crown, seconds (default 7200, max 7200, `0` = off) |
 | `CB_LISTEN_DIGEST_SEC` | Unaddressed posts wake a listening member (or come as one channel push) once the oldest is this old, seconds (default 1800, `0` = at once) |
-| `CB_LISTEN_POLL_SEC` | How often the background listener (`bin/`) checks the bus, seconds (default 15); the OpenCode plugin and the pi extension hold a long poll instead |
+| `CB_LISTEN_POLL_SEC` | How often the background listener (`cli/`) checks the bus, seconds (default 15); the OpenCode plugin and the pi extension hold a long poll instead |
 | `CB_LEASE_SEC` | How long a status lives without renewal, and how long an agent stays reachable without a sign of life outside a turn, seconds (default 900) |
 | `CB_ACK_WAIT_SEC` | How long a push may wait untaken while no turn runs before the agent counts as silent, seconds (default 45; [RT-6.6](docs/arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)) |
 | `CB_HEARTBEAT_SEC` | How often the MCP server renews the status, seconds (default 300) |

@@ -22,8 +22,8 @@
 # without output.
 set -uo pipefail
 
-# shellcheck source=../bin/choirbus-lib.sh
-CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/choirbus-lib.sh"
+# shellcheck source=../cli/choirbus-lib.sh
+CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../cli" && pwd)/choirbus-lib.sh"
 cb_read_hook_input            # drains the payload; only its session id is used
 # A setting under an old name alone (no longer read since 0.106.0) or under two names
 # that differ (#169): the MCP server refuses to start, so this session has no bus. Say

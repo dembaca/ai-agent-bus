@@ -29,6 +29,7 @@ exact string an agent states, so two agents saying `bus` share one and a group p
 common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; its six points and the reads' four proposals decided by the owner the same day | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
+| ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Decided 2026-12-07 by the owner (go on #673), built for 0.113.0 | #673, #356 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -7593,7 +7594,7 @@ steps 8 to 14). What the build decided where the text above left it open:
 - **Where the fetch runs.** In `entry.main`, before the server module is
   imported, once per process (`hostsettings.start`); the values go into the
   server's own environment (`config.put`) and so reach its children, not the
-  hooks' or the shell's: the `bin/` scripts' own Mattermost paths for a bot
+  hooks' or the shell's: the `cli/` scripts' own Mattermost paths for a bot
   handed in by hand still read their values from the shell (RT-6.48 step 14).
 - **The value rule on the host.** The console's rule for a served value (no
   blank, backslash, control, format or surrogate character) moved into
@@ -8974,3 +8975,32 @@ as before. Nothing of the trust rules changes with it.
   under one lock with the record's publish (two concurrent logins cannot
   take one name), and the reads are opt-in at the wiring — a connection
   without the right to create consumers issues no alias at all.
+
+## ADR-019: The plugin's shell clients live in `cli/`
+
+**Status:** Decided 2026-12-07 by the owner (the go on #673, bus ask n1:ai-agent-bus-dev:11409);
+built for 0.113.0 (#673).
+
+**Context:** claude.ai refuses to add a marketplace whose plugin ships files in a `bin/`
+folder ("1 Plugin bei der Validierung fehlgeschlagen", the owner's cloud session of
+2026-12-07). Claude Code loads it, and puts a plugin's `bin/` on the PATH of the sessions
+it starts (`claude plugin validate` lists them under "Provides: bin"). The plugin shipped
+its shell clients there: the `choirbus-*` scripts and, since the rename (#356), the
+`mm-agent-*` forwarders to them.
+
+**Decision:**
+
+- The scripts move to `cli/`; the forwarders go, since 0.113.0 drops the rename's old
+  names anyway (#356).
+- The hooks run `cli/` by their own path (`$(dirname "$0")/../cli`), the login command by
+  `${CLAUDE_PLUGIN_ROOT}/cli/`, the stop hook's listen reason by the absolute path it
+  computes; none relied on the PATH.
+- An agent no longer finds the scripts on the PATH. `bus_info` names the folder (`cli`, the
+  absolute path, where it lies beside the server; not in an npm package, which ships no
+  scripts), and `SKILL.md` and the MCP instructions say `<bus_info.cli>/choirbus-post.sh`.
+
+**Consequences:** breaking for an install that names the old path: a status line command
+or a permission rule naming `…/bin/choirbus-…` or `…/bin/mm-agent-…` names nothing now and
+is written as `…/cli/choirbus-…` (the CHANGELOG's `### Breaking`). The hooks are a trust
+boundary (RT-6.17), so the move took the full way: this note, a review by a strong model,
+and the hook tests on the new paths.

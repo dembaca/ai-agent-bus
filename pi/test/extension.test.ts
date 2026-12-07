@@ -1131,7 +1131,7 @@ test("RT-6.34: a grant that starts after the session start reaches the TUI at th
   answers["/v1/turn-end"] = undefined
 })
 
-// The login command (RT-6.34 step 10, #555): the lines of bin/choirbus-login.sh for the same
+// The login command (RT-6.34 step 10, #555): the lines of cli/choirbus-login.sh for the same
 // answer (tests/vectors/login-lines.json), in the UI alone, never in the model's context.
 const LOGIN_CASES = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "login-lines.json"), "utf8")).cases
 

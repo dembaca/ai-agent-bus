@@ -23,7 +23,7 @@ def turn_state(run) -> dict[str, int]:
     return {k: int(v) for k, v in (l.split("=") for l in f.read_text().split())}
 
 
-LISTEN = "bin/choirbus-listen.sh"
+LISTEN = "cli/choirbus-listen.sh"
 
 
 def window(run) -> dict[str, str]:
@@ -228,10 +228,10 @@ def test_listen_window_opens_afresh_for_another_post_and_compares_no_clock(mm, r
 
 
 def test_the_cli_post_keeps_the_file(mm, run):
-    """RT-6.2, RT-6.17: a post through bin/choirbus-post.sh (the server's
+    """RT-6.2, RT-6.17: a post through cli/choirbus-post.sh (the server's
     POST /v1/post) keeps the same file for the work channel, with the HELLO
     thread; a post in another channel leaves it alone."""
-    post = "bin/choirbus-post.sh"
+    post = "cli/choirbus-post.sh"
     assert run(post, PROJECT, "HELLO @agent-test\nproject: x", **IN_PROJECT).code == 0
     f = run.state_dir / f"last-{ME}.env"
     text = f.read_text()
@@ -931,7 +931,7 @@ def test_an_answer_in_the_thread_clears_it(mm, run):
     block, only the sign-off its post asks for."""
     last_post(run, "IDLE · done: x")
     unanswered(run, root_id="r" * 26)
-    assert run("bin/choirbus-post.sh", PROJECT, "Yes, merged.", "r" * 26, **IN_PROJECT).code == 0
+    assert run("cli/choirbus-post.sh", PROJECT, "Yes, merged.", "r" * 26, **IN_PROJECT).code == 0
     assert not (run.state_dir / f"unanswered-{ME}.env").exists()
     r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and "no answer in its thread" not in r.reason and "\U0001F4AC" not in r.banner

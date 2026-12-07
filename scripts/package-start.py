@@ -19,7 +19,7 @@ start's own commit) at the commit (a git URL takes no hash: it is pinned by its 
 and last a marker that
 names the commit and the digest of both pin files. A later start reuses the environment
 only when that marker matches; a half-made or foreign one is made again. Then it hands
-the process to `<environment>/bin/choirbus-mcp` (exec), whose stdio is
+the process to `<environment>/cli/choirbus-mcp` (exec), whose stdio is
 the harness's. uv's own output goes to stderr, never to stdout, which is the MCP stream.
 
 The standard library only; every uv call gets `--no-config` and an environment without

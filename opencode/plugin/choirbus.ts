@@ -173,7 +173,7 @@ export function reportConflict(e: EnvConflict): void {
 }
 
 // A setting of one of the bus's own files: the last line of either spelling
-// wins (bin/choirbus-lib.sh's cb_kv and config.value read alike).
+// wins (cli/choirbus-lib.sh's cb_kv and config.value read alike).
 export function fileFirst(text: string, names: readonly string[]): string {
   let got = ""
   for (const line of text.split("\n")) {
@@ -196,7 +196,7 @@ function real(dir: string): string | null {
 
 // The endpoint file of the workspace's MCP server (an OpenCode location, a pi
 // session's directory), whose CB_WORKSPACE names that real directory (RT-6.17
-// step 2; the name as cb_bus_file in bin/choirbus-lib.sh writes it). No session id, no other
+// step 2; the name as cb_bus_file in cli/choirbus-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
 // The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
@@ -251,7 +251,7 @@ export const theftKeysOf = (r: any): string[] =>
   Array.isArray(r?.theft_keys) ? r.theft_keys.filter((k: unknown): k is string => typeof k === "string") : []
 
 // The login command (RT-6.34 step 10, #555): `/choirbus-login [again]` shows this session's NATS
-// login as bin/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
+// login as cli/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
 // fields of the server's answer, never the answer itself, so nothing else it might carry is shown.
 // tests/vectors/login-lines.json holds the lines all three must print for the same answer.
 export const LOGIN_COMMAND = "choirbus-login"
@@ -688,7 +688,7 @@ export function bindings(): Map<string, Bound> {
 
 // What a top-level session that does not carry the bus is told (RT-6.20 step 1).
 export const NO_BUS = "No bus in this session: this OpenCode server already carries the bus for another session " +
-  "(one agent, one bot), and the shell scripts in bin/ refuse its MCP server too. Start `opencode` on its own for " +
+  "(one agent, one bot), and the shell scripts in cli/ refuse its MCP server too. Start `opencode` on its own for " +
   "this session, in its own checkout or worktree (under corral: its own corral session; adapters/opencode.md)."
 // What the bound session is told when the bus server it reaches serves
 // another OpenCode session (RT-6.18 step 6, #469): a restart with a new

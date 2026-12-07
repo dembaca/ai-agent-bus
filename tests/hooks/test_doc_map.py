@@ -41,8 +41,8 @@ def hits(rule: dict, *changed: str) -> list[str]:
 # --- the matcher --------------------------------------------------------------
 
 def test_a_rule_answers_for_its_paths():
-    rule = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"]}
-    assert hits(rule, "bin/choirbus-lib.sh") == ["bin/choirbus-lib.sh"]
+    rule = {"name": "t", "paths": ["cli/*"], "docs": ["docs/x.md"]}
+    assert hits(rule, "cli/choirbus-lib.sh") == ["cli/choirbus-lib.sh"]
     assert hits(rule, "docs/arc42/06-runtime-view.md") == []
 
 
@@ -57,10 +57,10 @@ def test_a_star_covers_slashes_too():
 
 
 def test_the_hits_are_sorted_and_distinct():
-    rule = {"name": "t", "paths": ["bin/*", "hooks/*"], "docs": ["docs/x.md"]}
-    assert hits(rule, "hooks/b.sh", "bin/z.sh", "bin/a.sh") == [
-        "bin/a.sh",
-        "bin/z.sh",
+    rule = {"name": "t", "paths": ["cli/*", "hooks/*"], "docs": ["docs/x.md"]}
+    assert hits(rule, "hooks/b.sh", "cli/z.sh", "cli/a.sh") == [
+        "cli/a.sh",
+        "cli/z.sh",
         "hooks/b.sh",
     ]
 
@@ -74,7 +74,7 @@ def test_exclude_takes_a_file_back_out_of_the_rule():
 
 def test_exclude_only_applies_after_paths():
     """A file the rule never claimed stays out, whatever exclude says."""
-    rule = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"], "exclude": ["*_test.go"]}
+    rule = {"name": "t", "paths": ["cli/*"], "docs": ["docs/x.md"], "exclude": ["*_test.go"]}
     assert hits(rule, "tests/hooks/test_x.py") == []
 
 
@@ -88,14 +88,14 @@ def test_several_excludes():
 
 def test_a_rule_without_exclude_still_works():
     """The key is optional: every rule written before it existed keeps its meaning."""
-    rule = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"]}
-    assert hits(rule, "bin/choirbus-sweep.sh") == ["bin/choirbus-sweep.sh"]
+    rule = {"name": "t", "paths": ["cli/*"], "docs": ["docs/x.md"]}
+    assert hits(rule, "cli/choirbus-sweep.sh") == ["cli/choirbus-sweep.sh"]
 
 
 def test_a_malformed_rule_is_reported():
     """A string where a list belongs would be iterated character by character, and
     the rule would silently claim nothing. Reported, not tolerated."""
-    good = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"]}
+    good = {"name": "t", "paths": ["cli/*"], "docs": ["docs/x.md"]}
     assert doc_check.doc_map_rule_error(good) == ""
     assert doc_check.doc_map_rule_error({**good, "exclude": ["*_test.go"]}) == ""
     assert doc_check.doc_map_rule_error({**good, "exclude": "*_test.go"}) == (
@@ -104,7 +104,7 @@ def test_a_malformed_rule_is_reported():
     assert doc_check.doc_map_rule_error({**good, "exclude": [1]}) == (
         "exclude must be a list of strings"
     )
-    assert doc_check.doc_map_rule_error({**good, "paths": "bin/*"}) == (
+    assert doc_check.doc_map_rule_error({**good, "paths": "cli/*"}) == (
         "paths must be a list of strings"
     )
     assert doc_check.doc_map_rule_error({**good, "docs": "docs/x.md"}) == (
@@ -115,7 +115,7 @@ def test_a_malformed_rule_is_reported():
 def test_a_rule_missing_a_required_key_is_reported_by_name():
     """Missing keys used to pass validation and then die with a bare KeyError
     further down, without the rule's name."""
-    good = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"]}
+    good = {"name": "t", "paths": ["cli/*"], "docs": ["docs/x.md"]}
     for missing in ("name", "paths", "docs"):
         rule = {k: v for k, v in good.items() if k != missing}
         assert doc_check.doc_map_rule_error(rule) == f"{missing} is missing", missing
@@ -124,7 +124,7 @@ def test_a_rule_missing_a_required_key_is_reported_by_name():
 def test_an_unknown_key_is_reported():
     """A misspelled optional key (`excludes`) leaves the rule claiming what it
     should exempt, and nothing would say so."""
-    good = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"]}
+    good = {"name": "t", "paths": ["cli/*"], "docs": ["docs/x.md"]}
     msg = doc_check.doc_map_rule_error({**good, "excludes": ["*_test.go"]})
     assert msg.startswith("unknown key excludes") and "allowed:" in msg
     assert doc_check.doc_map_rule_error({**good, "naem": "x"}).startswith("unknown key naem")
@@ -132,7 +132,7 @@ def test_an_unknown_key_is_reported():
 
 def test_an_empty_paths_or_docs_is_reported():
     """An empty list makes the rule claim nothing while looking well formed."""
-    good = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"]}
+    good = {"name": "t", "paths": ["cli/*"], "docs": ["docs/x.md"]}
     assert doc_check.doc_map_rule_error({**good, "paths": []}) == "paths must not be empty"
     assert doc_check.doc_map_rule_error({**good, "docs": []}) == "docs must not be empty"
     assert doc_check.doc_map_rule_error({**good, "name": ""}) == "name must be a non-empty string"
@@ -171,10 +171,10 @@ def test_check_doc_map_fails_on_a_malformed_rule(monkeypatch, tmp_path):
     errs = _run_check(monkeypatch, tmp_path, """
 [[rule]]
 name = "t"
-paths = ["bin/*"]
+paths = ["cli/*"]
 docs = ["docs/x.md"]
 exclude = "*_test.go"
-""", ["bin/a.sh"])
+""", ["cli/a.sh"])
     assert errs, "check_doc_map accepted a malformed rule"
     assert "t" in errs[0][2] and "exclude must be a list of strings" in errs[0][2]
 
@@ -184,8 +184,8 @@ def test_check_doc_map_fails_on_a_rule_missing_docs(monkeypatch, tmp_path):
     errs = _run_check(monkeypatch, tmp_path, """
 [[rule]]
 name = "no docs here"
-paths = ["bin/*"]
-""", ["bin/a.sh"])
+paths = ["cli/*"]
+""", ["cli/a.sh"])
     assert errs and "no docs here" in errs[0][2] and "docs is missing" in errs[0][2]
 
 
@@ -194,9 +194,9 @@ def test_check_doc_map_still_passes_a_good_rule(monkeypatch, tmp_path):
     errs = _run_check(monkeypatch, tmp_path, """
 [[rule]]
 name = "t"
-paths = ["bin/*"]
+paths = ["cli/*"]
 docs = ["docs/x.md"]
-""", ["bin/a.sh", "docs/x.md"])
+""", ["cli/a.sh", "docs/x.md"])
     assert errs == [], errs
 
 
@@ -205,10 +205,10 @@ def test_check_doc_map_still_asks_for_a_doc(monkeypatch, tmp_path):
     errs = _run_check(monkeypatch, tmp_path, """
 [[rule]]
 name = "t"
-paths = ["bin/*"]
+paths = ["cli/*"]
 docs = ["docs/x.md"]
-""", ["bin/a.sh"])
-    assert len(errs) == 1 and "bin/a.sh changed" in errs[0][2], errs
+""", ["cli/a.sh"])
+    assert len(errs) == 1 and "cli/a.sh changed" in errs[0][2], errs
 
 
 # --- the map that ships -------------------------------------------------------
@@ -268,7 +268,7 @@ def test_the_other_rules_keep_their_meaning():
     assert "exclude" not in by_name["pi extension: turn cycle in pi sessions"]
     assert "exclude" not in by_name["shell CLI"]
     assert "exclude" not in by_name["MCP server: tools, inbox, instructions"]
-    assert hits(by_name["shell CLI"], "bin/choirbus-lib.sh")
+    assert hits(by_name["shell CLI"], "cli/choirbus-lib.sh")
     assert hits(by_name["MCP server: tools, inbox, instructions"],
                 "mcp/src/choirbus/server.py")
 
@@ -280,7 +280,7 @@ def test_the_plugin_commands_map_to_the_runtime_view():
     rule = by_name["plugin commands: what a person runs in Claude Code"]
     assert rule["docs"] == ["docs/arc42/06-runtime-view.md"] and "exclude" not in rule
     assert hits(rule, "commands/login.md") == ["commands/login.md"]
-    assert hits(by_name["shell CLI"], "bin/choirbus-login.sh") == ["bin/choirbus-login.sh"]
+    assert hits(by_name["shell CLI"], "cli/choirbus-login.sh") == ["cli/choirbus-login.sh"]
 
 
 def test_the_version_rule_answers_for_the_plugin_json():

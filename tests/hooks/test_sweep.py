@@ -10,7 +10,7 @@ import pytest
 
 from conftest import ROOT
 
-SWEEP = "bin/choirbus-sweep.sh"
+SWEEP = "cli/choirbus-sweep.sh"
 DEAD_PID = "999999"  # far above any pid in use on a test machine
 
 
@@ -615,7 +615,7 @@ def _shims(tmp_path, extra: dict[str, str] | None = None) -> tuple[str, object]:
                     "_", "").replace("+", "").isalnum() or not os.access(real, os.X_OK):
                 continue
             (shim / name).write_text(
-                '#!/bin/sh\ncase "$1" in */bin/choirbus-sweep.sh) ;;\n'
+                '#!/bin/sh\ncase "$1" in */cli/choirbus-sweep.sh) ;;\n'
                 f'*) {{ echo "== {name} $*"; /usr/bin/env; }} >>"{dump}" ;;\nesac\n'
                 f'exec "{real}" "$@"\n')
             (shim / name).chmod(0o755)

@@ -47,7 +47,7 @@ def agent_prefix(values: Mapping[str, str] | None = None) -> str:
     MM_AGENT_PREFIX when set; else CB_MM_BOT_USERNAME minus the name it was
     registered with (MM_REG_BOT_NAME); else "agent-". ``values`` is the
     environment by default, or a session file's keys. Must match
-    cb_agent_prefix in bin/choirbus-lib.sh.
+    cb_agent_prefix in cli/choirbus-lib.sh.
     """
     v = os.environ if values is None else values
     if v.get("MM_AGENT_PREFIX"):
@@ -117,7 +117,7 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
 # files (an endpoint file, a second server of the workspace, the hooks, the status line, the
 # sweep, the OpenCode and pi plugins) looks in every one, so a release that writes `choirbus`
 # and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0.
-# The same names: bin/choirbus-lib.sh (cb_state_names), opencode/plugin and pi (STATE_NAMES).
+# The same names: cli/choirbus-lib.sh (cb_state_names), opencode/plugin and pi (STATE_NAMES).
 STATE_DIR_NAMES = ("choirbus", "mm-agent-bus")
 # The folder this release writes (#356, flipped in its second step); the login store of the
 # folder before it is copied over once (older_state_names, keystore.carry_login).
@@ -190,7 +190,7 @@ def written_dir_problem(path: Path) -> str:
     only, a real directory (not a link) of this user; the group's write bit stays allowed,
     since a shell's `mkdir -p` under umask 002 makes it 0775. Without this, someone who can
     write the state base could make the new folder first and have it taken as this user's.
-    The same rule: cb_state_dirs in bin/choirbus-lib.sh (`-O`), busFile in the OpenCode and
+    The same rule: cb_state_dirs in cli/choirbus-lib.sh (`-O`), busFile in the OpenCode and
     pi plugins. The other folders keep trusted_dir's stricter one."""
     try:
         return dir_problem(os.lstat(path), 0)
@@ -346,7 +346,7 @@ def workspace() -> tuple[str, str]:
     first file:// root the client named (roots), else the server's working
     directory (cwd; OpenCode starts its servers there). Resolved, so a shell
     that walks up from its real directory meets the same name. Must match
-    cb_bus_file in bin/choirbus-lib.sh (RT-6.17 step 2)."""
+    cb_bus_file in cli/choirbus-lib.sh (RT-6.17 step 2)."""
     for var in WORKSPACE_VARS:
         value = config.env(var).strip()
         if value:
@@ -476,7 +476,7 @@ def session_id() -> str:
 def keyed_path(prefix: str) -> Path:
     """A file of this session in the state dir: <prefix>-sid-<key>.env keyed on
     the session id, else <prefix>-<key>.env keyed on the workspace.
-    Must match cb_bus_file in bin/choirbus-lib.sh."""
+    Must match cb_bus_file in cli/choirbus-lib.sh."""
     sid = session_id()
     if sid:
         return state_dir() / f"{prefix}-sid-{hashlib.sha1(sid.encode()).hexdigest()[:16]}.env"
@@ -579,7 +579,7 @@ def nats_state_key() -> str:
     return _nats_name[0] if _nats_name else ""
 
 
-# A state key's two forms (RT-6.2 step 9), the same as cb_state_key_re in bin/choirbus-lib.sh:
+# A state key's two forms (RT-6.2 step 9), the same as cb_state_key_re in cli/choirbus-lib.sh:
 # a Mattermost bot id (26 [a-z0-9]) or a NATS name (25 lower-case base32, natsbus.agent_name).
 _STATE_KEY_RE = re.compile(r"[a-z0-9]{26}|[a-z2-7]{25}")
 

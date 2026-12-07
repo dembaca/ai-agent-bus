@@ -241,7 +241,7 @@ def keyless_sandbox(environ: Mapping[str, str] | None = None) -> bool:
 # hook before 0.103.0 wrote. That hook is deleted (plan B piece 14d, #406) but stays on
 # hosts that installed it, so the set is pinned as it was. Only for these does a refusal
 # there say the hook wrote it; any other old name came from elsewhere (an env grant).
-# CB_ENV_HOOK_WRITTEN in bin/choirbus-lib.sh is the same set; a test holds both to it.
+# CB_ENV_HOOK_WRITTEN in cli/choirbus-lib.sh is the same set; a test holds both to it.
 HOOK_WRITTEN = frozenset({
     "MM_CHAT_URL", "MATTERMOST_URL", "MM_BOT_USERNAME", "MM_BOT_USER_ID", "MM_TEAM",
     "MM_TEAM_ID", "MM_CHANNEL", "MM_CHANNEL_ID", "MM_AGENT_KIND", "MM_STATS_CHANNEL",
@@ -252,7 +252,7 @@ HOOK_WRITTEN = frozenset({
 
 # New names nothing on a host reads any more (the host installer went in 0.106.0): their old
 # names set alone still refuse, but the refusal says to remove them, not to set the new name.
-# CB_ENV_UNREAD in bin/choirbus-lib.sh is the same set; a test holds both to it.
+# CB_ENV_UNREAD in cli/choirbus-lib.sh is the same set; a test holds both to it.
 UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
 
 
@@ -320,7 +320,7 @@ def value(data: Mapping[str, str], name: str, default: str = "") -> str:
     The last line of either spelling wins and keys that differ never refuse:
     a file is the bus's own record, and a downgraded writer appends under the
     old key after the new one. ``data`` keeps the file's order, each key at its
-    last line (session_file.parse); bin/choirbus-lib.sh's cb_kv reads alike.
+    last line (session_file.parse); cli/choirbus-lib.sh's cb_kv reads alike.
     """
     names = spellings(name)
     got = None
