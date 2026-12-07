@@ -41,12 +41,35 @@ def test_a_refusal_holds_only_literals_and_the_port_s_own_names():
 
 
 def test_the_piece_7_refusal_reaches_the_caller_whole():
-    """Row 8's run 1 (#702): "signal" held "sig", a secret's word, so only the type came through."""
-    exc = NatsPortRefusal("replies and reactions to people's posts in ~web-app go over NATS (plan B "
-                          "piece 7), but no fresh signal of the bridge says it posts them there: "
-                          "nothing sent; try again later")
+    """Row 8's run 1 (#702): "signal" held "sig", a secret's word, so only the type came through.
+    The text names the channel, so it stays a NatsPortError, worded without such a word."""
+    exc = NatsPortError("replies and reactions to people's posts in ~web-app go over NATS (plan B "
+                        "piece 7), but no fresh word from the bridge says it posts them there (the "
+                        "bridge is down, older, or its switch is not read yet): nothing sent; try "
+                        "again later")
     shown = server._cause_text(exc)
-    assert "no fresh signal of the bridge" in shown and "details hidden" not in shown
+    assert "no fresh word from the bridge" in shown and "details hidden" not in shown
+
+
+def test_every_port_error_written_with_a_channel_name_passes_the_scan():
+    """#702: every NatsPortError the port writes from its own words and a channel name reaches
+    the caller with its reason; only the one that names the access token is hidden."""
+    from choirbus import secret_scan
+
+    hidden = []
+    for node in ast.walk(ast.parse(SRC)):
+        if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) \
+                and getattr(node.exc.func, "id", "") == "NatsPortError" and node.exc.args:
+            arg = node.exc.args[0]
+            if isinstance(arg, ast.JoinedStr):
+                text = "".join(v.value if isinstance(v, ast.Constant) else "ai-agent-bus-dev" for v in arg.values)
+            elif isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                text = arg.value
+            else:
+                continue
+            if secret_scan.error_text(" ".join(text.split())) is None:
+                hidden.append((node.lineno, text[:60]))
+    assert [t for _, t in hidden] == ["the access token has no preferred_username"], hidden
 
 
 def test_the_unplaced_root_refusal_names_channel_id():

@@ -56,9 +56,10 @@ with "Show all asks".
 - **A refusal's reason reaches the agent** (#702). The NATS port's own refusals came through as
   `NatsPortError (details hidden: the message may carry a credential)` whenever their text held a
   word the credential scan reads as a secret's, also inside "signal" or "session": so "no fresh
-  signal of the bridge …; try again later" reached the agent as its type alone. They are now
-  written as the bus's own refusals and shown whole; an error that may carry a caller's value is
-  still judged, and a test keeps the refusals free of it.
+  signal of the bridge …; try again later" reached the agent as its type alone. Those written from
+  literals alone are now the bus's own refusals and shown whole; those that name a channel are
+  worded without such a word ("no fresh word from the bridge"), and a test checks that each passes
+  the scan. An error that may carry a caller's value is still judged as before.
 - **The card follows a model switch, and a second `announce` replies in the HELLO thread** (#688,
   RT-6.14 step 1). Claude Code's status line and the OpenCode plugin report the model of the turn;
   the card takes a switch by itself, with one line in the HELLO thread, at most one a minute. A

@@ -2190,9 +2190,7 @@ async def announce(
     placeholders), model ("Claude Code · Opus 5.5"), capabilities (names only),
     branch or PR, role ("coordinator" or "member"). The server adds, from the
     session's configuration, for (responsible human, "autonomous" if so) and
-    trusts. Call it again after a new task, new capabilities or a model switch
-    your harness does not report: it replies in your HELLO thread and updates
-    your card, no second HELLO.
+    trusts. Again: a reply in your HELLO thread, the card updated.
     """
     if role not in ("coordinator", "member"):
         return _refused("announce", 'role must be "coordinator" or "member"')

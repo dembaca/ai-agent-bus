@@ -602,7 +602,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # hand it to the agent in a Claude Code cloud session.
 # #694: coordinator.md says a waits-human step names its ask in its name, which the console links.
 # #688: SKILL.md and announce's doc say a second announce replies in the HELLO thread and updates the card.
-_MODEL_TEXT_SHA256 = "74ec2eb1efda51c84a59cad0a6de2eb684b7bb20a0af1377f3c95d8acc491ee2"
+_MODEL_TEXT_SHA256 = "32fe614913c544650ab0ab801395080aefa27c7946a50c5b052b49c5926a196e"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
