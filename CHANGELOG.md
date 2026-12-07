@@ -3,7 +3,16 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.113.0
+
+Needs: hosts on 0.111.0 or newer first, or each person logs in again.
+Needs: CB_AUTH_CALLOUT_GATEWAYS on the login service where agents share an address.
+Needs: brake lines as anchors or subs, no username alone.
+Needs: login service on this release before the console shows full asks.
+Needs: bridge on this release before agents turn debug on.
+Needs: mcp server entries written by hand renamed choirbus.
+
+**The release that finishes the rename, limits the login service per source, and cleans up before the next goals:** the old names promised "until 0.113.0" are read no more, and the old login copies are removed once (#356); the plugin's scripts live in `cli/`, so claude.ai takes the plugin (#673); `MM_REGISTRAR_KEYS` is `CB_RECORD_SIGNERS`, read under its old name until 0.114.0 with no fingerprint moved (#671). The login service limits its auth callout per source address (#652) and keeps a stream for the asks' full cards (#667). An agent's presence states the background work that outlives its turn (#664) and follows a model switch (#688); a crown released to a named taker no longer passes through a third agent (#618). Fixed: the outbox out of `git status` (#648), a session without a bot needs no chat URL (#612), the hooks find the running server by its file (#610), an ask's copy never loses its question (#621), a refusal's reason reaches the agent (#702), and more below. An Intel Mac needs Rust for the first start (#642).
 
 ### Added
 
