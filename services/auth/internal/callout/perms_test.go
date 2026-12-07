@@ -8,9 +8,9 @@ import (
 // A configured presence prefix is what the credential gets, nothing on the
 // default one.
 func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
-	p := Subjects{Prefix: "bus", Presence: "here", Stats: "st", Req: "rq"}.permissions("agent-x", "andreas.dembach", "home", []string{"home"})
+	p := Subjects{Prefix: "bus", Presence: "here", Stats: "st", Req: "rq", AskCards: "ac"}.permissions("agent-x", "andreas.dembach", "home", []string{"home"})
 	for _, want := range []string{"here.andreas~dembach.agent-x", "here.crown.home.agent-x", "here.member.home.agent-x", "here.ask.home.agent-x",
-		"bus.ch.home.agent-x", "bus.dm.*.agent-x", "st.agent-x", "rq.*.agent-x"} {
+		"bus.ch.home.agent-x", "bus.dm.*.agent-x", "st.agent-x", "rq.*.agent-x", "ac.home.agent-x.*"} {
 		if !p.Pub.Allow.Contains(want) {
 			t.Errorf("publish %s missing: %v", want, p.Pub.Allow)
 		}
@@ -20,7 +20,7 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 			t.Errorf("publish right on the default presence prefix: %s", got)
 		}
 	}
-	if len(p.Pub.Allow) != 8 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
+	if len(p.Pub.Allow) != 9 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
 		len(p.Pub.Deny) != 2 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
 		!p.Pub.Deny.Contains("bus.relay.>") { // the DM relay's replies (#460, RT-6.47)
 		t.Errorf("pub %v, sub %v", p.Pub, p.Sub)
@@ -171,7 +171,8 @@ func TestAnAgentPublishesItsOwnAskRecordAndStatsOnly(t *testing.T) {
 		case strings.HasPrefix(got, "stats."):
 			stats = append(stats, got)
 		}
-		if strings.Contains(got, "*") && !strings.HasPrefix(got, "bus.dm.*.") && !strings.HasPrefix(got, s.Req+".*.") || strings.Contains(got, ">") {
+		if strings.Contains(got, "*") && !strings.HasPrefix(got, "bus.dm.*.") && !strings.HasPrefix(got, s.Req+".*.") &&
+			got != s.AskCards+".home.agent-x.*" || strings.Contains(got, ">") { // the ask cards: one per ask, #667
 			t.Errorf("a wildcard right: %s", got)
 		}
 	}

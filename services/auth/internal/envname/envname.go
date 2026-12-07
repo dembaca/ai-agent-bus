@@ -80,8 +80,10 @@ var renamed = map[string][]string{
 	"CB_AUTH_CALLOUT_RATE":     nil,
 	"CB_AUTH_CALLOUT_BURST":    nil,
 	"CB_AUTH_CALLOUT_GATEWAYS": nil,
-	"CB_AUTHD_DIR_API":         {"AUTHD_DIR_API"},
-	"CB_AUTHD_DIR_CA_FILE":     {"AUTHD_DIR_CA_FILE"},
+	// New with the ask cards (#667): no old spelling.
+	"CB_AUTH_ASKCARDS_PREFIX": nil,
+	"CB_AUTHD_DIR_API":        {"AUTHD_DIR_API"},
+	"CB_AUTHD_DIR_CA_FILE":    {"AUTHD_DIR_CA_FILE"},
 	// The stats channel the STATS import reads (RT-6.45): the MCP server's
 	// setting, read here by the same rule.
 	"CB_MM_STATS_CHANNEL": {"MM_STATS_CHANNEL"},

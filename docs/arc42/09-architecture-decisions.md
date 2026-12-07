@@ -3659,7 +3659,12 @@ separately.
       login service, `bus` and `presence`). `<presence>.attest.<name>.v1` is the
       login service's record of an agent's owner, trust list and the hello's
       granted home (RT-6.41, #255): only the service publishes it, no agent has
-      a right on it. A crown claim is granted only for
+      a right on it. An ask's full card, `<askcards>.<home>.<name>.<ask seq>`
+      on the stream `ASKCARDS` (#667), is the one subject whose sender is the
+      second-to-last token: the right pins it to the agent's own name in its
+      home, and the last token, the ask's sequence, is the agent's own choice,
+      so a reader takes a card only for an open ask of that agent with that
+      sequence. A crown claim is granted only for
       the hello's home channel, a membership for every granted channel: a guest
       could otherwise claim the crown of a channel it only visits and block that
       home (review of the crown over NATS, RT-6.38). The presence subject carries the

@@ -143,6 +143,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			Presence: get("CB_AUTH_PRESENCE_PREFIX"),
 			Stats:    get("CB_AUTH_STATS_PREFIX"),
 			Goals:    get("CB_AUTH_GOALS_PREFIX"),
+			AskCards: get("CB_AUTH_ASKCARDS_PREFIX"),
 			Req:      get("CB_AUTH_REQ_PREFIX"),
 		},
 	}
@@ -332,22 +333,37 @@ func WarnLobbyUnset(s Settings, log *slog.Logger) {
 		"falls back to a Mattermost bot", "setting", "CB_AUTH_LOBBY")
 }
 
-// startStreams makes the core streams and starts the goal records (RT-6.46): without the GOALS
-// stream's rights (a server not updated yet) the service starts all the same, the goal records
-// off with one throttled line, and makes the stream once a reload grants them; an existing GOALS
-// with unsafe settings found at the first try stops the start, one found later keeps them off.
-// stop ends the goals starter and waits for it.
+// startStreams makes the core streams and starts the goal records (RT-6.46) and the ask cards
+// (#667): without the GOALS or the ASKCARDS stream's rights (a server not updated yet) the
+// service starts all the same, that stream's records off with one throttled line, and makes the
+// stream once a reload grants them; an existing GOALS or ASKCARDS with unsafe settings found at
+// the first try stops the start, one found later keeps them off. stop ends both starters and
+// waits for them.
 func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *slog.Logger) (stop func(), err error) {
 	if err := mgr.EnsureCoreStreams(startCtx); err != nil {
 		return nil, fmt.Errorf("streams: %w", err)
 	}
-	goalsCtx, goalsStop := context.WithCancel(ctx)
-	goalsDone, err := consumers.GoalsStarter{M: mgr, Log: log}.Start(goalsCtx)
-	if err != nil {
-		goalsStop()
-		return nil, fmt.Errorf("streams: %w", err)
+	runCtx, stopAll := context.WithCancel(ctx)
+	starters := []func(context.Context) (<-chan struct{}, error){
+		consumers.GoalsStarter{M: mgr, Log: log}.Start,
+		consumers.AskCardsStarter{M: mgr, Log: log}.Start,
 	}
-	return func() { goalsStop(); <-goalsDone }, nil
+	var dones []<-chan struct{}
+	stop = func() {
+		stopAll()
+		for _, d := range dones {
+			<-d
+		}
+	}
+	for _, start := range starters {
+		done, err := start(runCtx)
+		if err != nil {
+			stop()
+			return nil, fmt.Errorf("streams: %w", err)
+		}
+		dones = append(dones, done)
+	}
+	return stop, nil
 }
 
 // RunCallout starts the callout and serves until ctx ends. Errors before it
@@ -419,7 +435,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
-		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, Req: s.Callout.Subjects.Req,
+		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, AskCards: s.Callout.Subjects.AskCards, Req: s.Callout.Subjects.Req,
 		Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)

@@ -70,7 +70,10 @@ public keys and file paths only. A test starts a server from it, so it does not 
    makes them with the settings they need. `BUS` and `STATS` keep up to 1 GiB each, so
    give JetStream that much file storage (`max_file_store`); without room for `STATS`'s
    size the login service keeps the old size, logs `consumers: stats stream size not
-   raised` and starts all the same.
+   raised` and starts all the same. `ASKCARDS` (the full ask cards, since 0.113.0,
+   #667) keeps at most 64 MiB; without its four rights in the example the login
+   service starts with the ask cards off and makes the stream once a reload grants
+   them.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user, the
    bridge's user and the console's metrics user. Copy their permission blocks as they

@@ -16,6 +16,16 @@ before 0.5.0 are described in the git history.
   left out at 0, never older than a lease on a card, and ignored by older readers. It makes no idle
   agent reachable; the 👑's stall check counts it as activity. Codex,
   Cursor and Vibe have no turn hooks, pi none yet.
+- **The login service makes a stream for the asks' full cards, `ASKCARDS`** (#667, the first
+  part; RT-6.43 step 3). An agent may publish the full card of each of its open asks on
+  `<askcards>.<home>.<agent>.<ask seq>` (`CB_AUTH_ASKCARDS_PREFIX`, default `askcards`), in its home
+  alone, and reads none; a console login gets a consumer of the cards of the homes it sees
+  (`deliver.person.<login>.askcards`, denied when the consumer was not made). One card per subject,
+  24 hours, 20 KiB each, 64 MiB with the oldest discarded: a flood of cards pushes out only cards,
+  never a presence. The login service's JetStream user needs `$JS.API.STREAM.CREATE.ASKCARDS`,
+  `$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>`;
+  without them it starts as before, with the cards off, and tries again. Nothing publishes or
+  reads the cards yet: the MCP server and the console follow in the second part of #667.
 
 ### Changed
 
