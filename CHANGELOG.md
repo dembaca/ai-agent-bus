@@ -28,6 +28,17 @@ panel's opened the agent. The address is `?view=asks&agent=<asker>&ask=<id>`, so
 a shared link opens the same. An ask no longer in the operator's view gets a short note there
 with "Show all asks".
 
+### Fixed
+
+- **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
+  #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone
+  but the human: no wake for the 👑, nor for the task thread's starter, and no stop-hook
+  block for an answer; a ❓ question to the 👑 still wakes it. The stall alarm leaves out an
+  ask whose 24 h are over and whose agent is gone, counts a live agent known by its NATS name
+  as present, and sees the ✅ `resolve_ask` sets from a session without a bot. `resolve_ask`
+  on another agent's ask says `own: false`, and refuses, with the reason, a Mattermost id
+  from before the home went over NATS instead of answering as if it had closed it.
+
 **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
 
 ### Security

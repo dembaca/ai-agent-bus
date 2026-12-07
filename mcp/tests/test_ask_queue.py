@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from choirbus import askroute, asks, channel, lease, remind, server
+from choirbus import a2a, askroute, asks, channel, lease, remind, server
 from choirbus.client import post_of
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -487,3 +487,49 @@ async def test_an_ask_whose_mark_cannot_be_set_is_closed_all_the_same(bus):
     assert any("Archive #60?" in title_of(p) for p in bus.posted)  # the queue moves on
     again = json.loads(await server.resolve_ask(first["ask"]))  # a second close: nothing left open
     assert again["was_open"] is False and "mark_not_set" in again
+
+
+# --- #666, #651: an ask to a human is its asking agent's; resolve_ask on another's -------
+
+def _agent_post(message, kind, root=""):
+    return ClassifiedEvent(kind="watched_channel", post=post_of({
+        "id": ("z" + message[-3:]).ljust(26, "0")[:26], "user_id": COORD, "channel_id": WORK,
+        "message": message, "root_id": root, "create_at": 1, "props": a2a.props(kind=kind)}))
+
+
+@pytest.mark.asyncio
+async def test_an_ask_to_a_human_and_its_link_reach_the_crown_in_the_digest(bus):
+    """RT-6.6 step 5, RT-6.11, RT-6.2 step 2 (#666): another agent's ask to a human and its
+    `🙋 ask <id>` link post in a task thread are the asking agent's. They are fyi: no wake
+    for the 👑, also as the task thread's starter, and no answer owed (the stop hook's check
+    skips fyi). A ❓ question to the 👑 (RT-6.25) is no such ask: it still wakes it."""
+    ask, link = await server._event_items([
+        _agent_post("\U0001F64B @dembaca — **Merge #44?**", a2a.ASK),
+        _agent_post("\U0001F64B ask n1:proj:5", a2a.ASK_LINK, root="t" * 26)])
+    for it in (ask, link):
+        assert it["human_ask"] is True and it["intent"] == a2a.FYI
+        assert channel.wake_reason(it, coordinator=True, in_my_thread=True, my_root=True) == ""
+        assert channel.wake_reason(it | {"guest": True}, coordinator=False, in_my_thread=True, my_root=True) == ""
+    # Naming this agent still wakes it: a mention is a mention.
+    assert channel.wake_reason(ask | {"kind": "mention"}, coordinator=True, in_my_thread=False) == channel.ADDRESSED
+    (question,) = await server._event_items([
+        ClassifiedEvent(kind="mention", post=_agent_post("❓ @agent-worker — **A or B?**", a2a.ASK).post)])
+    assert "human_ask" not in question and question.get("intent") != a2a.FYI
+    assert channel.wake_reason(question, coordinator=True, in_my_thread=False) == channel.ADDRESSED
+
+
+@pytest.mark.asyncio
+async def test_resolving_another_agents_ask_says_what_it_did(bus, monkeypatch):
+    """RT-6.11, RT-6.19 (#651): resolve_ask on another agent's ask is never a silent
+    `was_open: false`. Over NATS, an `n1:` ask gets its ✅ and says `own: false`; a
+    Mattermost id from before the home went over NATS is refused with the reason."""
+    monkeypatch.setattr(lease, "nats_visibility", lambda: "the home runs over NATS")
+    old = json.loads(await server.resolve_ask("y" * 26))
+    assert "over NATS" in json.dumps(old) and "was_open" not in old
+    assert bus.reacted == []
+    other = json.loads(await server.resolve_ask("n1:proj:7"))
+    assert other["was_open"] is False and other["own"] is False
+    assert bus.reacted == [("n1:proj:7", a2a.done_reaction())]
+    # Without NATS the Mattermost id is marked as before (the Mattermost adapter can).
+    monkeypatch.setattr(lease, "nats_visibility", lambda: "")
+    assert json.loads(await server.resolve_ask("y" * 26))["own"] is False
