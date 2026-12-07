@@ -4,6 +4,7 @@ import { STEP_STATES } from "../api/types"
 import { since } from "../clock"
 import type { Prefs } from "../prefs"
 import { SCOPE_LABEL } from "./AgentList"
+import { AskLink } from "./AskLink"
 import { aliasText } from "./agents"
 import "./Progress.css"
 
@@ -92,6 +93,13 @@ export function currentStep(steps: readonly GoalStep[]): number {
 }
 
 /** A link's text: "PR #301", "Issue #285" for GitHub, else the host and path. */
+/** The ask a step names (#694): the first `n1:<home>:<seq>` in its name, where the 👑 names the
+ * ask a `waits-human` step waits on (coordinator.md); null when the name holds none. The goal
+ * record carries no field for it, so every bridge and console reads the record as before. */
+export function stepAsk(name: string): string | null {
+  return /(?<![\w:])n1:[a-z0-9][a-z0-9._-]*:\d+(?![\w:])/.exec(name)?.[0] ?? null
+}
+
 export function linkText(url: string): string {
   try {
     const u = new URL(url)
@@ -377,6 +385,7 @@ function StepDetail({ step, sel }: { step: GoalStep | undefined; sel: number }) 
       <div className="goal__who">
         {step.who ?? (step.state === "open" ? "nobody yet" : step.state === "done" ? "finished" : "nobody named")}
       </div>
+      {step.state === "waits-human" && <StepWait name={step.name} />}
       {step.links.length > 0 && (
         <div className="goal__links">
           {step.links.map((l) => l.startsWith("https://")
@@ -384,6 +393,19 @@ function StepDetail({ step, sel }: { step: GoalStep | undefined; sel: number }) 
             : <span key={l}>{l}</span>)}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Where a waiting step is answered (#694): its ask on the Asks page when the step's name
+ * names one, else that there is none yet. Nothing here approves or drops. */
+function StepWait({ name }: { name: string }) {
+  const ask = stepAsk(name)
+  return (
+    <div className="goal__note">
+      {ask
+        ? <AskLink ask={{ id: ask, by: "" }}>Answer its ask on the Asks page ({ask})</AskLink>
+        : "No ask yet: the 👑 will ask."}
     </div>
   )
 }
