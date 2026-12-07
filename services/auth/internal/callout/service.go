@@ -601,7 +601,10 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	uc.Permissions = s.cfg.Subjects.permissions(agent, anchor, hello.Home, channels)
 	uc.Limits.Subs = maxSubs
 	uc.Limits.Payload = maxPayload
-	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
+	// A plain NATS connection or the server's WebSocket listener (wss:// through an
+	// HTTPS gateway, #658): the rights above are the same on both, and the sender
+	// suite runs over each (native_sender_test.go). No leafnode, MQTT or in-process.
+	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard, jwt.ConnectionTypeWebsocket)
 	uc.Tags.Add("owner:"+id.Owner, "host-nkey:"+host)
 	if id.Approver {
 		uc.Tags.Add("approver")

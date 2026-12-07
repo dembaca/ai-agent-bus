@@ -472,7 +472,8 @@ func TestTheUserJWT(t *testing.T) {
 		t.Fatalf("issued %d, want within 2s of %d", uc.IssuedAt, now.Unix())
 	}
 	if uc.Limits.Subs != maxSubs || uc.Limits.Payload != maxPayload ||
-		!uc.AllowedConnectionTypes.Contains(jwt.ConnectionTypeStandard) || len(uc.AllowedConnectionTypes) != 1 {
+		!uc.AllowedConnectionTypes.Contains(jwt.ConnectionTypeStandard) ||
+		!uc.AllowedConnectionTypes.Contains(jwt.ConnectionTypeWebsocket) || len(uc.AllowedConnectionTypes) != 2 {
 		t.Fatalf("limits %+v, connection types %v", uc.Limits, uc.AllowedConnectionTypes)
 	}
 	if !uc.Pub.Allow.Contains("bus.ch.lobby."+uc.Name) || !uc.Pub.Allow.Contains("bus.ch.home."+uc.Name) {

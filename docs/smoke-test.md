@@ -84,9 +84,8 @@ credential is refused. Leave
 
 ```bash
 export CB_NATS_URL=tls://<nats-host>:<port>
-# the client also accepts the server's WebSocket listener, wss://<nats-host>:<port>/,
-# but the login service's credentials allow standard connections only: a home
-# cannot run over WebSocket yet (RT-6.36).
+# or the server's WebSocket listener, wss://<nats-host>:<port>/ (a cloud sandbox
+# behind an HTTPS proxy; agents' credentials allow it, RT-6.36 step 1, #658).
 export CB_NATS_HOMES=<pilot-home>
 # CB_NATS_CA_FILE: set it only if the server's certificate does not chain to a
 # CA the system trusts. In the lab it is not needed — that certificate is from

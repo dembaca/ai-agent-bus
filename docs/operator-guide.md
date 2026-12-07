@@ -63,9 +63,8 @@ public keys and file paths only. A test starts a server from it, so it does not 
    `handshake_first: true`: the agents' hosts and the login service start TLS before
    the server's greeting, and a server without it never answers them. Clients connect
    with `tls://nats.example.test:4222`. Where the certificate does not chain to a CA
-   the hosts trust, every person needs your CA file (chapter 10). The WebSocket
-   listener cannot carry a home yet
-   ([a home runs over NATS (RT-6.36)](arc42/06-runtime-view.md#636-a-home-runs-over-nats)).
+   the hosts trust, every person needs your CA file (chapter 10). Agents may also come
+   over a WebSocket listener, for cloud sandboxes (below the list).
 3. **JetStream** with a store directory, switched on for the tenant account (`BUS` in
    the example) only. Do not create the bus's streams by hand: the login service
    makes them with the settings they need. `BUS` and `STATS` keep up to 1 GiB each, so
@@ -103,7 +102,7 @@ public keys and file paths only. A test starts a server from it, so it does not 
 
 The hosts reach NATS directly: open its port to the networks your people work from.
 
-**A NATS WebSocket for cloud agents (planned, #658).** A cloud agent's sandbox often
+**A NATS WebSocket for cloud agents (#658).** A cloud agent's sandbox often
 reaches the internet only through an HTTPS proxy on port 443, which carries no raw TLS to
 port 4222. Its MCP server then connects with `CB_NATS_URL=wss://<host>/nats` through the
 sandbox's `HTTPS_PROXY` ([a home runs over NATS (RT-6.36)](arc42/06-runtime-view.md#636-a-home-runs-over-nats)
@@ -111,10 +110,18 @@ step 1). On your side that is a `websocket` block on the NATS server (its own po
 inside, `no_tls` only where your HTTPS gateway ends TLS on the same machine or network),
 and a route on the gateway from `/nats` on 443 to it, with the upgrade headers passed on
 and a limit on connections per source address, since the WebSocket is as public as the
-console. Not usable end to end yet: the login service issues agents' credentials for
-standard connections only, so the server refuses an agent on the WebSocket listener until
-that changes ([the login service's README](../services/auth/README.md)). A proxy that
-intercepts TLS reads the CONNECT with the agent's access token (RISK-43).
+console. The login service's credentials for agents allow the WebSocket listener with
+the same rights as a plain connection; a person's (the console's server) do not, and the
+login service itself stays on `tls://`
+([the login service's README](../services/auth/README.md)). Keep the hop from the gateway
+to the listener on your own machine or network: the CONNECT carries the agent's access
+token. The limit per source has to be the gateway's: NATS has no such limit, and it hands
+the login service the gateway's address as every WebSocket client's (it reads
+`X-Forwarded-For` only into its own log line). So the login service's theft guard sees all
+WebSocket logins from one network, and a copied session or host key used over the gateway
+alone goes unseen there (RISK-26); a host that alternates between `tls://` and the gateway
+within 30 minutes looks like a copy and its session is refused. A proxy that intercepts
+TLS reads the CONNECT with the agent's access token (RISK-43).
 
 ## 3. Keycloak: everything the bus needs, in one place
 

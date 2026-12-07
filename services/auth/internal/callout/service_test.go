@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -28,6 +27,7 @@ type lab struct {
 	t        *testing.T
 	url      string
 	wsURL    string
+	agentURL string // where connect takes agents; empty: url (the sender suite sets wsURL, #658)
 	realm    *testrealm.Realm
 	chat     *testrealm.Chat
 	logs     *syncBuffer
@@ -287,7 +287,11 @@ func (l *lab) connect(owner, tok string, hello Hello, signer nkeys.KeyPair) (*ag
 func (l *lab) connectTimeout(owner, tok string, hello Hello, signer nkeys.KeyPair,
 	timeout time.Duration) (*agent, error) {
 	l.t.Helper()
-	return l.connectAt(l.url, owner, tok, hello, signer, timeout)
+	url := l.url
+	if l.agentURL != "" {
+		url = l.agentURL
+	}
+	return l.connectAt(url, owner, tok, hello, signer, timeout)
 }
 
 // connectAt is connectTimeout on another listener of the same server (a websocket one).
@@ -356,35 +360,31 @@ func (a *agent) denied(t *testing.T) bool {
 	}
 }
 
-// The credentials the callout issues allow standard connections only
-// (AllowedConnectionTypes = STANDARD): a host cannot reach a websocket listener
-// with one, so a home over WebSocket waits for that (RT-6.36, #51, #85).
-func TestACredentialDoesNotAllowAWebsocketConnection(t *testing.T) {
+// An agent's credential allows the server's websocket listener beside the standard one
+// (AllowedConnectionTypes STANDARD and WEBSOCKET, #658, RT-6.36): the same grant holds
+// there, its own subject passes and another agent's is denied. The whole sender suite runs
+// over both listeners (native_sender_test.go, overListeners); a person's credential stays
+// on the standard one (person_test.go).
+func TestAnAgentConnectsOverTheWebsocketListener(t *testing.T) {
 	l := newLab(t)
 	if l.wsURL == "" {
 		t.Fatal("the lab's server has no websocket listener")
 	}
-	tok := l.realm.Token("alice", nil)
-	_, err := l.connectAt(l.wsURL, "alice", tok, Hello{Home: "home"}, nil, 0)
-	if err == nil {
-		t.Fatal("a STANDARD credential reached a websocket listener")
-	}
-	// The listener type is the refusal, not a broken credential (RT-6.36, #85): assert the
-	// authorization error, and that the same identity connects on the standard listener of
-	// the same rig. A listener failing for another reason would fail here now.
-	if !errors.Is(err, nats.ErrAuthorization) {
-		t.Fatalf("the websocket listener refused with %v, want nats.ErrAuthorization", err)
-	}
-	a, err := l.connect("alice", tok, Hello{Home: "home"}, nil)
+	a, err := l.connectAt(l.wsURL, "alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil, 0)
 	if err != nil {
-		t.Fatalf("the same identity on the standard listener: %v", err)
+		t.Fatalf("an agent on the websocket listener: %v", err)
 	}
-	// Its own grant holds there: a publish on the agent's channel subject is not denied.
 	if err := a.nc.Publish("bus.ch.home."+a.name, []byte(`{"v":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	if a.denied(t) {
-		t.Fatal("the standard listener denied the credential's own publish")
+		t.Fatal("the websocket listener denied the credential's own publish")
+	}
+	if err := a.nc.Publish("bus.ch.home.agent-victim", []byte(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !a.denied(t) {
+		t.Fatal("the websocket listener let the credential publish under another agent's name")
 	}
 }
 

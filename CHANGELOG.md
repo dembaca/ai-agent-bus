@@ -23,8 +23,14 @@ before 0.5.0 are described in the git history.
   the TLS stays verified end to end and a redirect is still refused. `tls://` never goes through a
   proxy. `bus_info.nats_proxy` names the proxy, host and port only. Behind a proxy that intercepts
   TLS, `CB_NATS_CA_FILE` stays unset and `SSL_CERT_FILE` holds its CA; such a proxy reads the access
-  token (RISK-43). The host side only: the login service's credentials allow no WebSocket
-  connection yet.
+  token (RISK-43).
+- **Agents may connect over the NATS WebSocket listener** (RT-6.36 step 1, #658). The login
+  service's credentials for agents allow `WEBSOCKET` beside `STANDARD`, with the same rights;
+  the sender suite runs every test over both listeners. A person's credential (the console)
+  and the login service's own connection stay on the standard listener. Behind an HTTPS
+  gateway the login service sees every WebSocket login from the gateway's address, so its
+  theft guard counts them as one network and the gateway holds the limit per source
+  (RISK-26, the operator guide's chapter 2).
 
 ### Changed
 
