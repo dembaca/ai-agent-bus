@@ -386,8 +386,9 @@ func (c *Claims) taker(channel string, q []Claimant) (Claimant, bool) {
 	}
 	cl, claimed := c.by[channel][h.to]
 	// #618: a taker with no claim since the release (its take has not landed)
-	// holds as well, within two beats of the release (since stays h.at).
-	awaited := !claimed || !cl.at.After(h.at)
+	// holds as well, within two beats of the release (since stays h.at); a claim
+	// at the release's very time counts as one since it, as the MCP server reads it.
+	awaited := !claimed || cl.at.Before(h.at)
 	if !awaited && (!cl.Take || now.Sub(cl.at) >= TakePending) {
 		return Claimant{}, false
 	}

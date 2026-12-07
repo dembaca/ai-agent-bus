@@ -236,6 +236,7 @@ def _awaited_of(got: tuple[str, str, float] | None, now: float, standing: Sequen
     if got is None or not within or not (now - got[2] < natsbus.HANDOVER_SEC):
         return ""
     taker = got[1]
+    # a claim at the release's very time counts as one since it, as the bridge reads it (#618 nit)
     if got[0] not in standing or taker not in standing or last_claim(taker) >= got[2]:
         return ""
     return taker

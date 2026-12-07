@@ -1232,6 +1232,22 @@ async def test_the_awaited_taker_wears_no_crown_until_its_take(w: World) -> None
     assert view is not None and view.holder == NAME_ME and view.mine and not view.held
     await w.tick()
     assert not lease.crown_held(BOT)
+    # a3k7's finding: for those two beats no server holds the crown, so a person's plain post,
+    # which wakes only the 👑 (RT-6.6 step 5), wakes the awaited taker: without the 👑 or a duty
+    assert lease.wakes_as_crown(BOT)
+
+
+async def test_a_plain_post_in_the_awaited_window_wakes_the_taker_alone(w: World) -> None:
+    """#618 (a3k7's finding): while a release's taker is awaited, the server of an agent that is
+    not the taker is not woken as the 👑 (another holds the view), the taker's is (above); past the
+    window the claim order's first holds and is woken as before."""
+    await _three(w, {NAME_ME: 5, NAME_A: 9, NAME_B: 8})
+    w.fake.claims[HOME][NAME_B] = (8, w.fake.server_now - 60)
+    w.fake.handovers[HOME] = (NAME_A, NAME_B, w.fake.server_now - 1)
+    view = w.view()
+    assert view is not None and view.awaited == NAME_B
+    await w.tick()
+    assert not lease.wakes_as_crown(BOT)
 
 
 _VECTORS = Path(__file__).resolve().parents[2] / "tests" / "vectors" / "crown-handover.json"

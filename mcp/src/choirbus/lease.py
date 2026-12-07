@@ -600,6 +600,21 @@ def nats_notes() -> list[str]:
     return out
 
 
+def wakes_as_crown(user_id: str) -> bool:
+    """Wakes as the 👑 for what wakes only the coordinator (RT-6.6 step 5): it holds the crown, or,
+    in a home over NATS, it is the taker a release named whose take has not landed yet (#618,
+    `CrownView.awaited`). For those two crown beats no server holds the crown (the taker's own server
+    wears no 👑 until its take), so a person's plain post would wake nobody; the taker is woken for
+    it, without the 👑 or a holder duty."""
+    if crown_held(user_id):
+        return True
+    if not _nats_home:
+        return False
+    state = nats_state()
+    view = state.view
+    return state.kind == "ok" and view is not None and bool(view.awaited) and view.awaited == view.me
+
+
 def crown_held(user_id: str, home: str | None = None) -> bool:
     """This agent holds its home's crown (RT-6.6, ADR-002): the lease runs and
     it was claimed in this server's home (or `home`). A crown recorded for

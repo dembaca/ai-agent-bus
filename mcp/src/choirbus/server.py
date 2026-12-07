@@ -3811,7 +3811,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
             return True
         mine = False
     root = slim.root_of(item)
-    crown = lease.crown_held(uid)
+    crown = lease.wakes_as_crown(uid)  # #618: the awaited taker too, for the window without a 👑
     why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
