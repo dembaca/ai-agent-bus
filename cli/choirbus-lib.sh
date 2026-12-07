@@ -42,11 +42,10 @@ CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it, #671).
 CB_ENV_GRACE=" CB_RECORD_SIGNERS "
 CB_ENV_GRACE_UNTIL=0.114.0
-# The state folder's names under ${XDG_STATE_HOME:-~/.local/state}, newest first, and the one
-# this release writes (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME, the same names):
-# what looks for another process's file (cb_state_pick) looks in every one; `mm-agent-bus` is
-# read until 0.113.0. The rename's second step flipped cb_state_name.
-cb_state_names="choirbus mm-agent-bus"
+# The state folder under ${XDG_STATE_HOME:-~/.local/state} (#356, session_file.STATE_DIR_NAMES
+# and STATE_DIR_NAME, the same name): `choirbus` alone since 0.113.0; `mm-agent-bus`, written
+# before 0.111.0, was read until 0.112.0.
+cb_state_names="choirbus"
 cb_state_name=choirbus
 # cb_state_ok DIR: DIR is a real directory (not a link) of this user; its group may write it,
 # since a `mkdir -p` under umask 002 makes it 0775 (session_file.written_dir_problem's rule).
@@ -1037,15 +1036,13 @@ cb_newest_plugin_version() {
     (( SECONDS < deadline )) || break
     # The plugin is named by the registry key, "<plugin>@<marketplace>", not by
     # its directory: a checkout in /src/bus or a worktree called ci-robustness
-    # counts as much as one called ai-agent-bus. The name before 0.96.0 is
-    # matched too, so an install of the old plugin is still seen, and the name
-    # after the rename to Choirbus (#356), so a release that installs as
-    # choirbus is seen before that rename. A path
+    # counts as much as one called choirbus. Only that name since 0.113.0 (#356):
+    # ai-agent-bus and mattermost-ai-agent-bus were matched until 0.112.0. A path
     # substring guessed at this and also caught other plugins whose directory
     # happened to contain the name.
     cb_read_file "$f" 1048576 | jq -r '
       (.plugins // {}) | objects | to_entries
-      | map(select(.key | test("^((mattermost-)?ai-agent-bus|choirbus)(@|$)")))
+      | map(select(.key | test("^choirbus(@|$)")))
       | .[].value | .. | objects | select(has("installPath")) | .installPath
       | select(type == "string")' 2>/dev/null || true
   done | head -n 64 | while read -r d; do

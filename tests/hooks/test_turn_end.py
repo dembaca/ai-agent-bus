@@ -121,17 +121,17 @@ def test_turn_woken_by_the_channel_needs_no_signoff(mm, run):
     assert r.blocked and "cannot reach you" in r.reason
 
 
-def test_a_channel_tag_under_the_old_plugin_name_counts_too(mm, run):
-    """RT-6.12 step 6 (#64): a session that still runs the plugin under its old name gets
-    tags from `plugin:mattermost-ai-agent-bus:`; the turn they start is the bus's too."""
+def test_a_channel_tag_counts_only_under_the_plugin_s_name(mm, run):
+    """RT-6.12 step 6 (#64, #356): a tag from `plugin:choirbus:` starts a turn that is the bus's;
+    one under a name before the rename (`mattermost-ai-agent-bus`, read until 0.112.0) no longer
+    does, so that turn asks for its sign-off as any other."""
     mm.own_post("Done, merged.", 1000)
     run.state_dir.mkdir(parents=True, exist_ok=True)
     (run.state_dir / f"channel-{ME}.env").write_text("CONFIRMED=1\n")
     old = json.dumps({"prompt": '<channel source="plugin:mattermost-ai-agent-bus:mattermost-ai-agent-bus" '
                                 'kind="dm">hi</channel>'})
     assert run(PROMPT, stdin=old).code == 0
-    assert run(STOP, **IN_PROJECT).passed
-    # Nor one under the name after the rename to Choirbus (#356).
+    assert not run(STOP, **IN_PROJECT).passed
     new = json.dumps({"prompt": '<channel source="plugin:choirbus:choirbus" kind="dm">hi</channel>'})
     assert run(PROMPT, stdin=new).code == 0
     assert run(STOP, **IN_PROJECT).passed
@@ -808,12 +808,12 @@ def test_listener_wakes_for_a_reaction_to_an_open_ask(mm, run):
 
 def newer_plugin(tmp_path, version="99.0.0"):
     import json
-    d = tmp_path / "cache" / "ai-agent-bus" / version
+    d = tmp_path / "cache" / "choirbus" / version
     (d / ".claude-plugin").mkdir(parents=True)
     (d / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": version}))
     reg = tmp_path / ".claude" / "plugins" / "installed_plugins.json"
     reg.parent.mkdir(parents=True, exist_ok=True)
-    reg.write_text(json.dumps({"plugins": {"ai-agent-bus@x": [{"installPath": str(d)}]}}))
+    reg.write_text(json.dumps({"plugins": {"choirbus@x": [{"installPath": str(d)}]}}))
 
 
 def test_a_newer_installed_plugin_is_named_once_when_the_turn_ends(mm, run, tmp_path):

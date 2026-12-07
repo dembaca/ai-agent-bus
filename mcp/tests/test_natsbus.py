@@ -1265,9 +1265,9 @@ def _server_binary() -> str | None:
 
 
 def live_nats() -> bool:
-    """CB_TEST_NATS=1 runs the tests against a real nats-server. MM_TEST_NATS, its old name, is
-    read until 0.113.0, so a run set up for an older branch still runs them."""
-    return (os.environ.get("CB_TEST_NATS") or os.environ.get("MM_TEST_NATS")) == "1"
+    """CB_TEST_NATS=1 runs the tests against a real nats-server. MM_TEST_NATS, its old name, was
+    read until 0.112.0 (#356)."""
+    return os.environ.get("CB_TEST_NATS") == "1"
 
 
 @pytest.fixture

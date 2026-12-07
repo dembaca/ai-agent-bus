@@ -109,9 +109,11 @@ providers:
 **Coming from ai-agent-bus** (0.110.0 or older): a grant you wrote that names an old path
 (`~/.local/state/mm-agent-bus`, a path under `ai-agent-bus`) or the old plugin
 (`--channels plugin:ai-agent-bus@…` after `--`) needs the new name, `choirbus`. The state
-folder in the sandbox's home moves by itself: the login store is copied once into
-`~/.local/state/choirbus/` and the old folder is still read until 0.113.0 (the
-[0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110)).
+folder in the sandbox's home moved by itself: 0.111.0 and 0.112.0 copied the login store
+once into `~/.local/state/choirbus/` and read the old folder; since 0.113.0 the old folder is
+not read, and its login store is removed once (the
+[0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110)). A sandbox that skipped 0.111.0 and
+0.112.0 logs in again.
 
 Grant by grant:
 

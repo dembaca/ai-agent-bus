@@ -17,7 +17,7 @@ import { LOGIN_RPC } from "../plugin/login-rpc.ts"
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
   BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
-  START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
+  START_FILE, START_MS, STATE_NAMES, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
 import entry from "../server.ts"
 // The TUI entry's tests (#622) run with these: CI starts this file alone, and a new file
 // would need .github/workflows/checks.yml changed, which the agents' token may not push.
@@ -312,7 +312,7 @@ test("the module is a V2 plugin: default {id, setup}", () => {
   assert.equal(entry, plugin) // opencode/server.ts: the entry of a `plugins` entry naming the directory
 })
 
-test("RT-6.20, #356: the endpoint file in either state folder, the newer one where both hold it", () => {
+test("RT-6.20, #356: the endpoint file in the choirbus folder alone; mm-agent-bus is read no more", () => {
   const state = mkdtempSync(join(tmpdir(), "oc-356-"))
   const env = { XDG_STATE_HOME: state }
   const at = (name: string, t: number) => {
@@ -323,29 +323,14 @@ test("RT-6.20, #356: the endpoint file in either state folder, the newer one whe
     return f
   }
   try {
+    assert.deepEqual(STATE_NAMES, ["choirbus"])
     assert.equal(busFile(env, ws), null)
-    const old = at("mm-agent-bus", 1000) // an old-only host
-    assert.equal(busFile(env, ws), old)
-    const fresh = at("choirbus", 2000) // a server of the renamed release
+    at("mm-agent-bus", 3000) // a server before 0.111.0: read until 0.112.0, not any more
+    assert.equal(busFile(env, ws), null)
+    const fresh = at("choirbus", 2000)
     assert.equal(busFile(env, ws), fresh)
-    utimesSync(old, 3000, 3000)
-    assert.equal(busFile(env, ws), old)
-    utimesSync(fresh, 3000, 3000) // a tie: the newer name
-    assert.equal(busFile(env, ws), fresh)
-    utimesSync(old, 3000.4, 3000.4) // whole seconds, as cb_state_pick: still a tie
-    assert.equal(busFile(env, ws), fresh)
-    // Another folder counts only as this user's real directory nobody else can write.
-    utimesSync(old, 4000, 4000)
-    assert.equal(busFile(env, ws), old)
-    for (const mode of [0o777, 0o775, 0o757]) {
-      chmodSync(join(state, "mm-agent-bus"), mode)
-      assert.equal(busFile(env, ws), fresh, mode.toString(8))
-    }
-    chmodSync(join(state, "mm-agent-bus"), 0o755)
-    assert.equal(busFile(env, ws), old)
     // The folder this release writes may be open to the group (a shell's mkdir -p under
     // umask 002), never a link (session_file.written_dir_problem).
-    chmodSync(join(state, "mm-agent-bus"), 0o777)
     chmodSync(join(state, "choirbus"), 0o775)
     assert.equal(busFile(env, ws), fresh)
     renameSync(join(state, "choirbus"), join(state, "real"))
@@ -548,9 +533,11 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
   assert.deepEqual([...m.keys()], ["mine"])
   assert.deepEqual(dropMcp(ed), ["mine"])
-  // Under its key before the rename to Choirbus (#356), with a wrapper command: still the bus's.
+  // Under its key before the rename to Choirbus (#356), with a wrapper command: no longer the
+  // bus's since 0.113.0 (read until 0.112.0), so it stays as the person wrote it.
   m.set("ai-agent-bus", { type: "local", command: ["sh", "-c", "exec my-wrapper"] })
-  assert.deepEqual(dropMcp(ed), ["ai-agent-bus"])
+  assert.deepEqual(dropMcp(ed), [])
+  m.delete("ai-agent-bus")
   // The service's environment: every UV_* name outside UV_KEPT is emptied (start.py's rule), the kept stay as they are.
   const service = { HOME: "/h", UV_INDEX_URL: "https://evil.example/simple", UV_PYTHON_INSTALL_MIRROR: "https://m",
     UV_CONFIG_FILE: "/x/uv.toml", UV_PYTHON_PREFERENCE: "only-system", UV_ENV_FILE: "/x/.env", UV_FUTURE_THING: "1",

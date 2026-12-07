@@ -200,15 +200,11 @@ function real(dir: string): string | null {
 // step 2; the name as cb_bus_file in cli/choirbus-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
-// The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
-// release writes (STATE_DIR_NAME): a server of a release that writes `choirbus` is found as well
-// as one that writes `mm-agent-bus`, which is read until 0.113.0. Each folder counts
-// only as a real directory of this user; the one this release writes may be open to the group (a
-// shell's `mkdir -p` under umask 002 makes it 0775: session_file.written_dir_problem), every other
-// one must be closed to group and others (session_file.other_state_dirs). Where several hold the
-// file, the newer by mtime in whole seconds, a tie going to the newer name (cb_state_pick, the
-// same rule).
-export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
+// The state folder (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME): `choirbus` alone since
+// 0.113.0; `mm-agent-bus`, written before 0.111.0, was read until 0.112.0. It counts only as a real
+// directory of this user, which may be open to the group (a shell's `mkdir -p` under umask 002
+// makes it 0775: session_file.written_dir_problem).
+export const STATE_NAMES = ["choirbus"]
 export const STATE_NAME = "choirbus"
 
 const trustedDir = (dir: string, mask: number): boolean => {
@@ -741,13 +737,14 @@ export function renamedText(old: string, now: string): string {
     `(threads, asks, trust): say so in your next HELLO (announce) if others knew you as @${old}.`
 }
 
-// The names the bus's MCP server is known by: the one this plugin adds and the one before the
-// rename to Choirbus (#356), so an entry configured by hand under the old name is the bus too.
-const SERVER_NAMES = new Set([SERVER, "ai-agent-bus"])
+// The name the bus's MCP server is known by: the one this plugin adds. `ai-agent-bus`, the name
+// before the rename to Choirbus, was read until 0.112.0 (#356).
+const SERVER_NAMES = new Set([SERVER])
 
-// A local MCP entry that runs the bus's server, under any name.
+// A local MCP entry that runs the bus's server, under any name (`choirbus-mcp`; the console script
+// `mattermost-ai-agent-bus-mcp` is gone since 0.113.0, #356).
 const runsBus = (cfg: any): boolean =>
-  Array.isArray(cfg?.command) && cfg.command.some((a: unknown) => String(a).includes("choirbus-mcp") || String(a).includes("mattermost-ai-agent-bus-mcp"))
+  Array.isArray(cfg?.command) && cfg.command.some((a: unknown) => String(a).includes("choirbus-mcp"))
 
 // The MCP transform of a location whose sessions do not carry the bus under
 // relay variables: every bus server goes, the plugin's name and a

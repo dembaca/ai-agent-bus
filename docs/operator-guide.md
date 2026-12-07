@@ -232,7 +232,7 @@ the names with their old spellings in
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the import of chapter 7 has run |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
-| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; a username today holds only until 0.113.0; right after the upgrade to 0.111.0 also write the anchor line, since older consumers carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
+| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
@@ -719,6 +719,14 @@ The order:
    the new one starts.
 3. **The hosts** then update their plugin as the
    [harness guides](../adapters/) say.
+
+**The old login copies (0.113.0, #356).** A host's MCP server removes the old state
+folder's `login/` (`~/.local/state/mm-agent-bus/login`) and its keychain items once at its
+start. Where it cannot, logged as `the old keychain items of mm-agent-bus-login were not all
+removed`, a host that ran the old host login before plan B removes them by hand:
+`security delete-generic-password -s mm-agent-bus-login` (macOS, once per item, until it
+says none is found) or `secret-tool clear service mm-agent-bus-login` (Linux). The new
+service, `choirbus-login`, stays as it is.
 
 ### Hosts before a bridge that makes readable bots
 

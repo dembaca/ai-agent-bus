@@ -1,6 +1,6 @@
 """The console's NATS side against a real nats-server (2.15.3, as the mcp
-transport tests: ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``CB_NATS_SERVER``
-(``MM_NATS_SERVER``, its old name);
+transport tests: ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, was read until 0.112.0) and a binary in ``CB_NATS_SERVER``
+(``MM_NATS_SERVER``, its old name, was read until 0.112.0);
 CI downloads it).
 
 The lab in miniature, without the login service: an admin makes the
@@ -38,9 +38,8 @@ from choirbus import natsbus
 from choirbus.natsbus import decode_presence, encode_presence
 
 pytestmark = pytest.mark.skipif(
-    (os.environ.get("CB_TEST_NATS") or os.environ.get("MM_TEST_NATS")) != "1" or not (
-        os.environ.get("CB_NATS_SERVER") or os.environ.get("MM_NATS_SERVER")
-        or shutil.which("nats-server")),
+    os.environ.get("CB_TEST_NATS") != "1" or not (
+        os.environ.get("CB_NATS_SERVER") or shutil.which("nats-server")),
     reason="needs CB_TEST_NATS=1 and a nats-server binary")
 
 PRESENCE_STREAM = {
@@ -125,8 +124,7 @@ async def publish_record(admin: NatsClient, r: PersonReader) -> None:
 
 @pytest.fixture
 async def rig(tmp_path):
-    binary = (os.environ.get("CB_NATS_SERVER") or os.environ.get("MM_NATS_SERVER")
-              or shutil.which("nats-server"))
+    binary = os.environ.get("CB_NATS_SERVER") or shutil.which("nats-server")
     port = free_port()
     url = "nats://127.0.0.1:%d" % port
     # the readers first: each login's key exists before the server knows it

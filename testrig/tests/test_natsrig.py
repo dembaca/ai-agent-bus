@@ -2,7 +2,7 @@
 coordinator run's crown-log reading, the login service's copied parts, and a gated
 live run against a real nats-server.
 
-The live tests need a nats-server (`CB_NATS_SERVER`, `MM_NATS_SERVER` or `PATH`) and
+The live tests need a nats-server (`CB_NATS_SERVER` or `PATH`) and
 the bus synced (`uv sync --directory mcp`); without either they skip, and with
 `CB_TESTRIG_REQUIRE_BUS=1` a missing bus fails as in the other bus tests.
 """

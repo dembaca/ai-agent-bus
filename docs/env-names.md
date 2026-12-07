@@ -762,13 +762,13 @@ starts.
 
 The test suites read these; the workflows in `.github/workflows/` set them.
 They need no fallback: the tests and the workflows change in one pull request. One
-exception: `MM_TEST_NATS` is still read beside `CB_TEST_NATS` until 0.113.0 (#356), so a
-run set up for an older branch still runs the live NATS tests.
+exception was `MM_TEST_NATS`, read beside `CB_TEST_NATS` until 0.112.0 (#356); since 0.113.0
+the tests read the `CB_` names alone, `CB_NATS_SERVER` too.
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `MM_NATS_SERVER` | `CB_NATS_SERVER` | no | `mcp/tests/test_natsbus.py`, `mcp/tests/test_nats_port.py`, `console/server/tests/test_nats_live.py` | set in `checks.yml` |
-| `MM_TEST_NATS` | `CB_TEST_NATS` | no | the same tests (`live_nats` in `mcp/tests/test_natsbus.py`), `console/server/tests/test_metrics_live.py` | the new name set in `checks.yml`; the old one still read until 0.113.0 |
+| `MM_TEST_NATS` | `CB_TEST_NATS` | no | the same tests (`live_nats` in `mcp/tests/test_natsbus.py`), `console/server/tests/test_metrics_live.py` | the new name set in `checks.yml`; the old one was read until 0.112.0 |
 | `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py` | set in `keycloak.yml` |
 | `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/conftest.py` | a test's own hand-off of the bot token |
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |

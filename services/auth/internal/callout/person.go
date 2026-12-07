@@ -355,8 +355,8 @@ func visibleAndReadable(ctx context.Context, dir Persons, sub string) (channels,
 
 // personAnchor is the anchor the directory holds for the person and its
 // subject token; ErrUnbound without one. The brake holds a person as it holds
-// their agents (RT-6.43 step 1, #336): by the `sub`, the anchor and, while
-// holdsByName is on, today's username; before anything is written.
+// their agents (RT-6.43 step 1, #336): by the `sub` and the anchor (a person
+// here always has one); before anything is written.
 func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identity) (anchor, tok string, err error) {
 	anchor, ok, err := dir.Anchor(ctx, id.Subject)
 	if err != nil {
@@ -366,7 +366,7 @@ func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identi
 	if !ok || tok == "-" {
 		return anchor, "", ErrUnbound
 	}
-	if by := s.brake.Holds(id.Subject, anchor, id.Owner); by != "" {
+	if by := s.brake.Holds(id.Subject, anchor); by != "" {
 		s.logHold(by, id, anchor)
 		return anchor, "", ErrStopped
 	}

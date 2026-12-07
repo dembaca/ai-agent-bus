@@ -1123,17 +1123,16 @@ func (m *Manager) RemoveOwner(ctx context.Context, owner string) error {
 // BrakeCheck is the emergency brake (callout.Brake): Holds says by which key
 // it holds an identity, "" when it does not (RT-6.35 step 5).
 type BrakeCheck interface {
-	Holds(sub, anchor, name string) string
+	Holds(sub, anchor string) string
 }
 
 // SweepBrake removes the consumers of every identity the brake holds, or of
-// all when it holds everyone: an agent's by the `sub` and the anchor in their
-// metadata and, while the brake still compares names, the owner's username; a
-// console login's (RT-6.43 step 1) by the `sub` and the anchor (#336). A
-// consumer made before 0.111.0 carries neither: its owner stands in for the
-// anchor, as it was the anchor before the directory's import, also once the
-// brake no longer compares names, since an agent the brake holds never logs in
-// again to have it written. A console login's consumer without them is made anew
+// all when it holds everyone: an agent's and a console login's (RT-6.43 step 1)
+// by the `sub` and the anchor in their metadata (#336; the owner's username
+// counted too until 0.112.0). A consumer made before 0.111.0 carries neither:
+// its owner stands in for the anchor, as it was the anchor before the
+// directory's import, also since the brake compares no names, since an agent
+// the brake holds never logs in again to have it written. A console login's consumer without them is made anew
 // with them at the login's next renewal; one of a person the brake holds, who
 // renews no more, is removed only by the global stop, else it ends by its
 // inactive threshold (PersonInactiveThreshold).
@@ -1151,9 +1150,9 @@ func brakeHolds(b BrakeCheck, md map[string]string) string {
 		if sub == "" && anchor == "" {
 			anchor = md[metaOwner]
 		}
-		return b.Holds(sub, anchor, md[metaOwner])
+		return b.Holds(sub, anchor)
 	case md[metaPerson] != "": // without an identity only the global stop holds it
-		return b.Holds(sub, anchor, "")
+		return b.Holds(sub, anchor)
 	}
 	return ""
 }

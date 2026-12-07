@@ -348,8 +348,8 @@ xkey, is signed by a server key that is the `server_id` it names, is meant for
 answered); its source is within its limit (below; otherwise refused, before
 anything else is checked); the host's signature over the nonce belongs to the nkey it names;
 the emergency brake does not hold everyone; the token check (above),
-including the name binding; the brake does not hold this identity (its `sub`,
-its anchor, and until 0.113.0 its username). Then it grants
+including the name binding; the brake does not hold this identity (its `sub`
+or its anchor; its username counted too until 0.112.0). Then it grants
 the channels: the home and up to 16 guest channels the human is a member of in
 Mattermost (one user lookup per request, channel ids kept for a minute), and
 the lobby (`CB_AUTH_LOBBY`), asked for by the flag or by its name, by the same
@@ -486,10 +486,12 @@ identity (#336, RT-6.39 step 4), which a rename in Keycloak does not change:
   hold the anchor (or the `sub`), never the name the person shows today.
   An agent's `issued` log line names the `anchor` where it differs from the
   username (`owner`); otherwise the username is the anchor.
-- Until 0.113.0 a line also holds whoever logs in with that username today,
-  the brake's old key, so nobody it held before 0.111.0 escapes while the
-  keys switch. Such a hold is logged as `held by the username alone` with the
-  identity's anchor and the `sub:` line to write instead.
+- Until 0.112.0 a line also held whoever logged in with that username that day,
+  the brake's old key, so nobody it held before 0.111.0 escaped while the keys
+  switched; such a hold was logged as `held by the username alone` with the
+  `sub:` line to write instead. Since 0.113.0 a line holds by the `sub` or the
+  anchor alone: a username line that is no anchor holds nobody. A new identity
+  is held once its first anchor (its username, when free) is written.
 
 The brake holds the person's agents and, from 0.111.0, their console logins
 (RT-6.43 step 1). **During the switch to 0.111.0**, write the anchor line too, not
