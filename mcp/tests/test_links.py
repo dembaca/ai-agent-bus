@@ -132,6 +132,70 @@ def test_host_and_address_labels_elsewhere_are_still_written_out(link, shown):
     assert read(link) == shown
 
 
+EVIL = "github.com (https://evil)"
+
+
+@pytest.mark.parametrize("link,shown", [
+    ("[github.com]( https://evil 'title')", EVIL),
+    ('[github.com](https://evil   "title"  )', EVIL),
+    ("[github.com](https://evil (title))", EVIL),
+    ("[github.com](<https://evil/x y>)", "github.com (https://evil/x%20y)"),
+    ("[github.com](<https://evil> 'title')", EVIL),
+    ("[**github.com**](https://evil)", "**github.com** (https://evil)"),
+    ("[*github.com*](https://evil)", "*github.com* (https://evil)"),
+    ("[_github.com_](https://evil)", "_github.com_ (https://evil)"),
+    ("[~~github.com~~](https://evil)", "~~github.com~~ (https://evil)"),
+    ("[**`github.com`**](https://evil)", "**`github.com`** (https://evil)"),
+    ("[github.com][1]\n\n[1]: https://evil", f"{EVIL}\n\n[1]: https://evil"),
+    ("[github.com][1]\n[1]: https://evil 'title'", f"{EVIL}\n[1]: https://evil 'title'"),
+    ("[github.com][]\n[GitHub.com]: <https://evil>", f"{EVIL}\n[GitHub.com]: <https://evil>"),
+    ("[github.com]\n[github.com]: https://evil", f"{EVIL}\n[github.com]: https://evil"),
+    ("[github.com][Ref  A]\n[ref a]: https://evil", f"{EVIL}\n[ref a]: https://evil"),
+])
+def test_odd_link_spellings_are_written_out(link, shown):
+    """RT-6.15 step 4, #626: titles of all three forms, an angle-bracket
+    destination, emphasis in the label and reference links are rewritten like
+    an odd inline link, on the bot path, the NATS path (no post_url) and read."""
+    assert send(link) == shown
+    assert links.send(link, post_url="") == shown
+    assert read(link) == shown
+
+
+@pytest.mark.parametrize("link", [
+    "[github.com]( https://github.com/x 'title')",
+    '[github.com](https://github.com/x "title")',
+    "[github.com](https://github.com/x (title))",
+    "[docs](https://evil 'title')",
+    "[github.com](<https://github.com/x y>)",
+    "[docs](<https://evil/x y>)",
+    "[**github.com**](https://github.com/x)",
+    "[~~github.com~~](https://www.github.com/x)",
+    "[**docs**](https://evil)",
+    "[_README.md_](https://github.com/o/r/blob/main/README.md)",
+    "[github.com][1]\n[1]: https://github.com/x",
+    "[github.com]\n[github.com]: https://github.com/x",
+    "[docs][1]\n[1]: https://evil",
+    "[github.com][2]\n[1]: https://evil",
+    "[github.com] and [x](https://github.com/o) without a definition",
+    "`[github.com][1]`\n[1]: https://evil",
+    "```\n[github.com][1]\n[1]: https://evil\n```",
+    "[github.com][1]\n```\n[1]: https://evil\n```",
+    "`[github.com](https://evil 'title')` and `[**github.com**](https://evil)`",
+])
+def test_inconspicuous_link_spellings_stay_as_written(link):
+    """RT-6.15 step 4, #626: the same spellings stay when the link is not odd,
+    the label names no host, the reference is undefined or the text is code."""
+    assert send(link) == link
+    assert links.send(link, post_url="") == link
+    assert read(link) == link
+
+
+def test_a_reference_definition_with_a_foreign_host_is_shown_ascii():
+    """RT-6.15 step 4, #626: the definition line stays, its host shown as it goes."""
+    assert send(f"[x][1]\n[1]: https://g{CYR_I}thub.com/a") == \
+        "x (https://xn--gthub-n2e.com/a)\n[1]: https://xn--gthub-n2e.com/a"
+
+
 def test_inline_code_in_a_label_does_not_hide_the_link():
     """RT-6.15: a label in backticks is still checked."""
     assert send("[`github.com/o/r`](https://evil.example)") == \

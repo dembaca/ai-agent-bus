@@ -8,7 +8,12 @@ or tracker they belong to.
 Anti-fooling, not a security scanner: a link that is not what it shows —
 another host than its label names, a user@ before the host, a host in other
 scripts, hidden characters, an unusual scheme — is written out as label plus
-full ASCII URL, so the human sees where it goes and decides. Inconspicuous
+full ASCII URL, so the human sees where it goes and decides. Every spelling of a
+link counts: a destination with spaces, an angle-bracket destination and any
+title form (`'t'`, `"t"`, `(t)`), emphasis around the label (`**a.com**`), and
+a reference link (`[a.com][1]`, `[a.com][]`, `[a.com]`, labels case-blind) whose
+definition makes it odd: its usage is written out, and the definition line stays
+(a renderer shows none, so it cannot put the label over the target). Inconspicuous
 links stay as they are. Both ways: what the agent posts (what the human sees)
 and what it reads.
 
@@ -41,7 +46,7 @@ _POST_ID = r"(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{26}"
 # `tid` comes first; an id in double backticks is code.
 _TOKEN = re.compile(
     rf"(?P<pre>\b(?P<word>(?i:{'|'.join(FOLD)}))[ \t]+)?"
-    r"(?:(?P<link>!?\[(?P<label>(?:\\[\\\[\]]|[^\]\n])*)\]\(\s*(?P<url>[^\s)]+)(?:\s+\"(?P<title>[^\"\n]*)\")?\s*\))"
+    r"(?:(?P<link>!?\[(?P<label>(?:\\[\\\[\]]|[^\]\n])*)\]\(\s*(?P<url><[^<>\n]*>|[^\s)]+)(?:\s+(?:\"(?P<title>[^\"\n]*)\"|'[^'\n]*'|\([^()\n]*\)))?\s*\))"
     rf"|(?P<id>(?<![@<#/\w-]){_POST_ID}(?![\w-]))"
     rf"|(?<!`)`(?P<tid>{_POST_ID})`(?!`))"
     r"|(?P<code>(?P<fence>`{3,}).*?(?:(?P=fence)|\Z)|`[^`\n]+`)"
@@ -63,6 +68,19 @@ _ADDRESS = re.compile(r"://|^www\.|^[\w-]+(?:\.[\w-]+)+/", re.I)
 # `RT-6.5`, `0.65.6` and `v1.2` name none.
 _NAME = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[^\W\d_][\w-]*|\d{1,3}(?:\.\d{1,3}){3}")
 _SAFE = "/?#[]@!$&'()*+,;=:%~"
+# What a label may wear around the host without hiding it: code and emphasis
+# (`code`, *a*, **a**, _a_, ~~a~~) and blanks (RT-6.15 step 4).
+_MARKUP = "`*_~ \t"
+_LABEL = r"(?:\\.|[^\[\]\\\n])*"
+# Reference links: a usage `[text][ref]`, `[text][]` or `[text]` (not `[x](…)`,
+# not a definition line `[x]: …`), the code spans and fences skipped.
+_REF = re.compile(
+    r"(?P<code>(?P<fence>`{3,}).*?(?:(?P=fence)|\Z)|`[^`\n]+`)"
+    rf"|!?\[(?P<text>{_LABEL})\](?:\[(?P<ref>{_LABEL})\])?(?![(:])", re.S)
+_DEFINITION = re.compile(
+    r"^ {0,3}\[(?P<ref>[^\]\n]+)\]:[ \t]*(?:<(?P<angle>[^<>\n]*)>|(?P<bare>\S+))"
+    r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$", re.M)
+_FENCED = re.compile(r"(`{3,}).*?(?:\1|\Z)", re.S)
 
 
 def headline(text: str) -> str:
@@ -98,7 +116,7 @@ def _odd(label: str, url: str, own: str) -> bool:
         return True
     if parts.scheme.lower() not in ("", "http", "https", "mailto") or "@" in parts.netloc:
         return True
-    label = label.strip().strip("`")
+    label = label.strip().strip(_MARKUP)
     if _ID.fullmatch(label):
         return url != own + label
     name = _NAME.fullmatch(label)
@@ -134,6 +152,41 @@ def _ascii(url: str) -> str:
 def _written_out(label: str, url: str) -> str:
     label, full = _HIDDEN.sub("", label).strip(), _ascii(url)
     return f"{label} ({full})" if label and label != full else full
+
+
+def _dest(m: re.Match[str]) -> str:
+    """An inline link's destination without its angle brackets."""
+    url: str = m["url"]
+    return url[1:-1] if url.startswith("<") else url
+
+
+def _norm(ref: str) -> str:
+    """A reference label as CommonMark matches it: blanks folded, case ignored."""
+    return " ".join(ref.split()).casefold()
+
+
+def _definitions(message: str) -> dict[str, str]:
+    """The `[ref]: url` lines outside fences; the first of a label counts."""
+    defs: dict[str, str] = {}
+    for m in _DEFINITION.finditer(_FENCED.sub("", message)):
+        defs.setdefault(_norm(m["ref"]), m["angle"] if m["angle"] is not None else m["bare"])
+    return defs
+
+
+def _refs(message: str, own: str) -> str:
+    """A reference link whose definition makes it odd is written out like an
+    odd inline link: label plus full URL, at the usage. The definition line stays
+    (a renderer shows none), so it cannot show the label over the real target."""
+    defs = _definitions(message)
+    if not defs:
+        return message
+
+    def one(m: re.Match[str]) -> str:
+        if m["code"]:
+            return m[0]
+        url = defs.get(_norm(m["ref"] or m["text"]))
+        return _written_out(m["text"], url) if url is not None and _odd(m["text"], url, own) else m[0]
+    return _REF.sub(one, message)
 
 
 def _each(message: str, one: Callable[[re.Match[str]], str]) -> str:
@@ -173,15 +226,15 @@ def send(message: str, *, post_url: str,
     """A post as the human sees it: post ids as permalinks to `post_url` + id,
     odd links written out, a blank line before a table. `ask_title` gives an
     ask's headline by its id ('' when unknown), asked only for `ask <id>`."""
-    message = _tables(message)
+    message = _refs(_tables(message), post_url)
     def one(m: re.Match[str]) -> str:
         if m["bare"]:
             return _bare(m["bare"])
         pre, label = m["pre"] or "", (m["label"] or "").strip().strip("`")
         if m["link"] and not (post_url and not m["link"].startswith("!")
-                              and _ID.fullmatch(label) and m["url"] == post_url + label):
-            return pre + (_written_out(m["label"], m["url"])
-                          if _odd(m["label"], m["url"], post_url) else m["link"])
+                              and _ID.fullmatch(label) and _dest(m) == post_url + label):
+            return pre + (_written_out(m["label"], _dest(m))
+                          if _odd(m["label"], _dest(m), post_url) else m["link"])
         pid = m["id"] or m["tid"] or label
         if not post_url:
             return m[0]
@@ -214,11 +267,11 @@ def read(message: str, *, post_url: str) -> str:
     def one(m: re.Match[str]) -> str:
         if m["bare"]:
             return _bare(m["bare"])
-        pre = m["pre"] or ""
+        pre, url = m["pre"] or "", _dest(m) if m["url"] else ""
         if m["id"] or m["tid"]:
             return m[0]
         label = m["label"].strip("`")
-        pid = m["url"][len(post_url):] if post_url and m["url"].startswith(post_url) else ""
+        pid = url[len(post_url):] if post_url and url.startswith(post_url) else ""
         if _ID.fullmatch(pid) and not m["link"].startswith("!"):
             # RT-6.15 step 3: the short labels of step 2 read as the id again.
             if label == pid:
@@ -229,9 +282,9 @@ def read(message: str, *, post_url: str) -> str:
                 return f"{pre}{label} {pid}"
             if m["title"] == ASK:
                 return f"{pre}{ASK} {pid}"
-        return pre + (_written_out(m["label"], m["url"]) if _odd(m["label"], m["url"], post_url)
+        return pre + (_written_out(m["label"], url) if _odd(m["label"], url, post_url)
                       else m["link"])
-    return _each(message, one)
+    return _each(_refs(message, post_url), one)
 
 
 def read_post(post: dict[str, Any], post_url: str) -> dict[str, Any]:
