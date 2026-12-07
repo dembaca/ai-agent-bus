@@ -565,7 +565,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #653 (RT-6.49): SKILL.md's console bullet names `CB_HOST` beside `CB_SETTINGS_URL`.
 # #658 (RT-6.36 step 1): bus_info's description names `nats_proxy`.
 # #673: the shell clients moved to cli/; the instructions and SKILL.md name bus_info.cli for their folder, runtime-claude-code.md the listen path the hook names.
-_MODEL_TEXT_SHA256 = "a6a321cd6ce5eafdad707aec8a581c695e8f712e9c0d59e0badfe5a47333d707"
+_MODEL_TEXT_SHA256 = "e813ada416de3a92d519fd0883aaf05c6f0bacf5745b40e3bcb6d606baf78fb5"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
