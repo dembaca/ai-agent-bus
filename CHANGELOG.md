@@ -78,6 +78,12 @@ with "Show all asks".
   shows as untracked. The server writes into no ignore file of the repository's own. An old
   `.mm-outbox/` is left as it is: delete it, and its line in a global gitignore can go.
 
+- **Hooks and plugins find the running server by its file first** (#610, RT-6.17, RT-6.20, RT-6.27).
+  The turn hooks, the shell scripts and the OpenCode and pi plugins take the endpoint and key from the
+  file the session's MCP server writes, and `CB_BUS_ENDPOINT`/`CB_BUS_KEY` from the environment only
+  without one. An old corral host hook left installed set those to a dead endpoint, and the hooks
+  then reached no server and failed open.
+
 - **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
   #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone
   but the human: no wake for the 👑, nor for the task thread's starter, and no stop-hook

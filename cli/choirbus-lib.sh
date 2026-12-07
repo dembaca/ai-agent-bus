@@ -744,21 +744,25 @@ cb_read_hook_input() {
 #   cb_bus GET /v1/me                       → CB_BUS_STATUS, CB_BUS_BODY
 #   cb_bus POST /v1/presence '{"state":"idle"}'
 #   CB_BUS_UPLOAD=chart.png cb_bus POST '/v1/files?name=chart.png'   # the file as the body
-# Endpoint and key come from CB_BUS_ENDPOINT / CB_BUS_KEY (a corral session),
-# else from the file the server writes (cb_bus_file), read on every call: a
-# restarted server has a new port and key. CB_BUS_FROM says which (env, the
-# file, or empty: none found). The key goes to curl on stdin, never in its
+# Endpoint and key come from the file the server writes (cb_bus_file), read on
+# every call: a restarted server has a new port and key. Only without that file,
+# or with one that names neither, from CB_BUS_ENDPOINT / CB_BUS_KEY: since the
+# plan B cutover only an old corral host hook sets them, and they name a dead
+# endpoint (#610, RT-6.17). CB_BUS_FROM says which (the file, env, or empty:
+# none found). The key goes to curl on stdin, never in its
 # argv. Succeeds only on HTTP 200; no endpoint, no server or a timeout fail,
 # and a hook fails open. Each call takes at most CB_BUS_MAX_TIME (whole
 # seconds, default 3), and none runs past CB_BUS_DEADLINE (epoch seconds)
 # when a hook set one for its whole run.
 cb_bus() {
-  local method="$1" path="$2" payload="${3:-}" ep="${CB_BUS_ENDPOINT:-}" key="${CB_BUS_KEY:-}" f k v resp oep="" okey="" sid
-  CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM=env cb_bus_session_refused=""
-  if [[ -z "$ep" || -z "$key" ]]; then
-    CB_BUS_FROM=""
-    f="$(cb_bus_file)" || return 1
+  local method="$1" path="$2" payload="${3:-}" ep="" key="" f k v resp oep="" okey="" sid
+  CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM="" cb_bus_session_refused=""
+  # The session's file first (#610): it names the server that runs now.
+  if f="$(cb_bus_file)"; then
     CB_BUS_FROM="$f"
+    # A file there but not readable: something is wrong with it, so no fallback to the
+    # environment (as busTarget in the plugins); the call finds no server.
+    [[ -r "$f" ]] || return 1
     while IFS='=' read -r k v; do
       # The new keys first, the old ones from a server before 0.103.0 (#169).
       case "$k" in
@@ -767,7 +771,10 @@ cb_bus() {
       esac
     done <"$f"
     ep="${ep:-$oep}" key="${key:-$okey}"
-    [[ -n "$ep" && -n "$key" ]] || return 1
+  fi
+  if [[ -z "$ep" || -z "$key" ]]; then
+    [[ -n "${CB_BUS_ENDPOINT:-}" && -n "${CB_BUS_KEY:-}" ]] || return 1
+    ep="$CB_BUS_ENDPOINT" key="$CB_BUS_KEY" CB_BUS_FROM=env
   fi
   local max="${CB_BUS_MAX_TIME:-3}" left
   [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
