@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - 'services/bridge/**'
+      - 'tests/vectors/links.json'
       - '.github/workflows/bridge.yml'
   pull_request:
     # A pull request into a release branch (release/**) runs only while it carries
@@ -16,6 +17,7 @@ on:
     # so the label takes effect at the PR's next push.
     paths:
       - 'services/bridge/**'
+      - 'tests/vectors/links.json'
       - '.github/workflows/bridge.yml'
   # By hand, to publish the image of main again; the publish job below still
   # refuses any other branch.
