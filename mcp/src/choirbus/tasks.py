@@ -224,9 +224,16 @@ def resolved(reactions: Collection[Reaction], names: Mapping[str, str],
     predecessor's asks. A foreign agent's ✅ (ids in `foreign`, ADR-001)
     closes nothing. It answers nothing: no approval comes of it, and the
     reminders (RT-6.19) stop only with the asker's own resolve_ask."""
+    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
+
     prefix = session_file.agent_prefix()
-    return any(a2a.is_done(r.emoji_name) and r.user_id not in foreign
-               and names.get(r.user_id, "").startswith(prefix) for r in reactions)
+
+    def agent(uid: str) -> bool:
+        # A bus agent by the registrar's prefix, or by its NATS name, which has none since
+        # #274 (#651, as gate.py's #599): a person's ✅ (`hu:<anchor>` over NATS) is no close.
+        return names.get(uid, "").startswith(prefix) or is_nats_user(uid)
+    return any(a2a.is_done(r.emoji_name) and r.user_id not in foreign and agent(r.user_id)
+               for r in reactions)
 
 
 def ask_closers(posts: Sequence[Post]) -> set[str]:

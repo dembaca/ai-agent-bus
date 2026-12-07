@@ -1014,3 +1014,75 @@ async def test_an_unresolved_trusted_list_keeps_the_trust_check(bus, monkeypatch
     await look(bus)
     assert built and pid(1) in built[-1]
     assert checked, "the foreign check on ask closers was skipped"
+
+
+# --- #651: what a stall lists of asks over NATS ------------------------------------------
+
+NATS = "7jy3w2qmxhijutfnglrqyzevy"   # an agent known by its NATS name only (no prefix since #274)
+
+
+def _nats_agent(bus, monkeypatch, *, on_roster: bool = True):
+    """A session without a bot: its NATS name is its user id and its name; on the roster
+    under its bot record's username, as nats_port's roster rows carry it."""
+    bus.names[NATS] = NATS
+    agents = type(bus).agents
+
+    async def with_nats(self, ids):
+        return await agents(self, ids) | ({NATS} & set(ids))
+    monkeypatch.setattr(type(bus), "agents", with_nats)
+    rows = {u: s for u, s in bus.roster.items()}
+
+    async def fake_roster(_client):
+        out = [RosterEntry(username=u, status=s, coordinator=u == "agent-coord", crown=u == "agent-coord")
+               for u, s in rows.items()]
+        if on_roster:
+            out.append(RosterEntry(user_id=NATS, username="dembaca-choirbus-7jy3", status="listening"))
+        return out
+    monkeypatch.setattr(lease, "roster", fake_roster)
+
+
+async def test_an_expired_ask_whose_agent_left_wakes_nobody(bus):
+    """RT-6.19 step 2, RT-6.11 (#651): an ask whose 24 h are over and whose agent is gone
+    approves nothing and nobody can act on it: it is not listed and wakes nobody."""
+    bus.posts += [post(1, BOB, "\U0001F64B @dembaca — **Merge PR #129?**", 25 * 60, kind=a2a.ASK)]
+    del bus.roster["agent-bob"]
+    await look(bus)
+    assert bus.woken == []
+
+
+async def test_a_live_agent_known_by_its_nats_name_is_reachable(bus, monkeypatch):
+    """RT-6.19 step 2 (#651): an ask's author over NATS is the NATS name, a roster row
+    names it by its bot record's username and its NATS name: the agent counts as live, so
+    its ask within 24 h waits on the human (reminded, no wake), and an expired one is still
+    listed for it to resolve, never left out as gone."""
+    _nats_agent(bus, monkeypatch)
+    bus.posts += [post(1, NATS, "\U0001F64B @dembaca — **Merge PR #7?**", 50, kind=a2a.ASK)]
+    await look(bus)
+    assert bus.woken == []
+    bus.posts += [post(2, NATS, "\U0001F64B @dembaca — **Merge PR #8?**", 25 * 60, kind=a2a.ASK)]
+    await look(bus)
+    assert len(bus.woken) == 1 and "ask expired" in bus.woken[0] and "left" not in bus.woken[0]
+
+
+async def test_a_check_mark_from_a_session_without_a_bot_closes_the_ask(bus, monkeypatch):
+    """RT-6.11, RT-6.19 (#651): resolve_ask's ✅ from a NATS name (no prefix since #274)
+    closes the ask, as one from a prefixed bot does; the ask is no longer open."""
+    _nats_agent(bus, monkeypatch)
+    done = {"reactions": [{"emoji_name": "white_check_mark", "user_id": NATS}]}
+    bus.posts += [post(1, BOB, "\U0001F64B @dembaca — **Merge PR #9?**", 25 * 60, kind=a2a.ASK,
+                       metadata=done)]
+    await look(bus)
+    assert bus.woken == []
+
+
+def test_a_persons_check_mark_is_an_answer_not_a_close():
+    """RT-6.11 (#651): a person's ✅ (`hu:<anchor>` over NATS) is never read as an agent's
+    resolve_ask; from the asked or a trusted human it answers the ask."""
+    mark = [reaction_of({"emoji_name": "white_check_mark", "user_id": "hu:dembaca"})]
+    assert not tasks.resolved(mark, {"hu:dembaca": "dembaca"})
+    assert tasks.resolved([reaction_of({"emoji_name": "white_check_mark", "user_id": NATS})], {NATS: NATS})
+    asked = post(1, BOB, "\U0001F64B @dembaca — **Merge PR #10?**", 30, kind=a2a.ASK,
+                 metadata={"reactions": [{"emoji_name": "white_check_mark", "user_id": HUMAN}]})
+    names = {BOB: "agent-bob", HUMAN: "dembaca"}
+    assert not tasks.resolved(asked.reactions, names)
+    assert tasks.open_asks([asked], names, trusted={HUMAN}) == []  # answered by the human

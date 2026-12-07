@@ -139,6 +139,25 @@ def _last(thread: Sequence[Post], names: Mapping[str, str]) -> tuple[int, str]:
     return _at(p), f"{who} {p.kind or 'post'} {_hhmm(_at(p))}".strip()
 
 
+def _reachable(roster: Sequence[Any]) -> set[str]:
+    """Who is on the roster: a row names an agent by its bot record's username and by its
+    NATS name (its user id), and an ask's author over NATS is the NATS name (#651)."""
+    return {r.username for r in roster} | {r.user_id for r in roster if r.user_id}
+
+
+def _actionable(open_asks: list[dict[str, Any]], by_id: Mapping[str, Post], reachable: set[str],
+                me: str, now_ms: int) -> list[dict[str, Any]]:
+    """The open asks someone can still act on: not one whose 24 h are over and whose agent
+    is neither `me` nor reachable. It approves nothing any more and nobody resolves it for
+    its agent: not listed, it wakes nobody (RT-6.19 step 2, #651)."""
+    def gone(a: dict[str, Any]) -> bool:
+        post = by_id.get(a["ask"])
+        by = a.get("by", "")
+        return (post is not None and now_ms - _at(post) >= asks.APPROVAL_SEC * 1000
+                and not (by and (by == me or by in reachable)))
+    return [a for a in open_asks if not gone(a)]
+
+
 def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           rows: Sequence[Mapping[str, Any]], reachable: set[str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
@@ -159,7 +178,8 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
     out: list[dict[str, Any]] = []
     on_human: dict[str, dict[str, Any]] = {}  # agent → its reminded ask
     by_id = {p.id: p for p in live}
-    for a in tasks.open_asks(live, names, trusted, foreign, unapproved):
+    for a in _actionable(tasks.open_asks(live, names, trusted, foreign, unapproved), by_id, reachable,
+                         me, now_ms):
         post = by_id.get(a["ask"])
         asked = _at(post) if post else 0
         at, last = _last(by_thread.get((post.root_id if post else "") or a["ask"], []), names)
@@ -364,7 +384,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
                        coordinators={r.username for r in roster if r.coordinator})
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
-    found = items(posts, names, classes, rows, {r.username for r in roster}, now_ms, trusted,
+    found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,
                   me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved)
     if chan:
         for i in found:
