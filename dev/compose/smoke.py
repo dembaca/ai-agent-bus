@@ -893,6 +893,10 @@ async def row11() -> None:
             host = settings.get("host") or {}
             check(row, host.get("name") == "localhost" and host.get("CB_NATS_URL") == "host",
                   "settings.host: the NATS address came from the name", host)
+            # The records address is derived too (https://localhost, where the stack serves no
+            # records route): this row proves the start and the source, not a records read.
+            check(row, host.get("CB_RECORDS_URL") == "host", "settings.host: the records address came from the name",
+                  host)
             check(row, host.get("CB_SETTINGS_URL") == "host, not used" and settings.get("source") == "hand"
                   and not settings.get("reason"),
                   "no fingerprint: the derived console address is not fetched and the gate stays open", settings)
