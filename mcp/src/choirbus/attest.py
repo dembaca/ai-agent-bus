@@ -11,7 +11,8 @@ signature over ``<header>.<payload>``. The payload names the bot (``bot_id``,
 caller's claim) and ``iat`` / ``exp`` in unix seconds. The ``kid`` is the first
 16 characters of base64url(sha256(raw public key)).
 
-The keys are pinned in ``MM_REGISTRAR_KEYS`` (base64url raw public keys,
+The keys are pinned in ``CB_RECORD_SIGNERS`` (``MM_REGISTRAR_KEYS`` before 0.113.0,
+still read until 0.114.0, #671; base64url raw public keys,
 comma-separated), never fetched at runtime: the operator reads the registrar's
 at ``…/register/v1/keys`` by hand and compares them out of band. Without a
 pinned key nothing here changes what the bus does.
@@ -86,7 +87,12 @@ RELEASE_KEY = re.compile(r"(ssh-ed25519|sk-ssh-ed25519@openssh\.com)[ \t]+([A-Za
 # number int() refuses instead of giving no notice (RT-6.30).
 _RELEASE_VERSION = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
 ENV = "MM_BOT_ATTESTATION"
-KEYS_ENV = "MM_REGISTRAR_KEYS"
+KEYS_ENV = "CB_RECORD_SIGNERS"
+# #671: the old name, still read until config.GRACE_UNTIL with a notice (config.GRACE).
+OLD_KEYS_ENV = "MM_REGISTRAR_KEYS"
+# What keys_setting gives when the two names hold different values: no key, so every signed
+# record path fails closed (configured, nothing pinned), never "unset", which would loosen them.
+_CONFLICT = "\x00conflict"
 ENROLLMENT, SECRET = "enrollment", "secret"
 KINDS = ("session", "autonomous")
 # Clock skew allowed between the registrar and this host, both ways: a claim
@@ -147,6 +153,8 @@ def _parse(value: str) -> tuple[Mapping[str, Ed25519PublicKey], int]:
     """The keys by kid and the number of entries that are no key."""
     out: dict[str, Ed25519PublicKey] = {}
     bad = 0
+    if value == _CONFLICT:
+        return MappingProxyType(out), 1
     for n, item in enumerate((i.strip() for i in value.split(",")), 1):
         if not item:
             continue
@@ -164,8 +172,19 @@ def _parse(value: str) -> tuple[Mapping[str, Ed25519PublicKey], int]:
     return MappingProxyType(out), bad
 
 
+def keys_setting(environ: Mapping[str, str] | None = None) -> str:
+    """The pinned keys as set (#671): CB_RECORD_SIGNERS, else MM_REGISTRAR_KEYS until
+    config.GRACE_UNTIL (with a notice); names that differ give a value that pins no key and
+    counts as configured, so nothing is verified and no signed path loosens (the start is
+    refused for them anyway, config.check)."""
+    try:
+        return config.lookup(KEYS_ENV, environ) or ""
+    except config.EnvConflict:
+        return _CONFLICT
+
+
 def _setting(value: str | None) -> str:
-    return os.environ.get(KEYS_ENV, "") if value is None else value
+    return keys_setting() if value is None else value
 
 
 def pinned(value: str | None = None) -> Mapping[str, Ed25519PublicKey]:
@@ -185,7 +204,11 @@ def configured(value: str | None = None) -> bool:
 def keys_warning(value: str | None = None) -> str:
     """bus_info's warning about entries of MM_REGISTRAR_KEYS that are no key;
     names the setting, never its value. '' when every entry is one."""
-    keys, bad = _parse(_setting(value))
+    text = _setting(value)
+    if text == _CONFLICT:
+        return (f"{KEYS_ENV} and {OLD_KEYS_ENV} are set to different values: no signed record is "
+                f"verified; set only {KEYS_ENV}")
+    keys, bad = _parse(text)
     if not bad:
         return ""
     if not keys:

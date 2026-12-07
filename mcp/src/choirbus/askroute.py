@@ -30,7 +30,7 @@ posts once for the newest switch; nothing there, the default. The 👑's server
 acknowledges a switch once in its thread; a holder that took the crown after
 the switch does so on the heartbeat.
 
-With the registrar's keys pinned (MM_REGISTRAR_KEYS, ADR-005 phase 2, step 8)
+With the registrar's keys pinned (CB_RECORD_SIGNERS, ADR-005 phase 2, step 8)
 only the registrar's signed record sets the mode: a human types `/agent-ask-mode
 direct|coordinator` in the home, and every server reads
 `<registrar>/register/v1/modes/<home>` at its first mode() and then every
@@ -191,7 +191,7 @@ def _path(uid: str) -> Path | None:
 
 
 def signed() -> bool:
-    """Whether the registrar's keys are pinned (MM_REGISTRAR_KEYS): then only
+    """Whether the registrar's keys are pinned (CB_RECORD_SIGNERS): then only
     its signed record sets a home's mode (step 8), else a trusted human's post
     (step 2)."""
     return attest.configured()

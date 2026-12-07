@@ -66,8 +66,8 @@ SKILL_FILE = _skill_file()
 # is no release notice. Later the setting serves the other signed records too;
 # only the release record is read here yet.
 RECORDS_ENV = "CB_RECORDS_URL"
-# TODO(ADR-014 answer 4): MM_REGISTRAR_KEYS keeps its name until the decision
-# release names its CB_ spelling (docs/env-names.md, "Goes with the registrar").
+# The pinned keys are CB_RECORD_SIGNERS since 0.113.0 (#671; MM_REGISTRAR_KEYS read
+# until 0.114.0, config.GRACE), read through attest.keys_setting.
 RECORD_PATH = "/register/v1/release"
 RECORD_EVERY = 600.0      # the record is signed fresh per read; look again every ten minutes
 RECORD_HOUR = 3600        # a record's whole validity (services/bridge/internal/release)
@@ -357,8 +357,7 @@ def records_url(environ: Mapping[str, str] | None = None) -> str | None:
 def record_state(url: str | None = None, *, environ: Mapping[str, str] | None = None,
                  now: float | None = None, transport: Any = None) -> State:
     """The release record read and verified, or RecordFailed: a 200 with a
-    record, the pinned keys (`MM_REGISTRAR_KEYS`; TODO: its new `CB_` name is
-    open, ADR-014 answer 4), the bridge's kid and Ed25519 signature through
+    record, the pinned keys (`CB_RECORD_SIGNERS`, attest.keys_setting), the bridge's kid and Ed25519 signature through
     attest.verify_release, an hour's validity, and a version `x.y.z` (not
     `latest`, not keys only). The `Needs:` lines are checked again in their
     grammar. Any doubt is no state, never a partly trusted one."""
@@ -367,7 +366,7 @@ def record_state(url: str | None = None, *, environ: Mapping[str, str] | None = 
     if url is None:
         raise RecordFailed(f"{RECORDS_ENV} is not an https address (http only on loopback), "
                            "or carries credentials, a query or a fragment")
-    keys = attest.pinned(env.get(attest.KEYS_ENV, ""))
+    keys = attest.pinned(attest.keys_setting(env))
     if not keys:
         raise RecordFailed(f"no pinned key ({attest.KEYS_ENV})")
     try:
