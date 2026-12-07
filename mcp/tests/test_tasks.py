@@ -562,7 +562,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # merged #602 with #620 and #623.
 # merged #285 (console answers, #598) with them.
 # #635: the OpenCode plugin's and pi's "no Python" note names Python 3.11 to 3.14.
-_MODEL_TEXT_SHA256 = "a87e8891da8e82232b3a7329eb2e3f933692f16a6f07beab2237edc715f4955f"
+# #653 (RT-6.49): SKILL.md's console bullet names `CB_HOST` beside `CB_SETTINGS_URL`.
+_MODEL_TEXT_SHA256 = "98122b03ea7c8f80db832503adc9376b070056f3b0e53940f5ecdfac79ed6b4b"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

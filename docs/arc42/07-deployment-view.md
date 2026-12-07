@@ -56,7 +56,9 @@ rules instead:
 **Endpoints** (the owner's decision on the endpoints, #355): one host name for both, the
 console on port 443 and NATS on port 4222, never one shared port (no routing by SNI, ALPN
 or WebSocket). The hosts' `CB_NATS_URL` is then `tls://<host name>:4222` and
-`CB_SETTINGS_URL` `https://<host name>`. NATS is reachable from the public internet, as
+`CB_SETTINGS_URL` `https://<host name>`, and from 0.112.0 a host sets `CB_HOST=<host name>`
+for both and `CB_RECORDS_URL` ([a host's addresses from one name (RT-6.49)](06-runtime-view.md#649-a-hosts-addresses-from-one-name)),
+which needs the records route (`/register/v1/`) under the same name. NATS is reachable from the public internet, as
 the chat and Keycloak are, so a machine with agents needs no VPN; before it is, the
 deployment limits connections in total and per account and slows failed logins. TLS
 still ends at the NATS server, and the hosts' CA pinning (`CB_NATS_CA_FILE`) stays. A

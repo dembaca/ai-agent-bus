@@ -116,6 +116,7 @@ MCP server beyond the quick start:
 
 | Variable | Purpose |
 |----------|---------|
+| `CB_HOST` | One host name, optionally with a port (`bus.example.org`, `bus.example.org:8443`), in place of `CB_NATS_URL` (`tls://<name>:4222`), `CB_RECORDS_URL` and `CB_SETTINGS_URL` (`https://<name>[:<port>]`); a value set by hand or served by the console wins, and the derived console address is fetched only with `CB_SETTINGS_FINGERPRINT` ([a host's addresses from one name (RT-6.49)](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)) |
 | `CB_NATS_CA_FILE` | An extra CA for the NATS server's certificate (readable in the sandbox under corral) |
 | `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([RT-6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
 | `CB_LISTEN_SEC` | Listen window after a turn in a project channel, seconds (default 5400, max 7200, `0` = off; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
@@ -140,6 +141,27 @@ home, further entries are guest channels, and `CB_MM_CHANNEL` is the lobby when 
 not the home; an agent talks in all of them but is woken outside its home only when
 addressed ([guest channels (RT-6.22)](docs/arc42/06-runtime-view.md#622-guest-channels)).
 Without a project channel the lobby is the agent's home.
+
+### A minimal environment (a cloud agent)
+
+Where one public name serves NATS on port 4222 and, on HTTPS, the console with the
+bridge's records route behind it, from 0.112.0 a host, a cloud agent's included, needs
+three values:
+
+```bash
+CB_HOST=bus.example.org            # NATS, the records route and the console
+CB_SETTINGS_FINGERPRINT=…          # from your operator, never from the console or bus_info
+CB_TRUSTED_HUMANS=alex             # whose yes counts
+```
+
+The console serves the rest: the login's issuer and client, the bridge's keys, the chat,
+team, lobby, home and the homes over NATS. Add `CB_NATS_CA_FILE` and `SSL_CERT_FILE`
+only where a certificate comes from a private CA, and `CB_MM_PROJECT_CHANNEL` for a home
+other than the installation's default. Without a fingerprint nothing is fetched: then
+`CB_HOST` gives only the two bus addresses, and the login and channel values are set by
+hand as the [operator guide](docs/operator-guide.md#10-what-you-hand-to-a-person) lists
+them. The login's issuer is never derived from the name
+([a host's addresses from one name (RT-6.49)](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
 
 ## Security
 

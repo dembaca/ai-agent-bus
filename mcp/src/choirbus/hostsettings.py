@@ -29,7 +29,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, keystore, release, served
+from . import bushost, config, keystore, release, served
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +63,8 @@ class State:
     cached_at: int = 0
     unanswered: str = ""          # why the console did not answer (the cache was read)
     reason: str = ""              # not empty: the gate is closed
+    derived: str = ""             # the console's address CB_HOST gave (RT-6.49), when no hand set one
+    derived_used: bool = False    # it was fetched: a CB_SETTINGS_FINGERPRINT was given
 
 
 _state = State()
@@ -285,13 +287,25 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
 def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
            transport: Any) -> State:
     raw = config.env(URL_ENV, environ=env)
+    derived = ""
     if not raw:
-        return State()
+        try:
+            host = bushost.derived(env)
+        except bushost.Refused as exc:  # entry.main refuses the start before this
+            return State(source="none", reason=str(exc))
+        if host is None:
+            return State()
+        # RT-6.49 step 3: a derived address is fetched only with a fingerprint given, so a
+        # host without one (a cloud agent that reaches no console) runs on its own values.
+        if not config.env(FINGERPRINT_ENV, environ=env).strip():
+            return State(derived=host.console_url)
+        raw = derived = host.console_url
+        config.put(URL_ENV, raw, env)
     try:
         url = served.settings_url(raw)
     except served.Refused as exc:
-        return State(source="none", reason=f"{URL_ENV}: {exc}")
-    state = State(source="none", console=url)
+        return State(source="none", reason=f"{URL_ENV}: {exc}", derived=derived, derived_used=bool(derived))
+    state = State(source="none", console=url, derived=derived, derived_used=bool(derived))
     try:
         state.given = given_fingerprints(config.env(FINGERPRINT_ENV, environ=env))
         store = store if store is not None else keystore.HostFile(keystore.store_directory(env))
@@ -322,17 +336,37 @@ def info() -> dict[str, Any]:
     the computed and given fingerprints, which of the six differ from the confirmed set,
     which of the five others changed since the last start, the pin, and the reason."""
     s = _state
+    host = bushost.info()
     if s.source == "hand":
-        return {"source": "hand"}
-    out: dict[str, Any] = {"source": s.source, "console": served.shown(s.console),
-                           "computed": s.computed or None, "given": list(s.given),
-                           "differs": None if s.differs is None else list(s.differs),
-                           "changed": list(s.changed), "pin": s.pin or None}
+        out: dict[str, Any] = {"source": "hand"}
+        if s.derived:
+            out |= {"console_derived": served.shown(s.derived),
+                    "note": (f"the console's address was derived from {bushost.ENV} but not used: "
+                             f"no {FINGERPRINT_ENV} is given (RT-6.49)")}
+        return out | ({"host": host} if host else {})
+    out = {"source": s.source, "console": served.shown(s.console),
+           "computed": s.computed or None, "given": list(s.given),
+           "differs": None if s.differs is None else list(s.differs),
+           "changed": list(s.changed), "pin": s.pin or None}
     if s.source == "cache":
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:
         out["reason"] = s.reason
-    return out
+    return out | ({"host": host} if host else {})
+
+
+def console_source() -> str:
+    """How CB_HOST's console address was used at this start, for bushost.fill: `host`
+    (fetched), `host, not used` (no fingerprint given) or '' (none derived)."""
+    if not _state.derived:
+        return ""
+    return "host" if _state.derived_used else "host, not used"
+
+
+def served_source() -> str:
+    """Where this start's served values came from, for bushost.fill: `cache` when the
+    console did not answer and the cache was read, else `console`."""
+    return "cache" if _state.source == "cache" else "console"
 
 
 def note() -> str:

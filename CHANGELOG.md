@@ -5,6 +5,18 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Added
+
+- **One host name for the bus's addresses, `CB_HOST`** (RT-6.49, #653). `CB_HOST=<name>[:<port>]`
+  gives `CB_NATS_URL=tls://<name>:4222`, `CB_RECORDS_URL=https://<name>[:<port>]` and the
+  console's address `CB_SETTINGS_URL=https://<name>[:<port>]`. A value set by hand wins, then
+  one the console served, then the derived one. The derived console address is fetched only
+  with `CB_SETTINGS_FINGERPRINT`; without one nothing is fetched and the gate stays open, so a
+  host that reaches no console runs on its own values. Anything but a bare host name refuses
+  the start. `bus_info.settings.host` names where each address came from. A cloud agent with a
+  console under that name needs three values: `CB_HOST`, `CB_SETTINGS_FINGERPRINT` and
+  `CB_TRUSTED_HUMANS` (README, "A minimal environment"). The login's issuer is never derived.
+
 ### Changed
 
 - **The console's Asks page, three fixes from the owner's read of 2026-12-07.** An ask
