@@ -67,9 +67,7 @@ def max_age() -> float:
 
 def current(now: float | None = None) -> dict[str, int] | None:
     """The card's `background` (`{"subagents": n, "jobs": m}`), or None: no report, both
-    counts 0, or the last report older than one lease."""
-    from . import lease  # the lease's length is a setting of its own (CB_LEASE_SEC)
-
+    counts 0, or the last report older than max_age."""
     if _counts is None or _counts == (0, 0):
         return None
     if (time.time() if now is None else now) - _at > max_age():
