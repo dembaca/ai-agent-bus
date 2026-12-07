@@ -1014,6 +1014,9 @@ class OpenAsk:
     where: str = ""
     answers: tuple[str, ...] = ()
     chosen: str = ""
+    # #667 part 2: the session's own ask holds its whole wording (written by 0.113.0 or later);
+    # only then is there a full card to publish and a v2 hash to take. Never in a record.
+    full: bool = True
     cut: bool = False
 
 
@@ -1124,6 +1127,68 @@ def ask_card_sha256(a: OpenAsk) -> str:
     hex characters. The console hashes the ask it decoded from the record, the asking session
     its own ask, with this one function (RT-6.11 step 8)."""
     return hashlib.sha256(ask_card_bytes(a)).hexdigest()
+
+
+# #667 part 2: an ask's whole wording, beside its record's cut one. The texts together hold at
+# most ASK_CARD_TEXT_MAX characters (the bridge's MaxCard), the encoded card at most
+# ASK_CARD_MAX_BYTES (the ASKCARDS stream's message bound, services/auth).
+ASK_CARD_TEXT_MAX = 16_000
+ASK_CARD_MAX_BYTES = 20_480
+CARD_RETRY_SEC = 600  # a refused card publish is tried again after ten minutes
+_SEQ_RE = re.compile(r"[0-9]{1,18}")  # a NATS ask's sequence: ASCII digits (isdigit takes ²)
+
+
+def ask_card_v2(a: OpenAsk) -> dict[str, Any]:
+    """The full card of an ask (#667 part 2, RT-6.11 step 8): ask_card_bytes' ten keys with
+    `v` 2, every text normalised as the record normalises it (card_text, card_block) but never
+    cut, the answers by the record's own rule (two to four, each at most ASK_ANSWER_MAX)."""
+    answers, _chosen = _clean_answers(a.answers, "")
+    return {"v": 2, "mm": a.mm, "kind": a.kind if a.kind in ASK_KINDS else "approval",
+            "title": card_text(a.title, _UNBOUNDED) or "", "asked": max(0, int(a.asked)),
+            "context": card_block(a.context, _UNBOUNDED) or "",
+            "recommendation": card_block(a.recommendation, _UNBOUNDED) or "",
+            "decision": card_block(a.decision, _UNBOUNDED) or "",
+            "where": card_text(a.where, _UNBOUNDED) or "", "answers": list(answers)}
+
+
+def card_whole(a: OpenAsk) -> bool:
+    """Whether an ask's full card holds its whole wording (#667 part 2's reread): written by a
+    release that keeps it (OpenAsk.full), and every answer kept whole by the record's rule (an
+    ask asked before 0.113.0 could carry a longer answer, which the card would cut)."""
+    kept = list(_clean_answers(a.answers, "")[0])
+    return a.full and kept == [card_text(x, _UNBOUNDED) or "" for x in a.answers]
+
+
+def ask_card_bytes_v2(a: OpenAsk) -> bytes:
+    """The canonical bytes of an ask's full card: ask_card_v2 as JSON with sorted keys, no
+    spaces, UTF-8, exactly as ask_card_bytes. They are also the body published on ASKCARDS
+    (encode_ask_card), so a console hashes what it decoded the same way."""
+    return json.dumps(ask_card_v2(a), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf-8")
+
+
+def ask_card_sha256_v2(a: OpenAsk) -> str:
+    """The hash a console answer carries in `card` for an ask whose full card it showed (#667
+    part 2): SHA-256 of ask_card_bytes_v2, 64 lower-case hex characters. Unlike v1 it covers
+    the whole wording, so a `cut` ask is answerable by it: a yes approves exactly what the
+    asking session asked."""
+    return hashlib.sha256(ask_card_bytes_v2(a)).hexdigest()
+
+
+def ask_card_text_len(a: OpenAsk) -> int:
+    """The characters of an ask's full card's texts together (the bound ASK_CARD_TEXT_MAX)."""
+    c = ask_card_v2(a)
+    return sum(len(c[k]) for k in ("title", "context", "recommendation", "decision", "where")) + \
+        sum(len(x) for x in c["answers"])
+
+
+def encode_ask_card(a: OpenAsk) -> bytes:
+    """The body an asking session publishes on `<askcards>.<home>.<agent>.<seq>` (#667 part 2):
+    ask_card_bytes_v2. A NatsBusError when it is longer than ASK_CARD_MAX_BYTES."""
+    body = ask_card_bytes_v2(a)
+    if len(body) > ASK_CARD_MAX_BYTES:
+        raise NatsBusError(f"an ask's card is {len(body)} bytes, over {ASK_CARD_MAX_BYTES}")
+    return body
 
 
 def record_cuts(body: bytes) -> frozenset[str]:
@@ -1986,6 +2051,8 @@ class NatsSettings:
     bus: str = "bus"
     presence: str = "presence"
     stats: str = "stats"  # the login service's AUTH_STATS_PREFIX: STATS lines on <stats>.<name> (RT-6.43)
+    # The login service's CB_AUTH_ASKCARDS_PREFIX at its default: the full cards of asks (#667 part 2)
+    askcards: str = "askcards"
     req: str = "req"  # the login service's AUTH_REQ_PREFIX: requests on <req>.<kind>.<name> (ADR-014 phase 5)
     name_prefix: str = ""  # the login service's CB_AUTH_NAME_PREFIX: none by default (#274)
     props_prefix: str = a2a.DEFAULT_PREFIX  # CB_PROPS_PREFIX, one setting of the whole bus (RT-6.16)
@@ -2267,6 +2334,9 @@ class NatsBus:
         self._ask_sent_at = 0.0  # monotonic
         self._ask_failed: tuple[tuple[OpenAsk, ...], float] | None = None  # (asks, retry after)
         self._ask_cut: frozenset[str] = frozenset()  # the asks the last record published marks cut
+        self._cards_sent: set[str] = set()  # the asks whose full card went out (#667 part 2)
+        self._cards_refused_until = 0.0  # no card publish before this (monotonic) after a refusal
+        self._cards_refused_logged = False
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._presence_read = False  # True once the stored presence stream was read (a new session says so in its hello)
@@ -2800,24 +2870,38 @@ class NatsBus:
             # let the supervisor make a new one (RT-6.36 step 2) - at most once per
             # interval, so a server that answers everybody slowly is not stampeded.
             # The publish was written before the PONG went missing: it may have arrived.
-            if self._nc is nc:
-                self._connected = False
-                now = time.monotonic()
-                wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
-                if wait <= 0:
-                    self._last_flush_reconnect = now
-                    self._wake.set()
-                elif self._flush_task is None or self._flush_task.done():
-                    # Held back: arm the reconnect for the gate's end. Without it every send
-                    # would raise "not connected" until the next credential renewal (#228).
-                    self._flush_task = asyncio.create_task(
-                        self._flush_reconnect_after(wait, nc))
+            self._give_up(nc)
             raise NatsBusError("the connection stopped answering; the post may have arrived") from None
+        except asyncio.CancelledError:
+            # #667 part 2 (the session that went deaf): a cancel from outside during the flush
+            # leaves its PONG future cancelled in nats-py's queue, and the PONG's arrival then
+            # raises InvalidStateError in the read loop, which dies while the connection looks
+            # up. Give it up as a timed-out flush, then let the cancel through.
+            self._give_up(nc)
+            raise
         except Exception as exc:
             raise NatsBusError(f"publish failed: {type(exc).__name__}") from None
         if subject in self._denied:
             self._denied = [d for d in self._denied if d != subject]
             raise NatsBusError("publish refused by the server: no permission for it")
+
+    def _give_up(self, nc: NatsClient) -> None:
+        """A flush that cannot be matched any more (timed out or cancelled): the connection is
+        given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC."""
+        if self._nc is not nc:
+            return
+        self._connected = False
+        if self._stopping:
+            return  # a cancel of the bus's own stop: no new connection (review of #667 part 2)
+        now = time.monotonic()
+        wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
+        if wait <= 0:
+            self._last_flush_reconnect = now
+            self._wake.set()
+        elif self._flush_task is None or self._flush_task.done():
+            # Held back: arm the reconnect for the gate's end. Without it every send
+            # would raise "not connected" until the next credential renewal (#228).
+            self._flush_task = asyncio.create_task(self._flush_reconnect_after(wait, nc))
 
     @staticmethod
     def _channel(ch: str) -> str:
@@ -2944,6 +3028,49 @@ class NatsBus:
         for its open asks, for its own name and its hello's home."""
         return f"{self._s.presence}.ask.{self._channel(self._s.home)}.{self.name}"
 
+    def _card_subject(self, seq: int) -> str:
+        """`<askcards>.<home>.<name>.<seq>`: an ask's full card (#667 part 2), on the subject the
+        login service grants this agent for its home (part 1, services/auth)."""
+        return f"{self._s.askcards}.{self._channel(self._s.home)}.{self.name}.{seq}"
+
+    async def publish_cards(self) -> int:
+        """#667 part 2: the full card of each open ask over NATS in the home (`n1:<home>:<seq>`),
+        once per ask; how many went out. Run in the ask loop's own task, never under a timeout
+        from outside (_publish_locked's cancel). A refused publish (a login service before the
+        stream, no right) is logged once and tried again after CARD_RETRY_SEC; it never fails
+        an ask: the console then shows the record's wording."""
+        source = self.ask_source
+        if source is None or time.monotonic() < self._cards_refused_until:
+            return 0
+        prefix = f"n1:{self._s.home}:"
+        open_ids: set[str] = set()
+        sent = 0
+        for a in source():
+            if not card_whole(a) or not a.mm.startswith(prefix) or not _SEQ_RE.fullmatch(a.mm[len(prefix):]):
+                continue
+            open_ids.add(a.mm)
+            if a.mm in self._cards_sent:
+                continue
+            try:
+                body = encode_ask_card(a)
+            except NatsBusError as exc:
+                log.warning("nats bus: the card of ask %s is not sent: %s", a.mm, exc)
+                self._cards_sent.add(a.mm)
+                continue
+            try:
+                await self._publish(self._card_subject(int(a.mm[len(prefix):])), body)
+            except NatsBusError as exc:
+                self._cards_refused_until = time.monotonic() + CARD_RETRY_SEC
+                if not self._cards_refused_logged:
+                    self._cards_refused_logged = True
+                    log.warning("nats bus: an ask's full card was not published (%s): the console "
+                                "shows its record's wording; tried again in %d s", exc, CARD_RETRY_SEC)
+                return sent
+            self._cards_sent.add(a.mm)
+            sent += 1
+        self._cards_sent &= open_ids  # an ask that ended needs no memory
+        return sent
+
     def _iat(self) -> int:
         """A record's issue time: the server's clock as this host last saw it, carried forward
         by the monotonic clock (a quiet stream must not make a fresh record look old)."""
@@ -2994,6 +3121,12 @@ class NatsBus:
                 raise
             except Exception as exc:  # noqa: BLE001 — the next check tries again
                 log.info("nats bus: the ask record was not published: %s", type(exc).__name__)
+            try:  # #667 part 2: after the record, the full cards it may cut
+                await self.publish_cards()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — the next check tries again
+                log.info("nats bus: an ask's card was not published: %s", type(exc).__name__)
 
     async def publish_asks(self) -> bool:
         """The ask record, when the asks changed since the last one (the first check after start
