@@ -3531,7 +3531,7 @@ class NatsPort:
         bus = self._live()
         # #667 part 2: a v2 hash covers the ask's whole wording (its full card on ASKCARDS), so
         # it counts also for an ask the record cut; v1 counts only for one it did not cut.
-        if not ask.full or not hmac.compare_digest(got.card, full):
+        if not natsbus.card_whole(ask) or not hmac.compare_digest(got.card, full):
             if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
                 return "the card was cut"  # the console showed less than its wording: answer in the chat
             if not hmac.compare_digest(got.card, card):

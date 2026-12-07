@@ -1151,6 +1151,14 @@ def ask_card_v2(a: OpenAsk) -> dict[str, Any]:
             "where": card_text(a.where, _UNBOUNDED) or "", "answers": list(answers)}
 
 
+def card_whole(a: OpenAsk) -> bool:
+    """Whether an ask's full card holds its whole wording (#667 part 2's reread): written by a
+    release that keeps it (OpenAsk.full), and every answer kept whole by the record's rule (an
+    ask asked before 0.113.0 could carry a longer answer, which the card would cut)."""
+    kept = list(_clean_answers(a.answers, "")[0])
+    return a.full and kept == [card_text(x, _UNBOUNDED) or "" for x in a.answers]
+
+
 def ask_card_bytes_v2(a: OpenAsk) -> bytes:
     """The canonical bytes of an ask's full card: ask_card_v2 as JSON with sorted keys, no
     spaces, UTF-8, exactly as ask_card_bytes. They are also the body published on ASKCARDS
@@ -3038,7 +3046,7 @@ class NatsBus:
         open_ids: set[str] = set()
         sent = 0
         for a in source():
-            if not a.full or not a.mm.startswith(prefix) or not _SEQ_RE.fullmatch(a.mm[len(prefix):]):
+            if not card_whole(a) or not a.mm.startswith(prefix) or not _SEQ_RE.fullmatch(a.mm[len(prefix):]):
                 continue
             open_ids.add(a.mm)
             if a.mm in self._cards_sent:

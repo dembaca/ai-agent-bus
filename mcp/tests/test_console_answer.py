@@ -915,6 +915,16 @@ async def test_an_ask_written_before_0_113_takes_no_v2(monkeypatch: pytest.Monke
         await w.inbox.close()
 
 
+def test_an_old_ask_with_a_long_answer_has_no_whole_card() -> None:
+    """The reread of #667 part 2: an ask without a CARD line counts as full, but one asked before
+    0.113.0 could carry an answer over 120 characters, which the card cuts: no whole card."""
+    ok = _open(answers=("go", "no-go"))
+    long = _open(answers=("A: keep it " + "x" * 120 + " and drop prod", "B", "C"))
+    assert natsbus.card_whole(ok) and not natsbus.card_whole(long)
+    assert not natsbus.card_whole(dataclasses.replace(ok, full=False))
+    assert natsbus.card_whole(_open(answers=()))
+
+
 def test_a_card_line_written_now_is_marked_whole() -> None:
     asks.add(BOT, "n1:home:6", "dembaca", "n1:home:6", title="t", card={"decision": "Merge"})
     (rec,) = [r for r in asks.records(BOT) if r[0] == "n1:home:6"]
