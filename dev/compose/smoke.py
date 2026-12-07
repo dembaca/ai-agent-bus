@@ -963,15 +963,16 @@ def gateway_ip() -> str:
                            ids[0]], capture_output=True, text=True, check=False).stdout.strip()
 
 
-def issued_hosts(since: str) -> dict[str, str]:
-    """host_nkey -> client_host of every `issued` line of the login service since then (the
-    host's key, which the client signs with; user_nkey is the server's per-connection one)."""
+def issued_hosts(since: str, key: str = "host_nkey") -> dict[str, str]:
+    """`key` (the host's key, which the client signs with, or the agent's NATS name, `agent`) ->
+    client_host of every agent's `issued` line of the login service since then (user_nkey is
+    the server's per-connection key)."""
     out: dict[str, str] = {}
     for line in authd_log(since).splitlines():
         with contextlib.suppress(ValueError):
             rec = json.loads(line)
-            if rec.get("event") == "issued" and rec.get("host_nkey"):
-                out[str(rec["host_nkey"])] = str(rec.get("client_host", ""))
+            if rec.get("event") == "issued" and rec.get(key):
+                out[str(rec[key])] = str(rec.get("client_host", ""))
     return out
 
 
@@ -1059,10 +1060,12 @@ async def row12() -> None:
         check(row, forger_host == gw,
               f"the login service saw the gateway's address ({gw}) as the forger's client host",
               {"client_host": forger_host})
-        # Since this row began only its two logins went through the login service, both through
-        # the gateway: every issued line of the window names the gateway's address.
-        check(row, len(hosts) >= 2 and all(h == gw for h in hosts.values()),
-              "every login of this row (the agent's and the forger's) shows the gateway's address", hosts)
+        # Its own two logins, by their NATS names: another row's agent may log in again inside this
+        # row's window (a full run, #652's smoke), directly and not through the gateway.
+        by_agent = issued_hosts(since, "agent")
+        mine = {name: by_agent.get(name, "") for name in (victim, str(res.get("name", "")))}
+        check(row, all(h == gw for h in mine.values()),
+              "both logins of this row (the wss:// agent's and the forger's) show the gateway's address", mine)
         # testrig/measurands.toml's forgeries_refused, measured here (refused out of tried)
         say(f"   MEASURE forgeries_refused {sum(1 for c in cases if c.get('denied'))} of {len(cases)}")
     finally:
