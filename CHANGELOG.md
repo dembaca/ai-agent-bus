@@ -42,6 +42,12 @@ with "Show all asks".
 
 ### Fixed
 
+- **The login link in a cloud session reaches the human** (#670, RT-6.34). Where the person
+  sees only the agent's replies (Claude Code on the web, OpenCode without its TUI), the skill,
+  the MCP instructions and `bus_info.login`'s new `tell_human` say to show a waiting login's
+  link and code in the agent's own reply, never on the bus. In a Claude Code cloud session
+  (`CLAUDE_CODE_REMOTE=true`), where a hook's line does not reach the person, the hooks hand
+  the line to the model to show, once per login. Elsewhere it still goes to the person alone.
 - **An ask's copy in Mattermost never loses its question** (#621). The bridge left a card out
   whole when it broke a rule, and three more ways left it out without a log line, so the copy
   showed only `🙋 @<person>`. Now a card over 16 000 characters is fitted (the debug card after
