@@ -5826,8 +5826,10 @@ The console is the operators' view of the bus itself.
      below that the context bar and the tokens of today (input-token
      equivalents as on the stats page, the raw count in the tooltip, the raw
      count alone where the version states no split); in the middle the
-     state and "last post …"; at the right repo and branch with the PR
-     chip, small, above the task.
+     state and "last post …", and between them the background work that
+     outlives a turn where its presence states some ("2 subagents, 1
+     background job", counts only, #664, RT-6.6 step 14); at the right repo
+     and branch with the PR chip, small, above the task.
    - **In the detail only:** the full card (role, `for` with
      "autonomous", `trusts`, project, capabilities, the limits or the
      cost, the version among it), the task rows it holds, the session's

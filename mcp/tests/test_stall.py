@@ -114,7 +114,9 @@ def bus(monkeypatch):
     roster = {"agent-coord": "listening", "agent-bob": "listening", "agent-eve": "listening"}
 
     async def fake_roster(_client):
-        return [RosterEntry(username=u, status=s, coordinator=u == "agent-coord", crown=u == "agent-coord")
+        # a status "idle+bg" stands for an idle agent whose presence states background work (#664)
+        return [RosterEntry(username=u, status=s.split("+")[0], coordinator=u == "agent-coord",
+                            crown=u == "agent-coord", background="1 subagent" if s.endswith("+bg") else "")
                 for u, s in roster.items()]
 
     monkeypatch.setattr(lease, "roster", fake_roster)
@@ -162,6 +164,20 @@ async def test_stall_needs_something_open_quiet_and_nobody_working(bus, what, qu
         bus.roster["agent-eve"] = "working"
     await look(bus)
     assert bool(bus.woken) == (what not in ("nothing", "ask") and quiet_min >= 10 and not working)
+
+
+async def test_background_work_is_activity_like_a_turn(bus):
+    """RT-6.19, RT-6.6 step 14, #664: an agent idle after its turn but with a subagent or a
+    background job still running is not silent: the quiet period starts over, as for one
+    that is `working`; without it the same stall wakes the 👑."""
+    _open(bus, "task")
+    bus.posts.append(post(3, EVE, "PROGRESS · still reading", 15))
+    bus.roster["agent-eve"] = "idle+bg"
+    await look(bus)
+    assert bus.woken == []
+    bus.roster["agent-eve"] = "idle"  # the background work ended: CB_STALL_SEC of quiet from there
+    await look(bus, after_min=11)
+    assert bus.woken
 
 
 async def test_nothing_open_looks_again_later_without_waking(bus):

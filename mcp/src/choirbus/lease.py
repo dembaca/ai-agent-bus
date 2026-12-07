@@ -1459,7 +1459,8 @@ def entry(row: Mapping[str, Any], crown_of: str = "") -> RosterEntry:
                        coordinator=bool(row.get("coordinator")), crown=bool(row.get("crown")),
                        crown_of=crown_of, user_id=str(row.get("id") or ""),
                        usage=usage.from_status(str(row.get("text", ""))),
-                       release=release.from_status(str(row.get("text", ""))))
+                       release=release.from_status(str(row.get("text", ""))),
+                       background=str(row.get("background") or ""))
 
 
 # --- the crown --------------------------------------------------------------------------
@@ -2906,6 +2907,22 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     except Exception as exc:  # noqa: BLE001 — the next heartbeat tries again
         log.debug("channel header: %s", exc)
     return None
+
+
+async def background_changed(client: ChatPort) -> None:
+    """The background work's counts changed (#664, background.py): the status now, so the
+    NATS presence carries the new card; a turn's own status says the rest. Never raises."""
+    try:
+        if not _beats(client):
+            return
+        uid = await _user_id(client)
+        if not _read(_file("presence", uid)).get("STATE"):
+            return  # no status to renew (offline, or none yet)
+        await set_status(client, "renew")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.debug("background work: %s", exc)
 
 
 async def usage_crossed(client: ChatPort) -> None:

@@ -12,7 +12,7 @@ const card = (name: string, over: Partial<AgentCard> = {}): AgentCard => ({
   for: "dion", autonomous: false, trusts: ["dion"], capabilities: [],
   project: "dion/shop-api", branch: null, pr: null, ctx: null,
   limits: null, version: "0.105.0", openAsks: 0, asksForOperator: 0,
-  helloAt: 0, lastPostAt: null, helloPostId: `hello-${name}`, tasks: [],
+  helloAt: 0, lastPostAt: null, background: null, helloPostId: `hello-${name}`, tasks: [],
   ...over,
 })
 

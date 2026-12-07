@@ -1763,7 +1763,8 @@ class NatsPort:
                          "names": self.names_of(name), "create_at": 0, "presence": presence, "emoji": "", "status": card.state or "",
                          "text": " · ".join(p for p in (card.usage, card.release) if p),
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
-                         "crown": reachable and bool(holder) and holder == name, "nats": True})
+                         "crown": reachable and bool(holder) and holder == name, "nats": True,
+                         "background": _background_words(card)})
         return rows
 
     def home_named(self, channel_id: str) -> str:
@@ -5287,6 +5288,14 @@ def _describe(exc: BaseException) -> str:
     if isinstance(exc, NatsBusError | LoginError | NatsPortError | ValueError):
         return f"{type(exc).__name__}: {exc}"
     return type(exc).__name__
+
+
+def _background_words(card: natsbus.PresenceCard) -> str:
+    """The roster's words for the background work a card states (#664): '' for none."""
+    from . import background
+
+    pair = card.background
+    return background.words({"subagents": pair[0], "jobs": pair[1]}) if pair else ""
 
 
 async def _owner_of(login: natsbus.LoginLike) -> str:

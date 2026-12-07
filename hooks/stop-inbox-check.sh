@@ -65,6 +65,11 @@ LISTEN_COORD_SEC="${CB_LISTEN_COORD_SEC:-7200}"
 # nothing to do (RT-6.17).
 cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 8 ))"
 
+# The background work Claude Code still runs after this turn (#664): its counts, from this
+# Stop's input, for the presence card. One local POST, numbers only; nothing without jq or
+# without the list.
+cb_background_report
+
 # A NATS login approval that is waiting now reaches the terminal here too (#198): a
 # grant can start after the session-start hook ran. One line per login: the shown mark
 # goes out only after it was printed.

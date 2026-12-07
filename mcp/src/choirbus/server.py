@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, askroute, asks, attach, attest, channel, compose, crownmove, debug, departed, files, gate,
+    __version__, a2a, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
     hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
@@ -421,7 +421,15 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
                                 usage=" · ".join(usage.segments()) or None,
                                 release=release.segment() or None,
                                 state=lease.state_word(me) if me else None,
-                                since=_bus_since)
+                                since=_bus_since,
+                                background=_background_pair())
+
+
+def _background_pair() -> tuple[int, int] | None:
+    """The card's background work (#664): the last report's counts, None without one or once
+    it is a lease old (background.current)."""
+    now = background.current()
+    return (now["subagents"], now["jobs"]) if now else None
 
 
 def _last_post_sec(me: str, home: str) -> int | None:

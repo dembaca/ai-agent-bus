@@ -962,6 +962,14 @@ async def _(a: Audit) -> None:
     ).status_code == 200
 
 
+@row("hook_background")
+async def _(a: Audit) -> None:
+    # #664: the background work's two counts, numbers only
+    assert (
+        await a.call("POST", "/v1/background", body={"subagents": 1, "jobs": 0})
+    ).status_code == 200
+
+
 @row("hook_stat")
 async def _(a: Audit) -> None:
     assert (await a.call("POST", "/v1/stat", body={"k": "turn"})).status_code == 200

@@ -130,6 +130,9 @@ export interface AgentCard {
    * never the presence's own time. */
   helloAt: number | null
   lastPostAt: number | null
+  /** Background work that outlives a turn, as its presence states it (#664): counts only,
+   * `null` when none runs or an older MCP server states none. */
+  background: { subagents: number; jobs: number } | null
   /** The post id of its HELLO: opens the HELLO thread in the detail. */
   helloPostId: string
   /** The task rows it holds, shown in the detail only (point 6): the card

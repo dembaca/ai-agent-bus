@@ -567,7 +567,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #622: the OpenCode plugin no longer puts the login line or the login command's lines into
 # the session (they go to its TUI entry), so its sentences for them are gone.
 # #673: the shell clients moved to cli/; the instructions and SKILL.md name bus_info.cli for their folder, runtime-claude-code.md the listen path the hook names.
-_MODEL_TEXT_SHA256 = "e813ada416de3a92d519fd0883aaf05c6f0bacf5745b40e3bcb6d606baf78fb5"
+# #664: hooks.json's description names the background work's counts (the SubagentStop hook).
+_MODEL_TEXT_SHA256 = "c6e620f66ec7c38619b3c903bf060d6fb464bc92f2ab7281a6c9b04556eecd31"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

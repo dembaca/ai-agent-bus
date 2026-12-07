@@ -494,9 +494,14 @@ class PresenceCard:
     # time and "on the bus for" (#367, RT-6.37 step 6), bounded as last_post; None for an
     # older server, which states none (the console then shows n/a, never the presence's time).
     since: int | None = None
+    # Background work that outlives a turn (#664): (subagents, jobs), each 0 to
+    # CARD_BACKGROUND_MAX, sent as `{"subagents": n, "jobs": m}`; None when none runs, for an
+    # older server, or once the report is a lease old (background.py). Numbers only.
+    background: tuple[int, int] | None = None
 
 
 CARD_USAGE_MAX = 80
+CARD_BACKGROUND_MAX = 99
 CARD_RELEASE_MAX = 40
 
 
@@ -569,6 +574,21 @@ def card_asks(v: object) -> int | None:
     return min(v, CARD_ASKS_MAX)
 
 
+def card_background(v: object) -> tuple[int, int] | None:
+    """`{"subagents": n, "jobs": m}` (or the pair) as two ints, each 0 to
+    CARD_BACKGROUND_MAX (capped); None for anything else, or when both are 0 (#664)."""
+    if isinstance(v, Mapping):
+        v = (v.get("subagents"), v.get("jobs"))
+    if not isinstance(v, tuple) or len(v) != 2:
+        return None
+    out = []
+    for n in v:
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+            return None
+        out.append(min(n, CARD_BACKGROUND_MAX))
+    return None if out == [0, 0] else (out[0], out[1])
+
+
 def card_epoch(v: object) -> int | None:
     """Epoch seconds as an int from CARD_EPOCH_MIN to CARD_EPOCH_MAX; None for anything else
     (a float, a bool, a string, a time out of that range: dropped, never repaired)."""
@@ -594,11 +614,11 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         since=card_epoch(card.since),
                         usage=card_text(card.usage, CARD_USAGE_MAX) or None,
                         release=card_text(card.release, CARD_RELEASE_MAX) or None,
-                        state=card_state(card.state))
+                        state=card_state(card.state), background=card_background(card.background))
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project", "since")
+              "state", "project", "since", "background")
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
@@ -635,7 +655,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         for key in _CARD_KEYS:
             value = getattr(clean, key)
             if value is not None:
-                body[key] = value
+                body[key] = ({"subagents": value[0], "jobs": value[1]} if key == "background"
+                             else value)
     if shown is not None:
         clean_status = clean_shown(shown)
         if clean_status is not None:

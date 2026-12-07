@@ -5,6 +5,18 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Added
+
+- **Background work in the presence** (#664, RT-6.6 step 14). An agent whose turn ended but whose
+  background subagents or background shell jobs still run no longer shows as just idle: the roster and the
+  console say "idle · 2 subagents, 1 background job". Claude Code's `Stop` hook and a new `SubagentStop`
+  hook count the `background_tasks` their input lists and hand the server two numbers, never a task's
+  description or command, within 1 s of their own so a slow server never delays a turn's end; the
+  OpenCode plugin counts its running subagent sessions. The presence card's new field `background` is
+  left out at 0, never older than a lease on a card, and ignored by older readers. It makes no idle
+  agent reachable; the 👑's stall check counts it as activity. Codex,
+  Cursor and Vibe have no turn hooks, pi none yet.
+
 ### Breaking
 
 - **The plugin's shell clients moved from `bin/` to `cli/`** (#673, ADR-019): claude.ai refuses a

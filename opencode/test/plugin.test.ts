@@ -1261,6 +1261,24 @@ test("RT-6.20: subagent sessions, other locations, refused input and no server c
   await fx.cleanup()
 })
 
+test("RT-6.6 step 14, #664: a running subagent of the bound session is counted for the presence, numbers only", async () => {
+  const fx = await start({}, { kid: { parentID: "s1" }, other: { parentID: "x9" } })
+  await fx.prompt("s1") // binds the bus to s1
+  calls = []
+  const background = () => calls.filter((c) => c.path === "/v1/background").map((c) => c.body)
+  await fx.ran("kid") // the subagent's execution starts
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }])
+  await fx.ran("kid") // the same one again: no second report
+  await fx.ran("other") // a session of another tree: not counted
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }])
+  await fx.ended("kid")
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }, { subagents: 0, jobs: 0 }])
+  await fx.cleanup()
+})
+
 test("RT-6.20 (RT-6.7): after a compaction the own posts come back as context, no turn", async () => {
   const fx = await start()
   answers["/v1/handoff"] = { context: "Your conversation was just compacted. …" }

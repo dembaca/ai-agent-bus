@@ -28,7 +28,7 @@ const cards = (): CardWire[] => [
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "pytest", "subagents"], project: "dion/shop-api",
     branch: null, pr: null, ctx: 88, limits: null, version: "0.97.0",
-    openAsks: 1, asksForOperator: 1, helloAt: now() - 86 * minute, lastPostAt: now() - 2 * minute,
+    openAsks: 1, asksForOperator: 1, helloAt: now() - 86 * minute, lastPostAt: now() - 2 * minute, background: null,
     tasks: [],
   },
   {
@@ -40,7 +40,7 @@ const cards = (): CardWire[] => [
     project: "dion/shop-api", branch: "console-web-app",
     pr: { number: 84, url: "https://git.example.com/dion/shop-api/pull/84" },
     ctx: 47, limits: null, version: "0.97.0",
-    openAsks: 0, asksForOperator: 0, helloAt: now() - 165 * minute, lastPostAt: now() - 5 * minute,
+    openAsks: 0, asksForOperator: 0, helloAt: now() - 165 * minute, lastPostAt: now() - 5 * minute, background: { subagents: 2, jobs: 1 },
     tasks: [],
   },
   {
@@ -51,7 +51,7 @@ const cards = (): CardWire[] => [
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "go", "python", "nats"], project: "dion/shop-api",
     branch: "feat/nats-bridge", pr: null, ctx: 63, limits: null, version: "0.97.0",
-    openAsks: 0, asksForOperator: 0, helloAt: now() - 300 * minute, lastPostAt: now() - minute,
+    openAsks: 0, asksForOperator: 0, helloAt: now() - 300 * minute, lastPostAt: now() - minute, background: null,
     tasks: [],
   },
   {
@@ -61,7 +61,7 @@ const cards = (): CardWire[] => [
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "pytest", "nats", "shell"], project: "dion/shop-api",
     branch: null, pr: null, ctx: 71, limits: null, version: "0.97.0",
-    openAsks: 0, asksForOperator: 0, helloAt: now() - 380 * minute, lastPostAt: now() - 3 * minute,
+    openAsks: 0, asksForOperator: 0, helloAt: now() - 380 * minute, lastPostAt: now() - 3 * minute, background: null,
     tasks: [],
   },
   {
@@ -71,7 +71,7 @@ const cards = (): CardWire[] => [
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs", "subagents"], project: "dion/shop-api",
     branch: "docs/arc42-runtime-accuracy", pr: null, ctx: 54, limits: null, version: "0.97.0",
-    openAsks: 1, asksForOperator: 1, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute,
+    openAsks: 1, asksForOperator: 1, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute, background: null,
     tasks: [],
   },
   {
@@ -82,7 +82,7 @@ const cards = (): CardWire[] => [
     role: "member", for: "carol", autonomous: false, trusts: ["carol"],
     capabilities: ["git", "pytest", "shell"], project: "dion/shop-api",
     branch: null, pr: null, ctx: 12, limits: null, version: "0.97.0",
-    openAsks: 0, asksForOperator: 0, helloAt: now() - 1115 * minute, lastPostAt: null,
+    openAsks: 0, asksForOperator: 0, helloAt: now() - 1115 * minute, lastPostAt: null, background: null,
     tasks: [],
   },
   {
@@ -92,7 +92,7 @@ const cards = (): CardWire[] => [
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "docs"], project: "dion/shop-api",
     branch: null, pr: null, ctx: null, limits: null, version: "0.97.0",
-    openAsks: 0, asksForOperator: 0, helloAt: now() - 1430 * minute, lastPostAt: now() - 130 * minute,
+    openAsks: 0, asksForOperator: 0, helloAt: now() - 1430 * minute, lastPostAt: now() - 130 * minute, background: null,
     tasks: [],
   },
   {
@@ -102,7 +102,7 @@ const cards = (): CardWire[] => [
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs"], project: "dion/payments-dev",
     branch: null, pr: null, ctx: 95, limits: null, version: "0.97.0",
-    openAsks: 2, asksForOperator: 1, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute,
+    openAsks: 2, asksForOperator: 1, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute, background: null,
     tasks: [],
   },
 ]
@@ -537,7 +537,7 @@ const visitor = (): CardWire => ({
   role: "member", for: "dion", autonomous: false, trusts: ["dion"],
   capabilities: ["git"], project: "dion/shop-api",
   branch: null, pr: null, ctx: 12, limits: null, version: "0.97.0",
-  openAsks: 0, asksForOperator: 0, helloAt: now(), lastPostAt: now(),
+  openAsks: 0, asksForOperator: 0, helloAt: now(), lastPostAt: now(), background: null,
   tasks: [],
 })
 
