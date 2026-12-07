@@ -631,8 +631,8 @@ def _note_view(state: NatsState) -> bool:
     age = _echo_age() if mine else 0.0
     _nats_mine_at = time.time() - age if mine else 0.0
     _nats_mine_mono = time.monotonic() - age if mine else 0.0
-    if view is not None and not mine and view.holder:
-        _nats_other_seen = True
+    if view is not None and not mine and view.holder and view.holder != view.me:
+        _nats_other_seen = True  # another holds it (#618: this session awaited as a taker is none)
     return mine
 
 
