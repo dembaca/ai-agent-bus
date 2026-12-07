@@ -1484,7 +1484,8 @@ def entry(row: Mapping[str, Any], crown_of: str = "") -> RosterEntry:
                        crown_of=crown_of, user_id=str(row.get("id") or ""),
                        usage=usage.from_status(str(row.get("text", ""))),
                        release=release.from_status(str(row.get("text", ""))),
-                       background=str(row.get("background") or ""))
+                       background=str(row.get("background") or ""),
+                       stated={k: str(v) for k, v in (row.get("stated") or {}).items() if v})
 
 
 # --- the crown --------------------------------------------------------------------------

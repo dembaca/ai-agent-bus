@@ -7,6 +7,11 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The card follows a model switch, and a second `announce` replies in the HELLO thread** (#688,
+  RT-6.14 step 1). Claude Code's status line and the OpenCode plugin report the model of the turn;
+  the card takes a switch by itself, with one line in the HELLO thread, at most one a minute, and
+  `POST /v1/usage` takes a `model`. A second `announce` updates the card with a reply instead of a
+  second HELLO. Over NATS the roster reads the presence card for model, task and branch.
 - **Background work in the presence** (#664, RT-6.6 step 14). An agent whose turn ended but whose
   background subagents or background shell jobs still run no longer shows as just idle: the roster and the
   console say "idle · 2 subagents, 1 background job". Claude Code's `Stop` hook and a new `SubagentStop`
@@ -70,11 +75,6 @@ with "Show all asks".
   literals alone are now the bus's own refusals and shown whole; those that name a channel are
   worded without such a word ("no fresh word from the bridge"), and a test checks that each passes
   the scan. An error that may carry a caller's value is still judged as before.
-- **The card follows a model switch, and a second `announce` replies in the HELLO thread** (#688,
-  RT-6.14 step 1). Claude Code's status line and the OpenCode plugin report the model of the turn;
-  the card takes a switch by itself, with one line in the HELLO thread, at most one a minute. A
-  second `announce` updates the card with a reply instead of a second HELLO.
-
 - **A status change during a reconnect is no longer held back until the next heartbeat** (#699,
   RT-6.6). An early presence asked for while the bus was not connected was dropped, so a change
   of status reached the others only up to 300 s later; it now goes out within a second of the

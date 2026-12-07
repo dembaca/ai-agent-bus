@@ -1797,7 +1797,8 @@ class NatsPort:
                          "text": " · ".join(p for p in (card.usage, card.release) if p),
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
                          "crown": reachable and bool(holder) and holder == name, "nats": True,
-                         "background": _background_words(card)})
+                         "background": _background_words(card),
+                         "stated": _stated(card)})
         return rows
 
     def home_named(self, channel_id: str) -> str:
@@ -5328,6 +5329,12 @@ def _describe(exc: BaseException) -> str:
     if isinstance(exc, NatsBusError | LoginError | NatsPortError | ValueError):
         return f"{type(exc).__name__}: {exc}"
     return type(exc).__name__
+
+
+def _stated(card: natsbus.PresenceCard) -> dict[str, str]:
+    """#688: what the presence card states now (model, task, branch), the roster's source over
+    NATS, where a second announce's reply card does not cross; '' for a field it leaves out."""
+    return {"model": card.model or "", "task": card.task or "", "branch": card.branch or ""}
 
 
 def _background_words(card: natsbus.PresenceCard) -> str:

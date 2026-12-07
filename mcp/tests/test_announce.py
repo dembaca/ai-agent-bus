@@ -274,3 +274,21 @@ async def test_a_second_announce_replies_in_the_hello_thread_with_the_new_card(m
     rows = tasks.roster([RosterEntry("agent-vtpm-hogan-1", "idle")], posts,
                         {("b" * 26): "agent-vtpm-hogan-1", "x" * 26: "agent-other"})
     assert rows[0]["task"] == "second task" and rows[0]["branch"] == "#2"
+
+
+def test_over_nats_the_roster_takes_what_the_presence_card_states_now():
+    """#688 (7jy3's read of #707): over NATS a second announce's reply card does not cross and a
+    reported model writes no card, so the roster takes model, task and branch from the presence
+    card (RosterEntry.stated) before the HELLO's card."""
+    from choirbus import lease, tasks
+    from choirbus.model import RosterEntry
+
+    hello = post_of({"id": "h", "user_id": "b" * 26, "create_at": 1,
+                     "message": "`HELLO` · **old task**\n\n`bus` · `#1` · Opus 5.5 · member\nfor – · trusts – · can: –"})
+    entry = lease.entry({"username": "agent-vtpm-hogan-1", "status": "idle", "text": "",
+                         "stated": {"model": "Sonnet 5.5", "task": "new task", "branch": ""}})
+    assert entry.stated == {"model": "Sonnet 5.5", "task": "new task"}
+    (row,) = tasks.roster([entry], [hello], {"b" * 26: "agent-vtpm-hogan-1"})
+    assert (row["model"], row["task"], row["branch"]) == ("Sonnet 5.5", "new task", "#1")
+    (plain,) = tasks.roster([RosterEntry("agent-vtpm-hogan-1", "idle")], [hello], {"b" * 26: "agent-vtpm-hogan-1"})
+    assert (plain["model"], plain["task"]) == ("Opus 5.5", "old task")  # a bot's home: the card's

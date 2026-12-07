@@ -12,12 +12,15 @@ and the roster reads them from the agent's newest card. Two things keep it curre
 """
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Mapping
 from typing import Any
 
 MODEL_CHARS = 80  # a model's name as a report gives it ("Opus 5.5", "anthropic/claude-opus-5-5")
 LINE_EVERY = 60.0  # the least time between two model lines in the HELLO thread
+# What a reported model may hold: a plain name, never a mention or Markdown (7jy3's read of #707).
+_PLAIN = re.compile(r"[A-Za-z0-9 ·./:_()-]+")
 
 # The card's data, shared with server.announce (server._hello is this dict).
 CARD: dict[str, str] = {}
@@ -30,25 +33,34 @@ def model_of(body: Mapping[str, Any]) -> str:
     if not isinstance(raw, str):
         return ""
     text = " ".join(raw.split())
-    if not text or len(text) > MODEL_CHARS or not text.isprintable():
+    if not text or len(text) > MODEL_CHARS or not _PLAIN.fullmatch(text):
         return ""
     return text
 
 
 def reported(model: str, now: float | None = None) -> tuple[bool, str | None]:
-    """A reported model: (whether the card changed, the line to post or None). The card takes a
-    new model at once; a line `model: <old> → <new>` only when the card stated one before (the
-    first report names no switch) and no line went out within LINE_EVERY."""
+    """A reported model: (whether the card changed, the line to post or None). The last report is
+    kept apart from the announced model (`reported`), since a harness names a model in its own
+    form ("Opus 5.5") and an announce in another ("Claude Code · Opus 5.5"): only a report that
+    differs from an earlier report is a switch. The card takes it then, with a line
+    `model: <old> → <new>` when none went out within LINE_EVERY. The first report changes the
+    card only where no announce named a model."""
     global _last_line
-    if not model or CARD.get("model") == model:
+    if not model or CARD.get("reported") == model:
         return False, None
-    old = CARD.get("model", "")
+    before = CARD.get("reported", "")
+    CARD["reported"] = model
+    if not before:
+        if CARD.get("model"):
+            return False, None
+        CARD["model"] = model
+        return True, None
     CARD["model"] = model
     at = time.monotonic() if now is None else now
-    if not old or at - _last_line < LINE_EVERY:
+    if at - _last_line < LINE_EVERY:
         return True, None
     _last_line = at
-    return True, f"model: {old} → {model}"
+    return True, f"model: {before} → {model}"
 
 
 def changes(stated: Mapping[str, str]) -> list[str]:

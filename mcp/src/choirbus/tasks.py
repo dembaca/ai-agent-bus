@@ -310,6 +310,15 @@ def _cards(posts: Sequence[Post], names: Mapping[str, str]) -> dict[str, dict[st
     return cards
 
 
+def _current(r: RosterEntry, card: Mapping[str, Any]) -> dict[str, Any]:
+    """Model, task and branch as they stand: the presence card's over NATS (#688, where a second
+    announce's reply card does not cross), else the newest card's."""
+    meta = card.get("meta") or {}
+    return {"model": r.stated.get("model") or meta.get("model"),
+            "task": _first_line(r.stated.get("task") or str(card.get("description", "")), TITLE),
+            "branch": r.stated.get("branch") or meta.get("branch")}
+
+
 def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, str],
            owners: Mapping[str, Mapping[str, Any]] | None = None,
            usage: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -332,9 +341,7 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
                "coordinator": r.coordinator or None,
                # A guest that holds its own home's crown (ADR-002).
                "crown": f"{a2a.symbol(Mark.CROWN)} of ~{r.crown_of}" if r.crown_of else None,
-               "model": meta.get("model"), "role": meta.get("role"),
-               "task": _first_line(str(card.get("description", "")), TITLE),
-               "branch": meta.get("branch"),
+               "role": meta.get("role"), **_current(r, card),
                "skills": [s.get("name") for s in card.get("skills") or []] or None,
                # RT-6.30: the version its status names, else its HELLO card's;
                # source "unsigned", "plugin" or an older server's "unchecked"; none: unknown.

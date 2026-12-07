@@ -2223,6 +2223,8 @@ async def announce(
     stats.set_user(me.id)
     stated = {"model": _one_line(model), "task": _one_line(task), "branch": _one_line(branch),
               "project": _one_line(project), "capabilities": _one_line(capabilities)}
+    if not _hello:  # a restarted server: what the session's last announce kept (#352, #688)
+        _hello.update(ownpost.hello_card(me.id, await client.work_channel_id()))
     post = await _hello_post(client, me.id, lines, card, stated)
     # the card's data for the next presence of a NATS home (RT-6.37), once the HELLO is out
     _hello.update(stated)
