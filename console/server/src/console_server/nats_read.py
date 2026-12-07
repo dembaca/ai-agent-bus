@@ -62,7 +62,7 @@ import hmac
 from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER, connect_reason, parse_ack
 
-from . import answers, config, goals, groups, notices
+from . import answers, askcards, config, goals, groups, notices
 from .auth import Refused, Tokens
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
@@ -253,6 +253,9 @@ class View:
                                count=lambda: self.count("stats_line_refused"))
         # the goal records of the homes in view (#326, RT-6.43 step 13)
         self.goal_book = goals.GoalBook()
+        # the full ask cards of the asks in the records (#667 part 2, RT-6.43 steps 6 and 14)
+        self.card_book = askcards.CardBook()
+        self.fleet.card_lookup = self.card_book.card
         self.wakes: set[asyncio.Event] = set()
         self.reader: PersonReader | None = None
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
@@ -321,7 +324,8 @@ class View:
         reading: ("ok", (the asking agent, its ask)), or a refusal: `unknown` (no open ask
         over NATS of an agent that names the operator's anchor as owner or trusted),
         `ambiguous` (another agent's record lists the same id), `expired` (24 h, by the
-        stream's time), `cut` (the record does not carry the whole wording), `agent_gone`,
+        stream's time), `cut` (the record does not carry the whole wording, and no full card of
+        the ask was read, #667), `agent_gone`,
         `agent_release` (its release reads no console answer), `choice` (not one the ask
         offers) or `card` (the wording changed since the browser showed it)."""
         target = self.fleet.answer_target(self.anchor(), req.ask)
@@ -332,17 +336,20 @@ class View:
             return "ambiguous", None   # another record claims the same ask id
         if self.fleet.server_now - ask.asked >= ASK_EXPIRED_SEC:
             return "expired", None
-        if ask.cut:
+        whole = self.fleet.full_card(agent, ask)
+        if ask.cut and whole is None:
             return "cut", None
         if self.fleet.state_of(agent) == "offline":
             return "agent_gone", None
         if not answers.release_answers(self.fleet.release_of(agent)):
             return "agent_release", None
-        if req.choice not in answers.choices(ask.answers):
+        shown = ask if whole is None else whole
+        if req.choice not in answers.choices(shown.answers):
             return "choice", None
-        if not hmac.compare_digest(natsbus.ask_card_sha256(ask), req.card):
+        want = natsbus.ask_card_sha256(ask) if whole is None else natsbus.ask_card_sha256_v2(whole)
+        if not hmac.compare_digest(want, req.card):
             return "card", None
-        return "ok", (agent, ask)
+        return "ok", (agent, shown)   # the wording the person saw: `chosen` is told by its answers
 
     def answer_right(self, now: float | None = None) -> bool:
         """Whether this login's credential still carries its answer right (RT-6.43 step 2,
@@ -495,6 +502,8 @@ class PersonReader:
         # #326: the login's goals consumer, once the login service makes one; the
         # person's subscribe right deliver.person.<login>.> covers it already
         self.deliver_goals = f"{base}.goals"
+        # #667: the login's askcards consumer, once the login service makes one
+        self.deliver_askcards = f"{base}.askcards"
         self.deliver_notices = f"{base}.notices"
         self.record_subject = f"{settings.presence_subject}.{PERSON}.{self.login}.v1"
         self.name: str | None = None            # from the login's own record
@@ -517,6 +526,8 @@ class PersonReader:
         self._presence = Dedupe()
         self._stats = Dedupe()
         self._goals = Dedupe()
+        self._askcards = Dedupe()
+        self._askcards_logged = False
         self._notices = Dedupe()
         self._started = time.time()
 
@@ -803,6 +814,13 @@ class PersonReader:
             if consumer:
                 view.goal_book.on_delivery(msg.subject, msg.data, msg.reply, consumer)
 
+        async def ask_cards(msg: Any) -> None:
+            consumer = self._askcards.take(msg.reply)
+            # decoded strictly; a card outside the rules is dropped (#667)
+            if consumer and view.card_book.on_delivery(msg.subject, msg.data, msg.reply,
+                                                       consumer):
+                view.fire()
+
         async def notice(msg: Any) -> None:
             # the theft notices of the own anchor (RT-6.34), from the notices bucket
             consumer = self._notices.take(msg.reply)
@@ -813,6 +831,12 @@ class PersonReader:
         await nc.subscribe(self.deliver_presence, cb=presence)
         await nc.subscribe(self.deliver_stats, cb=stats)
         await nc.subscribe(self.deliver_goals, cb=goal_records)
+        try:
+            await nc.subscribe(self.deliver_askcards, cb=ask_cards)
+        except Exception as exc:   # a login service before the ask cards: the records alone
+            if not self._askcards_logged:
+                self._askcards_logged = True
+                log.warning("console: no ask cards subscription (%s): the records' wording", exc)
         await nc.subscribe(self.deliver_notices, cb=notice)
         await nc.flush()
 

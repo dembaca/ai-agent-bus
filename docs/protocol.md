@@ -387,7 +387,9 @@ most 120 characters (else `[]`), as UTF-8 JSON with sorted keys and no whitespac
 bytes are exactly what the v2 hash covers (`natsbus.ask_card_bytes_v2`,
 `ask_card_sha256_v2`). A console that read an ask's card answers with that hash; the
 asking server takes it also for an ask its record cut, while the v1 hash stays refused for
-a cut ask. A host before 0.113.0 has no v2 and takes none. An ask's texts together hold at
+a cut ask. A host before 0.113.0 has no v2 and takes none. The operator console reads these cards
+from its login's own consumer and sends the v2 hash for an ask whose card (same id, kind and
+time as the record's ask) it read, when the agent states release 0.113.0 or later. An ask's texts together hold at
 most 16 000 characters and its card at most 20 480 bytes: `ask_human` refuses a longer one.
 
 **A cut card answers nothing.** The hash binds what the console showed, so the
