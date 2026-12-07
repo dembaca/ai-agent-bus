@@ -95,6 +95,26 @@ with "Show all asks".
 
 ### Fixed
 
+- **The console can show and answer an ask's whole wording** (#667 part
+  2, PR a; RT-6.11 step 8, RT-6.43 step 5). The MCP server publishes each open ask's full card
+  once on `<askcards>.<home>.<agent>.<seq>` (the login service's `ASKCARDS`, part 1), and takes
+  a console answer's v2 hash, which covers the whole wording, also for an ask its record cut;
+  the record's v1 hash stays refused for a cut ask. `ask_human` refuses an ask over 16 000
+  characters or one whose card would pass 20 480 bytes, and the asks file keeps each part up to
+  16 000 characters, written as UTF-8. A refused card publish is logged once and never fails
+  the ask. A publish cancelled during its flush no longer leaves a session that hears nothing:
+  the connection is given up and made anew. The console's half (PR b) reads the cards from
+  the login's own `ASKCARDS` consumer (`deliver.person.<login>.askcards`; a login service
+  without it leaves the console on the records) with a strict decoder, at most 20 per agent and
+  2000 in all. For an ask its record lists, whose card has the record's id, kind and time and
+  whose agent states release 0.113.0 or later, `/v1/asks` shows the card's whole texts with
+  `full: true` and the v2 hash, and the answer check takes that hash also for a `cut` ask;
+  otherwise the record's texts, the v1 hash and the `cut` refusal stay as before. The console
+  warns at start when `CB_AUTH_ASKCARDS_PREFIX` is not the default `askcards`, the only one
+  the console and the agents read. For the
+  release's entry, the line `Needs: login service on this release before the console shows full
+  asks.`
+
 - **A refusal's reason reaches the agent** (#702). The NATS port's own refusals came through as
   `NatsPortError (details hidden: the message may carry a credential)` whenever their text held a
   word the credential scan reads as a secret's, also inside "signal" or "session": so "no fresh

@@ -8117,6 +8117,18 @@ answer for as long as the person stayed logged in.
   service. The gate holds only once every login service replica runs 0.111.0: an older
   one still issues 15-minute credentials with the right.
 
+**Addition (#667 part 2, built 0.113.0): the console shows and answers an ask's whole
+wording from its full card.**
+
+- The console server reads the full cards from the login's own `ASKCARDS` consumer
+  (`console_server/askcards.py`) and takes one only for an ask its fresh record still
+  lists, with the record's id, kind and `asked`, from an agent on 0.113.0 or later; else
+  the record's wording, the v1 hash and the `cut` refusal stay. The card is the wording,
+  never the list: an ask the record no longer lists gets no row.
+- The console answers with the v2 hash of the card it showed, which covers the whole
+  wording, so a `cut` record is no longer a bar when a card was read; only the default
+  subject prefix `askcards` is read.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted (2026-11-23) by the owner (ask

@@ -387,7 +387,8 @@ def _open_asks() -> list[natsbus.OpenAsk]:
     return [natsbus.OpenAsk(mm=pid, kind=kind, human=human, title=title, asked=at, answered=done,
                             context=card["context"], recommendation=card["recommendation"],
                             decision=card["decision"], where=card["where"],
-                            answers=tuple(card["answers"]), chosen=card["chosen"])
+                            answers=tuple(card["answers"]), chosen=card["chosen"],
+                            full=bool(card.get("full", True)))
             for pid, at, human, title, kind, done, card in asks.records(me)]
 
 
@@ -1828,6 +1829,42 @@ def _asked(need: str) -> str:
     return " ".join(s for s in _SENTENCE_END.split(text) if _QUESTION_END.search(s))
 
 
+def _ask_shape(need: str, context: str, recommendation: str, decision: str, where: str,
+               answers: list[str]) -> str:
+    """Why an ask's shape is refused, '' when it passes: more than one question (RT-6.11), or
+    too long for its full card (_card_too_long, #667 part 2)."""
+    if _questions(f"{need} {context}") > 1:
+        return ("one question per ask: ask the most important one now, wait for the "
+                "answer, then the next — it may settle the rest")
+    return _card_too_long(need, context, recommendation, decision, where, answers)
+
+
+def _card_too_long(need: str, context: str, recommendation: str, decision: str, where: str,
+                   answers: list[str]) -> str:
+    """Why an ask is too long for its full card (#667 part 2), '' when it fits: its texts
+    together over natsbus.ASK_CARD_TEXT_MAX characters, counted as written (before spaces are
+    collapsed, so the asks file, which keeps each part up to that bound as written, never cuts
+    what the card shows: review of #667 part 2); an answer over ASK_ANSWER_MAX (the card keeps
+    answers by the record's rule, which cuts a longer one); or its card, encoded with the
+    longest id a home can give, over ASK_CARD_MAX_BYTES (text of three bytes a character, CJK,
+    passes the first and not the last). Checked before an ask is posted or queued."""
+    head, ctx = _title_and_context(need, context)
+    if long := next((a for a in answers if len(" ".join(a.split())) > natsbus.ASK_ANSWER_MAX), ""):
+        return (f"answers: {long[:40]!r}… is over {natsbus.ASK_ANSWER_MAX} characters: keep each "
+                "answer short, the detail goes into context")
+    probe = natsbus.OpenAsk(mm=f"n1:{'h' * 64}:{'9' * 18}", kind="approval", human=natsbus.NO_OWNER,
+                            title=head, asked=2**40, context=ctx, recommendation=recommendation,
+                            decision=decision, where=where, answers=tuple(answers))
+    chars = sum(len(t) for t in (head, ctx, recommendation, decision, where, *answers))
+    if chars > natsbus.ASK_CARD_TEXT_MAX:
+        return (f"the ask is {chars} characters long, over {natsbus.ASK_CARD_TEXT_MAX}: say it "
+                "shorter, link the details (a file, an issue) instead of pasting them")
+    if len(natsbus.ask_card_bytes_v2(probe)) > natsbus.ASK_CARD_MAX_BYTES:
+        return (f"the ask is over {natsbus.ASK_CARD_MAX_BYTES} bytes as UTF-8: say it shorter, "
+                "link the details instead of pasting them")
+    return ""
+
+
 def _title_and_context(need: str, context: str) -> tuple[str, str]:
     """The bold title of an ask and its context, with the rest of `need` as the
     first paragraph (RT-6.11 step 1); for the direct and the queued post alike."""
@@ -2857,12 +2894,8 @@ async def ask_human(
             "hint": f"an approval has two alternatives, go / no-go ({a2a.answer_symbol(Answer.YES)} and {a2a.answer_symbol(Answer.NO)}): write answers as "
                     "['go', 'no-go'], or ask a question with kind=question (and no action with "
                     "effect) for a choice among three or four"})
-    if _questions(f"{need} {context}") > 1:
-        return _out("ask_human", {
-            "posted": False,
-            "hint": "one question per ask: ask the most important one now, wait for the "
-                    "answer, then the next — it may settle the rest",
-        })
+    if shape := _ask_shape(need, context, recommendation, decision, where, answer_list):
+        return _out("ask_human", {"posted": False, "hint": shape})
     route = await _ask_route(client, me, effective, only_human)
     coord = route.pop("to", "")
     target = coord or who

@@ -9,7 +9,9 @@ answers, a repeat of its person's answer dropped, judged by the same trust, appr
 
 from __future__ import annotations
 
+import base64
 import dataclasses
+import hashlib
 import json
 import logging
 import time
@@ -834,3 +836,96 @@ async def test_against_a_real_server_a_console_answer_becomes_a_reaction_via_the
     finally:
         await q.close()
         await port.stop()
+
+
+# --- #667 part 2: the full card on ASKCARDS and its v2 hash ------------------------------------
+
+def test_the_full_card_is_the_whole_wording_with_v2() -> None:
+    """ask_card_bytes_v2: v1's ten keys with `v` 2, the texts normalised but never cut, the
+    answers by the record's rule; its bytes are the body published on ASKCARDS."""
+    long = "Merge PR 118 into main " + "x" * 3000 + " and also delete prod"
+    a = _open(decision=long)
+    full = json.loads(natsbus.ask_card_bytes_v2(a))
+    assert full["v"] == 2 and full["decision"] == long and set(full) == {
+        "v", "mm", "kind", "title", "asked", "context", "recommendation", "decision", "where", "answers"}
+    assert natsbus.encode_ask_card(a) == natsbus.ask_card_bytes_v2(a)
+    assert natsbus.ask_card_sha256_v2(a) == hashlib.sha256(natsbus.ask_card_bytes_v2(a)).hexdigest()
+    assert natsbus.ask_card_sha256_v2(a) != ask_card_sha256(a)  # v1 hashes the cut wording
+    assert natsbus.ask_card_sha256_v2(_open()) != ask_card_sha256(_open())  # v differs: never one for the other
+    with pytest.raises(natsbus.NatsBusError):
+        natsbus.encode_ask_card(_open(context="字" * 7000))  # 21 000 bytes as UTF-8
+
+
+async def test_a_full_cards_v2_hash_answers_an_ask_the_record_cut(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#667 part 2: the console showed the ask's full card, so its v2 hash approves exactly the
+    whole wording also for an ask the record cut; the v1 hash of the cut card stays refused, and
+    a v2 hash of another wording or another id is no match."""
+    caplog.set_level(logging.INFO)
+    long = "Merge PR 118 into main " + "x" * 3000 + " and also delete prod"
+    w = World(monkeypatch, card=CARD | {"decision": long})
+    (ask,) = w.port._asks()
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card=w.card())  # v1 of the cut card
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(dataclasses.replace(ask, decision=long[:-4])))
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(dataclasses.replace(ask, mm="n1:home:99")))
+        assert await w.items(timeout=0.3) == []
+        assert "the card was cut" in caplog.text
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(ask))
+        ((e, item),) = await w.items()
+        assert item["via"] == "console" and server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_v2_hash_answers_an_uncut_ask_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A console on 0.113.0 sends v2 for every ask it read a card of: the same ask, uncut, takes
+    it as it takes v1."""
+    w = World(monkeypatch)
+    (ask,) = w.port._asks()
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(ask))
+        ((_e, item),) = await w.items()
+        assert item["via"] == "console"
+    finally:
+        await w.inbox.close()
+
+
+async def test_an_ask_written_before_0_113_takes_no_v2(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #667 part 2: an asks file entry of a release before 0.113.0 kept each part cut
+    at 2000 characters with no mark, so its card is not the whole wording: no v2 for it, and
+    no card is published (OpenAsk.full False)."""
+    w = World(monkeypatch)
+    (ask,) = w.port._asks()
+    blob = base64.b64encode(json.dumps({"decision": ask.decision}).encode()).decode()  # no FULL_MARK
+    assert not asks.card_full(blob)
+    old = dataclasses.replace(ask, full=False)
+    monkeypatch.setattr(w.port, "_asks", lambda: [old])
+    monkeypatch.setattr(w.port, "ask_source", lambda: [old])
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card=natsbus.ask_card_sha256_v2(old))
+        assert await w.items(timeout=0.3) == []
+        await w.answer("go", card=w.card())  # its v1 still counts: not cut
+        ((_e, item),) = await w.items()
+        assert item["via"] == "console"
+    finally:
+        await w.inbox.close()
+
+
+def test_an_old_ask_with_a_long_answer_has_no_whole_card() -> None:
+    """The reread of #667 part 2: an ask without a CARD line counts as full, but one asked before
+    0.113.0 could carry an answer over 120 characters, which the card cuts: no whole card."""
+    ok = _open(answers=("go", "no-go"))
+    long = _open(answers=("A: keep it " + "x" * 120 + " and drop prod", "B", "C"))
+    assert natsbus.card_whole(ok) and not natsbus.card_whole(long)
+    assert not natsbus.card_whole(dataclasses.replace(ok, full=False))
+    assert natsbus.card_whole(_open(answers=()))
+
+
+def test_a_card_line_written_now_is_marked_whole() -> None:
+    asks.add(BOT, "n1:home:6", "dembaca", "n1:home:6", title="t", card={"decision": "Merge"})
+    (rec,) = [r for r in asks.records(BOT) if r[0] == "n1:home:6"]
+    assert rec[-1]["full"] is True and rec[-1]["decision"] == "Merge"

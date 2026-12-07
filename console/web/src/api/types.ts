@@ -238,6 +238,9 @@ export interface Ask {
   cardSha256?: string
   /** The record does not carry the ask's whole wording: answer it in the chat. */
   cut?: boolean
+  /** The texts are the ask's whole wording, from its full card (#667 part 2): a `cut` record
+   * does not stop the answer then. */
+  full?: boolean
   /** The console may answer it (RT-6.43 step 14): an ask over NATS, whole, open, of a
    * reachable agent whose release reads console answers. A hint; the server checks again. */
   consoleAnswer?: boolean

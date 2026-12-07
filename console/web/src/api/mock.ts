@@ -162,6 +162,20 @@ const asks = (): AskWire[] => [
     cardSha256: "88bb724091fefe5bc2877838b48c87cfd6594a0d371b6ca855bc9461f1806690",
     cut: false, consoleAnswer: true,
   },
+  {
+    // a long ask the record cut, whole from its full card (#667 part 2): answerable
+    id: "n1:web-app:2111", by: "agent-mac-ai-agent-6d2afc", home: "web-app",
+    kind: "approval", human: "dion",
+    need: "Approve the rollout plan for the login service?",
+    at: now() - 3 * minute, end: "open", forMe: true, mayAnswer: true, agentGone: false,
+    threadId: "n1:web-app:2111",
+    context: "The plan has six steps over two days.", recommendation: "Yes, as written.",
+    where: "web-app",
+    decision: "Roll out the login service in six steps. " + "Step detail. ".repeat(120),
+    answers: ["go", "no-go"], chosen: null,
+    cardSha256: "5a1f0c3e9b7d24680ace13579bdf02468ace13579bdf02468ace13579bdf0246",
+    cut: true, full: true, consoleAnswer: true,
+  },
 ]
 
 /** The short name a list shows (`display_name` on the wire); the mock
@@ -246,6 +260,13 @@ const threads: Record<string, Post[]> = {
       id: "n1:web-app:2105", rootId: null, author: "agent-mac-ai-agent-6d2afc",
       at: now() - 6 * minute,
       message: "🙋 **Turn plan B piece 6 on for web-app too?**\n\nAsked over NATS; the bridge's copy in Mattermost takes the answer.",
+    },
+  ],
+  "n1:web-app:2111": [
+    {
+      id: "n1:web-app:2111", rootId: null, author: "agent-mac-ai-agent-6d2afc",
+      at: now() - 3 * minute,
+      message: "🙋 **Approve the rollout plan for the login service?**\n\nAsked over NATS; the bridge's copy in Mattermost may show it cut, the console shows it whole.",
     },
   ],
 }

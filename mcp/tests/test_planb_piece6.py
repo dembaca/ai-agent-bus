@@ -427,7 +427,7 @@ async def test_against_a_real_server_the_ask_goes_out_and_a_persons_thumbs_up_co
         port._ids = {"home": WORK}
         card = a2a.attachment_props([("Decision", "merge it", False)], fallback="q", urgent=False, title="Merge?")
         ask_props = card | (a2a.props(kind=a2a.ASK) or {}) | {"ask_answers": ["go", "no-go"]}
-        with pytest.raises(NatsPortError, match="no fresh signal"):  # no bridge signal for piece 6 yet
+        with pytest.raises(NatsPortError, match="no fresh word"):  # no bridge signal for piece 6 yet
             await port.post("🙋 @dembaca", props=ask_props)
         now = int(time.time())
         await rig.admin.publish("presence.bridge.home.v1", json.dumps(
