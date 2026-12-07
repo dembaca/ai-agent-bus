@@ -1278,7 +1278,7 @@ class NatsPort:
         if self._fatal is not None:
             raise self._fatal
         if self._bus is None:
-            raise NatsPortError(f"the NATS home {', '.join(self._homes)} is not up yet "
+            raise NatsPortRefusal(f"the NATS home {', '.join(self._homes)} is not up yet "
                                 "(waiting for the login); nothing is sent over Mattermost instead")
         return self._bus
 
@@ -1380,7 +1380,7 @@ class NatsPort:
         if n in self._homes:
             return None
         if n in self._closed12:
-            raise NatsPortError(f"~{n} runs over NATS (plan B piece 12), but the channel record of "
+            raise NatsPortRefusal(f"~{n} runs over NATS (plan B piece 12), but the channel record of "
                                 "the login service holds no id for it: not reachable, nothing sent")
         return self._extra_ids().get(n)
 
@@ -1815,9 +1815,9 @@ class NatsPort:
         bus = self._live()
         got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC) if bus is not None else None
         if got is None:
-            raise NatsPortError(f"the channel record of the login service for ~{name} has not come")
+            raise NatsPortRefusal(f"the channel record of the login service for ~{name} has not come")
         if not got.get(name):
-            raise NatsPortError(f"the channel directory holds no Mattermost id for ~{name}")
+            raise NatsPortRefusal(f"the channel directory holds no Mattermost id for ~{name}")
         return got[name]
 
     async def resolve(self) -> dict[str, str]:
@@ -2186,7 +2186,7 @@ class NatsPort:
         """As nats_name without a request, for the synchronous members; raises
         while the homes are not resolved (nothing can tell then)."""
         if self._ids is None:
-            raise NatsPortError("the NATS homes are not resolved yet: nothing is sent")
+            raise NatsPortRefusal("the NATS homes are not resolved yet: nothing is sent")
         return next((n for n, cid in self._ids.items() if cid == channel_id), None)
 
     async def _home_or(self, channel_id: str | None) -> str:
@@ -2198,7 +2198,7 @@ class NatsPort:
         clear NatsPortError (a reply or reaction never crosses to another chat or channel)."""
         got = parse_post_id(value)
         if got is None:
-            raise NatsPortError(f"{what} must be a NATS post id (n1:{channel}:<n>) in the NATS home "
+            raise NatsPortRefusal(f"{what} must be a NATS post id (n1:{channel}:<n>) in the NATS home "
                                 f"~{channel}, not a Mattermost post: nothing sent")
         if got[0] != channel:
             raise NatsPortError(f"{what} is a post of ~{got[0]}, not of ~{channel}: nothing sent")
@@ -2258,7 +2258,7 @@ class NatsPort:
                 name = self._name_now(channel_id)
             except NatsPortError:
                 name = channel_id
-            raise NatsPortError(f"~{name} runs over NATS (plan B piece 8), but the bus is not "
+            raise NatsPortRefusal(f"~{name} runs over NATS (plan B piece 8), but the bus is not "
                                 "connected: nothing uploaded or fetched, no fallback to Mattermost")
         return token, bus
 
@@ -2307,11 +2307,11 @@ class NatsPort:
             if where != name:
                 name, cid = where, (self._ids or {})[where]
         if cid in self._closed_ids:
-            raise NatsPortError("this channel runs over NATS (plan B piece 12), but the channel record of "
+            raise NatsPortRefusal("this channel runs over NATS (plan B piece 12), but the channel record of "
                                 "the login service holds no id for it: not reachable, nothing sent")
         if name is None:
             if root_id and parse_post_id(root_id):
-                raise NatsPortError("a reply to a NATS post goes into its own NATS home, "
+                raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
                                     "not into another channel: nothing sent")
             return await self.inner.post(await self._for_mattermost(message), channel_id=channel_id,
                                          root_id=root_id, props=props, file_ids=file_ids)
@@ -2337,7 +2337,7 @@ class NatsPort:
         if file_ids or (kind == a2a.ASK and not asks_on):
             # For people (an ask for a human, files): Mattermost, as before.
             if root_id and parse_post_id(root_id):
-                raise NatsPortError("an ask or a post with files is for people and goes to Mattermost, "
+                raise NatsPortRefusal("an ask or a post with files is for people and goes to Mattermost, "
                                     "where it cannot be a reply to a NATS post: post it top-level "
                                     "(no root_id) in the home; nothing sent")
             # An ask (a home with piece 6 off) keeps its mention, as the server cleaned it.
@@ -2352,7 +2352,7 @@ class NatsPort:
             # NATS or not at all: a failure raises, nothing falls back to Mattermost. Only to a
             # bridge whose fresh signal says it posts asks in this home: else nobody sees it.
             if ASK_PIECE not in bus.bridge_pieces(name):
-                raise NatsPortError(
+                raise NatsPortRefusal(
                     f"asks in ~{name} go over NATS (plan B piece 6), but no fresh signal of the "
                     "bridge says it posts them there (the bridge is down, older, or its switch is "
                     "not read yet): nothing sent; ask again later, or ask in your terminal")
@@ -2375,22 +2375,22 @@ class NatsPort:
         Mattermost call."""
         bus = self._require()
         if FILES_PIECE not in bus.bridge_pieces(name):
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 f"files in ~{name} go over NATS (plan B piece 8), but no fresh signal of the bridge "
                 "says it attaches them there (the bridge is down, older, or its switch is not read "
                 "yet): nothing sent, the file ids stay yours; post again later")
         if kind in (a2a.ASK, a2a.REMINDER):
-            raise NatsPortError("an ask carries no files over NATS (plan B piece 8): ask without "
+            raise NatsPortRefusal("an ask carries no files over NATS (plan B piece 8): ask without "
                                 "them and post the files in the ask's thread; nothing sent")
         root: int | None = None
         mm_root: str | None = None
         if root_id and parse_post_id(root_id) is None:
             # A person's post: piece 7's people-reply route, with the files.
             if not _ID.fullmatch(root_id):
-                raise NatsPortError("a reply's root is neither a NATS post nor a Mattermost post id: "
+                raise NatsPortRefusal("a reply's root is neither a NATS post nor a Mattermost post id: "
                                     "nothing sent")
             if not self._piece7(name):
-                raise NatsPortError(
+                raise NatsPortRefusal(
                     f"a reply with files to a person's post in ~{name} goes over NATS (plan B piece 8), "
                     "which needs the replies to people's posts over NATS too (piece 7), off here: "
                     "post the files top-level; nothing sent")
@@ -2429,7 +2429,7 @@ class NatsPort:
         bridge checks the post is in that channel and makes every mention plain but a reminder's
         own (`ask_to`, piece 6's rule). No Mattermost call; a failure raises."""
         if not _ID.fullmatch(root_id):
-            raise NatsPortError("a reply's root is neither a NATS post nor a Mattermost post id: nothing sent")
+            raise NatsPortRefusal("a reply's root is neither a NATS post nor a Mattermost post id: nothing sent")
         bus = self._require()
         self._carries_replies(bus, name)
         wire = wire_props(props, self._s.props_prefix)
@@ -2443,7 +2443,7 @@ class NatsPort:
 
     def _carries_replies(self, bus: BusLike, name: str) -> None:
         if REPLY_PIECE not in bus.bridge_pieces(name):
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 f"replies and reactions to people's posts in ~{name} go over NATS (plan B piece 7), "
                 "but no fresh signal of the bridge says it posts them there (the bridge is down, "
                 "older, or its switch is not read yet): nothing sent; try again later")
@@ -2562,7 +2562,7 @@ class NatsPort:
             raise
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
-            raise NatsPortError("the bridge's answer to a DM names no Mattermost post")
+            raise NatsPortRefusal("the bridge's answer to a DM names no Mattermost post")
         return username
 
     async def _dm_recipient(self, bus: BusLike, to: str) -> str:
@@ -2643,7 +2643,7 @@ class NatsPort:
         got = parse_post_id(post_id)
         if got is None:
             if parse_dm_id(post_id) is not None:
-                raise NatsPortError("a reaction to a direct message is not carried over NATS yet: "
+                raise NatsPortRefusal("a reaction to a direct message is not carried over NATS yet: "
                                     "answer the agent with a DM (post_message to=); nothing sent")
             ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
@@ -2742,7 +2742,7 @@ class NatsPort:
 
     async def _react_mm(self, ch: str, post_id: str, emoji: str, remove: bool = False) -> None:
         if not _ID.fullmatch(post_id):
-            raise NatsPortError("a reaction's post is neither a NATS post nor a Mattermost post id: nothing sent")
+            raise NatsPortRefusal("a reaction's post is neither a NATS post nor a Mattermost post id: nothing sent")
         bus = self._require()
         self._carries_replies(bus, ch)
         await bus.react_mm(ch, post_id, emoji, remove=remove)
@@ -2753,19 +2753,19 @@ class NatsPort:
         got = parse_post_id(post_id)
         if got is None:
             if parse_dm_id(post_id) is not None:
-                raise NatsPortError("a reaction to a direct message is not carried over NATS yet: "
+                raise NatsPortRefusal("a reaction to a direct message is not carried over NATS yet: "
                                     "there is none to take off; nothing sent")
             ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
                 await self._react_mm(ch, post_id, emoji, remove=True)
                 return
-            raise NatsPortError("only a NATS post id (n1:<channel>:<n>) has a NATS reaction to remove")
+            raise NatsPortRefusal("only a NATS post id (n1:<channel>:<n>) has a NATS reaction to remove")
         self._home(got[0])
         await self._require().unreact(got[0], got[1], emoji)
 
     def _home(self, channel: str) -> None:
         if channel not in self._channels():
-            raise NatsPortError(f"~{channel} is no NATS home of this session: nothing sent")
+            raise NatsPortRefusal(f"~{channel} is no NATS home of this session: nothing sent")
 
     # --- receiving -----------------------------------------------------------------------
     async def _on_event(self, ev: Event) -> None:
@@ -5154,14 +5154,14 @@ class NatsPort:
         from . import requests
 
         if not self.permission_bridge():
-            raise NatsPortError("no fresh signal of the bridge says it relays permission prompts "
+            raise NatsPortRefusal("no fresh signal of the bridge says it relays permission prompts "
                                 f"in ~{self._s.home} (plan B piece 10): the prompt stays in the terminal")
         result = await requests.request(self._require(), "permission",  # type: ignore[arg-type]
                                         {"op": "prompt", "channel": self._s.home, "id": request_id,
                                          "to": anchor, "name": name, "text": for_people(text)})
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
-            raise NatsPortError("the bridge's answer to a permission prompt names no Mattermost post")
+            raise NatsPortRefusal("the bridge's answer to a permission prompt names no Mattermost post")
         return post
 
     async def permission_note(self, request_id: str, text: str, *, close: bool) -> None:
