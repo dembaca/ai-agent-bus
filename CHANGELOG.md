@@ -42,6 +42,14 @@ with "Show all asks".
 
 ### Fixed
 
+- **`bus_info` without a bot shows the home's records, and an agent that skipped `announce` is
+  reminded** (#672, #665). A session without a Mattermost bot, every session over NATS, now
+  shows `ask_mode`, `mandate`, `debug` and `mandate_holds` with their `why`, as one with a bot
+  does. `channel_ok` reminds a session that has not announced, `bus_info` shows `announced`,
+  and until an announce states one the presence card's `project` is the workspace's own
+  `owner/repo` from its git remote, so the console no longer files such an agent under
+  "no repo".
+
 - **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
   #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone
   but the human: no wake for the 👑, nor for the task thread's starter, and no stop-hook
