@@ -5,7 +5,7 @@ import { since } from "../clock"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
   NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessAndModel, harnessLabel, readableName, rowTokensToday,
-  stateClass, todayText, tokenCount, tokensToday,
+  stateClass, stateText, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
 import { CrownIcon, SearchIcon } from "./icons"
@@ -41,7 +41,7 @@ function StatusCell({ card, state, pill, waits }: { card: AgentCard; state: stri
   const bg = backgroundText(card)
   return (
     <div className="agents__status" title={[card.state, bg, waits ? "waits on you" : ""].filter(Boolean).join(" · ")}>
-      {pill && <span className={`pill pill--${state}`}>{card.state}</span>}
+      {pill && <span className={`pill pill--${state}`}>{stateText(card.state)}</span>}
       {bg && <span className="muted small">{bg}</span>}
       <span className="muted small">
         {card.lastPostAt ? <>last post {since(card.lastPostAt)}</>

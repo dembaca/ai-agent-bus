@@ -8,6 +8,12 @@ export function stateClass(state: string): string {
   return (AGENT_STATES as readonly string[]).includes(state) ? state : "other"
 }
 
+/** The state's words for people: `bus` is "on the bus" (reachable, in no turn), every
+ * other word as the server sends it. */
+export function stateText(state: string): string {
+  return state === "bus" ? "on the bus" : state
+}
+
 /** How a name shows: `text`, marked `shared` when not confirmed (#199); `id` the
  * technical name on the bus, for the title; `sub` the server's name beside a
  * readable name (#522), absent without one. */

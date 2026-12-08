@@ -427,7 +427,7 @@ const agentStats = (): AgentStatsRow[] => [
 // The groups and the panel's numbers (`GET /v1/groups`, #283): the real server counts them; the
 // mock does the same from its own cards, so the list shows the same shapes without a backend.
 const STATUS: Record<string, readonly string[]> = {
-  waiting: ["waiting"], working: ["working", "bus"], listening: ["listening", "online"],
+  waiting: ["waiting"], working: ["working"], listening: ["listening", "online", "bus"],
   idle: ["idle", "away", "silent"], offline: ["offline"],
 }
 const statusOf = (state: string): string =>

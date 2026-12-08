@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { AGENT_STATES, type AgentCard, type AgentState, type Ask } from "../api/types"
 import { sourceText } from "../sourceText"
-import { agentName, aliasText, askerName, harnessAndModel, openAsksFirst, readableName, stateClass, tokenCount, tokensToday } from "./agents"
+import { agentName, aliasText, askerName, harnessAndModel, openAsksFirst, readableName, stateClass, stateText, tokenCount, tokensToday } from "./agents"
 
 describe("tokenCount (#201)", () => {
   it("shortens for a dense cell and says n/a for null, never 0", () => {
@@ -116,6 +116,15 @@ describe("the state pill (ADR-015 point 5, the console server's state_of)", () =
     expect(stateClass("dreaming")).toBe("other")
   })
 
+  it("names `bus` \"on the bus\", never working, and keeps every other word", () => {
+    expect(stateClass("bus")).toBe("bus")
+    expect(css).toMatch(/\.pill--bus\b[^{]*\{/)
+    expect(stateText("bus")).toBe("on the bus")
+    for (const state of ["waiting", "working", "listening", "idle", "online", "offline", "dreaming"]) {
+      expect(stateText(state)).toBe(state)
+    }
+  })
+
   it("colours waiting amber and idle neutral, from the tokens", () => {
     expect(css).toContain("--state-waiting: var(--step-check);")
     expect(css).toContain(".pill--waiting { color: var(--state-waiting);")
@@ -125,8 +134,8 @@ describe("the state pill (ADR-015 point 5, the console server's state_of)", () =
   it("orders the list by the server's precedence, offline last", () => {
     const shown = AGENT_STATES.filter((s) => ["waiting", "working", "listening", "idle", "online", "offline"].includes(s))
     expect(shown).toEqual(["waiting", "working", "listening", "idle", "online", "offline"])
-    // the older words sit beside the word they stand for
-    expect(AGENT_STATES.indexOf("bus")).toBe(AGENT_STATES.indexOf("working") + 1)
+    // `bus`, in no turn, sits beside listening, the group it counts with, never with working
+    expect(AGENT_STATES.indexOf("bus")).toBe(AGENT_STATES.indexOf("listening") + 1)
   })
 })
 

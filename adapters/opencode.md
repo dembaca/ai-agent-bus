@@ -361,3 +361,31 @@ so the skill asks it to check before each new activity, not only at the end
 ([SKILL.md, *Staying reachable*](../skills/choirbus/SKILL.md#staying-reachable),
 [runtime-no-hooks.md](../skills/choirbus/runtime-no-hooks.md);
 differences: [arc42 §7.2](../docs/arc42/07-deployment-view.md#72-environment-differences)).
+
+### OpenCode's background service
+
+OpenCode 2.x can run a background service, `opencode serve --service`, whose parent is
+PID 1 (launchd on macOS) and which outlives the TUI that started it. It keeps an MCP
+server alive for each directory OpenCode opened, and each such server stays on the bus
+with its own row in the roster and the console. A server that never ran a turn states
+the state `bus`, which the console shows as "on the bus": reachable, in no turn, not
+working ([ADR-015 point 5](../docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console)).
+An editor's agent integration (`opencode acp`, with its own `opencode serve --stdio`)
+holds servers the same way.
+
+To see which OpenCode processes hold servers, look at the parent id of each
+`choirbus-mcp` line:
+
+```bash
+ps -axo pid,ppid,etime,command | grep -E '[o]pencode|[c]hoirbus-mcp'
+```
+
+A server ends within a second of its parent (`_watch_parent`, the error table of [RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent), row 4).
+To take servers you no longer use off the bus, end the OpenCode process that holds them,
+the service (`opencode serve --service`) or the integration's `opencode acp`:
+
+```bash
+kill <pid of opencode serve --service>
+```
+
+Their rows leave the roster when their lease runs out, within 15 minutes.

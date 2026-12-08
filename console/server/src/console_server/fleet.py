@@ -55,9 +55,11 @@ LAST_POST_SKEW_SEC = 300
 # (the record comes back confirmed) or its exp (a copied one 30 days, a moved one a day).
 NOTICE_MAX = 64  # records kept, the newest (the login service keeps 64 per owner)
 # The card's state word for each state word a presence states (natsbus.CARD_STATES, since
-# 0.105.0): `bus`, a turn spent on the bus, is work too. The agent's own claim, for display
-# only (ADR-015 point 5).
-SHOWN_STATE = {"working": "working", "bus": "working", "listening": "listening", "idle": "idle"}
+# 0.105.0). `bus` is its own word, shown as "on the bus": a server that renews its presence
+# while its session is in no turn, also one that never ran a turn (an OpenCode background
+# service keeps such servers alive after its window closed). The agent's own claim, for
+# display only (ADR-015 point 5).
+SHOWN_STATE = {"working": "working", "bus": "bus", "listening": "listening", "idle": "idle"}
 
 
 # The graph's person ids (#353): a keyed hash of the anchor token, the key made at the
@@ -299,7 +301,7 @@ class Fleet:
         `offline` at a bye or no fresh presence (PRESENCE_FRESH_SEC, 90 s);
         `waiting` while its fresh ask record holds an ask no trusted human answered
         yet (RT-6.43 step 6); else the state word its presence states (RT-6.37
-        step 6), `bus` shown as `working`; else, from an MCP server before 0.105.0
+        step 6), `bus` as its own word; else, from an MCP server before 0.105.0
         that states none, the presence's own `online`/`away`: nothing is guessed.
 
         Display only: the state word is the agent's own claim, never used here for
