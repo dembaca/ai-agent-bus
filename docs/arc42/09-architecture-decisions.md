@@ -9048,7 +9048,7 @@ and the hook tests on the new paths.
 
 ## ADR-020: No central role remote-controls another owner's agent
 
-**Status:** Proposed 2026-12-08. The rule itself is the owner's, decided as
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day. The rule itself is the owner's, decided as
 binding on 2026-12-06 (question 1 of the concept paper's section 7.8 in the
 [input record](../proposals/no-remote-control/zentrale-rechte.md)); the goal
 *no-remote-control* and the order of its designs were confirmed on 2026-12-08
@@ -9183,25 +9183,24 @@ anchors stay and have to be named, not denied.
   there:
   - Design 2, classes of actions by the owner's measure (protection of the host
     and privileged tools): the unit by which an approval needs a person's own
-    key and by which an owner's rules spare asks (ADR-021, proposed).
+    key and by which an owner's rules spare asks (ADR-021).
   - Design 3, approvals and invitations signed by a key the person holds (a
     passkey that certifies a session key; the experiment in the input record;
-    ADR-022, proposed):
+    ADR-022):
     takes vouching for a person's word away from the bridge, NATS and the
     chat, and, with Design 4b, where the host pins the person's key, from the
     login service and Keycloak too (a key the login service certified would
     keep it the central voucher, which the input record rejects in its section
     7.5); not from the console while it serves the page that signs.
   - Design 4a, a person's own homes in the console and the administrator's
-    limits (take away, halt, give an orphaned home an owner; ADR-023,
-    proposed).
+    limits (take away, halt, give an orphaned home an owner; ADR-023).
   - Design 4b, trusted people by invitation, accepted by passkey and confirmed
     at the agent's host: trust rests on a key the host pins, which closes the
-    administrator's rebinding (ADR-024, proposed).
+    administrator's rebinding (ADR-024).
   - Design 4c, the ask mode and the mandate set in the console, the bridge's
     state per home, and an unchangeable log of what administrators do (the log
     half of the input record's build task 8): a mandate's setter no longer
-    comes from the bridge alone (ADR-025, proposed).
+    comes from the bridge alone (ADR-025).
 - **The code paths need designs beyond these:** a host that checks a
   version's signature against a chain of keys, with protection against a
   downgrade (RISK-33, RISK-42); the switch "only the login service says who is
@@ -9210,7 +9209,7 @@ anchors stay and have to be named, not denied.
   describe them. So does the other half of its build task 8: a second
   administrator's consent (four eyes) for the administrator's acts and for
   the version pin. The goal does not plan the build tasks 5, 6 and 9 yet; four
-  eyes and the log are planned in ADR-025 (proposed).
+  eyes and the log are planned in ADR-025.
 - **It puts three of the owner's decisions up for a partial take-back** (the
   paper's section 7.5): that the bridge alone vouches for people over NATS, by
   its publish right with no signature per event (ADR-016's addition of
@@ -9234,7 +9233,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-021: The classes of what an agent asks a human for
 
-**Status:** Proposed 2026-12-08; Design 2 of the goal *no-remote-control*
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 2 of the goal *no-remote-control*
 (ADR-020, its consequences), in the order the owner confirmed (bus ask
 n1:ai-agent-bus-dev:12105). Nothing built. The classes follow the owner's
 measure of 2026-12-06 (the input record's
@@ -9418,7 +9417,7 @@ count beside it is data, so it stays in the input record's folder.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Proposed 2026-12-08; Design 3 of the goal *no-remote-control*
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 3 of the goal *no-remote-control*
 (ADR-020), built on the classes of ADR-021, whose cut the owner confirmed (bus
 ask n1:ai-agent-bus-dev:12141). Nothing built. It starts from the input
 record's section 7.4, rank 3, and its "middle way", which the owner called
@@ -9721,7 +9720,7 @@ the host is Design 4b's.
 
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
-**Status:** Proposed 2026-12-08; Design 4a of the goal *no-remote-control*
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 4a of the goal *no-remote-control*
 (ADR-020, its consequences), in the order the owner confirmed (bus ask
 n1:ai-agent-bus-dev:12105). Nothing built. It starts from ADR-020 point 4,
 which allows administering rooms only under two conditions, from the input
@@ -10085,7 +10084,7 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Proposed 2026-12-08; Design 4b of the goal *no-remote-control*
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 4b of the goal *no-remote-control*
 (ADR-020, its consequences). Nothing built. It refines the signed objects of
 ADR-022 point 6 (invitation, acceptance, confirmation, removal), uses ADR-021's
 `trust` action, and takes from ADR-023 that a home's owner invites nobody and
@@ -10522,7 +10521,7 @@ built.
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Proposed 2026-12-08; Design 4c, the last design of the goal
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 4c, the last design of the goal
 *no-remote-control* (ADR-020, its consequences). Nothing built. It builds on the
 classes of ADR-021, the signed objects and checks of ADR-022, the homes and
 administrator's acts of ADR-023 and the pins of ADR-024. It keeps apart two

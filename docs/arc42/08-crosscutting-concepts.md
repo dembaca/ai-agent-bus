@@ -78,16 +78,16 @@ holds today and where it does not; it designs no remedy. Checked against the
 code of the 0.111.0 release branch. The rule itself, what it forbids and
 allows and how a deviation is kept, is
 [ADR-020](09-architecture-decisions.md#adr-020-no-central-role-remote-controls-another-owners-agent)
-(proposed); this section is its record. What a home's owner and an
+(accepted); this section is its record. What a home's owner and an
 administrator may do to a home once Design 4a is built is
 [ADR-023](09-architecture-decisions.md#adr-023-a-persons-own-homes-and-what-an-administrator-may-do-to-a-home)
-(proposed). How a person becomes trusted on a host by a key pinned there, and
+(accepted). How a person becomes trusted on a host by a key pinned there, and
 what that closes, is
 [ADR-024](09-architecture-decisions.md#adr-024-trusted-people-by-invitation-pinned-at-the-agents-host)
-(proposed); how mandates, standing rules and the ask mode are set by a
+(accepted); how mandates, standing rules and the ask mode are set by a
 person's key, and the log and four eyes, is
 [ADR-025](09-architecture-decisions.md#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes)
-(proposed).
+(accepted).
 
 A task or an approval is an event the agent's MCP server marks
 `from_trusted_human` (with an ask of its own open, within 24 h, an approval) or
