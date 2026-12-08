@@ -30,6 +30,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
 | ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Decided 2026-12-07 by the owner (go on #673), built for 0.113.0 | #673, #356 |
+| ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Proposed 2026-12-08; the rule itself decided as binding by the owner on 2026-12-06; nothing built | no-remote-control |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -9037,3 +9038,173 @@ working directory, where it may now find a repository's own `bin/` file of that 
 `mattermost-ai-agent-bus-mcp` go in the same release (#356). The hooks are a trust
 boundary (RT-6.17), so the move took the full way: this note, a review by a strong model,
 and the hook tests on the new paths.
+
+## ADR-020: No central role remote-controls another owner's agent
+
+**Status:** Proposed 2026-12-08. The rule itself is the owner's, decided as
+binding on 2026-12-06 (question 1 of the concept paper's section 7.8 in the
+[input record](../proposals/no-remote-control/zentrale-rechte.md)); the goal
+*no-remote-control* and the order of its designs were confirmed on 2026-12-08
+(bus ask n1:ai-agent-bus-dev:12105). What this note proposes is the rule's
+wording, what it forbids and allows, and how a deviation from it is kept. It
+designs no measure; nothing is built.
+
+**Context:** ADR-001 makes authority come from trust, not from a role or a
+channel, so the crown routes but never authorises, and a mandate gives the
+crown tasks, never approvals (ADR-006). Nothing says the same of the central
+services and their operators. The inventory of central
+rights ([Section 8.2](08-crosscutting-concepts.md#82-central-rights)), checked
+against the code of 0.111.0 and kept current since, shows that most of them
+can make another owner's agent take a task or an approval, or run code on its
+host: every service that decides who a person is decides it for every owner's
+agents, since neither the login service's attestation nor a person's event
+carries a signature the host checks; a console process answers asks as the
+people logged in there; and the console, the package registry and the source
+repository each pick code that hosts run. The owner's reason for the rule: a
+bus with the rights of a botnet's command server would not be accepted in the
+security-sensitive settings it is mostly used in. The owner's limit on it: the
+protection must not make running agents depend on constant approvals.
+
+The concept paper's first draft asked for "no central right" at all. Its
+reviewers showed that this cannot be met (the paper's section 7.1, the
+[review reports](../proposals/no-remote-control/pruefberichte.md)): some
+anchors stay and have to be named, not denied.
+
+**Decision:**
+
+1. **The rule.** No central role can make an agent of another owner
+   - take a word as a task or an approval: decide whose word that agent's MCP
+     server marks `from_trusted_human` or `mandated` (RT-6.16, RT-6.26), or
+     which answer approves its ask or its permission prompt (RT-6.11,
+     RT-6.13); or
+   - run code on that owner's host: decide which commit the host installs or
+     starts, or let a tool call through by a verdict on a permission prompt.
+
+2. **Central roles** are those that act for more than one owner: the
+   administrator, a home's owner, the crown, and the operators of the login
+   service, NATS, the bridge, the console, Keycloak, the chat and the package
+   registry, and the writers of the source repository (the roles of Section
+   8.2's table). "Another owner's agent" is an agent whose owner is not the
+   role's holder. An owner who runs a service for their own agents only is not
+   covered: no one else's agent depends on it.
+
+3. **What the rule forbids:**
+   - a right in a central service whose use changes whose word another owner's
+     agent takes: binding a name to another identity, switching where a host's
+     trust comes from, vouching for a person's event with nothing the host can
+     check itself;
+   - a central service choosing the code another owner's host runs, unless the
+     host checks it against a key its owner pinned or takes it by its own
+     person's step;
+   - a new function that adds such a path. Every change is measured against
+     the rule: a change that adds a path to Section 8.2's table brings the
+     path's closing with it, or it is not made.
+
+4. **What the rule allows:**
+   - **Refusing and delivering.** A central service may refuse a credential,
+     lock an identity out (the brake, RISK-28), stop delivery or drop a home's
+     members. That is an outage, not control. The exception is a withheld
+     revocation: when a service holds back a person's word that takes
+     something away, that is a security case, and the designs treat it as one.
+   - **Administering rooms and delivery.** Creating homes, binding bridges,
+     giving an orphaned home an owner, choosing a version among the signed
+     ones. Assigning stays harmless only while two things hold: a home's owner
+     has no right to give tasks to another owner's agents (true today, Section
+     8.2), and whom an agent trusts rests on something its host pins, not on a
+     name a central index maps.
+   - **Carrying.** A service may carry words and code that the host checks
+     itself: a signature by a key the host pinned, a fingerprint its person
+     confirmed.
+   - **Requests and the owner's own choices.** A post by the crown or by
+     another owner's agent stays a request the receiver may take up
+     (`foreign`, RT-6.16). The owner's own choices at their own host stay
+     theirs: whom it trusts, which other owner's agents count as peers
+     (`owners.py`), a mandate its own trusted human set, a version its own
+     person installs.
+
+5. **The anchors that stay, named.** These are trusted on purpose, not
+   deviations:
+   - **The maker who signs the releases**, once hosts check that signature;
+   - **the console's address**, with its DNS name and TLS certificate, where a
+     person's key is bound to it;
+   - **the service that syncs a person's keys**, where people use synced keys.
+
+   Out of the rule's scope, since they are no central role: the language
+   model, which can follow an ordinary message (the sandbox and the harness's
+   own prompts stand against that), and the host itself, whose sessions share
+   the plugin's code (RISK-37).
+
+6. **Where it is broken today** (Section 8.2, the record of this note):
+
+   | Role | Task or approval | Code on the host | The path |
+   |------|------------------|------------------|----------|
+   | Administrator | yes | yes | Rebinds the name in a host's trust list to another identity, and switches whether only the login service says who is trusted (plan B piece 4) and whether permission prompts go over the bridge |
+   | Operator of the login service | yes | yes | The attestation is unsigned and only this service writes it: it names any anchor as a host's trusted human (RISK-09, RISK-15) |
+   | Operator of NATS | yes | yes | Publishes on every subject hosts read, as the login service and the bridge together |
+   | Operator of the bridge | yes | yes | Vouches alone for people's posts and reactions under the anchor it chooses (RISK-21), writes a mandate's setter, carries permission verdicts (RISK-36) |
+   | Operator of the console | yes | yes | Answers asks as the people logged in there (since 0.111.0, RISK-12); sets the pin and the keys that check it for Claude Code hosts that install from its marketplace (RISK-33); a person who accepts a new address and fingerprint from it follows the login service and bridge they name (RISK-41) |
+   | Operator of Keycloak | yes | yes | Makes and impersonates identities and fills the administrators' and approvers' groups |
+   | Operator of the chat | yes | yes | Acts as any account; the bridge carries it under the account's anchor |
+   | Operator of the package registry | indirectly | yes | Publishes the packages OpenCode and pi hosts install, unchecked (RISK-42) |
+   | Writers of the source repository | indirectly | yes | Claude Code hosts follow the default branch unchecked; the publish workflow ships the packages (RISK-42) |
+   | A home's owner | no | no | Membership makes no one trusted |
+   | The crown | no | no | Its posts are a request to another owner's agent; a mandate counts only from the receiver's own trusted human |
+
+   Each "yes" is a **known deviation**: not accepted, kept in the risk register
+   with a plan until a design closes it. Section 8.2 stays the current record;
+   a change to a path changes its table and the risk in the same PR.
+
+**Alternatives:**
+
+- **No central right at all** (the paper's first draft): cannot be met, since
+  the anchors under point 5 stay.
+- **The rule as a direction without a deadline:** the deviations would be
+  named but not planned, and towards customers only "we are working on it"
+  could be said. Rejected by the owner's answer "ja, verbindlich" on 2026-12-06.
+- **Organisational protection only:** the customer runs every central service
+  itself. Rejected: it makes the operators' honesty the protection, which is
+  what the owner's rule rules out.
+
+**Consequences:**
+
+- **The measures are the next designs** of the goal, named here, designed
+  there:
+  - Design 2, classes of actions by the owner's measure (protection of the host
+    and privileged tools): the unit by which an approval needs a person's own
+    key and by which an owner's rules spare asks.
+  - Design 3, approvals and invitations signed by a key the person holds (a
+    passkey that certifies a session key; the experiment in the input record):
+    takes vouching for a person away from the login service, the bridge, NATS,
+    the chat and Keycloak; not from the console while it serves the page that
+    signs.
+  - Design 4a, a person's own homes in the console and the administrator's
+    limits (take away, halt, give an orphaned home an owner).
+  - Design 4b, trusted people by invitation, accepted by passkey and confirmed
+    at the agent's host: trust rests on a key the host pins, which closes the
+    administrator's rebinding.
+  - Design 4c, the ask mode and the mandate set in the console, the bridge's
+    state per home, and an unchangeable log of what administrators do: a
+    mandate's setter no longer comes from the bridge alone.
+- **The code paths need designs beyond these:** a host that checks a
+  version's signature against a chain of keys, with protection against a
+  downgrade (RISK-33, RISK-42); the switch "only the login service says who is
+  trusted" only with the owner's host's consent; the settings outside the
+  fingerprint under it (RISK-41). The input record's build tasks 5, 6, 8 and 9
+  describe them; the goal does not plan them yet.
+- **It partly takes back three of the owner's decisions** (the paper's section
+  7.5): that the bridge alone vouches for people over NATS (ADR-014's plan B),
+  that over NATS only the login service says who is trusted (plan B piece 4),
+  and that a release's signature is checked only where the administrator pins
+  it (ADR-015's addition of 2026-12-03). Each is taken back by the design that
+  replaces it, on the owner's decision there; until then it stands, as a known
+  deviation.
+- **The console's answers** (since 0.111.0) are a known deviation until a key
+  the person holds covers them (Design 3).
+- **What counts as proof:** this rule with Section 8.2 as the start of a
+  written threat model; a penetration test the owner commissions; signed
+  releases with their provenance; and per central right a test that tries to
+  make another owner's agent take a task, an approval or code with that right
+  in hand, and fails — protection against a relapse, not the proof itself.
+- **Cost:** more is decided at the host: pinning a person's key, confirming an
+  invitation, a step for a new version. The anchors under point 5 are named in
+  the docs instead of being implied.

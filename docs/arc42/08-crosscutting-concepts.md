@@ -75,7 +75,10 @@ threat model and the record for the owner's goal that no service in an
 operator's hand may decide whose word another owner's agent takes as a task or
 an approval, or which code runs on another owner's host. It says where that
 holds today and where it does not; it designs no remedy. Checked against the
-code of the 0.111.0 release branch.
+code of the 0.111.0 release branch. The rule itself, what it forbids and
+allows and how a deviation is kept, is
+[ADR-020](09-architecture-decisions.md#adr-020-no-central-role-remote-controls-another-owners-agent)
+(proposed); this section is its record.
 
 A task or an approval is an event the agent's MCP server marks
 `from_trusted_human` (with an ask of its own open, within 24 h, an approval) or
