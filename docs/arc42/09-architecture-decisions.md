@@ -34,6 +34,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Proposed 2026-12-08; nothing built | no-remote-control, #318 |
+| ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner pins their own passkey at each host with a one-time code; the agent's owner signs an invitation, the person accepts with their own key and a code passed outside the bus, and the owner confirms at the host; on a pinned host the pins alone say who is trusted; terms of at most 90 days, removal at once, the console stays the named anchor | Proposed 2026-12-08; nothing built | no-remote-control |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -9195,7 +9196,7 @@ anchors stay and have to be named, not denied.
     proposed).
   - Design 4b, trusted people by invitation, accepted by passkey and confirmed
     at the agent's host: trust rests on a key the host pins, which closes the
-    administrator's rebinding.
+    administrator's rebinding (ADR-024, proposed).
   - Design 4c, the ask mode and the mandate set in the console, the bridge's
     state per home, and an unchangeable log of what administrators do (the log
     half of the input record's build task 8): a mandate's setter no longer
@@ -9676,7 +9677,7 @@ the host is Design 4b's.
 - **Design 4a, a person's own homes and the administrator's limits**
   (ADR-023): the certificate's `homes`, and that an administrator's act signs
   nothing for a person.
-- **Design 4b, trusted people by invitation:**
+- **Design 4b, trusted people by invitation** (ADR-024):
   - the invitation, acceptance and removal objects;
   - what the host pins and where;
   - how a key reaches the host, which this design depends on for the login
@@ -10007,7 +10008,7 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
 
 **What Designs 4b and 4c take from this:**
 
-- **Design 4b, trusted people by invitation:**
+- **Design 4b, trusted people by invitation** (ADR-024):
   - an invitation that names homes names them by a name never given twice
     (point 5);
   - a home's owner is not the inviting owner: an invitation comes from the
@@ -10079,3 +10080,342 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
 - **The account index and the plan B switches stay deviations** (point 7), and
   ADR-020's table keeps its administrator row as "yes" until Design 4b and the
   build task 6 close them.
+
+## ADR-024: Trusted people by invitation, pinned at the agent's host
+
+**Status:** Proposed 2026-12-08; Design 4b of the goal *no-remote-control*
+(ADR-020, its consequences). Nothing built. It refines the signed objects of
+ADR-022 point 6 (invitation, acceptance, confirmation, removal), uses ADR-021's
+`trust` action, and takes from ADR-023 that a home's owner invites nobody and
+that a home's name is never given twice. It starts from the input record's
+section 7.4, rank 4 ("Selten, am Rechner des Agenten": the first login, pinning
+a trusted person's key, a new key after a loss) and its open question there: if
+the console delivers the key, the console decides again
+([input record](../proposals/no-remote-control/zentrale-rechte.md)). It designs
+how a person's key reaches a host and is pinned there, and what follows from a
+pin for the deviations ADR-020 and ADR-023 leave to this design. The console's
+pages for it, the log and the standing rule are Design 4c's; nothing here is
+built.
+
+**Context:**
+
+- **Today a host trusts names.** `CB_TRUSTED_HUMANS` lists chat usernames
+  (RT-6.8). Over NATS the login service resolves them through the account index
+  to anchors and attests the result (RT-6.41), and with plan B piece 4 on only
+  its attestation says who is trusted.
+  - An administrator can rebind a name in the account index (RT-6.40 step 9) or
+    confirm a password account's claim of it (step 7). Either makes the name in
+    a host's list stand for another identity: ADR-020's table, its first row,
+    and ADR-023 point 7.
+  - The login service's operator can attest any anchor as trusted, and
+    Keycloak's can make and impersonate identities (ADR-020's table).
+- **ADR-022 takes the vouching for a person's approval from the bridge, NATS
+  and the chat**, by a signature the host checks against a key it pinned. It
+  takes it from the login service and Keycloak only if the key reaches the host
+  by a step of its own: a key the login service certified, or one that arrives
+  under a Keycloak login alone, leaves them the voucher.
+- **The console stays an anchor while it serves the page that signs** (ADR-020
+  point 5, ADR-022's limits). It shows one thing and can have another signed.
+  Any key that comes to a host through the console's page could be the
+  console's own. No check at the host tells them apart without a second display
+  the console does not serve; the input record's reviewers found a comparison of
+  key fingerprints by people fails for three in four (section 7.5).
+- **The owner's limit is that the bus must not need constant attention.** Trust
+  changes are rare: a person joins a team, gets a new device, leaves. The input
+  record puts them at the host for that reason.
+
+**Decision:**
+
+1. **What a host trusts once it pins.**
+   - **A pin** is one person on this host:
+     - the person's anchor, and the name shown, which is display only;
+     - one to eight keys, each with its credential id, public key, algorithm
+       and a device label the person chose;
+     - the classes the person may answer (ADR-021: `approach`, `effect`,
+       `host`);
+     - the scope: the host's agents (by NATS name) or homes (by name, never
+       given twice, ADR-023 point 5) it covers;
+     - the term's end, and the digest of the invitation it came from.
+   - **The owner's own pin** is the host's responsible human (RT-6.8): all
+     classes, all of the host's agents, no term, made by point 3.
+   - **On a host with a pin, the pins alone say who is trusted.** Neither
+     `CB_TRUSTED_HUMANS` nor the login service's attestation adds a person
+     there, or moves a trusted anchor to another. An event is `from_trusted_human`
+     when the anchor it carries is pinned, for the classes and scope its pin
+     names. The rule of ADR-022 point 5 holds as it is: unsigned `effect` and
+     `host` approvals approve nothing there, from anyone.
+   - **A host without a pin** stays as it is today, a known deviation
+     (point 9).
+
+2. **Where the pins lie, and who writes them.**
+   - In one file of the host's own settings, `trust.json`, outside what the
+     agent can write or run. Under corral it lies on the host's side and is
+     mounted read-only in the sandbox, where the MCP server reads it.
+   - Only the host's trust command writes it, `choirbus-trust`. The person runs
+     it in their own shell; under corral it runs on the host's side, never in
+     the sandbox.
+   - The MCP server reads the file at start and on change. A file it cannot
+     read or decode leaves nobody trusted but the terminal: it fails closed,
+     never back to names.
+   - **Without a sandbox** the agent runs as the person and could write the file
+     or run the command. Then only the harness's permission prompt (RT-6.13)
+     stands between, the case ADR-020 point 5 leaves out of scope (the host
+     itself).
+
+3. **The owner's first key: the first login, at the host.**
+   1. The owner runs `choirbus-trust init` at the host. It prints the console's
+      address and a one-time code of 10 characters, valid for 10 minutes.
+   2. In the console the owner enters the code and makes a passkey gesture. The
+      page signs an `owner-key` object with it: the owner's anchor, the host key's
+      id, the SHA-256 of the code, the public key, credential id, algorithm and
+      device label, the relying party id and origin, `iat`, `exp` at most
+      10 minutes later, and `nonce`.
+   3. The console hands it to the waiting host, on a subject only the person's
+      console login publishes, as for answers (ADR-022 point 4), or the owner
+      pastes it into the terminal.
+   4. The host checks:
+      - the format;
+      - the assertion, by ADR-022 point 5's rules for the pinned origin and
+        relying party id;
+      - the code's digest;
+      - the time;
+      - that the anchor is the one its own login runs as.
+
+      It shows what it would pin, and pins it when the owner says yes in the
+      terminal.
+   - **The code keeps the login service and Keycloak out.** An impersonated
+     console login does not have it, and neither service sees it.
+   - **Once per host.** A host the owner does not run themselves, such as a
+     cloud container built anew for each session, takes `trust.json` from its
+     environment's configuration, whose provider is then that host's anchor
+     (ADR-020 point 5's kind). That is named, not designed.
+
+4. **Inviting a person: invitation, acceptance, confirmation.**
+   1. **The invitation** (`kind: "invitation"`). In the console the agent's
+      owner names:
+      - the person, by anchor;
+      - the agents or homes;
+      - the classes;
+      - the term's end, `until`, at most 90 days after `iat` (default 30).
+
+      It also holds `exp`, at most 7 days, by which an acceptance must
+      arrive, and the SHA-256 of an invitation code. The owner signs it with a
+      fresh gesture: it is class `host`, action `trust` (ADR-021). The owner's
+      browser makes the code and shows it once. The owner gives it to the
+      person outside the bus: in person, by phone, by any channel that none of
+      the bus's operators runs.
+   2. **The acceptance** (`kind: "acceptance"`). The person enters the code in
+      the console and signs, with a fresh gesture of the key they accept with:
+      - the invitation's digest and the code;
+      - the public key, credential id, algorithm and device label;
+      - `iat`, `exp` and `nonce`.
+
+      The signature by the accepted key itself proves the person holds it.
+   3. **The host checks both:**
+      - the invitation is signed by a pinned key of its own responsible human,
+        with a fresh gesture;
+      - its agents are this host's, or its homes are homes of this host's
+        agents;
+      - the acceptance matches the invitation's digest, and its code the
+        invitation's code digest;
+      - both are in time;
+      - neither is older than a removal of that person (point 7).
+
+      It then holds the pin as **pending**. `bus_info` and the home's banner
+      say so, and the terminal shows it at its next start.
+   4. **The confirmation** is the owner's step at the host:
+      - `choirbus-trust` lists what is pending, read by the host from the signed
+        objects, never from the console's words: the person, the device label,
+        the classes, the scope and the term;
+      - the owner's yes writes the pin.
+
+      The step is there because the console shows one thing and can have
+      another signed: here the owner sees what was really signed, at a place
+      no central service serves.
+   - **One invitation for several hosts.** An invitation that names homes
+     covers every host of the owner with agents in them. Each host checks it
+     and confirms it on its own; the person accepts once.
+   - **Only the agent's owner invites** (ADR-022 point 6). A home's owner
+     invites nobody, and a handover or a new owner of a home carries no
+     invitation (ADR-023 point 1).
+
+5. **Several devices, a lost key, a new one.**
+   - **One acceptance pins one key.** A synced passkey covers the devices of
+     one sync service: they share the key, and the sync service is an anchor
+     (ADR-020 point 5).
+   - **Another device** (`kind: "key-added"`): the person signs, with a fresh
+     gesture of a key pinned for them, the new key's public key, credential id
+     and label. The new key signs the same object as its proof of possession.
+     The host holds it as pending, and the owner confirms it at the host like
+     an acceptance. A new key never pins without that step: the console could
+     have had the person sign it while showing something else.
+   - **A lost key** (`kind: "key-removed"`): another pinned key of the person
+     removes it, with a fresh gesture. The host acts at once and needs no
+     confirmation, since it only takes away. The owner can remove it at the
+     terminal too, or by a removal (point 7).
+   - **No key left:** the owner invites the person again; it is a new
+     invitation, code and confirmation.
+   - **The owner's own key lost:** at the terminal `choirbus-trust` removes it,
+     and point 3 pins a new one. Until then the owner approves at the
+     terminal only.
+
+6. **A term, and renewing it.**
+   - A pin ends at its `until`. The host warns in `bus_info` and the banner
+     from 7 days before.
+   - **The renewal** (`kind: "renewal"`): the owner signs with a fresh gesture.
+     - It names the pins it extends, several in one gesture if the owner
+       wishes, and a new `until` at most 90 days after its `iat`.
+     - It adds no key, class or scope, so it needs no confirmation at the
+       host.
+     - A wider grant is a new invitation.
+   - A pin that ran out stays in the file as ended, so a later renewal can name
+     it. It trusts nobody.
+
+7. **Removal acts at once.**
+   - **Three ways:**
+     - the owner's removal (`kind: "removal"`, a fresh gesture, class `host`,
+       action `trust`), of a person or of one key;
+     - the person's own withdrawal (`kind: "withdrawal"`, a fresh gesture of
+       any key pinned for them);
+     - the owner at the terminal, which needs no console at all.
+   - **On receipt the host acts:**
+     - it drops the pin or the key;
+     - it refuses from that moment every approval they sign, and every session
+       key their passkey certified;
+     - it notes the removal's `iat` for that anchor.
+   - **No replay of an old grant.** Any invitation, acceptance, `key-added` or
+     renewal for that person with an earlier `iat` is refused afterwards, so a
+     removal that arrives before an older grant is not undone by it.
+
+8. **What a withheld or delayed object means** (ADR-020 point 4).
+
+   | Held back or late | What it costs | Bound |
+   |---|---|---|
+   | An invitation, an acceptance, a `key-added` | Nothing is granted: an outage | It expires with its `exp` (7 days for an invitation, 10 minutes for the rest) and is refused after |
+   | A renewal | The pin runs out: an outage | — |
+   | A removal, a withdrawal, a `key-removed` | A person or key the owner took away still counts: **a security case** | The pin's term (at most 90 days), a session key's life (8 hours), and the terminal, which acts without any central service |
+   | Objects in another order | None | A removal's `iat` refuses every older grant (point 7) |
+
+   - **A person who leaves** reaches the hosts faster than the term. Locking
+     their identity out (the brake, RISK-28) stops every signed answer they
+     could deliver, since only their console login publishes it (ADR-022
+     point 4). That is a refusal, which ADR-020 point 4 allows. The owners of
+     the hosts that pinned them remove the pins; the term ends the rest.
+   - **No list of revocations**, as in ADR-022: a host could not tell a list
+     held back from an empty one.
+   - **An administrator removes no pin.** A host pins no administrator's key.
+     A central removal would be a central right over whom a host trusts, the
+     path ADR-020 forbids. The lockout covers the need.
+
+9. **What this closes, what it bounds, and what is left.**
+   - **The account index and password claims** (ADR-020 point 4, ADR-023
+     point 7):
+     - **Closed** on a pinned host, for trust and approvals. A rebound name or a
+       confirmed claim no longer makes anyone trusted there, since the pins
+       name anchors, not names. It approves nothing of class `effect` or
+       `host`, which need a pinned key.
+     - **Bounded, not closed**, for the words of class `approach`. A person's
+       post still carries the anchor the bridge maps its chat account to,
+       through the account index (RT-6.41 step 2, RT-6.42). So an
+       administrator who rebinds a chat account can still have its posts count
+       as a pinned person's: tasks, answers to questions, and the wake. No
+       `effect` or `host` action follows from them without a signature. This
+       stays a known deviation until a design signs a person's tasks with the
+       session key, which the goal does not plan yet.
+     - **Unchanged on a host without a pin**, until its owner pins. The build
+       makes point 3 part of a new host's first login, and `bus_info` warns on
+       a host with none.
+   - **The login service and Keycloak:**
+     - on a pinned host neither names a trusted person, nor a key, nor the
+       owner;
+     - the attestation's trusted list (plan B piece 4) is not read for trust
+       there;
+     - an impersonated login lacks the codes of points 3 and 4.
+
+     Their rows in ADR-020's table become "no" for approvals of class `effect`
+     and `host` on such hosts. What a chat account's mapping still carries is
+     the bullet before.
+   - **The console, named and not closed:**
+     - it serves the pages that make and sign each key;
+     - a console that substitutes its own key for an invitee's when the person
+       accepts gets that key pinned, if the owner confirms. The confirmation
+       shows the person, device and grant, not whose key it truly is.
+
+     The code given outside the bus keeps out everyone else, the console's
+     operator excepted. Against the console itself only a second display
+     helps, which ADR-022 puts later.
+   - **Section 8.2 changes with the build, not before:** this ADR changes no
+     code.
+
+**What Design 4c and the build take from this (named, not designed):**
+
+- **Design 4c:**
+  - the standing rule and the mandate as records signed by the owner's key
+    pinned under point 3, checked like approvals;
+  - the console's view of each person's invitations, pending pins and terms,
+    from the signed objects alone;
+  - the lockout of a person who leaves, in the administrators' log, with a
+    notice to the owners whose hosts pinned them.
+- **The build:**
+  - the eight object kinds of points 3 to 7 (`owner-key`, `invitation`,
+    `acceptance`, `key-added`, `key-removed`, `renewal`, `removal`,
+    `withdrawal`), encoded by ADR-022 point 3, with test vectors in its shared
+    file;
+  - `choirbus-trust` (`init`, `list`, `confirm`, `remove`) on the host's side,
+    `trust.json`, and the MCP server's read of it, which fails closed;
+  - the console's pages to invite, accept, add a key, renew and remove;
+  - the carrier: one subject per host that only a person's console login
+    publishes on;
+  - `bus_info`'s pins, pending pins, terms and the warning on an unpinned
+    host, and point 3 in a new host's first login;
+  - the changes to Section 8.2 and the risk register, with the code;
+  - a test per right, as ADR-020 asks: with the rights of an administrator, the
+    login service or Keycloak in hand, try to get a person trusted or a key
+    pinned on another owner's host, and fail.
+
+**Alternatives:**
+
+- **Trust lists in the console, confirmed at the host by name** (issue #192,
+  section 4). Rejected as it stands: a name is what the account index rebinds.
+  The input record accepts it only where the confirmation pins a key (section
+  7.4), which point 4 does.
+- **The console delivers the key and the host pins it without a step.**
+  Rejected: the console would decide whom every host trusts, the input
+  record's open question.
+- **Short-lived certificates from the login service.** Rejected in the input
+  record's section 7.5 and in ADR-022: the login service would stay the place
+  everyone trusts.
+- **People compare key fingerprints at the confirmation.** Not proposed:
+  three in four fail at it, and the console serves both displays.
+- **The owner confirms by passkey from the console** instead of at the host.
+  Rejected: the console shows one thing and can have another signed. The
+  confirmation is the one step that must be the host's own. Cost: the owner
+  is at each host when a key enters it.
+- **A pin without a term.** Rejected: a removal held back would never be
+  bounded.
+- **A central removal of a person on every host.** Rejected: hosts would pin
+  an administrator's key, which is a trust path. The lockout does it as a
+  refusal.
+- **A new device by the person's own key alone,** without the owner's step.
+  Rejected: a console could have the person sign a key of its own while
+  showing something else, and keep it for the whole term.
+
+**Consequences:**
+
+- **Trust on a pinned host follows keys, not names.** `CB_TRUSTED_HUMANS`
+  and the login service's attestation speak only for hosts without a pin.
+- **Cost:**
+  - the owner at each host once for the first pin, and again for each new
+    person or key;
+  - a code passed outside the bus per invitation;
+  - a gesture per renewal, which may cover several pins, about monthly at the
+    default term.
+- **A withheld removal costs at most the term,** 90 days at most and 30 by
+  default, unless the owner removes at the terminal.
+- **The administrator's row of ADR-020's table** narrows with the build to the
+  words of class `approach`. The rows of the login service and Keycloak narrow
+  alike. The console's stays: it is the named anchor.
+- **A cloud container** takes its pins from its environment's configuration,
+  and its provider becomes that host's anchor.
+- **A host without a sandbox** keeps its pins only as safe as its own files
+  (ADR-020 point 5).

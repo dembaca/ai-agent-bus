@@ -81,6 +81,9 @@ allows and how a deviation is kept, is
 (proposed); this section is its record. What a home's owner and an
 administrator may do to a home once Design 4a is built is
 [ADR-023](09-architecture-decisions.md#adr-023-a-persons-own-homes-and-what-an-administrator-may-do-to-a-home)
+(proposed). How a person becomes trusted on a host by a key pinned there, and
+what that closes, is
+[ADR-024](09-architecture-decisions.md#adr-024-trusted-people-by-invitation-pinned-at-the-agents-host)
 (proposed).
 
 A task or an approval is an event the agent's MCP server marks
