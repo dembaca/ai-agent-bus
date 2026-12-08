@@ -48,6 +48,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
+	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
@@ -270,6 +271,7 @@ func text(s string, max int) (string, error) {
 	if strings.TrimSpace(s) == "" {
 		return "", errors.New("text is empty")
 	}
+	s = linkguard.Guard(s) // RT-6.15 step 4 (#627): what is posted is what is bounded
 	if utf8.RuneCountInString(s) > max {
 		return "", fmt.Errorf("text is longer than %d characters", max)
 	}

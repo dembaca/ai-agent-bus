@@ -313,8 +313,11 @@ describe("answering from the console (RT-6.43 step 14)", () => {
       { ...here, cardSha256: undefined }, { ...here, cardSha256: "short" },
       { ...here, end: "answered" as const }, { ...here, end: "expired" as const },
       { ...here, forMe: false, mayAnswer: false }, { ...here, forMe: null, mayAnswer: null },
-      { ...here, cut: true },
+      { ...here, cut: true }, { ...here, cut: true, full: false },
     ]) expect(canAnswer(not)).toBe(false)
+    // a cut record, but the whole wording read from its full card (#667 part 2)
+    expect(canAnswer({ ...here, cut: true, full: true })).toBe(true)
+    expect(whyNotHere({ ...here, consoleAnswer: false, cut: true, full: true })).not.toContain("whole wording")
   })
 
   it("says where to answer instead, by the reason", () => {

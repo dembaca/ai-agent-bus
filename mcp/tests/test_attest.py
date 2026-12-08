@@ -111,7 +111,7 @@ def test_pinned_keys_by_kid_and_bad_entries_ignored(caplog):
 
 
 def test_a_broken_setting_is_pinned_but_not_checkable():
-    """RT-6.24 step 4: a non-empty MM_REGISTRAR_KEYS without a valid key counts as
+    """RT-6.24 step 4: a non-empty CB_RECORD_SIGNERS without a valid key counts as
     pinned (`configured`), verifies nothing, and warns by name, never by value; with
     some valid entries the valid ones stay and the rest are warned about."""
     broken = f"not-a-key,{_b64(b'short')}"
@@ -167,6 +167,34 @@ def test_a_tampered_payload_fails_the_signature():
     assert _verify(f"{head}.{other}.{sig}") == (None, "bad signature")
     flipped = sig[:-2] + ("A" if sig[-2] != "A" else "B") + sig[-1]
     assert _verify(f"{head}.{tok.split('.')[1]}.{flipped}")[1] == "bad signature"
+
+
+# --- #671: CB_RECORD_SIGNERS, MM_REGISTRAR_KEYS read until 0.114.0 --------------------------
+
+@pytest.mark.parametrize("name", ["CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS"])
+def test_either_name_pins_the_keys(monkeypatch, name):
+    """#671: the new name, and the old one for one release (with a notice, config.GRACE)."""
+    from choirbus import config, release
+
+    monkeypatch.setattr(config, "_warned", set())
+    monkeypatch.setenv(name, _x(_key()))
+    assert attest.KEYS_ENV == "CB_RECORD_SIGNERS" and attest.OLD_KEYS_ENV == "MM_REGISTRAR_KEYS"
+    assert list(attest.pinned()) == ["Vkdap1RjR0wChd9d"] and attest.configured()
+    # the release record reads them from its own mapping alike
+    assert list(attest.pinned(attest.keys_setting({name: _x(_key())}))) == ["Vkdap1RjR0wChd9d"]
+    assert release.attest is attest
+
+
+def test_two_different_names_fail_closed(monkeypatch):
+    """#671: names that differ pin no key yet count as configured, so every signed-record path
+    verifies nothing and none loosens to "no keys pinned"; the warning names the names, never
+    a value. (The start is refused for them too, config.check.)"""
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
+    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key(b"\x01" * 32)))
+    assert attest.pinned() == {} and attest.configured()
+    assert attest.keys_warning() == ("CB_RECORD_SIGNERS and MM_REGISTRAR_KEYS are set to different values:"
+                                     " no signed record is verified; set only CB_RECORD_SIGNERS")
+    assert attest.pinned(attest.keys_setting({"CB_RECORD_SIGNERS": "a", "MM_REGISTRAR_KEYS": "b"})) == {}
 
 
 def test_wrong_kid_unpinned_key_and_wrong_alg():
@@ -264,7 +292,7 @@ async def test_start_checks_and_logs_but_writes_nothing_on_the_account(monkeypat
     account (a bot's patch of its own user props is a 403): no write, no warning at every start."""
     seen: list = []
     c = _adapter(seen, {"customStatus": "{}"})
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     monkeypatch.setenv(attest.ENV, _mine())
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     attest._started.clear()
@@ -281,7 +309,7 @@ async def test_start_checks_and_logs_but_writes_nothing_on_the_account(monkeypat
 async def test_start_logs_an_invalid_one_and_nothing_without(monkeypatch):
     seen: list = []
     c = _adapter(seen, None)
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     attest._started.clear()
     assert (await attest.start(c)).label == "none"
@@ -328,7 +356,7 @@ async def test_the_attestation_is_read_from_the_registrar(monkeypatch):
     c = _registrar_adapter([httpx.Response(200, json={"record": tok})], seen)
     assert await c.agent_attestation(SELF) == ""   # no pinned keys: nothing to check it with
     assert seen == []
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     assert await c.agent_attestation(SELF) == tok
     assert seen == [f"https://mm.example/register/v1/attestations/{SELF}"]
@@ -336,7 +364,7 @@ async def test_the_attestation_is_read_from_the_registrar(monkeypatch):
 
 
 async def test_the_registrars_own_404_is_none_and_any_other_failure_is_unreadable(monkeypatch):
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     c = _registrar_adapter([httpx.Response(404, json={"error": "no attestation"}),
                             httpx.Response(404), httpx.Response(404, text="not found"),
                             httpx.Response(404, json={"error": "no mandate set"}),
@@ -357,7 +385,7 @@ async def test_the_registrars_own_404_is_none_and_any_other_failure_is_unreadabl
 
 async def test_an_unreadable_attestation_is_not_cached_as_none(monkeypatch):
     """The description decides on an unreadable one, and the next look asks again."""
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     tok = _mine()
     clock = [1000.0]
@@ -370,7 +398,7 @@ async def test_an_unreadable_attestation_is_not_cached_as_none(monkeypatch):
 
 
 async def test_the_cache_ends_with_the_records_exp(monkeypatch):
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     clock = [1000.0]
     monkeypatch.setattr("choirbus.client.time.monotonic", lambda: clock[0])
@@ -403,7 +431,7 @@ def _registrar(answer: dict):
 async def test_session_start_takes_the_attestation_and_compares_it(monkeypatch):
     """RT-6.10 with an attestation: it reaches the environment and the session
     file; a valid one replaces the profile read-back in the warning."""
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "dave")
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     tok = _mine()
@@ -466,7 +494,7 @@ async def test_bus_info_names_the_attestation(monkeypatch):
     monkeypatch.setenv(attest.ENV, _mine())
     out = json.loads(await server.bus_info())
     assert out["attestation"] == "unverified (no pinned key)"
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     out = json.loads(await server.bus_info())
     assert out["attestation"] == "valid" and "warning" not in out  # replaces the profile's unbound
     monkeypatch.setenv(attest.ENV, _mine(exp=IAT + 5))
@@ -513,7 +541,7 @@ def _chat(attestation: str | None = None, *, description: str = CAROLS, native: 
 
 @pytest.fixture
 def pinned(monkeypatch):
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
+    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
 
 
@@ -582,7 +610,7 @@ async def test_no_pinned_keys_change_nothing(monkeypatch):
 
 async def test_a_broken_setting_judges_by_the_profile_as_a_key_that_verifies_nothing(
         monkeypatch, caplog):
-    """RT-6.24 step 5: with MM_REGISTRAR_KEYS set but no valid key the attestation is
+    """RT-6.24 step 5: with CB_RECORD_SIGNERS set but no valid key the attestation is
     read and verifies against no key, so even a good one makes no owner: the profile
     decides, as for a pinned key that verifies nothing, logged once."""
     monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
@@ -617,7 +645,7 @@ async def test_the_roster_marks_attested_agents(pinned):
 
 
 def test_the_reason_texts_say_no_valid_key_not_not_pinned():
-    """RT-6.24: under a broken MM_REGISTRAR_KEYS the reasons name the setting as holding no
+    """RT-6.24: under a broken CB_RECORD_SIGNERS the reasons name the setting as holding no
     valid key, never as unpinned."""
     from choirbus import debug, mandate
     for text in (debug.NO_KEYS, mandate.NO_KEYS, mandate.OTHER_HOME):

@@ -990,3 +990,24 @@ def test_choose_on_a_read_only_state_dir_returns_the_file_store(tmp_path, monkey
     finally:
         ro.chmod(0o700)
     assert isinstance(s, keystore.HostFile)
+
+
+
+# The real state base as the process found it, before any test's HOME (conftest): its login
+# stores, new and old, must look the same after this module as before it (#356).
+_REAL_BASE = Path(os.environ.get("XDG_STATE_HOME") or Path(os.path.expanduser("~")) / ".local" / "state")
+
+
+def _snapshot(base: Path) -> dict[str, tuple[str, ...]]:
+    return {n: tuple(sorted(os.listdir(base / n / "login"))) if (base / n / "login").is_dir() else ()
+            for n in ("choirbus", "mm-agent-bus")}
+
+
+_BEFORE = _snapshot(_REAL_BASE)
+
+
+def test_the_keystore_suite_leaves_the_real_login_stores_alone():
+    """Run last in this module (its name sorts after none: pytest keeps file order): the real
+    state base's login stores hold the same files as when the module was loaded. A test that
+    reached the real home with a store's choice would leave a marker there."""
+    assert _snapshot(_REAL_BASE) == _BEFORE

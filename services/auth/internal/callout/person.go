@@ -146,6 +146,12 @@ type PersonGoalsConsumers interface {
 	EnsurePersonGoals(ctx context.Context, person string, id consumers.Identity, login string, channels []string) (bool, error)
 }
 
+// PersonAskCardsConsumers makes a login's askcards consumer (#667) and says whether this login
+// made or checked it. A Consumers that offers no such method gives no login the ask cards.
+type PersonAskCardsConsumers interface {
+	EnsurePersonAskCards(ctx context.Context, person string, id consumers.Identity, login string, channels []string) (bool, error)
+}
+
 type personHooks struct {
 	verifier PersonVerifier
 	dir      Persons
@@ -284,11 +290,13 @@ type PersonRecord struct {
 // personConsumers makes the login's consumers and, when this login did not make or check its
 // goals consumer (the GOALS rights lost, the goal records off, no channel, or a Consumers
 // without it), denies the credential deliver.person.<login>.goals: a goals consumer it could
-// not remove or update may still carry a home the person has left (RT-6.46 step 4). The deny
-// is part of the credential, so this runs before it is encoded.
+// not remove or update may still carry a home the person has left (RT-6.46 step 4). Its
+// askcards consumer (#667), for the channels it sees, is denied alike as
+// deliver.person.<login>.askcards. The denies are part of the credential, so this runs before
+// it is encoded.
 func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person string, id consumers.Identity, login string,
 	channels, readable []string) error {
-	goals := false
+	goals, cards := false, false
 	if c := s.consumerHook(); c != nil {
 		pc, ok := c.(PersonConsumers)
 		if !ok {
@@ -297,17 +305,40 @@ func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, perso
 		if err := pc.EnsurePerson(ctx, person, id, login, channels, s.cfg.Console.MaxLogins); err != nil {
 			return fmt.Errorf("consumers could not be made: %w", err)
 		}
-		if pg, ok := c.(PersonGoalsConsumers); ok {
-			var err error
-			if goals, err = pg.EnsurePersonGoals(ctx, person, id, login, readable); err != nil {
-				return fmt.Errorf("consumers could not be made: %w", err)
-			}
+		var err error
+		if goals, err = personGoals(ctx, c, person, id, login, readable); err != nil {
+			return fmt.Errorf("consumers could not be made: %w", err)
+		}
+		if cards, err = personAskCards(ctx, c, person, id, login, channels); err != nil {
+			return fmt.Errorf("consumers could not be made: %w", err)
 		}
 	}
 	if !goals {
 		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "goals"))
 	}
+	if !cards {
+		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "askcards"))
+	}
 	return nil
+}
+
+// personGoals makes the login's goals consumer when c offers it (PersonGoalsConsumers).
+func personGoals(ctx context.Context, c Consumers, person string, id consumers.Identity, login string, readable []string) (bool, error) {
+	pg, ok := c.(PersonGoalsConsumers)
+	if !ok {
+		return false, nil
+	}
+	return pg.EnsurePersonGoals(ctx, person, id, login, readable)
+}
+
+// personAskCards makes the login's askcards consumer (#667) for the channels it sees when c
+// offers it (PersonAskCardsConsumers).
+func personAskCards(ctx context.Context, c Consumers, person string, id consumers.Identity, login string, channels []string) (bool, error) {
+	pa, ok := c.(PersonAskCardsConsumers)
+	if !ok {
+		return false, nil
+	}
+	return pa.EnsurePersonAskCards(ctx, person, id, login, channels)
 }
 
 // visibleAndReadable reads the channels the person may see and, of them, those whose goal
@@ -324,8 +355,8 @@ func visibleAndReadable(ctx context.Context, dir Persons, sub string) (channels,
 
 // personAnchor is the anchor the directory holds for the person and its
 // subject token; ErrUnbound without one. The brake holds a person as it holds
-// their agents (RT-6.43 step 1, #336): by the `sub`, the anchor and, while
-// holdsByName is on, today's username; before anything is written.
+// their agents (RT-6.43 step 1, #336): by the `sub` and the anchor (a person
+// here always has one); before anything is written.
 func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identity) (anchor, tok string, err error) {
 	anchor, ok, err := dir.Anchor(ctx, id.Subject)
 	if err != nil {
@@ -335,7 +366,7 @@ func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identi
 	if !ok || tok == "-" {
 		return anchor, "", ErrUnbound
 	}
-	if by := s.brake.Holds(id.Subject, anchor, id.Owner); by != "" {
+	if by := s.brake.Holds(id.Subject, anchor); by != "" {
 		s.logHold(by, id, anchor)
 		return anchor, "", ErrStopped
 	}

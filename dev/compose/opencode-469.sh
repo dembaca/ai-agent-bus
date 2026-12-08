@@ -212,7 +212,7 @@ else
 fi
 
 # 3. A shell of the checkout without session one's id: exit 3, and the home shows no post of it.
-(cd "$WS" && env -i "${OCENV[@]}" bash "$REPO/bin/choirbus-post.sh" "opencode-469 probe: must not be posted") >"$WORK/post.out" 2>"$WORK/post.err"
+(cd "$WS" && env -i "${OCENV[@]}" bash "$REPO/cli/choirbus-post.sh" "opencode-469 probe: must not be posted") >"$WORK/post.out" 2>"$WORK/post.err"
 rc=$?
 home_raw="$(api "$ONE" GET '/v1/posts?channel=web-app&limit=50' 2>/dev/null)"
 home_code="${home_raw##*$'\n'}"

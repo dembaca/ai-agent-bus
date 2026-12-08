@@ -14,8 +14,8 @@
 # Spec: RT-6.2 (step 6), RT-6.3 in docs/arc42/06-runtime-view.md.
 set -uo pipefail
 
-# shellcheck source=../bin/choirbus-lib.sh
-CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/choirbus-lib.sh"
+# shellcheck source=../cli/choirbus-lib.sh
+CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../cli" && pwd)/choirbus-lib.sh"
 cb_read_hook_input            # drains the payload: its session id, and whether the bus woke the turn
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
 # The hook has 5 s (hooks.json); every call to the server fits in 4.
@@ -37,14 +37,10 @@ by=human
 # A new turn: forget what the Stop hook checked in the last one.
 state="$(cb_turn_state_file 2>/dev/null)" && rm -f "$state"
 # A turn the channel push started (RT-6.12) answers the bus; like an answer
-# from inside a listen window it needs no sign-off of its own. The plugin was
-# once named mattermost-ai-agent-bus and is named choirbus after the rename
-# (#356): a tag under any of the three names counts.
+# from inside a listen window it needs no sign-off of its own. The plugin's tag
+# is `choirbus` alone since 0.113.0 (#356; the old names were read until 0.112.0).
 prompt="$(jq -r '.prompt // ""' <<<"$CB_HOOK_INPUT" 2>/dev/null)" || prompt=""
-if [[ -n "${state:-}" ]] && cb_channel_push &&
-  [[ "$prompt" == '<channel source="plugin:ai-agent-bus:'* ||
-     "$prompt" == '<channel source="plugin:mattermost-ai-agent-bus:'* ||
-     "$prompt" == '<channel source="plugin:choirbus:'* ]]; then
+if [[ -n "${state:-}" ]] && cb_channel_push && [[ "$prompt" == '<channel source="plugin:choirbus:'* ]]; then
   cb_state_mkdir "$(dirname "$state")" && printf 'BY_BUS=1\n' >"$state" 2>/dev/null
   by=bus
 fi

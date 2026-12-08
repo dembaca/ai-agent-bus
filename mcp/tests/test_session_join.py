@@ -138,7 +138,7 @@ def _bash(script, **env):
     )
 
 
-FIND = f'source "{REPO}/bin/choirbus-lib.sh"; cb_bus_file; echo "[$MM_BOT_TOKEN]"'
+FIND = f'source "{REPO}/cli/choirbus-lib.sh"; cb_bus_file; echo "[$MM_BOT_TOKEN]"'
 
 
 def _endpoint(session_path):
@@ -156,7 +156,7 @@ def test_hooks_find_the_file_the_server_names():
     path = _endpoint(session_file.write(INFO, "agents", "agents"))
     r = _bash(FIND, CB_MM_BOT_TOKEN="")
     assert r.stdout.strip() == f"{path}[]", r.stderr
-    assert "mm_load_hook_session" not in (REPO / "bin" / "choirbus-lib.sh").read_text()
+    assert "mm_load_hook_session" not in (REPO / "cli" / "choirbus-lib.sh").read_text()
 
 
 def test_hooks_launch_under_bash():
@@ -335,7 +335,7 @@ def test_hook_takes_the_session_id_from_its_input(monkeypatch):
     path = _endpoint(session_file.write(INFO, "agents", "agents"))
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     r = subprocess.run(
-        ["bash", "-c", f'source "{REPO}/bin/choirbus-lib.sh"; cb_read_hook_input; cb_bus_file'],
+        ["bash", "-c", f'source "{REPO}/cli/choirbus-lib.sh"; cb_read_hook_input; cb_bus_file'],
         input='{"session_id": "sess-one"}', capture_output=True, text=True,
         env={**os.environ, "CB_MM_BOT_TOKEN": ""}, cwd=REPO,
     )

@@ -39,18 +39,18 @@ from typing import Any
 
 from . import a2a, session_file
 
-# In the MCP tool names; a server added by hand (claude mcp add, Codex, Cursor)
-# may still run under its key from before 0.96.0, and a release after the rename
-# to Choirbus (#356) under `choirbus` (`mcp__plugin_choirbus_choirbus__…`).
+# In the MCP tool names. The old names stay here alone (#356's last step, the 👑's decision):
+# this module counts transcripts, also old ones, where `ai-agent-bus` (before 0.111.0) and
+# `mattermost-agent-bus` (before 0.96.0) meant the bus; nothing else reads them since 0.113.0.
 BUS = ("ai-agent-bus", "mattermost-agent-bus", "choirbus")
 # Transcripts from before 0.96.0 carry the plugin's old name, those after the rename its new one.
 CHANNEL = ('<channel source="plugin:ai-agent-bus:', '<channel source="plugin:mattermost-ai-agent-bus:',
            '<channel source="plugin:choirbus:')
 TRUSTED = 'from_trusted_human="true"'
 SKILL = "choirbus"
-# The skill's names: today's and the one before the rename (#356).
+# The skill's names: today's and the one before the rename, for old transcripts (#356).
 SKILLS = (SKILL, "ai-agent-bus")
-# The listener under its name and under its name before the rename (#356).
+# The listener under its name and under its name before the rename, for old transcripts (#356).
 LISTENERS = ("choirbus-listen.sh", "mm-agent-listen.sh")
 CHARS_PER_TOKEN = 4
 KEYS = ("in", "read", "w5m", "w1h", "out")

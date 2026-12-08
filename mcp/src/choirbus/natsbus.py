@@ -62,6 +62,7 @@ CLOSE_SEC = 5.0
 MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
 PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon)
+PRESENCE_RETRY_SEC = 1.0  # #699: how often an early presence not yet sent (no connection) is tried
 PRESENCE_FRESH_SEC = 90.0  # a holder's last presence must be younger than this
 # The crown's handover (RT-6.38 step 12, #454): a claim marked `take` is a pending take for this
 # long; a handover a holder's re-claim named (`to`) makes the claims ahead of its taker step
@@ -494,9 +495,14 @@ class PresenceCard:
     # time and "on the bus for" (#367, RT-6.37 step 6), bounded as last_post; None for an
     # older server, which states none (the console then shows n/a, never the presence's time).
     since: int | None = None
+    # Background work that outlives a turn (#664): (subagents, jobs), each 0 to
+    # CARD_BACKGROUND_MAX, sent as `{"subagents": n, "jobs": m}`; None when none runs, for an
+    # older server, or once the report is a lease old (background.py). Numbers only.
+    background: tuple[int, int] | None = None
 
 
 CARD_USAGE_MAX = 80
+CARD_BACKGROUND_MAX = 99
 CARD_RELEASE_MAX = 40
 
 
@@ -569,6 +575,21 @@ def card_asks(v: object) -> int | None:
     return min(v, CARD_ASKS_MAX)
 
 
+def card_background(v: object) -> tuple[int, int] | None:
+    """`{"subagents": n, "jobs": m}` (or the pair) as two ints, each 0 to
+    CARD_BACKGROUND_MAX (capped); None for anything else, or when both are 0 (#664)."""
+    if isinstance(v, Mapping):
+        v = (v.get("subagents"), v.get("jobs"))
+    if not isinstance(v, tuple) or len(v) != 2:
+        return None
+    out = []
+    for n in v:
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+            return None
+        out.append(min(n, CARD_BACKGROUND_MAX))
+    return None if out == [0, 0] else (out[0], out[1])
+
+
 def card_epoch(v: object) -> int | None:
     """Epoch seconds as an int from CARD_EPOCH_MIN to CARD_EPOCH_MAX; None for anything else
     (a float, a bool, a string, a time out of that range: dropped, never repaired)."""
@@ -594,11 +615,11 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         since=card_epoch(card.since),
                         usage=card_text(card.usage, CARD_USAGE_MAX) or None,
                         release=card_text(card.release, CARD_RELEASE_MAX) or None,
-                        state=card_state(card.state))
+                        state=card_state(card.state), background=card_background(card.background))
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project", "since")
+              "state", "project", "since", "background")
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
@@ -635,7 +656,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         for key in _CARD_KEYS:
             value = getattr(clean, key)
             if value is not None:
-                body[key] = value
+                body[key] = ({"subagents": value[0], "jobs": value[1]} if key == "background"
+                             else value)
     if shown is not None:
         clean_status = clean_shown(shown)
         if clean_status is not None:
@@ -992,6 +1014,9 @@ class OpenAsk:
     where: str = ""
     answers: tuple[str, ...] = ()
     chosen: str = ""
+    # #667 part 2: the session's own ask holds its whole wording (written by 0.113.0 or later);
+    # only then is there a full card to publish and a v2 hash to take. Never in a record.
+    full: bool = True
     cut: bool = False
 
 
@@ -1102,6 +1127,68 @@ def ask_card_sha256(a: OpenAsk) -> str:
     hex characters. The console hashes the ask it decoded from the record, the asking session
     its own ask, with this one function (RT-6.11 step 8)."""
     return hashlib.sha256(ask_card_bytes(a)).hexdigest()
+
+
+# #667 part 2: an ask's whole wording, beside its record's cut one. The texts together hold at
+# most ASK_CARD_TEXT_MAX characters (the bridge's MaxCard), the encoded card at most
+# ASK_CARD_MAX_BYTES (the ASKCARDS stream's message bound, services/auth).
+ASK_CARD_TEXT_MAX = 16_000
+ASK_CARD_MAX_BYTES = 20_480
+CARD_RETRY_SEC = 600  # a refused card publish is tried again after ten minutes
+_SEQ_RE = re.compile(r"[0-9]{1,18}")  # a NATS ask's sequence: ASCII digits (isdigit takes ²)
+
+
+def ask_card_v2(a: OpenAsk) -> dict[str, Any]:
+    """The full card of an ask (#667 part 2, RT-6.11 step 8): ask_card_bytes' ten keys with
+    `v` 2, every text normalised as the record normalises it (card_text, card_block) but never
+    cut, the answers by the record's own rule (two to four, each at most ASK_ANSWER_MAX)."""
+    answers, _chosen = _clean_answers(a.answers, "")
+    return {"v": 2, "mm": a.mm, "kind": a.kind if a.kind in ASK_KINDS else "approval",
+            "title": card_text(a.title, _UNBOUNDED) or "", "asked": max(0, int(a.asked)),
+            "context": card_block(a.context, _UNBOUNDED) or "",
+            "recommendation": card_block(a.recommendation, _UNBOUNDED) or "",
+            "decision": card_block(a.decision, _UNBOUNDED) or "",
+            "where": card_text(a.where, _UNBOUNDED) or "", "answers": list(answers)}
+
+
+def card_whole(a: OpenAsk) -> bool:
+    """Whether an ask's full card holds its whole wording (#667 part 2's reread): written by a
+    release that keeps it (OpenAsk.full), and every answer kept whole by the record's rule (an
+    ask asked before 0.113.0 could carry a longer answer, which the card would cut)."""
+    kept = list(_clean_answers(a.answers, "")[0])
+    return a.full and kept == [card_text(x, _UNBOUNDED) or "" for x in a.answers]
+
+
+def ask_card_bytes_v2(a: OpenAsk) -> bytes:
+    """The canonical bytes of an ask's full card: ask_card_v2 as JSON with sorted keys, no
+    spaces, UTF-8, exactly as ask_card_bytes. They are also the body published on ASKCARDS
+    (encode_ask_card), so a console hashes what it decoded the same way."""
+    return json.dumps(ask_card_v2(a), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf-8")
+
+
+def ask_card_sha256_v2(a: OpenAsk) -> str:
+    """The hash a console answer carries in `card` for an ask whose full card it showed (#667
+    part 2): SHA-256 of ask_card_bytes_v2, 64 lower-case hex characters. Unlike v1 it covers
+    the whole wording, so a `cut` ask is answerable by it: a yes approves exactly what the
+    asking session asked."""
+    return hashlib.sha256(ask_card_bytes_v2(a)).hexdigest()
+
+
+def ask_card_text_len(a: OpenAsk) -> int:
+    """The characters of an ask's full card's texts together (the bound ASK_CARD_TEXT_MAX)."""
+    c = ask_card_v2(a)
+    return sum(len(c[k]) for k in ("title", "context", "recommendation", "decision", "where")) + \
+        sum(len(x) for x in c["answers"])
+
+
+def encode_ask_card(a: OpenAsk) -> bytes:
+    """The body an asking session publishes on `<askcards>.<home>.<agent>.<seq>` (#667 part 2):
+    ask_card_bytes_v2. A NatsBusError when it is longer than ASK_CARD_MAX_BYTES."""
+    body = ask_card_bytes_v2(a)
+    if len(body) > ASK_CARD_MAX_BYTES:
+        raise NatsBusError(f"an ask's card is {len(body)} bytes, over {ASK_CARD_MAX_BYTES}")
+    return body
 
 
 def record_cuts(body: bytes) -> frozenset[str]:
@@ -1964,6 +2051,8 @@ class NatsSettings:
     bus: str = "bus"
     presence: str = "presence"
     stats: str = "stats"  # the login service's AUTH_STATS_PREFIX: STATS lines on <stats>.<name> (RT-6.43)
+    # The login service's CB_AUTH_ASKCARDS_PREFIX at its default: the full cards of asks (#667 part 2)
+    askcards: str = "askcards"
     req: str = "req"  # the login service's AUTH_REQ_PREFIX: requests on <req>.<kind>.<name> (ADR-014 phase 5)
     name_prefix: str = ""  # the login service's CB_AUTH_NAME_PREFIX: none by default (#274)
     props_prefix: str = a2a.DEFAULT_PREFIX  # CB_PROPS_PREFIX, one setting of the whole bus (RT-6.16)
@@ -2245,6 +2334,9 @@ class NatsBus:
         self._ask_sent_at = 0.0  # monotonic
         self._ask_failed: tuple[tuple[OpenAsk, ...], float] | None = None  # (asks, retry after)
         self._ask_cut: frozenset[str] = frozenset()  # the asks the last record published marks cut
+        self._cards_sent: set[str] = set()  # the asks whose full card went out (#667 part 2)
+        self._cards_refused_until = 0.0  # no card publish before this (monotonic) after a refusal
+        self._cards_refused_logged = False
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._presence_read = False  # True once the stored presence stream was read (a new session says so in its hello)
@@ -2258,6 +2350,9 @@ class NatsBus:
         # channel -> (holder, taker, server time): the last handover a holder's re-claim named
         # (RT-6.38 step 12), recorded only when its sender held the crown just before it.
         self._handovers: dict[str, tuple[str, str, float]] = {}
+        # #618: the channels whose handover's taker took after it: a plain claim of that taker
+        # afterwards (its own release) ends the handover, so a later take does not count it again
+        self._handover_taken: set[str] = set()
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
@@ -2519,6 +2614,9 @@ class NatsBus:
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if refused:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
+            # #699: this presence states the status now, so an early one still kept from the
+            # outage is sent by it; a change after it is asked for anew
+            self._presence_soon.clear()
             await nc.publish(self._presence_subject, self._presence_body("online"))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
@@ -2683,12 +2781,21 @@ class NatsBus:
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
             nc = self._nc
+            sent = False
             if nc is not None and self._connected:
                 try:
                     await nc.publish(self._presence_subject, self._presence_body("online"))
+                    sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             self._check_own_echo()
+            if soon and not sent and not (self._stopping or self._fatal):
+                # #699: an early presence asked for while the bus is not connected is kept, not
+                # consumed: asked again, the next pass sends it once the bus is back, within
+                # PRESENCE_RETRY_SEC of the reconnect, not at the next heartbeat
+                self._presence_soon.set()
+                await asyncio.sleep(PRESENCE_RETRY_SEC)
+                continue
             if soon:
                 await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
 
@@ -2763,24 +2870,38 @@ class NatsBus:
             # let the supervisor make a new one (RT-6.36 step 2) - at most once per
             # interval, so a server that answers everybody slowly is not stampeded.
             # The publish was written before the PONG went missing: it may have arrived.
-            if self._nc is nc:
-                self._connected = False
-                now = time.monotonic()
-                wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
-                if wait <= 0:
-                    self._last_flush_reconnect = now
-                    self._wake.set()
-                elif self._flush_task is None or self._flush_task.done():
-                    # Held back: arm the reconnect for the gate's end. Without it every send
-                    # would raise "not connected" until the next credential renewal (#228).
-                    self._flush_task = asyncio.create_task(
-                        self._flush_reconnect_after(wait, nc))
+            self._give_up(nc)
             raise NatsBusError("the connection stopped answering; the post may have arrived") from None
+        except asyncio.CancelledError:
+            # #667 part 2 (the session that went deaf): a cancel from outside during the flush
+            # leaves its PONG future cancelled in nats-py's queue, and the PONG's arrival then
+            # raises InvalidStateError in the read loop, which dies while the connection looks
+            # up. Give it up as a timed-out flush, then let the cancel through.
+            self._give_up(nc)
+            raise
         except Exception as exc:
             raise NatsBusError(f"publish failed: {type(exc).__name__}") from None
         if subject in self._denied:
             self._denied = [d for d in self._denied if d != subject]
             raise NatsBusError("publish refused by the server: no permission for it")
+
+    def _give_up(self, nc: NatsClient) -> None:
+        """A flush that cannot be matched any more (timed out or cancelled): the connection is
+        given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC."""
+        if self._nc is not nc:
+            return
+        self._connected = False
+        if self._stopping:
+            return  # a cancel of the bus's own stop: no new connection (review of #667 part 2)
+        now = time.monotonic()
+        wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
+        if wait <= 0:
+            self._last_flush_reconnect = now
+            self._wake.set()
+        elif self._flush_task is None or self._flush_task.done():
+            # Held back: arm the reconnect for the gate's end. Without it every send
+            # would raise "not connected" until the next credential renewal (#228).
+            self._flush_task = asyncio.create_task(self._flush_reconnect_after(wait, nc))
 
     @staticmethod
     def _channel(ch: str) -> str:
@@ -2907,6 +3028,49 @@ class NatsBus:
         for its open asks, for its own name and its hello's home."""
         return f"{self._s.presence}.ask.{self._channel(self._s.home)}.{self.name}"
 
+    def _card_subject(self, seq: int) -> str:
+        """`<askcards>.<home>.<name>.<seq>`: an ask's full card (#667 part 2), on the subject the
+        login service grants this agent for its home (part 1, services/auth)."""
+        return f"{self._s.askcards}.{self._channel(self._s.home)}.{self.name}.{seq}"
+
+    async def publish_cards(self) -> int:
+        """#667 part 2: the full card of each open ask over NATS in the home (`n1:<home>:<seq>`),
+        once per ask; how many went out. Run in the ask loop's own task, never under a timeout
+        from outside (_publish_locked's cancel). A refused publish (a login service before the
+        stream, no right) is logged once and tried again after CARD_RETRY_SEC; it never fails
+        an ask: the console then shows the record's wording."""
+        source = self.ask_source
+        if source is None or time.monotonic() < self._cards_refused_until:
+            return 0
+        prefix = f"n1:{self._s.home}:"
+        open_ids: set[str] = set()
+        sent = 0
+        for a in source():
+            if not card_whole(a) or not a.mm.startswith(prefix) or not _SEQ_RE.fullmatch(a.mm[len(prefix):]):
+                continue
+            open_ids.add(a.mm)
+            if a.mm in self._cards_sent:
+                continue
+            try:
+                body = encode_ask_card(a)
+            except NatsBusError as exc:
+                log.warning("nats bus: the card of ask %s is not sent: %s", a.mm, exc)
+                self._cards_sent.add(a.mm)
+                continue
+            try:
+                await self._publish(self._card_subject(int(a.mm[len(prefix):])), body)
+            except NatsBusError as exc:
+                self._cards_refused_until = time.monotonic() + CARD_RETRY_SEC
+                if not self._cards_refused_logged:
+                    self._cards_refused_logged = True
+                    log.warning("nats bus: an ask's full card was not published (%s): the console "
+                                "shows its record's wording; tried again in %d s", exc, CARD_RETRY_SEC)
+                return sent
+            self._cards_sent.add(a.mm)
+            sent += 1
+        self._cards_sent &= open_ids  # an ask that ended needs no memory
+        return sent
+
     def _iat(self) -> int:
         """A record's issue time: the server's clock as this host last saw it, carried forward
         by the monotonic clock (a quiet stream must not make a fresh record look old)."""
@@ -2957,6 +3121,12 @@ class NatsBus:
                 raise
             except Exception as exc:  # noqa: BLE001 — the next check tries again
                 log.info("nats bus: the ask record was not published: %s", type(exc).__name__)
+            try:  # #667 part 2: after the record, the full cards it may cut
+                await self.publish_cards()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — the next check tries again
+                log.info("nats bus: an ask's card was not published: %s", type(exc).__name__)
 
     async def publish_asks(self) -> bool:
         """The ask record, when the asks changed since the last one (the first check after start
@@ -3226,6 +3396,20 @@ class NatsBus:
     def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
         """agent -> (take, to) of its latest crown claim in the channel (RT-6.38 step 12)."""
         return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._claims.get(channel, {})}
+
+    def _spend_handover(self, channel: str, agent: str, take: bool, at: float) -> None:
+        """#618 (the read of #604): a handover counts for its taker's first take after it; once
+        the taker made a plain claim after that take (it released, or moved on), the handover is
+        spent, so a take of the taker again within HANDOVER_SEC does not jump the claim order a
+        second time. A plain claim before its take (a renewal) changes nothing."""
+        got = self._handovers.get(channel)
+        if got is None or got[1] != agent or at <= got[2]:
+            return
+        if take:
+            self._handover_taken.add(channel)
+        elif channel in self._handover_taken:
+            del self._handovers[channel]
+            self._handover_taken.discard(channel)
 
     def handover(self, channel: str) -> tuple[str, str, float] | None:
         """(holder, taker, server time) of the last handover recorded in the channel: a claim
@@ -3803,6 +3987,9 @@ class NatsBus:
                     self._claim_flags[(t[2], t[3])] = (take, to)
                     if first == [t[3]] and to != t[3]:
                         self._handovers[t[2]] = (t[3], to, ack.time)
+                        self._handover_taken.discard(t[2])
+                    else:
+                        self._spend_handover(t[2], t[3], take, ack.time)
             elif len(t) == 4 and t[0] == p and t[1] == "member" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
                 decode_claim(msg.data)
                 members = self._members.setdefault(t[2], {})

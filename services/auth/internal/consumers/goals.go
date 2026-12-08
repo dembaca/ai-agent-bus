@@ -3,13 +3,8 @@ package consumers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
-
-	"github.com/nats-io/nats.go"
-
-	"github.com/dembaca/choirbus/services/auth/internal/notices"
 )
 
 // The goal records (RT-6.46) start like the theft notices' store (RT-6.35
@@ -57,92 +52,10 @@ func (m *Manager) GoalsOn() bool { return !m.noGoals.Load() }
 // finds unsafe settings keeps the goal records off: its line, an error, comes
 // at once, then at most every LogEvery.
 func (s GoalsStarter) Start(ctx context.Context) (<-chan struct{}, error) {
-	if s.Log == nil {
-		s.Log = s.M.log
-	}
-	if s.Try <= 0 {
-		s.Try = notices.TryWithin
-	}
-	if s.Wait <= 0 {
-		s.Wait = notices.RetryMax
-	}
-	if s.LogEvery <= 0 {
-		s.LogEvery = notices.OffLogEvery
-	}
-	done := make(chan struct{})
-	s.M.noGoals.Store(true)
-	err := s.try(ctx)
-	if err == nil {
-		close(done)
-		return done, nil
-	}
-	if errors.Is(err, ErrUnsafeStream) || ctx.Err() != nil || !noAnswer(err) {
-		return nil, err
-	}
-	s.off(err)
-	go s.retry(ctx, done)
-	return done, nil
-}
-
-// noAnswer says JetStream did not answer: a request without the right is
-// dropped by the server, so it only times out.
-func noAnswer(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders)
-}
-
-func (s GoalsStarter) try(ctx context.Context) error {
-	c, cancel := context.WithTimeout(ctx, s.Try)
-	defer cancel()
-	if err := s.M.EnsureGoals(c); err != nil {
-		return err
-	}
-	s.M.noGoals.Store(false)
-	return nil
-}
-
-func (s GoalsStarter) retry(ctx context.Context, done chan struct{}) {
-	defer close(done)
-	logged := time.Now()
-	told := false // the last line logged was of an unsafe stream
-	wait := min(time.Second, s.Wait)
-	for {
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return
-		case <-t.C:
-		}
-		err := s.try(ctx)
-		if err == nil {
-			s.Log.Info("the goal records are on", "stream", GoalsStream)
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		s.Log.Debug("the goal records: tried again", "reason", err.Error())
-		unsafe := errors.Is(err, ErrUnsafeStream)
-		if now := time.Now(); now.Sub(logged) >= s.LogEvery || unsafe && !told {
-			logged, told = now, unsafe
-			s.off(err)
-		}
-		wait = min(2*wait, s.Wait)
-	}
-}
-
-// off is the one line that the goal records are off. An unsafe stream found
-// after the start has its own line, an error, since only an operator mends it:
-// no retry does (the stream is looked at again all the same, so a mended one
-// is taken).
-func (s GoalsStarter) off(err error) {
-	if errors.Is(err, ErrUnsafeStream) {
-		s.Log.Error("the goal records are off: " + err.Error() +
-			"; an operator must mend or remove the " + GoalsStream + " stream")
-		return
-	}
-	s.Log.Warn("the goal records are off: " + err.Error() +
-		"; the agents' goals consumers need $JS.API.CONSUMER.*." + GoalsStream + " and $JS.API.CONSUMER.*." + GoalsStream + ".>; trying again")
+	return streamStarter{
+		what: "the goal records", stream: GoalsStream, off: &s.M.noGoals, ensure: s.M.EnsureGoals,
+		need: "the agents' goals consumers need $JS.API.CONSUMER.*." + GoalsStream + " and $JS.API.CONSUMER.*." + GoalsStream + ".>",
+	}.start(ctx, s.M, s.Log, s.Try, s.Wait, s.LogEvery)
 }
 
 // goalsSoft runs one step on an agent's or a person's goals consumer within half
@@ -152,30 +65,5 @@ func (s GoalsStarter) off(err error) {
 // every notices.OffLogEvery with the number unlogged since, and the agent's
 // next login tries again (RT-6.46).
 func (m *Manager) goalsSoft(ctx context.Context, agent string, step func(context.Context) error) error {
-	if dl, ok := ctx.Deadline(); ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Until(dl)/2))
-		defer cancel()
-	}
-	err := step(ctx)
-	if err == nil || errors.Is(err, errOtherAgent) || errors.Is(err, errNotTheirs) {
-		return err
-	}
-	m.goalsFailed(agent, err)
-	return nil
-}
-
-func (m *Manager) goalsFailed(agent string, err error) {
-	m.gmu.Lock()
-	now := m.cfg.Now()
-	if !m.glogged.IsZero() && now.Sub(m.glogged) < notices.OffLogEvery {
-		m.gquiet++
-		m.gmu.Unlock()
-		return
-	}
-	quiet := m.gquiet
-	m.glogged, m.gquiet = now, 0
-	m.gmu.Unlock()
-	m.log.Warn("consumers", "event", "a goals consumer not made or removed; the next login tries again",
-		"who", agent, "unlogged", quiet, "err", fmt.Sprint(err))
+	return m.soft(ctx, &m.goalsLog, "a goals consumer not made or removed; the next login tries again", agent, step)
 }

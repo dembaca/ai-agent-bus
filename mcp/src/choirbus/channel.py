@@ -61,9 +61,9 @@ BROADCAST = ("@channel", "@all", "@here")
 _TAG = re.compile(r"<(?=/?channel)", re.I)
 
 
-# The channel entries that name this plugin: today's name and its name after the rename to
-# Choirbus (#356), so a session started with `--channels plugin:choirbus@…` is one as well.
-PLUGINS = ("plugin:ai-agent-bus@", "plugin:choirbus@")
+# The channel entry that names this plugin: `choirbus` alone since 0.113.0 (#356; the old
+# `plugin:ai-agent-bus@…` was read until 0.112.0).
+PLUGINS = ("plugin:choirbus@",)
 FLAGS = ("--channels", "--dangerously-load-development-channels")
 
 
@@ -225,6 +225,13 @@ def wakes(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
                             my_root=my_root, routes=routes, agent_thread=agent_thread))
 
 
+def _held(item: Mapping[str, Any]) -> bool:
+    """A post that wakes nobody here: one the inbox gated (RT-6.16), or an agent's ask to
+    a human or its link post that does not name this agent (RT-6.6 step 5, #666): the
+    asking agent owns it."""
+    return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
+
+
 def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
                 my_root: bool = False, routes: Collection[str] | None = None,
                 agent_thread: bool = False) -> str:
@@ -253,8 +260,11 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     lobby while it is not the home (item lobby, RT-6.22 step 3) a broadcast
     wakes it too (the gate held back an untrusted one), the crown never.
     CROWN: only the crown wakes it, not its own thread (RT-6.6 step 5,
-    RT-6.12 step 3): the push says so (for_crown="true")."""
-    if item.get("gated"):
+    RT-6.12 step 3): the push says so (for_crown="true"). An agent's ask to a
+    human and its link post (item human_ask, #666) wake nobody, the coordinator and
+    the task thread's starter included, unless they name this agent: the
+    asking agent owns them, and they reach the others in the digest."""
+    if _held(item):
         return ""
     if item.get("guest"):
         if item.get("kind") in ("mention", "dm", "reaction", "stall"):

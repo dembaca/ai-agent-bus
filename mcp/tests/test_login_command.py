@@ -78,7 +78,9 @@ def test_waiting_by_link_names_the_checked_link_and_code_and_the_time_left():
     assert (snap.state, snap.by, snap.left) == ("waiting", "link", 500)
     assert login.describe(snap) == {
         "state": "waiting", "by": "link", "link": LINK, "code": CODE, "expires_in": 500,
-        "reason": "waiting for the device login: the link and the code are at this machine"}
+        "reason": "waiting for the device login: the link and the code are at this machine",
+        "tell_human": login.TELL_HUMAN}  # #670: shown in the reply where the human sees only it
+    assert "never on the bus" in login.TELL_HUMAN and "your own reply" in login.TELL_HUMAN
     lg.shown()  # the terminal line went out: the state still says what waits
     assert login.describe(lg.state())["code"] == CODE
     assert CODE not in repr(snap) and "kc.example" not in repr(snap)
@@ -781,7 +783,7 @@ async def test_the_state_route_is_bus_info_login(api, monkeypatch):
     got = (await h.get("/v1/login/state")).json()
     info = json.loads(await server.bus_info())
     assert got == info["login"]  # the same keys and values, nothing more
-    assert set(got) == {"state", "reason", "by", "link", "code", "expires_in"}
+    assert set(got) == {"state", "reason", "by", "link", "code", "expires_in", "tell_human"}
 
 
 async def test_again_without_a_login_is_a_503(api):

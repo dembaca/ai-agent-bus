@@ -31,7 +31,6 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -47,7 +46,7 @@ def agent_prefix(values: Mapping[str, str] | None = None) -> str:
     MM_AGENT_PREFIX when set; else CB_MM_BOT_USERNAME minus the name it was
     registered with (MM_REG_BOT_NAME); else "agent-". ``values`` is the
     environment by default, or a session file's keys. Must match
-    cb_agent_prefix in bin/choirbus-lib.sh.
+    cb_agent_prefix in cli/choirbus-lib.sh.
     """
     v = os.environ if values is None else values
     if v.get("MM_AGENT_PREFIX"):
@@ -112,16 +111,14 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
         os.close(fd)
 
 
-# The state folder's names under ${XDG_STATE_HOME:-~/.local/state}, newest first (#356, the
-# rename to Choirbus). A server writes STATE_DIR_NAME; whatever looks for another process's
-# files (an endpoint file, a second server of the workspace, the hooks, the status line, the
-# sweep, the OpenCode and pi plugins) looks in every one, so a release that writes `choirbus`
-# and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0.
-# The same names: bin/choirbus-lib.sh (cb_state_names), opencode/plugin and pi (STATE_NAMES).
-STATE_DIR_NAMES = ("choirbus", "mm-agent-bus")
-# The folder this release writes (#356, flipped in its second step); the login store of the
-# folder before it is copied over once (older_state_names, keystore.carry_login).
+# The state folder under ${XDG_STATE_HOME:-~/.local/state} (#356, the rename to Choirbus).
+# Since 0.113.0 it is the only one read: `mm-agent-bus`, written before 0.111.0, was read until
+# 0.112.0, and its login store is removed once (keystore.remove_old_login). The same name:
+# cli/choirbus-lib.sh (cb_state_names), opencode/plugin and pi (STATE_NAMES).
 STATE_DIR_NAME = "choirbus"
+STATE_DIR_NAMES = (STATE_DIR_NAME,)
+# The folder before the rename: no longer read; attach still denies it (its login may remain).
+OLD_STATE_DIR_NAME = "mm-agent-bus"
 
 
 def state_dir() -> Path:
@@ -143,11 +140,6 @@ def state_dirs() -> list[Path]:
     """Every state folder a file of another process may lie in, newest name first."""
     base = state_base()
     return [base / name for name in STATE_DIR_NAMES]
-
-
-def older_state_names() -> tuple[str, ...]:
-    """The names before the one this release writes: () while it writes the oldest."""
-    return STATE_DIR_NAMES[STATE_DIR_NAMES.index(STATE_DIR_NAME) + 1:]
 
 
 def dir_problem(st: os.stat_result, mask: int) -> str:
@@ -190,7 +182,7 @@ def written_dir_problem(path: Path) -> str:
     only, a real directory (not a link) of this user; the group's write bit stays allowed,
     since a shell's `mkdir -p` under umask 002 makes it 0775. Without this, someone who can
     write the state base could make the new folder first and have it taken as this user's.
-    The same rule: cb_state_dirs in bin/choirbus-lib.sh (`-O`), busFile in the OpenCode and
+    The same rule: cb_state_dirs in cli/choirbus-lib.sh (`-O`), busFile in the OpenCode and
     pi plugins. The other folders keep trusted_dir's stricter one."""
     try:
         return dir_problem(os.lstat(path), 0)
@@ -203,134 +195,6 @@ def judge_written(d: Path) -> None:
     refuse it (OSError) unless written_dir_problem passes it (#356)."""
     if d == host_state_dir() and (why := written_dir_problem(d)):
         raise OSError(errno.EPERM, f"the state folder {why}", str(d))
-
-
-def other_state_dirs() -> list[Path]:
-    """The state folders of the names this release does not write that a reader may trust,
-    newest name first (#356): a real directory of this user that group and others cannot
-    write. The folder this release writes is judged by written_dir_problem instead."""
-    base = state_base()
-    return [base / n for n in STATE_DIR_NAMES if n != STATE_DIR_NAME and trusted_dir(base / n)]
-
-
-def elsewhere(path: Path) -> list[Path]:
-    """The file of `path`'s name in every other state folder a reader trusts
-    (other_state_dirs), newest name first: where a server of a release that writes another
-    folder keeps its twin (#356). [] for a path outside this release's state folder (a
-    test's own directory)."""
-    if path.parent != host_state_dir():
-        return []
-    return [d / path.name for d in other_state_dirs()]
-
-
-def read_private(path: Path) -> tuple[bytes, os.stat_result] | None:
-    """A stored file's bytes and its fstat, read as keystore.HostFile.load reads one: opened
-    with O_NOFOLLOW, judged on the descriptor (file_problem), so nothing can be swapped in
-    between; None for a file it refuses or cannot open."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError:
-        return None
-    try:
-        st = os.fstat(fd)
-        if file_problem(st):
-            return None
-        with os.fdopen(fd, "rb", closefd=False) as fh:
-            return fh.read(1 << 20), st
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-
-
-COPIED_MARK = ".copied-from"
-
-
-def copy_dir_once(src: Path, dst: Path,
-                  held: Callable[[str], AbstractContextManager[bool]] | None = None) -> list[str]:
-    """Copy the files directly in `src` into `dst` (0700, made if missing), once (#356: the
-    login store, when the state folder's name changes; modelled on copy_state_once). The
-    source stays where it is, so a release that still reads it finds it. Only what the
-    store itself would read is copied: `src` passes dir_problem with 0o077 (the store's
-    _check_dir), each source file read_private (O_NOFOLLOW, regular, this user's, nothing
-    for group or world); a target `dst` that exists must be this user's real directory
-    that nobody else can write, a target file must not be a link. A missing target file is
-    made from its source, unless the marker `dst/.copied-from` says it was copied and the
-    source is not newer than then (the store deleted it since); an existing one is replaced
-    only by a source with a newer mtime. Hidden files (the locks) are not copied. The marker
-    holds the source and, per copied file, the source's mtime. `held(name)`: a context around
-    one file's copy, False to leave that file (keystore._entry_lock, the entry's lock). The
-    names copied."""
-    try:
-        if dir_problem(os.lstat(src), 0o077):
-            return []
-    except OSError:
-        return []
-    if os.path.lexists(dst) and not trusted_dir(dst):
-        return []
-    marker = dst / COPIED_MARK
-    seen = _copied_marks(marker)
-    done: list[str] = []
-    for f in sorted(src.iterdir()):
-        if f.name.startswith("."):
-            continue
-        try:
-            with held(f.name) if held else nullcontext(True) as ok:
-                if ok and _copy_one(f, dst, seen):
-                    done.append(f.name)
-        except OSError:
-            continue
-    if done:
-        try:
-            _write_bytes(marker, (f"CB_COPIED_FROM={src}\n"
-                                  + "".join(f"{k}={v}\n" for k, v in sorted(seen.items()))).encode())
-        except OSError:
-            pass
-    return done
-
-
-def _copy_one(f: Path, dst: Path, seen: dict[str, int]) -> bool:
-    """copy_dir_once for one file `f`: whether it was copied; `seen` gets its source mtime."""
-    got = read_private(f)
-    if got is None:
-        return False
-    data, fst = got
-    target = dst / f.name
-    if os.path.lexists(target):
-        if target.is_symlink() or fst.st_mtime_ns <= os.lstat(target).st_mtime_ns:
-            return False
-    elif f.name in seen and fst.st_mtime_ns <= seen[f.name]:
-        return False
-    dst.mkdir(parents=True, exist_ok=True, mode=0o700)
-    ensure_private_dir(dst)
-    _write_bytes(target, data)
-    seen[f.name] = fst.st_mtime_ns
-    return True
-
-
-def _copied_marks(marker: Path) -> dict[str, int]:
-    """The files the marker of copy_dir_once says were copied, with their source's mtime."""
-    out: dict[str, int] = {}
-    for line in _marker_lines(marker):
-        k, _, v = line.partition("=")
-        if k != "CB_COPIED_FROM" and v.isdigit():
-            out[k] = int(v)
-    return out
-
-
-def _write_bytes(path: Path, data: bytes) -> None:
-    """Replace `path` with `data`, 0600, by a rename: never through a symlink in its place."""
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
 
 
 # The workspace the client named in roots/list, when the environment names none.
@@ -346,7 +210,7 @@ def workspace() -> tuple[str, str]:
     first file:// root the client named (roots), else the server's working
     directory (cwd; OpenCode starts its servers there). Resolved, so a shell
     that walks up from its real directory meets the same name. Must match
-    cb_bus_file in bin/choirbus-lib.sh (RT-6.17 step 2)."""
+    cb_bus_file in cli/choirbus-lib.sh (RT-6.17 step 2)."""
     for var in WORKSPACE_VARS:
         value = config.env(var).strip()
         if value:
@@ -416,7 +280,7 @@ def ensure_private_dir(path: Path) -> None:
 def make_state_dir() -> str:
     """Make the state folder this release writes, 0700, at the server's start before
     anything else writes there (#356): a shell's `mkdir -p` under umask 002 would make it
-    0775, and the login store's copy (keystore.carry_login) skips a folder open to the group.
+    0775, and the login store (keystore.HostFile) refuses a folder open to the group.
     One that is there already is judged, never tightened (another may have put files in it):
     ensure_private_dir's reason, '' when it passes."""
     d = host_state_dir()
@@ -476,7 +340,7 @@ def session_id() -> str:
 def keyed_path(prefix: str) -> Path:
     """A file of this session in the state dir: <prefix>-sid-<key>.env keyed on
     the session id, else <prefix>-<key>.env keyed on the workspace.
-    Must match cb_bus_file in bin/choirbus-lib.sh."""
+    Must match cb_bus_file in cli/choirbus-lib.sh."""
     sid = session_id()
     if sid:
         return state_dir() / f"{prefix}-sid-{hashlib.sha1(sid.encode()).hexdigest()[:16]}.env"
@@ -579,7 +443,7 @@ def nats_state_key() -> str:
     return _nats_name[0] if _nats_name else ""
 
 
-# A state key's two forms (RT-6.2 step 9), the same as cb_state_key_re in bin/choirbus-lib.sh:
+# A state key's two forms (RT-6.2 step 9), the same as cb_state_key_re in cli/choirbus-lib.sh:
 # a Mattermost bot id (26 [a-z0-9]) or a NATS name (25 lower-case base32, natsbus.agent_name).
 _STATE_KEY_RE = re.compile(r"[a-z0-9]{26}|[a-z2-7]{25}")
 

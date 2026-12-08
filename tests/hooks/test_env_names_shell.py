@@ -1,5 +1,5 @@
 """The CB_ names in the shell (#169, docs/env-names.md): the reading rule's twin in
-bin/choirbus-lib.sh (cb_env, cb_env_all) since the fallbacks went in 0.106.0 (an old
+cli/choirbus-lib.sh (cb_env, cb_env_all) since the fallbacks went in 0.106.0 (an old
 name set alone refuses, never ignored), the lists of names, and the values the bus
 writes for itself, still read under either name."""
 import json
@@ -12,7 +12,7 @@ import pytest
 
 from conftest import ROOT
 
-LIB = ROOT / "bin" / "choirbus-lib.sh"
+LIB = ROOT / "cli" / "choirbus-lib.sh"
 
 
 def _bash(script: str, env: dict[str, str], tmp_path: Path, *args: str, stdin: str = ""):
@@ -242,7 +242,7 @@ def test_the_shell_names_are_the_servers():
 # Reads of an old name in the shell outside the reading rule (cb_env), each with why.
 _OLD_READ_ALLOWED = {
     # cb_creds_from_fds runs before cb_env_all: an older caller's fd name.
-    ("bin/choirbus-lib.sh", "MM_BOT_TOKEN_FD"),
+    ("cli/choirbus-lib.sh", "MM_BOT_TOKEN_FD"),
 }
 
 
@@ -251,7 +251,7 @@ def test_no_script_reads_an_old_name_directly():
     copied the old name there. A direct ${MM_X} would skip the conflict check."""
     old = {o for olds in _renamed().values() for o in olds}
     found = set()
-    for d in ("bin", "hooks"):  # adapters/corral went with the host hooks (14d step 4a)
+    for d in ("cli", "hooks"):  # adapters/corral went with the host hooks (14d step 4a)
         for p in sorted((ROOT / d).rglob("*.sh")):
             rel = str(p.relative_to(ROOT))
             for line in p.read_text().splitlines():
@@ -319,11 +319,59 @@ SHAPED = "aGVhZA.cGF5bG9hZA.c2ln"  # a compact JWS's shape, nothing signed
 
 def test_the_session_file_loader_takes_its_attestation(tmp_path):
     """`cb_load_env_file` brings `MM_BOT_ATTESTATION` into a script's environment
-    (bin/choirbus-lib.sh): the shell never mints one, it only carries it."""
+    (cli/choirbus-lib.sh): the shell never mints one, it only carries it."""
     f = tmp_path / "s.env"
     f.write_text(f"MM_BOT_USER_ID={'m' * 26}\nMM_BOT_ATTESTATION={SHAPED}\nMM_OTHER=x\n")
     out = subprocess.run(["bash", "-c", 'source "$1"; cb_load_env_file "$2"; '
                           'printf "%s" "${MM_BOT_ATTESTATION:-}"',
-                          "_", str(ROOT / "bin" / "choirbus-lib.sh"), str(f)],
+                          "_", str(ROOT / "cli" / "choirbus-lib.sh"), str(f)],
                          capture_output=True, text=True, timeout=30)
     assert out.stdout == SHAPED
+
+
+# --- #671: CB_RECORD_SIGNERS, its old name MM_REGISTRAR_KEYS read until 0.114.0 -------------
+
+SIGNERS = 'source "$1"; echo "ran new=${CB_RECORD_SIGNERS-unset}"'
+
+
+def test_the_grace_set_and_release_are_config_s(tmp_path):
+    """CB_ENV_GRACE and CB_ENV_GRACE_UNTIL in the lib are config.GRACE and GRACE_UNTIL."""
+    import ast
+    src = (ROOT / "mcp" / "src" / "choirbus" / "config.py").read_text()
+    body = ast.parse(src).body
+    grace = next(n for n in body if isinstance(n, ast.Assign)
+                 and any(isinstance(t, ast.Name) and t.id == "GRACE" for t in n.targets))
+    until = next(n for n in body if isinstance(n, ast.Assign)
+                 and any(isinstance(t, ast.Name) and t.id == "GRACE_UNTIL" for t in n.targets))
+    lib = LIB.read_text()
+    assert set(re.search(r'^CB_ENV_GRACE="([^"]*)"$', lib, re.M)[1].split()) \
+        == set(ast.literal_eval(grace.value.args[0])) == {"CB_RECORD_SIGNERS"}
+    assert re.search(r'^CB_ENV_GRACE_UNTIL=(\S+)$', lib, re.M)[1] == ast.literal_eval(until.value) == "0.114.0"
+
+
+def test_record_signers_alone_is_read_without_a_word(tmp_path):
+    r = _bash(SIGNERS, {"CB_RECORD_SIGNERS": "kid.key"}, tmp_path)
+    assert r.returncode == 0 and r.stderr == "" and r.stdout.strip() == "ran new=kid.key"
+
+
+def test_the_old_keys_name_alone_is_read_with_a_notice_naming_the_refusing_release(tmp_path):
+    """#671: one release of grace, not the 0.106.0 refusal; never the value in the notice."""
+    r = _bash(SIGNERS, {"MM_REGISTRAR_KEYS": "kid.secretish"}, tmp_path)
+    assert r.returncode == 0 and r.stdout.strip() == "ran new=kid.secretish"
+    assert r.stderr.splitlines() == [
+        "mm-bus: MM_REGISTRAR_KEYS is read only until 0.114.0, which refuses it: set CB_RECORD_SIGNERS instead"]
+
+
+def test_the_keys_under_both_names_equal_say_the_old_can_go(tmp_path):
+    r = _bash(SIGNERS, {"CB_RECORD_SIGNERS": "kid.key", "MM_REGISTRAR_KEYS": "kid.key"}, tmp_path)
+    assert r.returncode == 0 and r.stdout.strip() == "ran new=kid.key"
+    assert r.stderr.splitlines() == [
+        "mm-bus: MM_REGISTRAR_KEYS is read only until 0.114.0 and holds the same value as CB_RECORD_SIGNERS:"
+        " remove MM_REGISTRAR_KEYS"]
+
+
+def test_the_keys_under_both_names_different_refuse_naming_no_value(tmp_path):
+    r = _bash(SIGNERS, {"CB_RECORD_SIGNERS": "kid.one", "MM_REGISTRAR_KEYS": "kid.two"}, tmp_path)
+    assert r.returncode == 2 and "ran" not in r.stdout
+    assert "CB_RECORD_SIGNERS, MM_REGISTRAR_KEYS are set to different values; set only CB_RECORD_SIGNERS" in r.stderr
+    assert "kid.one" not in r.stderr and "kid.two" not in r.stderr

@@ -20,7 +20,7 @@ from choirbus.natsbus import (
 from test_natsbus import _unit_bus
 
 UID = "u" * 26
-NO_CARD = {"context": "", "recommendation": "", "decision": "", "where": "", "answers": [], "chosen": ""}
+NO_CARD = {"context": "", "recommendation": "", "decision": "", "where": "", "answers": [], "chosen": "", "full": True}
 
 
 def _id(i: int) -> str:
@@ -697,4 +697,82 @@ def test_a_reactions_choice_and_the_card_are_kept_for_the_record() -> None:
     asks.answered(UID, _id(7), time.time(), chosen="B")
     row = next(r for r in asks.records(UID) if r[0] == _id(7))
     assert row[5] is True and row[6] == {"context": "why\nnow", "recommendation": "B", "decision": "",
-                                         "where": "", "answers": ["A", "B", "C"], "chosen": "B"}
+                                         "where": "", "answers": ["A", "B", "C"], "chosen": "B",
+                                         "full": True}
+
+
+# --- #667 part 2: each open ask's full card on ASKCARDS ------------------------------------------
+
+def test_the_bus_publishes_each_open_nats_asks_full_card_once(caplog: pytest.LogCaptureFixture) -> None:
+    """`<askcards>.<home>.<name>.<seq>`, the body encode_ask_card's, once per open ask over NATS
+    in the home; an ask under a Mattermost id or another home has none; an ask that ended is
+    forgotten, so a new one under its number goes out."""
+    bus, sent = _bus_with_capture()
+    long = "Delete prod? " + "x" * 3000
+    open_asks = [OpenAsk("n1:home:7", "approval", "carol", "Merge?", 100, decision=long),
+                 OpenAsk(_id(1), "question", "zed", "Which?", 50), OpenAsk("n1:other:3", "approval", "zed", "x", 1),
+                 # an entry of a release before 0.113.0 (no whole wording) and a ² that isdigit takes
+                 OpenAsk("n1:home:8", "approval", "zed", "Old?", 1, full=False), OpenAsk("n1:home:²", "approval", "zed", "x", 1)]
+    bus.ask_source = lambda: list(open_asks)
+
+    async def run() -> None:
+        assert await bus.publish_cards() == 1
+        assert await bus.publish_cards() == 0  # once
+        open_asks.pop(0)
+        assert await bus.publish_cards() == 0
+        open_asks.append(OpenAsk("n1:home:7", "approval", "carol", "Again?", 200))
+        assert await bus.publish_cards() == 1  # the number again, a new ask
+    asyncio.run(run())
+    assert [s for s, _ in sent] == [f"askcards.home.{bus.name}.7"] * 2
+    card = json.loads(sent[0][1])
+    assert card["v"] == 2 and card["decision"] == long and card["mm"] == "n1:home:7"
+    assert sent[0][1] == natsbus.ask_card_bytes_v2(open_asks[-1].__class__("n1:home:7", "approval", "carol",
+                                                                             "Merge?", 100, decision=long))
+
+
+def test_a_refused_card_publish_is_logged_once_and_tried_again_later(caplog: pytest.LogCaptureFixture) -> None:
+    """A login service before ASKCARDS refuses the publish: one warning, no further try before
+    CARD_RETRY_SEC, and the ask itself is never failed (publish_cards raises nothing)."""
+    bus, _ = _unit_bus()
+    tries: list[str] = []
+
+    async def refuse(subject: str, body: bytes) -> None:
+        tries.append(subject)
+        raise natsbus.NatsBusError("publish refused by the server: no permission for it")
+    bus._publish = refuse  # type: ignore[method-assign]
+    bus.ask_source = lambda: [OpenAsk("n1:home:7", "approval", "carol", "Merge?", 100)]
+
+    async def run() -> None:
+        assert await bus.publish_cards() == 0
+        assert await bus.publish_cards() == 0  # held back
+        bus._cards_refused_until = 0.0  # ten minutes on
+        assert await bus.publish_cards() == 0
+    asyncio.run(run())
+    assert len(tries) == 2
+    assert caplog.text.count("full card was not published") == 1
+
+
+async def test_a_cancel_during_the_flush_gives_the_connection_up_never_a_deaf_session() -> None:
+    """#667 part 2's review: a publish cancelled from outside while its flush waits leaves that
+    PONG's future cancelled in nats-py's queue, and the PONG's arrival kills the read loop while
+    the connection looks up. _publish_locked gives the connection up as for a timed-out flush (the
+    supervisor makes a new one) and lets the cancel through."""
+    bus, _ = _unit_bus()
+    started = asyncio.Event()
+
+    class Hanging:
+        async def publish(self, subject: str, body: bytes) -> None:
+            return
+
+        async def flush(self, timeout: float = 10) -> None:
+            started.set()
+            await asyncio.sleep(3600)
+
+    bus._nc, bus._connected = Hanging(), True  # type: ignore[assignment]
+    bus.ask_source = lambda: [OpenAsk("n1:home:7", "approval", "carol", "Merge?", 100)]
+    task = asyncio.create_task(bus._publish_locked(bus._nc, "askcards.home.x.7", b"{}"))  # type: ignore[arg-type]
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert bus._connected is False and (bus._wake.is_set() or bus._flush_task is not None)

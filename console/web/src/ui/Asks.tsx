@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi,
   type Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
@@ -117,9 +117,17 @@ export function answeredText(ask: Ask): string {
  * reachable agent on 0.111.0 or later); elsewhere they are disabled and say where to
  * answer (whyNotHere). The need is plain text, never markup. */
 export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
-  onAnswered = () => {} }: {
+  onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {} }: {
   api: ConsoleApi
   asks: Ask[]
+  /** The ask a link pointed at (#669, nav.focusOf): unfolded, marked and scrolled to
+   * once; the operator may fold it again. */
+  focus?: { id: string; by?: string } | null
+  /** The asks were read at least once: only then is a focus that matches none "not in
+   * your view" rather than "not read yet". */
+  loaded?: boolean
+  /** "Show all asks" under the note for a focus that matches none. */
+  onClearFocus?: () => void
   /** An answer went out from here: the asks are read again (RT-6.43 step 14). */
   onAnswered?: () => void
   /** The warnings about the operator's own login key (Notices, RT-6.34): under the heading,
@@ -137,8 +145,26 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
   const counts = useCounts(api, asks, operator)
   const [login, loginStale] = useLoginGate(operator)
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
+  const focused = focusedAsk(rows, focus)
+  const focusKey = focused ? askKey(focused) : null
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(
+    () => (focusKey ? new Set([focusKey]) : new Set()))
   const toggle = (key: string) => setUnfolded((was) => toggled(was, key))
+  // a link's ask unfolds and comes into view once, when it is first found: a later
+  // read of the asks leaves the operator's folding alone
+  const focusRow = useRef<HTMLLIElement | null>(null)
+  const shown = useRef<string | null>(null)
+  useEffect(() => {
+    if (focusKey === null || shown.current === focusKey) return
+    shown.current = focusKey
+    setUnfolded((was) => (was.has(focusKey) ? was : new Set([...was, focusKey])))
+    const row = focusRow.current
+    const frame = window.requestAnimationFrame(() => { row?.scrollIntoView?.({ block: "start", behavior: "smooth" }) })
+    // a cancelled scroll is not shown yet: the next run (React runs an effect twice in
+    // development) scrolls again
+    return () => { window.cancelAnimationFrame(frame); shown.current = null }
+  }, [focusKey])
+  const missing = focus !== null && loaded && focused === null
   // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
   const unmarked = rows.some((a) => a.forMe === null)
   const open = rows.filter((a) => a.end === "open" || a.end === "expired").length
@@ -157,6 +183,13 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         </div>
       </div>
       {notices}
+      {missing && (
+        <div className="asks__missing" role="status">
+          <span>The ask you followed is not in your view: it was answered and ended, it is outside
+            your scope, or it is not yours to see.</span>
+          <button type="button" className="linkish asks__missing-all" onClick={onClearFocus}>Show all asks</button>
+        </div>
+      )}
       <section className="panel asks" aria-label="Asks">
         <ul className="asks__list">
           {rows.map((ask) => {
@@ -166,7 +199,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
             const total = count?.total
             const fresh = count === undefined ? 0 : unread(count.others, reads, ask.id)
             return (
-              <li key={key} className="asks__item">
+              <li key={key} {...itemProps(key === focusKey, focusRow)}>
                 <div className="asks__row" role="button" tabIndex={0} aria-expanded={isOpen}
                   onClick={() => toggle(key)}
                   onKeyDown={(e) => {
@@ -216,6 +249,21 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
       </section>
     </>
   )
+}
+
+/** A row's item: the ask a link pointed at (#669) is marked, current, and held for
+ * the scroll. */
+function itemProps(focused: boolean, ref: MutableRefObject<HTMLLIElement | null>) {
+  return focused
+    ? { className: "asks__item asks__item--focus", ref, "aria-current": "true" as const }
+    : { className: "asks__item" }
+}
+
+/** The ask a link points at among the rows (#669): the one with that id and asker,
+ * or with the id alone when the link names no asker; null when none is in view. */
+export function focusedAsk(rows: readonly Ask[], focus: { id: string; by?: string } | null): Ask | null {
+  if (focus === null) return null
+  return rows.find((a) => a.id === focus.id && (focus.by === undefined || a.by === focus.by)) ?? null
 }
 
 /** The card's texts in the design's order, each with its caption above it. */
@@ -319,7 +367,7 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: 
  * it (an ask over NATS, whole, open, of a reachable agent on a release that reads console
  * answers) and gave its card hash. A hint: the server checks every point again. */
 export function canAnswer(ask: Ask): boolean {
-  return ask.consoleAnswer === true && ask.cut !== true && typeof ask.cardSha256 === "string"
+  return ask.consoleAnswer === true && (ask.cut !== true || ask.full === true) && typeof ask.cardSha256 === "string"
     && ask.cardSha256.length === 64 && ask.end === "open"
     && (ask.forMe === true || ask.mayAnswer === true)
 }
@@ -328,7 +376,7 @@ export function canAnswer(ask: Ask): boolean {
 export function whyNotHere(ask: Ask): string {
   if (!isNatsPostId(ask.id)) return "an ask in Mattermost is answered in the chat"
   if (ask.consoleAnswer === undefined) return answerDisabled(ask)   // a server before console answers
-  if (ask.cut) return "the console does not hold this ask's whole wording: answer it in Mattermost"
+  if (ask.cut && ask.full !== true) return "the console does not hold this ask's whole wording: answer it in Mattermost"
   if (ask.agentGone) return "the asking agent is gone, so an answer would be lost: answer in Mattermost"
   return "the asking agent's release does not take answers from the console: answer in Mattermost"
 }

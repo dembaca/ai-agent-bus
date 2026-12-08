@@ -45,8 +45,8 @@ for _name in ("CORRAL_SANDBOX", "MM_BUS_MCP_ENDPOINT", "MM_BUS_ENDPOINT", "MM_BU
 from choirbus import compose, gate, hookapi, release, server  # noqa: E402,F401
 
 # Scripts that ask the hook API instead of Mattermost: no token in their environment.
-API_USERS = ("hooks/", "bin/choirbus-listen.sh", "bin/choirbus-post.sh", "bin/choirbus-poll.sh",
-             "bin/choirbus-status.sh")
+API_USERS = ("hooks/", "cli/choirbus-listen.sh", "cli/choirbus-post.sh", "cli/choirbus-poll.sh",
+             "cli/choirbus-status.sh")
 ME = "a" * 26
 # The version segment every server puts last in its status text (RT-6.30):
 # this checkout has no SOURCE: `plugin`.

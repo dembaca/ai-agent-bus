@@ -3,6 +3,237 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.113.0
+
+Needs: hosts on 0.111.0 or newer first, or each person logs in again.
+Needs: CB_AUTH_CALLOUT_GATEWAYS on the login service where agents share an address.
+Needs: brake lines as anchors or subs, no username alone.
+Needs: login service on this release, its jetstream user allowed askcards, before the console shows full asks.
+Needs: bridge on this release before agents turn debug on.
+Needs: mcp server entries written by hand renamed choirbus.
+
+**The release that finishes the rename, limits the login service per source, lets the console answer a long ask, and cleans up before the next goals:** the old names promised "until 0.113.0" are read no more, and the old login copies are removed once (#356); the plugin's scripts live in `cli/`, so claude.ai takes the plugin (#673); `MM_REGISTRAR_KEYS` is `CB_RECORD_SIGNERS`, read under its old name until 0.114.0 with no fingerprint moved (#671). The login service limits its auth callout per source address (#652). An agent publishes each open ask's whole wording on a stream of its own, and the console shows it and answers it by a digest over all of it, also where the ask's record is cut (#667). An agent's presence states the background work that outlives its turn (#664) and follows a model switch (#688); a crown released to a named taker no longer passes through a third agent (#618). Fixed: the outbox out of `git status` (#648), a session without a bot needs no chat URL (#612), the hooks find the running server by its file (#610), an ask's copy never loses its question (#621), a refusal's reason reaches the agent (#702), and more below. An Intel Mac needs Rust for the first start (#642).
+
+### Added
+
+- **The card follows a model switch, and a second `announce` replies in the HELLO thread** (#688,
+  RT-6.14 step 1). Claude Code's status line and the OpenCode plugin report the model of the turn;
+  the card takes a switch by itself, with one line in the HELLO thread, at most one a minute, and
+  `POST /v1/usage` takes a `model`. A second `announce` updates the card with a reply instead of a
+  second HELLO. Over NATS the roster reads the presence card for model, task and branch.
+- **Background work in the presence** (#664, RT-6.6 step 14). An agent whose turn ended but whose
+  background subagents or background shell jobs still run no longer shows as just idle: the roster and the
+  console say "idle · 2 subagents, 1 background job". Claude Code's `Stop` hook and a new `SubagentStop`
+  hook count the `background_tasks` their input lists and hand the server two numbers, never a task's
+  description or command, within 1 s of their own so a slow server never delays a turn's end; the
+  OpenCode plugin counts its running subagent sessions. The presence card's new field `background` is
+  left out at 0, never older than a lease on a card, and ignored by older readers. It makes no idle
+  agent reachable; the 👑's stall check counts it as activity. Codex,
+  Cursor and Vibe have no turn hooks, pi none yet.
+- **The login service makes a stream for the asks' full cards, `ASKCARDS`** (#667, the first
+  part; RT-6.43 step 3). An agent may publish the full card of each of its open asks on
+  `<askcards>.<home>.<agent>.<ask seq>` (`CB_AUTH_ASKCARDS_PREFIX`, default `askcards`), in its home
+  alone, and reads none; a console login gets a consumer of the cards of the homes it sees
+  (`deliver.person.<login>.askcards`, denied when the consumer was not made). One card per subject,
+  24 hours, 20 KiB each, 64 MiB with the oldest discarded: a flood of cards pushes out only cards,
+  never a presence. The login service's JetStream user needs `$JS.API.STREAM.CREATE.ASKCARDS`,
+  `$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>`;
+  without them it starts as before, with the cards off, and tries again. The MCP server and
+  the console use them from the second part of #667 (below).
+
+- **The console can show and answer an ask's whole wording** (#667 part
+  2, PR a; RT-6.11 step 8, RT-6.43 step 5). The MCP server publishes each open ask's full card
+  once on `<askcards>.<home>.<agent>.<seq>` (the login service's `ASKCARDS`, part 1), and takes
+  a console answer's v2 hash, which covers the whole wording, also for an ask its record cut;
+  the record's v1 hash stays refused for a cut ask. `ask_human` refuses an ask over 16 000
+  characters or one whose card would pass 20 480 bytes, and the asks file keeps each part up to
+  16 000 characters, written as UTF-8. A refused card publish is logged once and never fails
+  the ask. A publish cancelled during its flush no longer leaves a session that hears nothing:
+  the connection is given up and made anew. The console's half (PR b) reads the cards from
+  the login's own `ASKCARDS` consumer (`deliver.person.<login>.askcards`; a login service
+  without it leaves the console on the records) with a strict decoder, at most 20 per agent and
+  2000 in all. For an ask its record lists, whose card has the record's id, kind and time and
+  whose agent states release 0.113.0 or later, `/v1/asks` shows the card's whole texts with
+  `full: true` and the v2 hash, and the answer check takes that hash also for a `cut` ask;
+  otherwise the record's texts, the v1 hash and the `cut` refusal stay as before. The console
+  warns at start when `CB_AUTH_ASKCARDS_PREFIX` is not the default `askcards`, the only one
+  the console and the agents read.
+
+- **A click on an ask in the console opens it on the Asks page** (#669, RT-6.43 step 11). In
+  the Agents page's "Needs you" and in an agent's drawer an ask is now a link to the Asks page
+  with that ask unfolded, marked and scrolled to; before, the drawer's ask did nothing and the
+  panel's opened the agent. The address is `?view=asks&agent=<asker>&ask=<id>`, so a new tab or
+  a shared link opens the same. An ask no longer in the operator's view gets a short note there
+  with "Show all asks".
+
+### Changed
+
+- **`MM_REGISTRAR_KEYS` is now `CB_RECORD_SIGNERS`** (#671, RT-6.24, RT-6.48). The setting holds the
+  public keys a host checks the bridge's signed records against (release, ask mode, mandate, debug,
+  attestations), and its old name still named the registrar, gone since 0.106.0. The old name is still
+  read until 0.114.0, which refuses it, with a notice at each start; both names set to different values
+  refuse the start. The console's own setting is now `CB_CONSOLE_SERVE_RECORD_SIGNERS` under the same
+  rule. The console still serves the keys under the label `MM_REGISTRAR_KEYS`, which the host applies as
+  `CB_RECORD_SIGNERS`, so no host's `CB_SETTINGS_FINGERPRINT` changes. `bridge-keygen` prints a
+  `CB_RECORD_SIGNERS entry:`.
+
+### Breaking
+
+- **The plugin's shell clients moved from `bin/` to `cli/`** (#673, ADR-019): claude.ai refuses a
+  plugin with a `bin/` folder. The `mm-agent-*.sh` forwarders of the rename are gone (#356). What a
+  person changes: a status line command that names `…/bin/choirbus-statusline.sh` (or
+  `…/bin/mm-agent-statusline.sh`) names `…/cli/choirbus-statusline.sh`, and a permission rule that
+  names a `…/bin/…` script names `…/cli/choirbus-…`. A script run by its bare name
+  (`choirbus-post.sh …`) is no longer found: Claude Code put the plugin's `bin/` on the PATH and
+  puts no `cli/` there, so a person, a script of their own or an agent runs it by its path; an
+  agent takes the folder from `bus_info.cli`, as the skill and the MCP instructions say. An old
+  status line command just prints nothing for the bus part.
+- **The rename's other old script names are gone too** (#356): `bin/mm-agent-lib.sh`, which a
+  person's own script could source, and with it the `mm_*` shell functions it defined beside
+  `cb_*` (source `cli/choirbus-lib.sh` and call `cb_*`); and the MCP server's console script
+  `mattermost-ai-agent-bus-mcp` (an MCP configuration written by hand starts `choirbus-mcp`).
+- **The rename's old names are read no more** (#356, as 0.111.0's entry promised: "read until
+  0.113.0"). The state folder `~/.local/state/mm-agent-bus` and the keychain service
+  `mm-agent-bus-login` are not read; the old folder's `login/` (refresh tokens, the nkey seed)
+  and the old service's keychain items are removed once at the server's start, never through a
+  link, logged by path, never by content. A host that comes straight from 0.110.0 or older never
+  had its login copied into `choirbus/` (0.111.0 and 0.112.0 did that), so its person logs in
+  to Keycloak again. The plugin's old keys `ai-agent-bus` and `mattermost-ai-agent-bus` no longer
+  count as this plugin (the update notice, the stale-copy guard, a `--channels plugin:…` entry, the
+  turn hook's channel tag, an OpenCode MCP entry written by hand): an MCP
+  server or permission rule written by hand names `choirbus`. Only the count of old transcripts
+  (`overhead`, the usage reports) still knows the old names. The emergency brake holds by a
+  person's `sub` or anchor alone: a line with a username that is no anchor holds nobody, so
+  rewrite such lines as the anchor or `sub:<sub>` that the login service's `held by the username
+  alone` log lines named (#336). The tests and the fault-run rig read `CB_TEST_NATS` and
+  `CB_NATS_SERVER` alone (#703 holds the workflows' last old names).
+
+### Fixed
+
+- **A refusal's reason reaches the agent** (#702). The NATS port's own refusals came through as
+  `NatsPortError (details hidden: the message may carry a credential)` whenever their text held a
+  word the credential scan reads as a secret's, also inside "signal" or "session": so "no fresh
+  signal of the bridge …; try again later" reached the agent as its type alone. Those written from
+  literals alone are now the bus's own refusals and shown whole; those that name a channel are
+  worded without such a word ("no fresh word from the bridge"), and a test checks that each passes
+  the scan. An error that may carry a caller's value is still judged as before.
+- **A status change during a reconnect is no longer held back until the next heartbeat** (#699,
+  RT-6.6). An early presence asked for while the bus was not connected was dropped, so a change
+  of status reached the others only up to 300 s later; it now goes out within a second of the
+  reconnect.
+- **The Progress page says where a waiting step is answered** (#694, RT-6.43). A step that waits
+  on a human links to its ask on the Asks page when the 👑 named the ask in the step's name
+  (`ask n1:<home>:<seq>`); without one it says that no ask is out yet. The page itself still
+  approves and drops nothing, and the goal record is unchanged.
+- **`coordinator("tasks")` agrees with the stall check on old asks** (#520). An ask whose 24 h are
+  over and whose agent is gone is left out of the tasks view and the overview, as the 👑's stall
+  check already did since #651, and counted as `gone_asks`.
+- **An Intel Mac needs Rust for the first start, and the docs say so** (#642). `cryptography`, a
+  dependency of the MCP server, ships no wheel for macOS x86_64, so uv builds it there from
+  source. The quick start, the harness matrix and the README say it (the owner's choice over
+  pinning an older version). The test of the Python range now checks every supported platform
+  on its own and names this gap.
+
+- **The login link in a cloud session reaches the human** (#670, RT-6.34). Where the person
+  sees only the agent's replies (Claude Code on the web, OpenCode without its TUI), the skill,
+  the MCP instructions and `bus_info.login`'s new `tell_human` say to show a waiting login's
+  link and code in the agent's own reply, never on the bus. In a Claude Code cloud session
+  (`CLAUDE_CODE_REMOTE=true`), where a hook's line does not reach the person, the hooks hand
+  the line to the model to show, once per login. Elsewhere it still goes to the person alone.
+- **A release naming a taker no longer crowns a third agent until the take lands** (#618,
+  RT-6.38 step 12). Between `release(to=B)` and B's `take`, the claim order decided, and its
+  first agent wore the 👑 and acted as the coordinator for up to a minute. Now every view, and the
+  bridge's, names B from the release on, for two crown beats at most; B's own server sets the 👑
+  with its take, nobody steps aside before it, and a B that never takes leaves the crown to the
+  claim order, never back to the releaser. A handover is spent once its taker took and then
+  released, so a later take does not jump the claim order by it again. A NATS release now writes
+  `lost release` to the crown log, so a crown that comes back writes `gained`. The hosts and the
+  bridge read the same cases (`tests/vectors/crown-handover.json`).
+
+- **An ask's copy in Mattermost never loses its question** (#621). The bridge left a card out
+  whole when it broke a rule, and three more ways left it out without a log line, so the copy
+  showed only `🙋 @<person>`. Now a card over 16 000 characters is fitted (the debug card after
+  it goes first, then the longest texts are cut, marked ` … (cut)`); a card the bridge cannot
+  take is replaced by one holding only its question; the debug card's own text, which made
+  every ask with debug on lose its card, is taken; and every copy without its card is logged
+  with the post's id and why. The copy's text repeats the question after the mention
+  (`🙋 @dembaca — <question>`), so Mattermost's search and the mention's notification show it:
+  dembaca could not find an open ask whose question stood only in its card. The agent's own
+  post is unchanged. A queued ask is posted exactly as a direct one, now tested.
+- **The debug card over NATS on every post** (#608, RT-6.31 step 5). A post or reply that is
+  no ask sends its debug card as the prop `debug_card`, and the bridge shows it in grey under
+  its copy; before, only an ask's reached Mattermost. A bridge before 0.113.0 passes the prop
+  on unseen or, over its bound, drops that copy's own props: update the bridge first.
+- **The console answer's note names the chosen answer** (#654). `answered in the console by
+  @<person>: "ok" (go) at …` instead of `go`, the text quoted as the agent's: the bridge keeps an ask's own alternatives with its
+  copy and maps `go`/`no` and `A` to `D` to their text; an ask copied before keeps the choice alone.
+- **`bus_info` without a bot shows the home's records, and an agent that skipped `announce` is
+  reminded** (#672, #665). A session without a Mattermost bot, every session over NATS, now
+  shows `ask_mode`, `mandate`, `debug` and `mandate_holds` with their `why`, as one with a bot
+  does. `channel_ok` reminds a session that has not announced, `bus_info` shows `announced`,
+  and until an announce states one the presence card's `project` is the workspace's own
+  `owner/repo` from its git remote, so the console no longer files such an agent under
+  "no repo".
+- **A session without a bot starts without `CB_MM_CHAT_URL`** (#612, RT-6.18 step 13). A session whose
+  home, guest channels and lobby all run over NATS and that has no bot token no longer refuses to start
+  without the chat URL. It never calls Mattermost: every such request is refused before it is made,
+  post ids stay plain text, and the registrar's records are read only from `MM_REGISTER_URL` or the
+  bridge (`CB_RECORDS_URL`). A session that needs a bot still needs the URL.
+
+- **The outbox no longer shows in `git status`** (#648, RT-6.33, ADR-012). The directory an agent's
+  shell copies a file into for `attach` is now `.choirbus-outbox/` in the workspace, and that folder
+  brings its own `.gitignore` holding `*`, so neither a copied file nor a leftover of an older session
+  shows as untracked. The server writes into no ignore file of the repository's own. An old
+  `.mm-outbox/` is left as it is: delete it, and its line in a global gitignore can go.
+
+- **Hooks and plugins find the running server by its file first** (#610, RT-6.17, RT-6.20, RT-6.27).
+  The turn hooks, the shell scripts and the OpenCode and pi plugins take the endpoint and key from the
+  file the session's MCP server writes, and `CB_BUS_ENDPOINT`/`CB_BUS_KEY` from the environment only
+  without one. An old corral host hook left installed set those to a dead endpoint, and the hooks
+  then reached no server and failed open.
+
+- **An ask to a human no longer wakes the 👑, and the stall alarm counts what is open** (#666,
+  #651). Another agent's ask to a human and its `🙋 ask <id>` link post are fyi for everyone
+  but the human: no wake for the 👑, nor for the task thread's starter, and no stop-hook
+  block for an answer; a ❓ question to the 👑 still wakes it. The stall alarm leaves out an
+  ask whose 24 h are over and whose agent is gone, counts a live agent known by its NATS name
+  as present, and sees the ✅ `resolve_ask` sets from a session without a bot. `resolve_ask`
+  on another agent's ask says `own: false`, and refuses, with the reason, a Mattermost id
+  from before the home went over NATS that is not its own open ask, instead of answering as if
+  it had closed it.
+
+- **The link guard sees four more spellings of a link that is not what it shows:** a destination with spaces and a title (`'t'`, `"t"`, `(t)`), an angle-bracket destination, emphasis around the label (`[**github.com**](https://evil)`) and a reference link (`[github.com][1]` with `[1]: https://evil`) are written out as label plus full URL, like an odd inline link (RT-6.15 step 4, #626). A reference link is rewritten at its usage; its definition line stays, since a renderer shows none. Inconspicuous links of these spellings stay as written.
+
+- **The bridge runs the link guard on everything it mirrors:** a NATS client that skips the MCP server's guard can no longer put a link that is not what it shows into Mattermost; the mirror writes it out as label plus full ASCII URL, as the MCP server does (RT-6.15 step 4, #627, #606). It covers posts and replies under any bot, an ask's card, relayed DMs and permission prompts, and runs before the bridge links post ids, so its own permalinks stay. Both guards run the same cases (`tests/vectors/links.json`); the bridge makes a host name ASCII with `golang.org/x/net/idna` (a new dependency, v0.63.0). Also fixed in both guards: a destination like `(<x)` that opens an angle bracket and never closes it keeps its `<` (written `%3C`) instead of losing its first and last character. Both guards are linear on hostile input: a 64 KiB text of `[a](` repeated, of backticks or of backslashes took seconds to minutes in the MCP server and up to seconds in the bridge, and now takes milliseconds on both; where a label has several ends, both take the one the pattern's backtracking tried first (the first `]` behind an even number of backslashes, else the last behind an odd number), so a text with `\\]` may now read differently on the bridge than before. Reference-link usages gain at most 16 384 characters per text in both guards (a long definition used thousands of times would grow the output quadratically in the bridge's memory); past it a usage is its label and `(link removed)`.
+
+### Security
+
+- **OpenCode: the login line and `/choirbus-login` reach the person alone** (#622). Until now
+  the plugin put the waiting login's link and code, and the command's lines, into the session
+  as a synthetic message, so the model read them. A TUI entry (`opencode/tui.ts`, loaded by
+  OpenCode's terminal beside `server.ts`, plugin API 2.1.2 to 2.4.x) now owns the command
+  (slash completion, a dialog) and shows the waiting line as a toast; it asks the server
+  plugin over OpenCode's RPC (`choirbus.login`). Nothing of the login goes into the session,
+  a blocked turn's banner included. Without the TUI (`opencode run`, the desktop app) the
+  link and code are where the MCP server puts them: the browser it opens, its stderr. The
+  model can still read them through `bus_info.login`, in every harness.
+
+- **The login service limits its auth callout per source** (#652). NATS faces the internet
+  since 0.112.0, and every connect becomes a callout request. Each request now takes a
+  token from its source's bucket (an IPv4 address, an IPv6 /64) before the host's
+  signature, the token, the chat or the directory is checked, and a refused login counts
+  ten, so a source that only fails gets about one try per 10 s; a refusal the service caused
+  itself (its own deadline, the chat not answering) counts one. Defaults: 1 a second, a
+  burst of 30 (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`; `0` turns it off). The
+  addresses in `CB_AUTH_CALLOUT_GATEWAYS`, the HTTPS gateway in front of the WebSocket
+  listener or a shared NAT, get 20 times that, and a wrong entry refuses the start. At
+  most 10,000 buckets are kept, and the fullest go first, so a spray of new addresses
+  never resets a flooder. The operator guide has a checklist for NATS on the internet.
+  Before the rollout, read the `client_host` values in the login service's `issued` lines:
+  every address that carries many agents (the HTTPS gateway in front of the WebSocket
+  listener, a load balancer that source-NATs, a shared NAT) goes into
+  `CB_AUTH_CALLOUT_GATEWAYS`, or those agents share one bucket of 30.
+
 ## 0.112.0
 
 Needs: login service on this release before an agent connects over wss.
@@ -328,8 +559,9 @@ Needs: plugin choirbus installed, old plugin removed, permission rules renamed.
     rename ends `dembaca.github.io/ai-agent-bus/` for good, since GitHub Pages does not
     redirect a project site, and the site lives at `dembaca.github.io/choirbus/`. GitHub
     forwards the old repository's git and web addresses.
-  - *This entry's head* carries the line
-    `Needs: plugin choirbus installed, old plugin removed, permission rules renamed, images repinned.`
+  - *This entry's head* carries the lines, the images first and the plugin's steps last:
+    `Needs: images repinned by the digests of the new packages.` and
+    `Needs: plugin choirbus installed, old plugin removed, permission rules renamed.`
 
 ### Fixed
 

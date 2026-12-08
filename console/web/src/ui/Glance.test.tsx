@@ -19,7 +19,7 @@ async function panel(folded: boolean, answerOf = true): Promise<string> {
   const { cards, asks } = await fleet()
   const answer = answerOf ? mockGroups(cards, asks, await mockApi().agentStats(), "home", "mine") : null
   return renderToStaticMarkup(<Glance answer={answer} asks={asks} cards={cards} folded={folded}
-    onFold={noop} onOpenAgent={noop} onOpenAsk={noop} />)
+    onFold={noop} onShowAsk={noop} />)
 }
 
 describe("the panel At a glance (#283)", () => {
@@ -38,7 +38,7 @@ describe("the panel At a glance (#283)", () => {
     const answer: GroupsAnswer = { ...real, glance: { ...real.glance,
       asks: { forYou: 3, mayAnswer: 2, open: 9 } } }
     const html = renderToStaticMarkup(<Glance answer={answer} asks={asks} cards={cards} folded={false}
-      onFold={noop} onOpenAgent={noop} onOpenAsk={noop} />)
+      onFold={noop} onShowAsk={noop} />)
     const tile = (label: string) => {
       const at = html.indexOf(`>${label}<`)
       return html.slice(at, html.indexOf("</div>", at))
@@ -51,7 +51,7 @@ describe("the panel At a glance (#283)", () => {
     expect(tile("Working now")).toContain(`>flock ${real.glance.flock.working}<`)
     // the folded rail's "for you" is the same number
     const rail = renderToStaticMarkup(<Glance answer={answer} asks={asks} cards={cards} folded
-      onFold={noop} onOpenAgent={noop} onOpenAsk={noop} />)
+      onFold={noop} onShowAsk={noop} />)
     expect(rail).toContain('class="rail__n">3<')
   })
 
@@ -60,7 +60,7 @@ describe("the panel At a glance (#283)", () => {
     const { cards, asks } = await fleet()
     const none = mockGroups(cards, asks.map((a) => ({ ...a, forMe: false })), [], "home", "mine")
     const html = renderToStaticMarkup(<Glance answer={none} asks={[]} cards={cards} folded={false}
-      onFold={noop} onOpenAgent={noop} onOpenAsk={noop} />)
+      onFold={noop} onShowAsk={noop} />)
     expect(html).not.toContain("tile--hot")
     expect(html).toContain("Nothing waits on you.")
   })

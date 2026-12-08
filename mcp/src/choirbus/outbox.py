@@ -11,13 +11,17 @@ does not bind `cp`, so no text may say it does. The credential scan is
 the only guard on content. Nothing may promise more.
 
 The directory is never adopted (the plan read, #508 review): a fresh
-`<workspace>/.mm-outbox/<session>.<random>/` per server start, made with
+`<workspace>/.choirbus-outbox/<session>.<random>/` per server start, made with
 `mkdirat` relative to a workspace descriptor, opened
 `O_DIRECTORY|O_NOFOLLOW` and proven a directory of this uid and empty
 before anything is read from it, with a `.gitignore` holding `*` so no
 copied file is picked up by a `git add -A` (kept out of it, not
 uncommittable: a `git clean -fdx` removes the directory, and the next
-read makes a fresh one). Stale siblings of the same session are emptied
+read makes a fresh one). The parent `.choirbus-outbox/` gets one of its own
+when the server makes it (#648), so a stale sibling never shows as
+untracked either; the server writes into no ignore file of the workspace's
+own. Before 0.113.0 the parent was `.mm-outbox/`: an old one is left as it
+is, never read, swept or adopted. Stale siblings of the same session are emptied
 at the next start — plain files of this uid only, anything else stays. A
 directory that exists and is not the server's is refused, never adopted.
 """
@@ -41,10 +45,10 @@ from . import session_file
 FILE_MAX = 10 * 1024 * 1024
 # The outbox sits under the workspace, its name fixed so the agent's shell
 # can be told where to copy (#474).
-DIR_NAME = ".mm-outbox"
+DIR_NAME = ".choirbus-outbox"  # #648: `.mm-outbox` before 0.113.0, left alone
 # The marker the server writes into every outbox it makes: the first line
 # of the ignore file. A directory without it is not adopted.
-_MARKER = b"# mm-agent-bus outbox: server-owned, do not edit\n"
+_MARKER = b"# choirbus outbox: server-owned, do not edit\n"
 # What the ignore file holds besides the marker: everything, so no copied
 # file is picked up by a git add -A (RT-6.33 step 1).
 _IGNORE = b"*\n"
@@ -134,6 +138,25 @@ def _marker_fd(rootfd: int, key: str) -> tuple[int, str, int] | None:
             continue
         return fd, name, ign
     return None
+
+
+def _root_ignore(rootfd: int) -> None:
+    """The parent's own ignore file (#648): `*`, so nothing below `.choirbus-outbox/`
+    shows as untracked, a stale sibling's leftovers neither. Made only where none is
+    (`O_EXCL`, never followed, never rewritten); one that is there, or cannot be
+    made, is left as it is, and the outbox works without it (each session directory
+    has its own)."""
+    try:
+        fd = os.open(".gitignore", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o600, dir_fd=rootfd)
+    except OSError:
+        return
+    try:
+        os.write(fd, _MARKER + _IGNORE)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _sibling(name: str, key: str) -> bool:
@@ -301,6 +324,7 @@ def _make(session: str) -> Outbox:
         if rootfd is None:
             raise NotAllowed(f"{ws / DIR_NAME} is no plain directory of the workspace "
                              "(a symlink?); path is off")
+        _root_ignore(rootfd)
         try:
             made = _marker_fd(rootfd, key)
             if made is None:

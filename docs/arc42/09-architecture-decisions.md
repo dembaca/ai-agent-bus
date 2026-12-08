@@ -29,6 +29,7 @@ exact string an agent states, so two agents saying `bus` share one and a group p
 common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; its six points and the reads' four proposals decided by the owner the same day | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
+| ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Decided 2026-12-07 by the owner (go on #673), built for 0.113.0 | #673, #356 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -2782,7 +2783,8 @@ inside a tree the agent can rearrange is the hard problem, not a patch
 away. The owner decided the outbox instead.
 
 **Amendment (decided):** the server reads a file the agent names **only
-from its own outbox** — `<workspace>/.mm-outbox/<session>.<random>/`, a
+from its own outbox** — `<workspace>/.choirbus-outbox/<session>.<random>/`
+(`.mm-outbox/` before 0.113.0, #648; its parent has an ignore file of its own), a
 directory the server itself makes at its first use (an `attach` with a
 path, or `bus_info` naming it), mode 0700, **never adopted** (a fresh one per server start, opened
 `O_DIRECTORY|O_NOFOLLOW` and proven a directory of this uid and empty; a
@@ -3243,7 +3245,10 @@ switched by `CB_NATS_HOMES` (RT-6.36), owner and presence (RT-6.37) and the
 crown (RT-6.38) over NATS; after 0.97.0 the login service's attestation of
 owner and trust list (RT-6.41). Phase 1 built in part, after 0.103.0: the
 fault-run rig (`testrig/`) runs against the bus over NATS and hard-stops the
-coordinator (below, phase 1). Not built: the central adapter and the
+coordinator (below, phase 1); it, the MCP server's and the console's live NATS
+tests take the nats-server from `CB_NATS_SERVER` and run with `CB_TEST_NATS=1`
+alone since 0.113.0 (`MM_NATS_SERVER` and `MM_TEST_NATS` were read until 0.112.0,
+#356). Not built: the central adapter and the
 shutdown of the registrar, the pod path (point 8), role addressing, files
 and DMs over NATS, the visibility setting, the signed human-origin events
 and `MM_BUS_SIGNER_KEYS`. Amended on 2026-11-26 by the owner's one operating
@@ -3657,7 +3662,12 @@ separately.
       login service, `bus` and `presence`). `<presence>.attest.<name>.v1` is the
       login service's record of an agent's owner, trust list and the hello's
       granted home (RT-6.41, #255): only the service publishes it, no agent has
-      a right on it. A crown claim is granted only for
+      a right on it. An ask's full card, `<askcards>.<home>.<name>.<ask seq>`
+      on the stream `ASKCARDS` (#667), is the one subject whose sender is the
+      second-to-last token: the right pins it to the agent's own name in its
+      home, and the last token, the ask's sequence, is the agent's own choice,
+      so a reader takes a card only for an open ask of that agent with that
+      sequence. A crown claim is granted only for
       the hello's home channel, a membership for every granted channel: a guest
       could otherwise claim the crown of a channel it only visits and block that
       home (review of the crown over NATS, RT-6.38). The presence subject carries the
@@ -5408,8 +5418,16 @@ gets onto the bus. It widens point 16's credential, not its rights:
   and another agent's subject denied over WebSocket, and one shows a person's
   credential refused there. The lab's WebSocket listener is plain `ws://` on
   loopback: TLS on that listener and the HTTPS gateway in front of it are not
-  part of the proof, nor is the testrig, which runs no forgery cases, or the
-  compose stack, which has no WebSocket listener.
+  part of that suite's proof, nor is the testrig, which runs no forgery cases.
+  The compose stack's smoke row 12 adds them (#660): an HTTPS gateway that ends
+  TLS in front of NATS's WebSocket listener, and a forging agent of the release
+  (choirbus's own `Login` and `NatsBus` over `wss://`, through the real login
+  service) that tries the suite's subject, reply, subscription and trace cases
+  there. Each ends in a permissions violation naming its subject, nothing lands
+  on a victim's subject, and the login service's `issued` lines show the
+  gateway's address as the client host (`dev/compose/README.md`). The JetStream
+  header cases on an agent's own posts stay with the suite: the listener does
+  not change what a stream does with a header.
 - **What it costs.** Behind a gateway, NATS hands the auth callout the
   gateway's address as every WebSocket client's (the TCP peer; it writes
   `X-Forwarded-For` only into its own log line, and its PROXY protocol serves
@@ -5581,12 +5599,16 @@ The console is the operators' view of the bus itself.
    in check), compact rows, soft shadows, 2 px corners; dark follows the system until the operator
    picks one with the toggle, which this browser keeps. A footer names the
    console's release version and source commit, both from the image build
-   (#182). A click on an agent (a row, an entry of the panel "Needs you",
-   an ask) opens its detail as a drawer from the right, about half the
+   (#182). A click on an agent (a row of the list or the graph) opens its
+   detail as a drawer from the right, about half the
    width and the whole width on a narrow window, starting below the top
    bar at its real height (the bar wraps on a narrow window, #367); it is not modal, so the
    page behind stays usable. The open agent is part of the address
    (`?agent=<name>`), so a link or a reload opens the same drawer. A
+   click on an ask (an entry of the panel "Needs you", an ask in the
+   drawer) opens the Asks page with that ask unfolded and scrolled to,
+   `?view=asks&agent=<asker>&ask=<id>`, and a note there when it is not in
+   view (#669, RT-6.43 step 11). A
    channel header's link (#541, RT-6.6 step 7) opens the Agents page with
    `?group=home&open=<home>`: the list grouped by home and that home
    unfolded, for that page load only: never stored, since anyone who may
@@ -5813,8 +5835,10 @@ The console is the operators' view of the bus itself.
      below that the context bar and the tokens of today (input-token
      equivalents as on the stats page, the raw count in the tooltip, the raw
      count alone where the version states no split); in the middle the
-     state and "last post …"; at the right repo and branch with the PR
-     chip, small, above the task.
+     state and "last post …", and between them the background work that
+     outlives a turn where its presence states some ("2 subagents, 1
+     background job", counts only, #664, RT-6.6 step 14); at the right repo
+     and branch with the PR chip, small, above the task.
    - **In the detail only:** the full card (role, `for` with
      "autonomous", `trusts`, project, capabilities, the limits or the
      cost, the version among it), the task rows it holds, the session's
@@ -6895,7 +6919,9 @@ characters and 4 MiB, to be measured at the build.
 record, page and the person consumer built, 0.108.0).* The console's fourth view draws the goals
 of the homes an operator may see: percent, steps and the estimated end, as the
 coordinator estimates them, with a chip when a step waits for the operator and a
-stale mark after two hours. The record it reads lives on the bus, one subject per
+stale mark after two hours. A waiting step links to its ask on the Asks page when the
+👑 named the ask in the step's name (#694); the page approves and drops nothing, and
+the record gained no field for it. The record it reads lives on the bus, one subject per
 home, `<goals>.<home>.v1` (RT-6.46): written by the bridge alone, after the crown
 claims name the sender the home's holder, and read by the home's agents through a
 consumer of their own and, with the page, by each operator's login through one more
@@ -7304,7 +7330,7 @@ serve and change.
      | `CB_LOGIN_CLIENT_ID` | the bus's client in that realm | a public client without a secret; the device login shows it anyway |
      | `CB_NATS_URL` | the NATS server's address | connecting needs a credential the login service issues after the approval, bound to the host's key |
      | `CB_RECORDS_URL` | the bridge's address for its signed records | the records are public and count only when a confirmed key verifies them |
-     | `MM_REGISTRAR_KEYS` | the bridge's public keys, which sign its records | public keys; they count only when the fingerprint of point 2 matches |
+     | `MM_REGISTRAR_KEYS` | the bridge's public keys, which sign its records (the form's label; the host applies them as `CB_RECORD_SIGNERS` since 0.113.0, #671, so the label and every fingerprint stayed) | public keys; they count only when the fingerprint of point 2 matches |
      | `CB_MM_CHAT_URL` | the Mattermost server's address | the address every member opens in a browser |
      | `CB_MM_TEAM`, `CB_MM_CHANNEL` | the names of the team and the lobby | names, no right: membership is the channel directory's |
      | `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES` | the default home and the channels that run over NATS | names again; served as the installation's default, a project's own value is set by hand |
@@ -7585,7 +7611,7 @@ steps 8 to 14). What the build decided where the text above left it open:
 - **Where the fetch runs.** In `entry.main`, before the server module is
   imported, once per process (`hostsettings.start`); the values go into the
   server's own environment (`config.put`) and so reach its children, not the
-  hooks' or the shell's: the `bin/` scripts' own Mattermost paths for a bot
+  hooks' or the shell's: the `cli/` scripts' own Mattermost paths for a bot
   handed in by hand still read their values from the shell (RT-6.48 step 14).
 - **The value rule on the host.** The console's rule for a served value (no
   blank, backslash, control, format or surrogate character) moved into
@@ -8090,6 +8116,18 @@ answer for as long as the person stayed logged in.
   without `answer_until`. So the console server is updated first, then the login
   service. The gate holds only once every login service replica runs 0.111.0: an older
   one still issues 15-minute credentials with the right.
+
+**Addition (#667 part 2, built 0.113.0): the console shows and answers an ask's whole
+wording from its full card.**
+
+- The console server reads the full cards from the login's own `ASKCARDS` consumer
+  (`console_server/askcards.py`) and takes one only for an ask its fresh record still
+  lists, with the record's id, kind and `asked`, from an agent on 0.113.0 or later; else
+  the record's wording, the v1 hash and the `cut` refusal stay. The card is the wording,
+  never the list: an ask the record no longer lists gets no row.
+- The console answers with the v2 hash of the card it showed, which covers the whole
+  wording, so a `cut` record is no longer a bar when a card was read; only the default
+  subject prefix `askcards` is read.
 
 ## ADR-016: The bus without a chat as its source
 
@@ -8966,3 +9004,36 @@ as before. Nothing of the trust rules changes with it.
   under one lock with the record's publish (two concurrent logins cannot
   take one name), and the reads are opt-in at the wiring — a connection
   without the right to create consumers issues no alias at all.
+
+## ADR-019: The plugin's shell clients live in `cli/`
+
+**Status:** Decided 2026-12-07 by the owner (the go on #673, bus ask n1:ai-agent-bus-dev:11409);
+built for 0.113.0 (#673).
+
+**Context:** claude.ai refuses to add a marketplace whose plugin ships files in a `bin/`
+folder ("1 Plugin bei der Validierung fehlgeschlagen", the owner's cloud session of
+2026-12-07). Claude Code loads it, and puts a plugin's `bin/` on the PATH of the sessions
+it starts (`claude plugin validate` lists them under "Provides: bin"). The plugin shipped
+its shell clients there: the `choirbus-*` scripts and, since the rename (#356), the
+`mm-agent-*` forwarders to them.
+
+**Decision:**
+
+- The scripts move to `cli/`; the forwarders go, since 0.113.0 drops the rename's old
+  names anyway (#356).
+- The hooks run `cli/` by their own path (`$(dirname "$0")/../cli`), the login command by
+  `${CLAUDE_PLUGIN_ROOT}/cli/`, the stop hook's listen reason by the absolute path it
+  computes; none relied on the PATH.
+- An agent no longer finds the scripts on the PATH. `bus_info` names the folder (`cli`, the
+  absolute path, where it lies beside the server; not in an npm package, which ships no
+  scripts), and `SKILL.md` and the MCP instructions say `<bus_info.cli>/choirbus-post.sh`.
+
+**Consequences:** breaking for an install that names the old path: a status line command
+or a permission rule naming `…/bin/choirbus-…` or `…/bin/mm-agent-…` names nothing now and
+is written as `…/cli/choirbus-…` (the CHANGELOG's `### Breaking`). An old entry is removed,
+not left: a relative `bin/…` path in a person's own configuration resolves against the
+working directory, where it may now find a repository's own `bin/` file of that name. The
+`mm_*` shell functions of the old library and the console script
+`mattermost-ai-agent-bus-mcp` go in the same release (#356). The hooks are a trust
+boundary (RT-6.17), so the move took the full way: this note, a review by a strong model,
+and the hook tests on the new paths.

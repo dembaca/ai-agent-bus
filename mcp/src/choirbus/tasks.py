@@ -224,9 +224,16 @@ def resolved(reactions: Collection[Reaction], names: Mapping[str, str],
     predecessor's asks. A foreign agent's ✅ (ids in `foreign`, ADR-001)
     closes nothing. It answers nothing: no approval comes of it, and the
     reminders (RT-6.19) stop only with the asker's own resolve_ask."""
+    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
+
     prefix = session_file.agent_prefix()
-    return any(a2a.is_done(r.emoji_name) and r.user_id not in foreign
-               and names.get(r.user_id, "").startswith(prefix) for r in reactions)
+
+    def agent(uid: str) -> bool:
+        # A bus agent by the registrar's prefix, or by its NATS name, which has none since
+        # #274 (#651, as gate.py's #599): a person's ✅ (`hu:<anchor>` over NATS) is no close.
+        return names.get(uid, "").startswith(prefix) or is_nats_user(uid)
+    return any(a2a.is_done(r.emoji_name) and r.user_id not in foreign and agent(r.user_id)
+               for r in reactions)
 
 
 def ask_closers(posts: Sequence[Post]) -> set[str]:
@@ -267,6 +274,51 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
     return out
 
 
+def reachable(roster: Sequence[Any]) -> set[str]:
+    """Who is on the roster: a row names an agent by its bot record's username and by its
+    NATS name (its user id), and an ask's author over NATS is the NATS name (#651)."""
+    return {r.username for r in roster} | {r.user_id for r in roster if r.user_id}
+
+
+def gone(ask: Mapping[str, Any], by_id: Mapping[str, Post], reachable: Collection[str], me: str,
+         now_ms: int) -> bool:
+    """An open ask nobody can act on any more: its 24 h are over (asks.APPROVAL_SEC) and its
+    agent is neither `me` nor reachable. It approves nothing and nobody resolves it for its
+    agent (RT-6.19 step 2, #651, #520)."""
+    post = by_id.get(ask["ask"])
+    by = ask.get("by", "")
+    return (post is not None and now_ms - post.create_at >= asks.APPROVAL_SEC * 1000
+            and not (by and (by == me or by in reachable)))
+
+
+def actionable(open_asks: list[dict[str, Any]], by_id: Mapping[str, Post], reachable: Collection[str],
+               me: str, now_ms: int) -> list[dict[str, Any]]:
+    """The open asks someone can still act on (not `gone`): what the stall check lists and
+    coordinator("tasks") shows, alike (#520)."""
+    return [a for a in open_asks if not gone(a, by_id, reachable, me, now_ms)]
+
+
+def _cards(posts: Sequence[Post], names: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """Each agent's newest card: a HELLO's, or a second announce's in a reply (#688), which
+    counts only for its author's own name, never another's."""
+    cards: dict[str, dict[str, Any]] = {}
+    for p in _live(posts):
+        name = names.get(p.user_id, "")
+        card = a2a.card_of(p, name)
+        if card and not (p.root_id and card.get("name") != name):
+            cards[card.get("name") or name] = card
+    return cards
+
+
+def _current(r: RosterEntry, card: Mapping[str, Any]) -> dict[str, Any]:
+    """Model, task and branch as they stand: the presence card's over NATS (#688, where a second
+    announce's reply card does not cross), else the newest card's."""
+    meta = card.get("meta") or {}
+    return {"model": r.stated.get("model") or meta.get("model"),
+            "task": _first_line(r.stated.get("task") or str(card.get("description", "")), TITLE),
+            "branch": r.stated.get("branch") or meta.get("branch")}
+
+
 def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, str],
            owners: Mapping[str, Mapping[str, Any]] | None = None,
            usage: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -278,25 +330,18 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
     are on one subscription and get the same `limit_shared`
     {group, agents} (group: 1, 2, … in row order; agents: how many).
     `version` and `source` (RT-6.30): see the row below."""
-    cards: dict[str, dict[str, Any]] = {}
-    for p in _live(posts):
-        if p.root_id:
-            continue
-        name = names.get(p.user_id, "")
-        card = a2a.card_of(p, name)
-        if card:
-            cards[card.get("name") or name] = card
+    cards = _cards(posts, names)
     out = []
     for r in rows:
         card = cards.get(r.username) or {}
         meta = card.get("meta") or {}
         row = {"agent": r.username, "status": r.status,
+               # Background work that outlives a turn (#664): "2 subagents, 1 background job".
+               "background": r.background,
                "coordinator": r.coordinator or None,
                # A guest that holds its own home's crown (ADR-002).
                "crown": f"{a2a.symbol(Mark.CROWN)} of ~{r.crown_of}" if r.crown_of else None,
-               "model": meta.get("model"), "role": meta.get("role"),
-               "task": _first_line(str(card.get("description", "")), TITLE),
-               "branch": meta.get("branch"),
+               "role": meta.get("role"), **_current(r, card),
                "skills": [s.get("name") for s in card.get("skills") or []] or None,
                # RT-6.30: the version its status names, else its HELLO card's;
                # source "unsigned", "plugin" or an older server's "unchecked"; none: unknown.

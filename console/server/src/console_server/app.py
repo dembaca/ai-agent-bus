@@ -22,6 +22,7 @@ import asyncio
 import hmac
 import html
 import logging
+import os
 import re
 import secrets
 import time
@@ -33,7 +34,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import (answers, auth, build, config, fleet, httpd, marketplace, notices, pin, served, stats_view,
+from . import (answers, askcards, auth, build, config, fleet, httpd, marketplace, notices, pin, served, stats_view,
                telemetry)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -1030,6 +1031,7 @@ def _unauthorized() -> httpd.Response:
 async def serve(settings: config.Settings) -> None:
     console = Console(settings)
     logging.basicConfig(level=logging.INFO)
+    askcards.warn_prefix(os.environ)
     await console.start()
     log.info("console: http://%s:%d %s", settings.listen_host,
              console._http.bound_port if console._http else settings.listen_port,

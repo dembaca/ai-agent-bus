@@ -70,7 +70,10 @@ public keys and file paths only. A test starts a server from it, so it does not 
    makes them with the settings they need. `BUS` and `STATS` keep up to 1 GiB each, so
    give JetStream that much file storage (`max_file_store`); without room for `STATS`'s
    size the login service keeps the old size, logs `consumers: stats stream size not
-   raised` and starts all the same.
+   raised` and starts all the same. `ASKCARDS` (the full ask cards, since 0.113.0,
+   #667) keeps at most 64 MiB; without its four rights in the example the login
+   service starts with the ask cards off and makes the stream once a reload grants
+   them.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user, the
    bridge's user and the console's metrics user. Copy their permission blocks as they
@@ -102,6 +105,27 @@ public keys and file paths only. A test starts a server from it, so it does not 
 
 The hosts reach NATS directly: open its port to the networks your people work from.
 
+**Before NATS faces the internet** (#652). Every connect that reaches NATS becomes a
+request to the login service, which exactly one instance answers. So:
+
+- Limit connections per source address in front of NATS (a firewall or load balancer),
+  and set `max_connections`, a small `max_control_line` and `authorization.timeout` on
+  the listener that faces the internet.
+- Reach no static user from outside: the login service's, the bridge's and your own
+  administration user stay on an inner listener or network, so the auth callout is the
+  only way in.
+- The login service limits its callout per source itself: 1 request a second and a
+  burst of 30 per IPv4 address or IPv6 /64, a refused login counting ten
+  (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`,
+  [the login service's README](../services/auth/README.md)). Name every address that
+  carries many clients in `CB_AUTH_CALLOUT_GATEWAYS`: the HTTPS gateway in front of the
+  WebSocket listener (below), a load balancer that source-NATs (in Kubernetes,
+  `externalTrafficPolicy: Cluster`) and a NAT your people share, each by its address.
+  Before you update, read the `client_host` values in the login service's `issued`
+  lines to find them. Without it, all agents behind one such address share its one
+  bucket, and a flood through it, or a NATS restart with more than 30 of them
+  reconnecting, shuts them out for a while.
+
 **A NATS WebSocket for cloud agents (#658).** A cloud agent's sandbox often
 reaches the internet only through an HTTPS proxy on port 443, which carries no raw TLS to
 port 4222. Its MCP server then connects with `CB_NATS_URL=wss://<host>/nats` through the
@@ -115,7 +139,9 @@ the same rights as a plain connection; a person's (the console's server) do not,
 login service itself stays on `tls://`
 ([the login service's README](../services/auth/README.md)). Keep the hop from the gateway
 to the listener on your own machine or network: the CONNECT carries the agent's access
-token. The limit per source has to be the gateway's: NATS has no such limit, and it hands
+token. The limit per source has to be the gateway's: NATS has none, the login service's
+own (above) sees only the gateway, so list the gateway's address in
+`CB_AUTH_CALLOUT_GATEWAYS`, and NATS hands
 the login service the gateway's address as every WebSocket client's (it reads
 `X-Forwarded-For` only into its own log line). So the login service's theft guard sees all
 WebSocket logins from one network, and a copied session or host key used over the gateway
@@ -206,7 +232,7 @@ the names with their old spellings in
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the import of chapter 7 has run |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
-| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; a username today holds only until 0.113.0; right after the upgrade to 0.111.0 also write the anchor line, since older consumers carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
+| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
@@ -337,7 +363,7 @@ What it does, every setting and its NATS rights:
    cd services/bridge && go run ./cmd/bridge-keygen -out /run/secrets/bridge-signing-key
    ```
 
-   It prints the public key, its key id and the `MM_REGISTRAR_KEYS` entry. The seed
+   It prints the public key, its key id and the `CB_RECORD_SIGNERS` entry. The seed
    file is `CB_BRIDGE_SIGNING_KEY_FILE`; the entry goes to every person (chapter 10).
    To rotate, hand out the old and the new entry together until no record signed with
    the old key is still valid
@@ -573,12 +599,18 @@ replaces `CB_NATS_URL` and `CB_RECORDS_URL`):
 | `CB_LOGIN_CLIENT_ID` | the bus's client, `agent-bus` |
 | `CB_MM_BRIDGE_BOT` | the bridge's bot, `bus-bridge` |
 | `CB_RECORDS_URL` | `https://console.example.test` |
-| `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed (chapter 6, step 3) |
+| `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed (chapter 6, step 3) |
 | `CB_TRUSTED_HUMANS` | whose yes counts for their agents: theirs to choose; the approvers' group counts only where the switch that takes all trust from the login service (plan B piece 4) is off |
 
 Plus `CB_NATS_CA_FILE`, the CA file, when your NATS certificate needs one. The keys in
-`MM_REGISTRAR_KEYS` decide which records a host believes: hand them over by a way you
+`CB_RECORD_SIGNERS` decide which records a host believes: hand them over by a way you
 trust, never from the same place a stranger could change.
+
+Until 0.113.0 that setting was `MM_REGISTRAR_KEYS` (#671). A host that still sets the old
+name keeps working until 0.114.0, with a notice at each start; rename it, and where corral
+passes it into the sandbox by name, rename its grant too. Both names set to different values
+refuse the start. A host that takes the keys from the console's served settings needs no
+change: the console serves them under the same label, so its fingerprint stays.
 
 ### Served settings and the fingerprint hand-out
 
@@ -602,7 +634,7 @@ the console leaves out.
    | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
    | `CB_CONSOLE_SERVE_NATS_URL` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
    | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://console.example.test` |
-   | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed |
+   | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | `CB_RECORD_SIGNERS` (served under the form's label `MM_REGISTRAR_KEYS`, so the fingerprint did not change with the rename, #671) | the entry `bridge-keygen` printed |
    | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
    | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
    | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_MM_CHANNEL` | `agents` |
@@ -687,6 +719,14 @@ The order:
    the new one starts.
 3. **The hosts** then update their plugin as the
    [harness guides](../adapters/) say.
+
+**The old login copies (0.113.0, #356).** A host's MCP server removes the old state
+folder's `login/` (`~/.local/state/mm-agent-bus/login`) and its keychain items once at its
+start. Where it cannot, logged as `the old keychain items of mm-agent-bus-login were not all
+removed`, a host that ran the old host login before plan B removes them by hand:
+`security delete-generic-password -s mm-agent-bus-login` (macOS, once per item, until it
+says none is found) or `secret-tool clear service mm-agent-bus-login` (Linux). The new
+service, `choirbus-login`, stays as it is.
 
 ### Hosts before a bridge that makes readable bots
 
@@ -992,8 +1032,12 @@ there), before the first tag after the rename.
    with and the agents' token does not carry. A fine-grained token acts as the account
    that made it, so a bypass by role or by user (the owner, repository admin) would let
    the agents' token through too if it is the owner's account; a deploy key the owner
-   alone holds is one way that keeps them apart (to be confirmed against GitHub's
-   rulesets documentation at setup).
+   alone holds keeps them apart. That is the one in use: the deploy key
+   `~/.ssh/choirbus_tags` (with write access, comment "choirbus tag pushes, owner only"),
+   the bypass's only entry. The owner signs the tag with the release key as before and
+   pushes it with that key (#649; first so for v0.112.0):
+   `GIT_SSH_COMMAND='ssh -i ~/.ssh/choirbus_tags -o IdentitiesOnly=yes' git push git@github.com:dembaca/choirbus.git v<version>`.
+   GitHub answers "Bypassed rule violations … creations being restricted", as expected.
 5. **The agents' own token** (the owner's answer of 2026-12-04, bus ask
    n1:ai-agent-bus-dev:8367): a fine-grained personal access token for this repository
    only, with the permissions Contents and Pull requests (read and write; Metadata read
@@ -1030,8 +1074,12 @@ there), before the first tag after the rename.
    --allow-publish`, to be confirmed against `npm help trust`): the repository
    (`dembaca/ai-agent-bus`, after the rename `dembaca/choirbus`), the workflow file
    `publish.yml`, the environment `npm-publish`, publishing allowed; set up on the
-   current name now and again after the rename (*Order* above). Then, in the package's Publishing access, "Require two-factor authentication
-   and disallow tokens", so no token publishes beside the workflow.
+   current name now and again after the rename (*Order* above). Under **Allowed actions**,
+   tick **publish**: a trusted publisher made after 2026-09-03 may only stage by default,
+   and the publish job then fails with `E403 OIDC permission denied for this action` after
+   a valid OIDC login and provenance signature (#649, 0.111.0's run 47699655398). Then, in
+   the package's Publishing access, "Require two-factor authentication and disallow
+   tokens", so no token publishes beside the workflow.
 
 **Reading the settings back** (read-only; `{owner}/{repo}` is the repository `gh` is in):
 

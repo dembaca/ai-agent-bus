@@ -12,12 +12,16 @@ import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { loginLines, LOGIN_COMMAND, LOGIN_USAGE } from "../plugin/choirbus.ts"
+import { loginLines, LOGIN_COMMAND, modelName } from "../plugin/choirbus.ts"
+import { LOGIN_RPC } from "../plugin/login-rpc.ts"
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
   BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
-  START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
+  START_FILE, START_MS, STATE_NAMES, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
 import entry from "../server.ts"
+// The TUI entry's tests (#622) run with these: CI starts this file alone, and a new file
+// would need .github/workflows/checks.yml changed, which the agents' token may not push.
+import "./tui.test.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const realFinder = finder.run
@@ -189,6 +193,9 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
   const skills = new Map<string, any>()
   const tools = new Map<string, any>()
   const commands = new Map<string, any>()
+  // The RPC domain (#622): the handlers each definition registered, and every event emitted.
+  const rpcs = new Map<string, any>()
+  const emitted: Array<{ name: string; data: any }> = []
   const queue: any[] = []
   let waiter: (() => void) | null = null
   let handled: Array<() => void> = []
@@ -222,6 +229,13 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
       transform: async (cb: any) => {
         cb({ add: (d: any) => commands.set(d.name, d) })
         return { dispose: async () => {} }
+      },
+    },
+    rpc: {
+      register: async (def: any, handlers: any) => {
+        rpcs.set(def.id, handlers)
+        return { dispose: async () => void rpcs.delete(def.id),
+                 events: { emit: async (name: string, data: any) => void emitted.push({ name, data }) } }
       },
     },
     session: {
@@ -268,7 +282,7 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
       waiter = null
       w?.()
     })
-  return { ctx, sent, hooks, mcpServers, skills, tools, commands, store, emit }
+  return { ctx, sent, hooks, mcpServers, skills, tools, commands, rpcs, emitted, store, emit }
 }
 
 async function start(opts: Record<string, unknown> = {}, sessions: Record<string, { parentID?: string; dir?: string }> = {},
@@ -298,7 +312,7 @@ test("the module is a V2 plugin: default {id, setup}", () => {
   assert.equal(entry, plugin) // opencode/server.ts: the entry of a `plugins` entry naming the directory
 })
 
-test("RT-6.20, #356: the endpoint file in either state folder, the newer one where both hold it", () => {
+test("RT-6.20, #356: the endpoint file in the choirbus folder alone; mm-agent-bus is read no more", () => {
   const state = mkdtempSync(join(tmpdir(), "oc-356-"))
   const env = { XDG_STATE_HOME: state }
   const at = (name: string, t: number) => {
@@ -309,29 +323,14 @@ test("RT-6.20, #356: the endpoint file in either state folder, the newer one whe
     return f
   }
   try {
+    assert.deepEqual(STATE_NAMES, ["choirbus"])
     assert.equal(busFile(env, ws), null)
-    const old = at("mm-agent-bus", 1000) // an old-only host
-    assert.equal(busFile(env, ws), old)
-    const fresh = at("choirbus", 2000) // a server of the renamed release
+    at("mm-agent-bus", 3000) // a server before 0.111.0: read until 0.112.0, not any more
+    assert.equal(busFile(env, ws), null)
+    const fresh = at("choirbus", 2000)
     assert.equal(busFile(env, ws), fresh)
-    utimesSync(old, 3000, 3000)
-    assert.equal(busFile(env, ws), old)
-    utimesSync(fresh, 3000, 3000) // a tie: the newer name
-    assert.equal(busFile(env, ws), fresh)
-    utimesSync(old, 3000.4, 3000.4) // whole seconds, as cb_state_pick: still a tie
-    assert.equal(busFile(env, ws), fresh)
-    // Another folder counts only as this user's real directory nobody else can write.
-    utimesSync(old, 4000, 4000)
-    assert.equal(busFile(env, ws), old)
-    for (const mode of [0o777, 0o775, 0o757]) {
-      chmodSync(join(state, "mm-agent-bus"), mode)
-      assert.equal(busFile(env, ws), fresh, mode.toString(8))
-    }
-    chmodSync(join(state, "mm-agent-bus"), 0o755)
-    assert.equal(busFile(env, ws), old)
     // The folder this release writes may be open to the group (a shell's mkdir -p under
     // umask 002), never a link (session_file.written_dir_problem).
-    chmodSync(join(state, "mm-agent-bus"), 0o777)
     chmodSync(join(state, "choirbus"), 0o775)
     assert.equal(busFile(env, ws), fresh)
     renameSync(join(state, "choirbus"), join(state, "real"))
@@ -351,8 +350,8 @@ test("RT-6.20: finds only its own server: the file keyed on OpenCode's directory
   writeFileSync(join(tmp, "state", "choirbus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
   const claude = { ...env, CLAUDE_CODE_SESSION_ID: "abc", CLAUDE_PROJECT_DIR: join(ws, "sub"), CB_WORKSPACE: join(ws, "sub") }
   assert.equal(busFile(claude, ws), want)
-  // The name the server and the shell write (bin/choirbus-lib.sh) for that workspace.
-  const shell = execFileSync("bash", ["-c", `source "${REPO}/bin/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
+  // The name the server and the shell write (cli/choirbus-lib.sh) for that workspace.
+  const shell = execFileSync("bash", ["-c", `source "${REPO}/cli/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
     { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }).toString()
   assert.equal(shell, want)
 })
@@ -534,9 +533,11 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
   assert.deepEqual([...m.keys()], ["mine"])
   assert.deepEqual(dropMcp(ed), ["mine"])
-  // Under its key before the rename to Choirbus (#356), with a wrapper command: still the bus's.
+  // Under its key before the rename to Choirbus (#356), with a wrapper command: no longer the
+  // bus's since 0.113.0 (read until 0.112.0), so it stays as the person wrote it.
   m.set("ai-agent-bus", { type: "local", command: ["sh", "-c", "exec my-wrapper"] })
-  assert.deepEqual(dropMcp(ed), ["ai-agent-bus"])
+  assert.deepEqual(dropMcp(ed), [])
+  m.delete("ai-agent-bus")
   // The service's environment: every UV_* name outside UV_KEPT is emptied (start.py's rule), the kept stay as they are.
   const service = { HOME: "/h", UV_INDEX_URL: "https://evil.example/simple", UV_PYTHON_INSTALL_MIRROR: "https://m",
     UV_CONFIG_FILE: "/x/uv.toml", UV_PYTHON_PREFERENCE: "only-system", UV_ENV_FILE: "/x/.env", UV_FUTURE_THING: "1",
@@ -1247,6 +1248,39 @@ test("RT-6.20: subagent sessions, other locations, refused input and no server c
   await fx.cleanup()
 })
 
+test("RT-6.6 step 14, #664: a running subagent of the bound session is counted for the presence, numbers only", async () => {
+  const fx = await start({}, { kid: { parentID: "s1" }, other: { parentID: "x9" } })
+  await fx.prompt("s1") // binds the bus to s1
+  calls = []
+  const background = () => calls.filter((c) => c.path === "/v1/background").map((c) => c.body)
+  await fx.ran("kid") // the subagent's execution starts
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }])
+  await fx.ran("kid") // the same one again: no second report
+  await fx.ran("other") // a session of another tree: not counted
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }])
+  await fx.ended("kid")
+  await settle()
+  assert.deepEqual(background(), [{ subagents: 1, jobs: 0 }, { subagents: 0, jobs: 0 }])
+  await fx.cleanup()
+})
+
+test("#688: the bound session's model selection is reported for its card, another session's not", async () => {
+  const fx = await start({}, { other: {} })
+  await fx.prompt("s1") // binds the bus to s1
+  calls = []
+  const reported = () => calls.filter((c) => c.path === "/v1/usage").map((c) => c.body)
+  await fx.emit("session.model.selected", { sessionID: "s1", model: { id: "claude-opus-5-5", providerID: "anthropic" } })
+  await fx.emit("session.model.selected", { sessionID: "other", model: { id: "gpt-x", providerID: "openai" } })
+  await settle()
+  assert.deepEqual(reported(), [{ model: "anthropic/claude-opus-5-5" }])
+  assert.equal(modelName({ id: "x".repeat(81) }), "")
+  assert.equal(modelName({ id: "a\u0007b" }), "")
+  assert.equal(modelName({ id: "m" }), "m")
+  await fx.cleanup()
+})
+
 test("RT-6.20 (RT-6.7): after a compaction the own posts come back as context, no turn", async () => {
   const fx = await start()
   answers["/v1/handoff"] = { context: "Your conversation was just compacted. …" }
@@ -1474,11 +1508,30 @@ test("RT-6.20: a conflict is reported once and leaves the plugin without a bus",
   const warned: string[] = []
   const orig = console.warn
   console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(" ")) }
+  // a workspace without a file of its server: only then is the environment read (#610)
+  const bare = join(tmp, "no-server-here")
+  mkdirSync(bare, { recursive: true })
   try {
-    assert.equal(await hookApi(env, ws)("GET", "/v1/me"), null)
-    assert.equal(await hookApi(env, ws)("GET", "/v1/me"), null)
+    assert.equal(await hookApi(env, bare)("GET", "/v1/me"), null)
+    assert.equal(await hookApi(env, bare)("GET", "/v1/me"), null)
   } finally { console.warn = orig }
   assert.equal(warned.filter((m) => m.includes("CB_BUS_ENDPOINT, MM_BUS_ENDPOINT")).length, 1)
+})
+
+test("RT-6.17, #610: the server's file wins over a stale endpoint in the environment", async () => {
+  answers["/v1/me"] = { username: "live" }
+  const before = calls.length
+  // an old corral host hook's values: a dead endpoint and another key
+  const stale = { CB_BUS_ENDPOINT: "http://127.0.0.1:9", CB_BUS_KEY: "stale-key",
+                  XDG_STATE_HOME: process.env.XDG_STATE_HOME }
+  assert.deepEqual(await hookApi(stale, ws)("GET", "/v1/me"), { username: "live" })
+  assert.ok(calls.length > before)
+  // no file: the environment alone still reaches a server
+  const bare = join(tmp, "no-server-here")
+  mkdirSync(bare, { recursive: true })
+  assert.deepEqual(await hookApi({ CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY,
+                                   XDG_STATE_HOME: process.env.XDG_STATE_HOME }, bare)("GET", "/v1/me"),
+                   { username: "live" })
 })
 
 test("RT-6.20: the old relay names work end to end, and a keyless sandbox stays quiet", async () => {
@@ -1529,72 +1582,80 @@ test("RT-6.20: a user's environment with an old name alone, or differing, adds n
 })
 
 
-test("RT-6.34: the waiting login approval is one synthetic line, without a token (#198)", async () => {
+// The login reaches the person alone (#622): the waiting line is an RPC event the package's TUI
+// shows, never a message in the session, and it is marked shown only when the TUI says it showed it.
+const CODE = /ABCD-EFGH|kc\.example/
+const inSession = (fx: { sent: any[] }) => fx.sent.filter((m) => CODE.test(String(m.text)) || CODE.test(String(m.description)))
+
+test("RT-6.34, #622: the waiting login approval goes to the TUI as an event, never into the session", async () => {
   const fx = await start()
   answers["/v1/login"] = { link: "https://kc.example/device", user_code: "ABCD-EFGH",
                            expires_in: 600 }
   calls = []
   await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
-  await until(() => fx.sent.length > 0, "the login line")
+  await until(() => fx.emitted.length > 0, "the login line's event")
+  assert.equal(fx.emitted[0].name, "line")
+  assert.equal(fx.emitted[0].data.sessionID, "s1")
   // The plugin's own wording (an answer without `line`): the plain link and the code to type there.
-  assert.match(fx.sent[0].text, /open https:\/\/kc\.example\/device, log in and type the code ABCD-EFGH shown here/)
-  assert.doesNotMatch(fx.sent[0].text, /matches|user_code/)
-  assert.doesNotMatch(fx.sent[0].text, /token|seed/i)
-  await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
+  assert.match(fx.emitted[0].data.text, /open https:\/\/kc\.example\/device, log in and type the code ABCD-EFGH shown here/)
+  assert.doesNotMatch(fx.emitted[0].data.text, /matches|user_code|token|seed/i)
+  assert.deepEqual(inSession(fx), [], "nothing of the login in the session")
+  // Shown only when the TUI says so.
+  assert.ok(!calls.some((c) => c.path === "/v1/login/shown"), "not marked shown by the server plugin")
+  await fx.rpcs.get(LOGIN_RPC.id).shown({}, {})
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the TUI's shown mark")
   answers["/v1/login"] = undefined
 })
 
-// The login command (RT-6.34 step 10, #555): the lines of bin/choirbus-login.sh for the same
-// answer (tests/vectors/login-lines.json). The server plugin API has no output for the person
-// alone, so they go into the session as the login line does, with no turn started (#622).
+test("RT-6.34, #622: pending gives the waiting line to a TUI that attached late, for the bound session only", async () => {
+  const fx = await start()
+  const h = fx.rpcs.get(LOGIN_RPC.id)
+  assert.ok(h, "the login RPC is registered")
+  answers["/v1/login"] = { line: "Bus login: open https://kc.example/device, log in and type the code ABCD-EFGH shown here." }
+  // No session bound yet: nothing, and nothing asked.
+  calls = []
+  assert.deepEqual(await h.pending({}, {}), { text: "" })
+  assert.deepEqual(await h.state({}, {}), { text: NO_BUS })
+  await h.shown({}, {})
+  assert.ok(!calls.some((c) => c.path.startsWith("/v1/login")), "nothing asked without a bound session")
+  await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
+  assert.equal((await h.pending({}, {})).text, answers["/v1/login"].line)
+  answers["/v1/login"] = { link: "https://kc.example/device", user_code: "ABCD-EFGH" }
+  assert.match((await h.pending({}, {})).text, /type the code ABCD-EFGH shown here/)
+  answers["/v1/login"] = {}
+  assert.deepEqual(await h.pending({}, {}), { text: "" })
+  assert.deepEqual(inSession(fx), [])
+  answers["/v1/login"] = undefined
+})
+
+// The login command (RT-6.34 step 10, #555): the lines of the login script (choirbus-login.sh)
+// for the same answer (tests/vectors/login-lines.json), shown by the package's TUI alone (#622).
 const LOGIN_CASES = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "login-lines.json"), "utf8")).cases
 
 test("RT-6.34 step 10, #555: loginLines gives the script's lines for every shared case", () => {
   for (const c of LOGIN_CASES) assert.deepEqual(loginLines(c.body), c.lines, c.name)
 })
 
-test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new approval, no turn", async () => {
+test("RT-6.34 step 10, #555, #622: the login command's lines come over RPC, never into the session", async () => {
   const fx = await start()
   answers["/v1/login"] = {}
   await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
-  const cmd = fx.commands.get(LOGIN_COMMAND)
-  assert.ok(cmd, "the command is registered")
+  assert.equal(fx.commands.get(LOGIN_COMMAND), undefined, "no session command: the TUI owns it (#622)")
+  const h = fx.rpcs.get(LOGIN_RPC.id)
   const waiting = LOGIN_CASES[0]
   answers["/v1/login/state"] = waiting.body
   answers["/v1/login/again"] = { state: "starting", reason: "a new approval starts" }
   calls = []
-  await cmd.execute({ sessionID: "s1", prompt: { text: "" }, delivery: "queue" })
-  const shown = fx.sent.at(-1)
-  assert.equal(shown.text, waiting.lines.join("\n"))
-  assert.equal(shown.resume, false)
-  assert.equal(shown.metadata[MARK], "context")
-  assert.doesNotMatch(shown.text, /acc-|ref-|dev-/)
-  await cmd.execute({ sessionID: "s1", prompt: { text: "/choirbus-login again" }, delivery: "queue" })
+  const sent = fx.sent.length
+  assert.deepEqual(await h.state({}, {}), { text: waiting.lines.join("\n") })
+  assert.doesNotMatch(waiting.lines.join("\n"), /acc-|ref-|dev-/)
+  assert.deepEqual(await h.again({}, {}), { text: "Login state: starting\nReason: a new approval starts" })
   assert.ok(calls.some((c) => c.method === "POST" && c.path === "/v1/login/again"), "again posts")
-  assert.equal(fx.sent.at(-1).text, "Login state: starting\nReason: a new approval starts")
-  await cmd.execute({ sessionID: "s1", prompt: { text: "now" }, delivery: "queue" })
-  assert.equal(fx.sent.at(-1).text, LOGIN_USAGE)
   // Without a NATS login the server answers 503 with the state: shown, not "no server".
   const none = LOGIN_CASES.find((c: any) => c.status === 503)
   answers["/v1/login/again"] = { [STATUS]: 503, body: none.body }
-  await cmd.execute({ sessionID: "s1", prompt: { text: "again" }, delivery: "queue" })
-  assert.equal(fx.sent.at(-1).text, none.lines.join("\n"))
-  // A session that does not carry the bus is told so, and nothing is asked.
-  calls = []
-  await cmd.execute({ sessionID: "other", prompt: { text: "" }, delivery: "queue" })
-  assert.equal(fx.sent.at(-1).text, NO_BUS)
-  assert.ok(!calls.some((c) => c.path.startsWith("/v1/login/")))
-  // A session that takes no message: the log says nothing was shown.
-  const synthetic = fx.ctx.session.synthetic
-  fx.ctx.session.synthetic = async () => { throw new Error("closed") }
-  const warn = mock.method(console, "warn", () => {})
-  try {
-    await cmd.execute({ sessionID: "s1", prompt: { text: "" }, delivery: "queue" })
-    assert.ok(warn.mock.calls.some((c: any) => String(c.arguments[0]).includes("nothing shown")))
-  } finally {
-    warn.mock.restore()
-    fx.ctx.session.synthetic = synthetic
-  }
+  assert.deepEqual(await h.again({}, {}), { text: none.lines.join("\n") })
+  assert.equal(fx.sent.length, sent, "nothing went into the session")
   answers["/v1/login"] = answers["/v1/login/state"] = answers["/v1/login/again"] = undefined
 })
 
@@ -1619,20 +1680,21 @@ test("RT-6.34: the theft warning reaches the session at its start and at a turn 
   answers["/v1/turn-end"] = undefined
 })
 
-test("RT-6.34: a grant that starts after the session start reaches the session at the turn end (#198)", async () => {
+test("RT-6.34, #622: a grant that starts after the session start reaches the TUI at the turn end", async () => {
   const fx = await start()
   await fx.prompt()
   // The turn-end answer carries the line (#198): no second endpoint, one call.
   answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device," +
     " log in and type the code ABCD-EFGH shown here; the code is good for 10 min." }
   await fx.ended()
-  await until(() => fx.sent.some((m) => String(m.text).includes("ABCD-EFGH")), "the turn end's login line")
-  await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
+  await until(() => fx.emitted.some((e) => String(e.data.text).includes("ABCD-EFGH")), "the turn end's login event")
+  assert.deepEqual(inSession(fx), [], "nothing of the login in the session")
+  assert.ok(!calls.some((c) => c.path === "/v1/login/shown"), "shown only on the TUI's word")
   assert.equal(rest().filter((p) => p === "GET /v1/login").length, 0, "no separate login read")
   answers["/v1/turn-end"] = undefined
 })
 
-test("RT-6.34: a block carries the login line in its banner and marks it shown (#230)", async () => {
+test("RT-6.34, #622: a block's banner never carries the login line; the line goes to the TUI", async () => {
   const fx = await start()
   await fx.prompt()
   calls = []
@@ -1643,7 +1705,30 @@ test("RT-6.34: a block carries the login line in its banner and marks it shown (
   await fx.ended()
   assert.equal(fx.sent.length, 1)
   assert.equal(fx.sent[0].text, "Sign off before idle")
-  assert.equal(fx.sent[0].description, "Signing off on Mattermost\n" + line)
-  await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
+  assert.equal(fx.sent[0].description, "Signing off on Mattermost")
+  await until(() => fx.emitted.some((e) => e.data.text === line), "the line's event")
+  assert.deepEqual(inSession(fx), [])
   answers["/v1/turn-end"] = undefined
+})
+
+// Without a TUI nobody acknowledges: the line is offered at each turn end as one event each,
+// dropped when nobody hears it; nothing queues in the plugin and nothing is logged per turn.
+test("#622: with no TUI attached, the line is one event per turn end and nothing grows", async () => {
+  const fx = await start()
+  await fx.prompt()
+  const warn = mock.method(console, "warn", () => {})
+  try {
+    answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device, log in and type the code ABCD-EFGH shown here." }
+    for (let i = 1; i <= 3; i++) {
+      await fx.ended()
+      await until(() => fx.emitted.length >= i, `turn end ${i}'s event`)
+      await fx.prompt()
+    }
+    assert.equal(fx.emitted.length, 3)
+    assert.equal(warn.mock.calls.length, 0, "no log line per turn")
+    assert.deepEqual(inSession(fx), [])
+  } finally {
+    warn.mock.restore()
+    answers["/v1/turn-end"] = undefined
+  }
 })

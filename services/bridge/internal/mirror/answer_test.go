@@ -808,3 +808,45 @@ func TestAnAnswerAfterARefusedNoteIsNoted(t *testing.T) {
 		t.Fatalf("a repeat noted: %d", len(sink.posts))
 	}
 }
+
+// #654: the note names the chosen answer's own text, the wire choice after it in
+// brackets; go and no stand for the first and second of two answers, A to D for
+// three or four in order. Unknown answers keep the wire choice as before.
+func TestChoiceTextMapsTheWireChoiceToTheAsksAnswer(t *testing.T) {
+	for _, c := range []struct {
+		choice  string
+		answers []string
+		want    string
+	}{
+		{"go", []string{"ok", "later"}, "ok"},
+		{"no", []string{"ok", "later"}, "later"},
+		{"A", []string{"x", "y", "z"}, "x"},
+		{"C", []string{"x", "y", "z"}, "z"},
+		{"D", []string{"x", "y", "z"}, ""},       // no fourth answer
+		{"D", []string{"w", "x", "y", "z"}, "z"}, // four
+		{"A", []string{"ok", "later"}, ""},       // two answers take go and no only
+		{"go", []string{"x", "y", "z"}, ""},      // three take A to C only
+		{"go", nil, ""},                          // an ask mirrored before #654
+		{"a", []string{"x", "y", "z"}, ""},
+		{"AB", []string{"x", "y", "z"}, ""},
+	} {
+		if got := ChoiceText(c.choice, c.answers); got != c.want {
+			t.Errorf("ChoiceText(%q, %q) = %q, want %q", c.choice, c.answers, got, c.want)
+		}
+	}
+}
+
+func TestTheNoteNamesTheChosenAnswersTextFromTheAsksCopy(t *testing.T) {
+	m, sink, st, _ := answerMirror(t)
+	st.posts[7] = Post{ID: "askpost", Answers: []string{"ok", "later @\u200ball"}} // as askAnswers keeps it
+	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
+	want := "answered in the console by @alice: \"ok\" (go) at 2026-12-05 13:03:07 UTC"
+	if len(sink.posts) != 1 || sink.posts[0].text != want {
+		t.Fatalf("note %+v, want %q", sink.posts, want)
+	}
+	// an answer's text is the agent's: a mention in it stays plain
+	consoleAnswer(t, m, "alice~k", 10, answerBody(7, "no"))
+	if len(sink.posts) != 2 || !strings.Contains(sink.posts[1].text, ": \"later @​all\" (no) at ") {
+		t.Fatalf("the second note: %+v", sink.posts)
+	}
+}

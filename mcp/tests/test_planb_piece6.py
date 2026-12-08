@@ -177,7 +177,7 @@ async def test_on_without_the_bridges_signal_for_piece_6_the_ask_fails(monkeypat
     """Decided: an ask goes over NATS only once the bridge's fresh signal names piece 6."""
     port, inner, fake = _world(monkeypatch)
     fake.carries = set()
-    with pytest.raises(NatsPortError, match="no fresh signal of the bridge"):
+    with pytest.raises(NatsPortError, match="no fresh word from the bridge"):
         await _ask(port)
     assert inner.mm_calls == [] and asks.open_asks(BOT) == []
     assert not [s for s in fake.sent if s[0] == "post"]
@@ -427,7 +427,7 @@ async def test_against_a_real_server_the_ask_goes_out_and_a_persons_thumbs_up_co
         port._ids = {"home": WORK}
         card = a2a.attachment_props([("Decision", "merge it", False)], fallback="q", urgent=False, title="Merge?")
         ask_props = card | (a2a.props(kind=a2a.ASK) or {}) | {"ask_answers": ["go", "no-go"]}
-        with pytest.raises(NatsPortError, match="no fresh signal"):  # no bridge signal for piece 6 yet
+        with pytest.raises(NatsPortError, match="no fresh word"):  # no bridge signal for piece 6 yet
             await port.post("🙋 @dembaca", props=ask_props)
         now = int(time.time())
         await rig.admin.publish("presence.bridge.home.v1", json.dumps(

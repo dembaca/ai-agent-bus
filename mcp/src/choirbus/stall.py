@@ -14,7 +14,7 @@ trusted human (the ask reminders of remind.py are none), no answer on an
 ask (a yes, no or choice emoji by the human asked or a trusted one, as
 ends its shield: the task the ask shielded gets that long before it is
 due) and no agent with the
-status `working`; the crown holder's own posts and status are none either (its
+status `working` or with background work still running after its turn (#664); the crown holder's own posts and status are none either (its
 nudges would start a new quiet period), they only push the next wake to
 CB_STALL_SEC after them. Without any activity in the window the quiet period
 starts with the oldest open item. An ask within its 24 h whose asking agent is
@@ -139,6 +139,17 @@ def _last(thread: Sequence[Post], names: Mapping[str, str]) -> tuple[int, str]:
     return _at(p), f"{who} {p.kind or 'post'} {_hhmm(_at(p))}".strip()
 
 
+def _busy(row: Any) -> bool:
+    """An agent at work: in a turn (`working`), or with background work still running after
+    one (its presence's subagents and background jobs, #664); either is activity."""
+    return row.status == "working" or bool(getattr(row, "background", ""))
+
+
+def _reachable(roster: Sequence[Any]) -> set[str]:
+    """Who is on the roster (tasks.reachable, #651)."""
+    return tasks.reachable(roster)
+
+
 def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           rows: Sequence[Mapping[str, Any]], reachable: set[str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
@@ -159,7 +170,8 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
     out: list[dict[str, Any]] = []
     on_human: dict[str, dict[str, Any]] = {}  # agent → its reminded ask
     by_id = {p.id: p for p in live}
-    for a in tasks.open_asks(live, names, trusted, foreign, unapproved):
+    for a in tasks.actionable(tasks.open_asks(live, names, trusted, foreign, unapproved), by_id, reachable,
+                              me, now_ms):
         post = by_id.get(a["ask"])
         asked = _at(post) if post else 0
         at, last = _last(by_thread.get((post.root_id if post else "") or a["ask"], []), names)
@@ -353,7 +365,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     # RT-6.19 step 2 (0.71.33): a human's answer on an ask is activity like
     # their post: the task it shielded gets CB_STALL_SEC before it is due.
     quiet = max(quiet, answered_since(posts, names, trusted, now_ms, unapproved))
-    if any(r.status == "working" and r.username != names.get(uid) for r in roster):
+    if any(_busy(r) and r.username != names.get(uid) for r in roster):
         quiet = now_ms
     untrusted: set[str] = set()
     gated = await gate.active(client)  # in doubt on (ADR-016), not "trusted resolved"
@@ -364,7 +376,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
                        coordinators={r.username for r in roster if r.coordinator})
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
-    found = items(posts, names, classes, rows, {r.username for r in roster}, now_ms, trusted,
+    found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,
                   me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved)
     if chan:
         for i in found:

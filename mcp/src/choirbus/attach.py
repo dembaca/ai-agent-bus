@@ -4,7 +4,7 @@ The bytes an agent sends come from the server's outbox (ADR-012's outbox,
 the owner's decision of 2026-12-02): the shell sends them to the hook API
 (`POST /v1/files`, read by curl with the agent's own rights), the `attach`
 tool carries a small text in its argument, and its `path` argument takes a
-**plain file name** in the outbox (`.mm-outbox/<session>.<random>/` below
+**plain file name** in the outbox (`.choirbus-outbox/<session>.<random>/` below
 the workspace, `outbox.py`), into which the agent's own shell copies the
 file — never a path the agent names. The server reads only what the
 agent's own shell put there: with corral the sandbox bounds what can be
@@ -142,12 +142,13 @@ def _denied_dirs() -> list[Path]:
     from . import session_file
     from . import keystore
 
-    # Every state folder's name (#356): a server of another release keeps its endpoint key
-    # and login store in the folder it writes.
-    dirs = [session_file.state_dir(), *session_file.state_dirs()]
+    # The state folder, and the one before the rename (#356): a server before 0.111.0 kept its
+    # endpoint key and login store there, and a login copy may remain where its removal failed.
+    old = session_file.state_base() / session_file.OLD_STATE_DIR_NAME
+    dirs = [session_file.state_dir(), *session_file.state_dirs(), old]
     try:
         dirs.append(keystore.store_directory())
-        dirs += [keystore.store_directory(folder=name) for name in session_file.STATE_DIR_NAMES]
+        dirs.append(keystore.store_directory(folder=session_file.OLD_STATE_DIR_NAME))
     except Exception:  # noqa: BLE001 — unreadable: deny nothing less
         pass
     try:

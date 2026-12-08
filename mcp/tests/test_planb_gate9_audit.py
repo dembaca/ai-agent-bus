@@ -17,7 +17,7 @@ a green row, that nothing was reached at all. The shell clients run as their own
 against a local recording chat server, so their direct api/v4 paths fail their rows too. When
 a gate lands, its rows fail with the exact difference and the KNOWN entry comes off; a new
 site fails its row at once. Guard tests keep the rows in step with `server._tools()`,
-`hookapi._ROUTES` and the shell clients of `bin/`.
+`hookapi._ROUTES` and the shell clients of `cli/`.
 """
 
 from __future__ import annotations
@@ -79,9 +79,9 @@ FILE_ID, OTHER_FILE_ID = "f" * 26, "z" * 26
 OTHER_AGENT = "m" * 25  # another agent's NATS name, for the hand_over row
 STATS_CHANNEL = "agents-stats"
 CHAT = "https://chat.invalid"
-ROOT = Path(__file__).resolve().parents[2]  # the repo, for bin/'s shell clients
+ROOT = Path(__file__).resolve().parents[2]  # the repo, for cli/'s shell clients
 
-# The shell clients of a session's shell, derived from bin/'s scripts (the guard below fails
+# The shell clients of a session's shell, derived from cli/'s scripts (the guard below fails
 # when one appears without a row, or a row goes stale): the token-free clients of the hook API
 # (cb_bus) and the one baseline client that reads Mattermost directly (cb_api). lib defines
 # the helpers; the sweep is the registration side, which goes with the shutdown.
@@ -91,10 +91,10 @@ SHELL_EXCLUDE = frozenset(
 
 
 def shell_clients() -> list[str]:
-    """bin/'s shell clients a session's shell runs: the cb_bus and cb_api users, minus lib
+    """cli/'s shell clients a session's shell runs: the cb_bus and cb_api users, minus lib
     itself and the registration side's scripts."""
     out = []
-    for path in sorted((ROOT / "bin").glob("choirbus-*.sh")):
+    for path in sorted((ROOT / "cli").glob("choirbus-*.sh")):
         text = path.read_text()
         if (
             "cb_bus " in text or "cb_bus(" in text or "cb_api " in text
@@ -388,7 +388,7 @@ class Audit:
         env = dict(os.environ)
         env.update(CB_BUS_ENDPOINT=self.api.endpoint, CB_BUS_KEY=self.api.key)
         return subprocess.run(
-            ["bash", str(ROOT / "bin" / script), *args],
+            ["bash", str(ROOT / "cli" / script), *args],
             env=env,
             capture_output=True,
             timeout=60,
@@ -962,6 +962,14 @@ async def _(a: Audit) -> None:
     ).status_code == 200
 
 
+@row("hook_background")
+async def _(a: Audit) -> None:
+    # #664: the background work's two counts, numbers only
+    assert (
+        await a.call("POST", "/v1/background", body={"subagents": 1, "jobs": 0})
+    ).status_code == 200
+
+
 @row("hook_stat")
 async def _(a: Audit) -> None:
     assert (await a.call("POST", "/v1/stat", body={"k": "turn"})).status_code == 200
@@ -1085,7 +1093,7 @@ async def _(a: Audit) -> None:
     ).status_code == 200
 
 
-# -- the shell clients (bin/, the token-free clients of the hook API) -------------------------------
+# -- the shell clients (cli/, the token-free clients of the hook API) -------------------------------
 
 
 @row("shell_post")
@@ -1242,7 +1250,7 @@ def test_every_hook_api_route_has_a_row() -> None:
 
 
 def test_every_shell_client_has_a_row() -> None:
-    """The audit's shell rows and bin/'s shell clients must agree, the list derived from the
+    """The audit's shell rows and cli/'s shell clients must agree, the list derived from the
     scripts (cb_bus or cb_api users) so a new client cannot appear unheard."""
     clients = shell_clients()
     rows = {name for name in ROWS if name.startswith("shell_")}
@@ -1255,3 +1263,16 @@ def test_every_shell_client_has_a_row() -> None:
     assert not rows - expect, (
         f"audit rows no shell client backs: {sorted(rows - expect)}"
     )
+
+
+def test_bus_info_names_the_cli_folder_beside_the_server():
+    """#673: the shell clients moved from bin/ (which Claude Code put on the PATH and claude.ai
+    refuses) to cli/; bus_info's `cli` is that folder's absolute path, so an agent runs
+    `<cli>/choirbus-post.sh --file …` without the PATH, and the skill and the instructions say so."""
+    from choirbus import server
+
+    line = server._cli_line()
+    assert line == {"cli": str(ROOT / "cli")}
+    assert (Path(line["cli"]) / "choirbus-post.sh").is_file()
+    assert "bus_info.cli/choirbus-post.sh --file" in server._instructions()
+    assert "bus_info.cli" in (ROOT / "skills" / "choirbus" / "SKILL.md").read_text()

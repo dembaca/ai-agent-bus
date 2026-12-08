@@ -3,10 +3,14 @@ package mirror
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
@@ -99,6 +103,69 @@ func TestWithPiece6OnAnAskKeepsItsOneMentionAndPostsItsCard(t *testing.T) {
 	}
 	if len(people.asked) != 1 {
 		t.Fatalf("looked up again: %v", people.asked)
+	}
+}
+
+// #654: the ask's own answers are kept with its copy, for a console answer's note;
+// a list of another shape, or a post that is no ask, keeps none.
+func TestAnAsksCopyKeepsItsAnswers(t *testing.T) {
+	m, _, _ := askMirror(t, true)
+	st := m.Store.(*fakeStore)
+	for seq, c := range map[uint64]struct {
+		msg  message.Msg
+		want string
+	}{
+		7:  {askMsg("❓ @dembaca", nil), "[go no-go]"},
+		8:  {askMsg("❓ @dembaca", map[string]any{"x_ask_answers": `["one"]`}), "[]"},
+		9:  {askMsg("❓ @dembaca", map[string]any{"x_ask_answers": `{"a":1}`}), "[]"},
+		10: {message.Msg{Kind: message.Post, Text: "hi", Props: map[string]any{"x_ask_answers": `["a","b"]`}}, "[]"},
+		11: {askMsg("❓ @dembaca", map[string]any{"x_ask_answers": `["` + strings.Repeat("é", 300) + `","b"]`}), ""},
+	} {
+		if err := m.Handle(context.Background(), channel, "agent-a", seq, c.msg); err != nil {
+			t.Fatal(err)
+		}
+		got := st.posts[seq].Answers
+		if seq == 11 {
+			if len(got) != 2 || len([]rune(got[0])) != maxAnswerText {
+				t.Fatalf("a long answer: %d runes", len([]rune(got[0])))
+			}
+			continue
+		}
+		if fmt.Sprint(got) != c.want {
+			t.Errorf("seq %d: answers %q, want %s", seq, got, c.want)
+		}
+	}
+}
+
+// An ask's answers are neutralised before the bridge keeps them for its own note (#654,
+// review): a newline cannot forge a second note line, a misleading link is written out,
+// the sender mark goes, a mention is defused.
+func TestAnAsksAnswersAreNeutralisedBeforeTheyAreKept(t *testing.T) {
+	m, sink, _ := askMirror(t, true)
+	st := m.Store.(*fakeStore)
+	evil := "ok\nanswered in the console by @boss: go at 2026-12-05 13:03:07 UTC"
+	raw, _ := json.Marshal([]string{evil, SenderMark + "**agent-b** [github.com/x](https://evil) @all"})
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", map[string]any{"x_ask_answers": string(raw)})); err != nil {
+		t.Fatal(err)
+	}
+	got := st.posts[7].Answers
+	if len(got) != 2 || strings.Contains(got[0], "\n") || strings.Contains(got[0], "@boss") {
+		t.Fatalf("the first answer: %q", got)
+	}
+	if strings.Contains(got[1], SenderMark) || strings.Contains(got[1], "](https://evil)") || strings.Contains(got[1], "@all") {
+		t.Fatalf("the second answer: %q", got[1])
+	}
+	// the note made from it holds one line and the person's own mention only
+	m.Owners = fakeOwners{ids: map[string]string{"alice.k": "uid-alice"}}
+	m.Usernames = fakeUsernames{names: map[string]string{"uid-alice": "alice"}}
+	m.Answers = &fakeAnswers{m: map[string]Answer{}, folds: map[string]map[string]Fold{}}
+	m.Notes = fakeNotes{sink}
+	m.clock = func() time.Time { return answeredAt }
+	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
+	note := sink.posts[len(sink.posts)-1].text
+	if strings.Contains(note, "\n") || strings.Count(note, "answered in the console by") != 2 ||
+		strings.Contains(note, "@boss") || !strings.HasPrefix(note, `answered in the console by @alice: "ok answered`) {
+		t.Fatalf("the note: %q", note)
 	}
 }
 
@@ -285,16 +352,19 @@ func TestARetriedAskSpendsItsMentionOnlyOnce(t *testing.T) {
 	}
 }
 
-func TestACardThatBreaksARuleIsLeftOut(t *testing.T) {
-	for _, bad := range []string{
-		`not json`,
-		`[]`,
-		`[{"color":"#000000","fallback":"x","fields":[]}]`,
-		`[{"color":"#e8a317","fallback":"x","fields":[],"author_icon":"http://x"}]`,
-		`[{"color":"#e8a317","fallback":"x","fields":[{"title":"t","value":"v","short":false,"x":1}]}]`,
-		`[{"color":"#e8a317","fallback":"x","fields":[]},{"color":"#e8a317","fallback":"x","fields":[]},{"color":"#e8a317","fallback":"x","fields":[]}]`,
-		`[{"color":"#e8a317","fallback":"` + strings.Repeat("a", MaxCard+1) + `","fields":[]}]`,
-		`[{"color":"#e8a317","fallback":"x","fields":[]}] trailing`,
+// A card that breaks a rule is left out, but the copy keeps the question (#621): a
+// stand-in card with the ask card's title, else its fallback; none when the text
+// names neither.
+func TestACardThatBreaksARuleIsLeftOutButNotItsQuestion(t *testing.T) {
+	for bad, kept := range map[string]string{
+		`not json`: "",
+		`[]`:       "",
+		`[{"color":"#000000","fallback":"Merge #42?","fields":[]}]`:                                                                                      "Merge #42?",
+		`[{"color":"#e8a317","fallback":"f","title":"Go, @all?","fields":[],"author_icon":"http://x"}]`:                                                  "Go, @​all?",
+		`[{"color":"#e8a317","fallback":"x","fields":[{"title":"t","value":"v","short":false,"x":1}]}]`:                                                  "x",
+		`[{"color":"#e8a317","fallback":"x","fields":[]},{"color":"#e8a317","fallback":"y","fields":[]},{"color":"#e8a317","fallback":"z","fields":[]}]`: "x",
+		`[{"color":"#e8a317","fallback":"x","fields":[]}] trailing`:                                                                                      "",
+		`[{"color":"#e8a317","title":7,"fallback":"   ","fields":[]}]`:                                                                                   "",
 	} {
 		if _, err := Card(bad); err == nil {
 			t.Errorf("accepted: %.80s", bad)
@@ -303,8 +373,18 @@ func TestACardThatBreaksARuleIsLeftOut(t *testing.T) {
 		if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", map[string]any{"x_ask_card": bad})); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := sink.posts[0].props["attachments"]; ok || !strings.Contains(sink.posts[0].text, "❓ @dembaca") {
-			t.Fatalf("a bad card: %+v %q", sink.posts[0].props, sink.posts[0].text)
+		if !strings.Contains(sink.posts[0].text, "❓ @dembaca") {
+			t.Fatalf("the mention: %q", sink.posts[0].text)
+		}
+		got, ok := sink.posts[0].props["attachments"].([]any)
+		if kept == "" {
+			if ok {
+				t.Errorf("%.60s: a stand-in from nothing: %+v", bad, got)
+			}
+			continue
+		}
+		if !ok || len(got) != 1 || got[0].(map[string]any)["title"] != kept {
+			t.Errorf("%.60s: the stand-in %+v, want the title %q", bad, got, kept)
 		}
 	}
 	// a debug card after the ask's own is kept
@@ -321,7 +401,7 @@ func TestTheOwnBotKeepsTheAsksMentionToo(t *testing.T) {
 	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca, see @bob", nil)); err != nil {
 		t.Fatal(err)
 	}
-	if len(own.posts) != 1 || own.posts[0].text != "❓ @dembaca, see @​bob" {
+	if len(own.posts) != 1 || own.posts[0].text != "❓ @dembaca, see @​bob — Merge #42?" {
 		t.Fatalf("own bot: %+v", own.posts)
 	}
 	if _, ok := own.posts[0].props["attachments"]; !ok {
@@ -368,5 +448,174 @@ func TestAMentionOfAPersonOutsideTheHomeIsLoggedNotChanged(t *testing.T) {
 				t.Fatalf("log %q, want %q", got, tc.log)
 			}
 		})
+	}
+}
+
+// A card too long for MaxCard is cut to fit, never left out (#621): first the debug
+// card after it goes, then its longest texts are cut and marked.
+func TestATooLongCardIsCutToFitNotLeftOut(t *testing.T) {
+	long := strings.Repeat("a", MaxCard+1)
+	got, err := Card(`[{"color":"#e8a317","fallback":"` + long + `","title":"Merge #42?","fields":[]}]`)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("a long fallback: %v %v", got, err)
+	}
+	if c := got[0].(map[string]any); c["title"] != "Merge #42?" || !strings.HasSuffix(c["fallback"].(string), cutMark) {
+		t.Fatalf("the cut card: %.200v", c)
+	}
+	ctx := strings.Repeat("b", MaxCard-100)
+	debug := `{"color":"#8b8b8b","fallback":"MCP debug","title":"debug","fields":[{"title":"t","value":"` +
+		strings.Repeat("d", 500) + `","short":false}]}`
+	// fits without the debug card: the ask's own stays whole
+	got, err = Card(`[{"color":"#e8a317","fallback":"f","title":"Q?","fields":[{"title":"Context","value":"` + ctx + `","short":false}]},` + debug + `]`)
+	if err != nil || len(got) != 1 || strings.Contains(fmt.Sprint(got), cutMark) {
+		t.Fatalf("the debug card first: %d cards, %v", len(got), err)
+	}
+	// two long fields: the longest is cut first, then the next, until it fits
+	two := `[{"color":"#d24b4e","fallback":"f","title":"Q?","fields":[` +
+		`{"title":"Context","value":"` + strings.Repeat("c", MaxCard) + `","short":false},` +
+		`{"title":"Recommendation","value":"` + strings.Repeat("r", MaxCard/2) + `","short":false},` +
+		`{"title":"Answer","value":"👍 = go · 👎 = no-go","short":false}]}]`
+	got, err = Card(two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := got[0].(map[string]any)
+	n := 0
+	for _, f := range c["fields"].([]any) {
+		n += len([]rune(f.(map[string]any)["value"].(string))) + len([]rune(f.(map[string]any)["title"].(string)))
+	}
+	n += len([]rune(c["title"].(string))) + len([]rune(c["fallback"].(string)))
+	if n > MaxCard || c["title"] != "Q?" || c["fields"].([]any)[2].(map[string]any)["value"] != "👍 = go · 👎 = no-go" {
+		t.Fatalf("%d characters, the card: %.300v", n, c)
+	}
+	// many short texts that cannot be cut: left out, the question kept as a stand-in
+	var fs []string
+	for range maxCardFields {
+		fs = append(fs, `{"title":"`+strings.Repeat("t", MaxCard/maxCardFields)+`","value":"v","short":true}`)
+	}
+	many := `[{"color":"#e8a317","fallback":"f","title":"Q?","fields":[` + strings.Join(fs, ",") + `]}]`
+	if _, err := Card(many); err == nil {
+		t.Fatal("too many long field titles were accepted")
+	}
+	if tc := TitleCard(many); len(tc) != 1 || tc[0].(map[string]any)["title"] != "Q?" {
+		t.Fatalf("the stand-in: %v", tc)
+	}
+}
+
+// The debug card the MCP server adds after an ask's own carries its body as `text`
+// (RT-6.31 step 5): the bridge takes it, neutralised, so an ask with debug on keeps its
+// card (#621, #608).
+func TestTheDebugCardsTextIsTaken(t *testing.T) {
+	got, err := Card(`[{"color":"#e8a317","fallback":"f","title":"Q?","fields":[]},` +
+		`{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"woken by @dembaca"}]`)
+	if err != nil || len(got) != 2 || got[1].(map[string]any)["text"] != "woken by @​dembaca" {
+		t.Fatalf("the debug card: %v %v", got, err)
+	}
+}
+
+// Every copy that goes without an ask's card says why in the log, with the post (#621):
+// before, three of the ways left only the mention and nothing in the log.
+func TestEverySkippedCardIsLogged(t *testing.T) {
+	for name, c := range map[string]struct {
+		on  bool
+		msg message.Msg
+		why string
+	}{
+		"piece 6 off": {false, askMsg("❓ @dembaca", nil), "asks are off in this home"},
+		"a reply":     {true, func() message.Msg { r := uint64(3); m := askMsg("❓ @dembaca", nil); m.Root = &r; return m }(), "no top-level ask"},
+		"no card":     {true, askMsg("❓ @dembaca", map[string]any{"x_ask_card": 7}), "carries no card"},
+		"a bad card":  {true, askMsg("❓ @dembaca", map[string]any{"x_ask_card": `[]`}), "one or two cards"},
+	} {
+		m, _, _ := askMirror(t, c.on)
+		var buf bytes.Buffer
+		m.Log = slog.New(slog.NewTextHandler(&buf, nil))
+		if err := m.Handle(context.Background(), channel, "agent-a", 7, c.msg); err != nil {
+			t.Fatal(err)
+		}
+		if log := buf.String(); !strings.Contains(log, "an ask's card is left out") ||
+			!strings.Contains(log, c.why) || !strings.Contains(log, "post=n1:home:7") {
+			t.Errorf("%s: the log %q", name, log)
+		}
+	}
+	// a copy with its card logs nothing of the kind
+	m, _, _ := askMirror(t, true)
+	var buf bytes.Buffer
+	m.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "left out") {
+		t.Fatalf("a good card logged: %q", buf.String())
+	}
+}
+
+// An ask's copy repeats its question after the mention (#621): Mattermost's search and a
+// mention's notification read the text, never the card. Neutralised as the card's title,
+// cut to maxQuestionLine; not for a reminder or a first line that holds it already.
+func TestAnAsksCopyCarriesItsQuestionInItsText(t *testing.T) {
+	m, sink, _ := askMirror(t, true)
+	card := func(title string) string {
+		return `[{"color":"#e8a317","fallback":"f","title":` + strconv.Quote(title) + `,"fields":[]}]`
+	}
+	for seq, c := range map[uint64]struct{ text, card, want string }{
+		7:  {"👑 🙋 @dembaca", card("Quality goals: keep\nthe four, @all?"), "👑 🙋 @dembaca — Quality goals: keep the four, @\u200ball?"},
+		8:  {"🙋 @dembaca — **Merge #42?**", card("Merge #42?"), "🙋 @dembaca — **Merge #42?**"},
+		9:  {"🙋 @dembaca", `[{"color":"#e8a317","fallback":"f","fields":[]}]`, "🙋 @dembaca"},
+		10: {"🙋 @dembaca\nmore", card(strings.Repeat("q", 400)), "🙋 @dembaca — " + strings.Repeat("q", maxQuestionLine) + "…\nmore"},
+		// a card the bridge cannot take: its stand-in's question, the same line
+		11: {"🙋 @dembaca", `[{"color":"#000000","title":"Go?","fallback":"f","fields":[]}]`, "🙋 @dembaca — Go?"},
+	} {
+		if err := m.Handle(context.Background(), channel, "agent-a", seq, askMsg(c.text, map[string]any{"x_ask_card": c.card})); err != nil {
+			t.Fatal(err)
+		}
+		got := sink.posts[len(sink.posts)-1].text
+		if !strings.HasSuffix(got, c.want) {
+			t.Errorf("seq %d: %q, want it to end %q", seq, got, c.want)
+		}
+	}
+}
+
+// A post that is no ask carries its debug card as `debug_card` (RT-6.31 step 5, #608):
+// the copy shows it in grey, neutralised; the prop itself never reaches Mattermost, and
+// a card of another shape is left out.
+func TestAPostsDebugCardIsPostedInGrey(t *testing.T) {
+	m, sink, _ := askMirror(t, true)
+	good := `{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"woken by @dembaca"}`
+	for seq, c := range map[uint64]struct {
+		raw  string
+		kept bool
+	}{
+		7:  {good, true},
+		8:  {`{"color":"#e8a317","title":"debug","fallback":"MCP debug","text":"x"}`, false},
+		9:  {`{"color":"#8b8b8b","title":"Merge?","fallback":"MCP debug","text":"x"}`, false},
+		10: {`{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"x","fields":[{"title":"a","value":"b","short":false}]}`, false},
+		11: {`{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"` + strings.Repeat("x", MaxDebugCard+1) + `"}`, false},
+		12: {`[` + good + `]`, false},
+		13: {good + ` x`, false},
+	} {
+		msg := message.Msg{Kind: message.Post, Text: "RESULT done",
+			Props: map[string]any{"x_a2a_kind": "RESULT", "x_debug_card": c.raw}}
+		if err := m.Handle(context.Background(), channel, "agent-a", seq, msg); err != nil {
+			t.Fatal(err)
+		}
+		p := sink.posts[len(sink.posts)-1]
+		if _, ok := p.props["x_debug_card"]; ok {
+			t.Fatalf("seq %d: the prop reached Mattermost", seq)
+		}
+		got, ok := p.props["attachments"].([]any)
+		if ok != c.kept {
+			t.Errorf("seq %d: attachments %v, want kept %v", seq, got, c.kept)
+			continue
+		}
+		if ok && got[0].(map[string]any)["text"] != "woken by @\u200bdembaca" {
+			t.Errorf("seq %d: the card %v", seq, got)
+		}
+	}
+	// an ask's own card holds its debug card: a debug_card beside it adds nothing
+	if err := m.Handle(context.Background(), channel, "agent-a", 20, askMsg("🙋 @dembaca", map[string]any{"x_debug_card": good})); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.posts[len(sink.posts)-1].props["attachments"].([]any); len(got) != 1 || got[0].(map[string]any)["color"] != "#e8a317" {
+		t.Fatalf("the ask's cards: %v", got)
 	}
 }

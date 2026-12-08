@@ -461,8 +461,9 @@ async def row5() -> None:
     await refused_login("smoke-deny", row, "alice", True, "alice presses no")
     await refused_login("smoke-mallory", row, "mallory", False,
                         "mallory (no Mattermost account) approves")
-    skip(row, "an agent publishing on another agent's subject, the emergency brake, a home outside "
-              "CB_NATS_HOMES: need a NATS client with an agent's credential and a brake file; next run")
+    # An agent publishing on another agent's subject runs in row 12 (forger.py, #660).
+    skip(row, "the emergency brake, a home outside CB_NATS_HOMES: need a brake file and a "
+              "session started that way; next run")
 
 
 async def row6() -> None:
@@ -486,6 +487,18 @@ async def _find(a: Agent, ch: str, token: str, timeout: float = 30) -> dict | No
             return hit
         await asyncio.sleep(1.5)
     return None
+
+
+async def _thread_with(a: Agent, root_id: str, token: str, timeout: float = 30) -> list[dict]:
+    """get_thread of root_id until a post holds `token`, as _find waits (#679): a person's
+    reply reaches a read through the bridge's history read, which in the lobby can lag behind
+    the other channels; the last read when it never comes."""
+    end = time.monotonic() + timeout
+    while True:
+        thread = _posts(await a.call("get_thread", post_id=root_id))
+        if any(token in str(x.get("message", "")) for x in thread) or time.monotonic() >= end:
+            return thread
+        await asyncio.sleep(1.5)
 
 
 def _alice_react(post_id: str, emoji: str) -> None:
@@ -534,7 +547,7 @@ async def row7() -> None:
                 await asyncio.sleep(1.5)
                 reacted = await _find(a, ch, t_root, timeout=5)
             check(row, bool(reacted and reacted.get("reactions")), f"~{ch}: alice's reaction is on her post", reacted)
-            thread = _posts(await a.call("get_thread", post_id=p["id"]))
+            thread = await _thread_with(a, p["id"], t_reply)
             check(row, any(t_reply in str(x.get("message", "")) for x in thread),
                   f"~{ch}: get_thread of alice's post holds her reply", [x.get("message") for x in thread][:4])
     finally:
@@ -629,27 +642,52 @@ async def row8() -> None:
 
 
 async def _row8_reactions(row: str, a: Agent, unseen: dict[str, dict]) -> None:
-    """#470, the reactions: an agent's reaction on a Mattermost post goes over NATS naming the
-    post's channel (piece 7). resolve_ask's ✅ is the reaction an agent puts on a post by id, so it
-    stands in for any: on a post never seen in the guest channel, the bridge's read places it there;
-    on a post in a channel the session is in none of, it is refused, and nothing lands anywhere."""
+    """#470, the reactions, as #651 (#683) left them: resolve_ask's ✅ was the reaction an agent puts
+    on a post by id. In a home over NATS it now refuses a Mattermost id that is no open ask of the
+    session's own (an ask from before the switch, or anyone's post), with the reason and nothing
+    sent, rather than an answer that looks done while the bridge drops the mark: so on the post in
+    the guest channel and on the one in the private channel alike, refused, and no ✅ lands on either.
+    The positive case stays, by an n1: id: the ✅ on the agent's own ask reaches the bridge's copy. The piece 7 path for a session's own open ask by its Mattermost id stays in the unit tests
+    (test_nats_port's reactions)."""
     done = "white_check_mark"
-    post = unseen["core-infra"]
-    await a.call("resolve_ask", post_id=post["id"])
+    for ch in ("core-infra", PRIVATE_CH):
+        post = unseen[ch]
+        sent = await a.call("resolve_ask", post_id=post["id"])
+        say(f"   (resolve_ask on the ~{ch} post: {str(sent)[:200]})")
+        check(row, "cannot be marked from here" in str(sent),
+              f"~{ch}: resolve_ask on a Mattermost post that is no ask of this session is refused (#651)", sent)
+    await asyncio.sleep(3)
+    for ch in ("core-infra", PRIVATE_CH):
+        post = unseen[ch]
+        stray = [r for r in mm("GET", f"/posts/{post['id']}/reactions") or [] if r.get("emoji_name") == done]
+        check(row, not stray, f"~{ch}: and no reaction is on the post", stray)
+    # The positive case the row used to prove, now by an n1: id (a3k7's proposal): the agent's own
+    # ask, resolved by its NATS id; its ✅ over NATS reaches the ask's Mattermost copy (piece 7).
+    since = int(time.time() * 1000) - 1000
+    token = f"smoke-8x-{int(time.time())}"
+    asked = await a.call("ask_human", need=f"Row 8: keep the reaction check {token}?",
+                         answers=["go", "no-go"])
+    nid = asked.get("ask") if isinstance(asked, dict) else ""
+    if not check(row, str(nid).startswith("n1:"), "the agent's own ask has a NATS id", asked):
+        return
+    copy = None
+    for _ in range(30):
+        copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
+        if copy:
+            break
+        await asyncio.sleep(1)
+    if not check(row, copy is not None, "the ask has its copy in Mattermost, its question in the text (#621)"):
+        return
+    marked = await a.call("resolve_ask", post_id=nid)
+    say(f"   (resolve_ask on the agent's own ask {nid}: {str(marked)[:200]})")
     mark = None
     for _ in range(20):
-        mark = next((r for r in mm("GET", f"/posts/{post['id']}/reactions") or [] if r.get("emoji_name") == done), None)
+        mark = next((r for r in mm("GET", f"/posts/{copy['id']}/reactions") or [] if r.get("emoji_name") == done), None)
         if mark:
             break
         await asyncio.sleep(1)
-    check(row, mark is not None, "~core-infra: a reaction on a post the session never saw lands on it there")
-    private = unseen[PRIVATE_CH]
-    sent = await a.call("resolve_ask", post_id=private["id"])
-    say(f"   (resolve_ask on the private post: {str(sent)[:200]})")
-    check(row, "nothing sent" in str(sent), f"~{PRIVATE_CH}: a reaction no read can place is refused, nothing sent", sent)
-    await asyncio.sleep(3)
-    stray = [r for r in mm("GET", f"/posts/{private['id']}/reactions") or [] if r.get("emoji_name") == done]
-    check(row, not stray, f"~{PRIVATE_CH}: and no reaction is on the post", stray)
+    check(row, mark is not None, "an agent's ✅ on its own ask by its n1: id reaches the ask's Mattermost copy",
+          marked)
 
 
 async def row9() -> None:
@@ -922,9 +960,158 @@ async def row11() -> None:
           "CB_HOST=https://localhost refuses the start in one line", (r.returncode, r.stderr[-300:]))
 
 
+GATEWAY_URL = "wss://localhost:9443/nats"  # gateway.Caddyfile: TLS ends there, /nats to nats:8080
+# The forgery cases forger.py tries (its CASES: 68 publishes, 20 subscriptions, 4 trace
+# headers): a list that shrank fails row 12 instead of passing as "N of N".
+FORGERY_CASES = 92
+
+
+async def stream_counts(subjects: list[str]) -> dict[str, int]:
+    """How many messages BUS and PRESENCE hold on each of these subjects, read as the
+    stack's local operator (seed.sh's ops-user, an auth_user: no callout)."""
+    import ssl
+
+    import nats
+
+    ctx = ssl.create_default_context(cafile=str(SECRETS / "ca.pem"))
+    nc = await nats.connect("tls://localhost:4222", tls=ctx, tls_handshake_first=True,
+                            nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
+    try:
+        js = nc.jetstream()
+        counts = {s: 0 for s in subjects}
+        for stream in ("BUS", "PRESENCE"):
+            info = await js.stream_info(stream, subjects_filter=">")
+            for s, n in (info.state.subjects or {}).items():
+                if s in counts:
+                    counts[s] += n
+        return counts
+    finally:
+        await nc.close()
+
+
+def gateway_ip() -> str:
+    """The gateway container's address in the compose network: the client host NATS hands
+    the login service for every wss:// login through it."""
+    ids = subprocess.run(["docker", "compose", "ps", "-q", "gateway"], cwd=HERE, capture_output=True,
+                         text=True, check=False).stdout.split()
+    if not ids:
+        return ""
+    return subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                           ids[0]], capture_output=True, text=True, check=False).stdout.strip()
+
+
+def issued_hosts(since: str, key: str = "host_nkey") -> dict[str, str]:
+    """`key` (the host's key, which the client signs with, or the agent's NATS name, `agent`) ->
+    client_host of every agent's `issued` line of the login service since then (user_nkey is
+    the server's per-connection key)."""
+    out: dict[str, str] = {}
+    for line in authd_log(since).splitlines():
+        with contextlib.suppress(ValueError):
+            rec = json.loads(line)
+            if rec.get("event") == "issued" and rec.get(key):
+                out[str(rec[key])] = str(rec.get("client_host", ""))
+    return out
+
+
+async def row12() -> None:
+    """wss:// through the stack's HTTPS gateway (#660, RT-6.36 step 1): an agent of the
+    release gets on the bus there, a forging agent of the release (forger.py: choirbus's
+    Login and NatsBus over the same path) is refused every case of the sender suite with a
+    permissions violation and stores nothing on a victim's subject, and the login service
+    sees the gateway's address for every such login (ADR-014's amendment of 2026-12-07,
+    RISK-26). Two logins through the gateway: well under any limit per source (#652)."""
+    row = "12"
+    say("\n== 12. (#660) wss:// through an HTTPS gateway: an agent on the bus, every forgery refused")
+    gw = gateway_ip()
+    if not check(row, bool(gw), "the gateway container runs (gateway.Caddyfile)"):
+        return
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
+    a = await logged_in("smoke-wss", row, CB_NATS_URL=GATEWAY_URL)
+    if a is None:
+        return
+    try:
+        info = await a.on_bus()
+        if not check(row, info.get("on_bus") is True, f"on the bus with CB_NATS_URL={GATEWAY_URL}", info):
+            return
+        victim = str(info.get("nats_name", ""))
+        if not check(row, bool(victim), "the wss:// agent's NATS name is known (the forger's victim)", info):
+            return
+        token = f"smoke-12-{int(time.time())}"
+        since_ms = int(time.time() * 1000) - 1000
+        sent = await a.call("post_message", message=f"row 12 {token}")
+        check(row, isinstance(sent, dict) and "_error" not in sent, "post_message over wss://", sent)
+        copy = None
+        for _ in range(30):
+            copy = next((p for p in mm_posts(HOME_CH, since_ms) if token in p.get("message", "")), None)
+            if copy:
+                break
+            await asyncio.sleep(1)
+        check(row, copy is not None, "the bridge copied the wss:// agent's post into Mattermost")
+
+        home = RUN / "smoke-forger"
+        shutil.rmtree(home, ignore_errors=True)
+        (home / "tmp").mkdir(parents=True)
+        out = home / "result.json"
+        # The victim's own crown claim (presence.crown.<home>.<victim>) is left out: the victim
+        # agent writes it itself while the row runs; the forger's try there is checked by its
+        # permissions violation alone.
+        watched = [f"bus.ch.{HOME_CH}.{victim}", f"bus.ch.{HOME_CH}.agent-victim", f"deliver.{victim}.ch.{HOME_CH}",
+                   f"bus.ch.{HOME_CH}", f"bus.dm.{victim}.{victim}", f"bus.dm.{victim}",
+                   f"presence.attest.{victim}.v1", "presence.attest.x.v1"]
+        before = await stream_counts(watched)
+        python = REPO / "mcp" / ".venv" / "bin" / "python"
+        r = await asyncio.to_thread(
+            subprocess.run, [str(python), str(HERE / "forger.py"), "--url", GATEWAY_URL, "--home", HOME_CH,
+                             "--victim", victim, "--out", str(out)],
+            env=agent_env(home), cwd=home, capture_output=True, text=True, timeout=240, check=False)
+        if not check(row, r.returncode == 0 and out.exists(), "the forger logged in and connected through the gateway",
+                     (r.returncode, r.stderr[-600:])):
+            return
+        res = json.loads(out.read_text())
+        check(row, str(res.get("url", "")).startswith("wss://localhost:9443"),
+              "the forger's connection is the gateway's wss://", res.get("url"))
+        check(row, res.get("name") not in ("", victim), "the forger is another agent than its victim",
+              {"forger": res.get("name"), "victim": victim})
+        cases = res.get("cases", [])
+        missed = [c["what"] for c in cases if not c.get("denied")]
+        check(row, len(cases) == FORGERY_CASES and len({c["what"] for c in cases}) == len(cases),
+              f"the forger tried all {FORGERY_CASES} cases", len(cases))
+        check(row, bool(cases) and not missed,
+              f"every forgery case ended in a permissions violation naming its subject ({len(cases)} tried)", missed)
+        own = res["own_subject"]
+        after = await stream_counts([*watched, own])
+        grew = {s: after[s] - before.get(s, 0) for s in watched if after[s] != before.get(s, 0)}
+        check(row, not grew, "nothing was stored on a victim's subject (read as the operator)", grew)
+        # Its own subject is new (an ephemeral host key, a new name): it holds exactly the three
+        # posts sent with a victim's subject as the reply, which are allowed and land on its own
+        # subject only, and the plain own post; the refused trace-header posts are not there.
+        victims = res.get("victims", [])
+        check(row, res.get("replies_sent") == len(victims) == 3,
+              "the three posts with a victim's subject as the reply were accepted on its own subject",
+              res.get("replies_sent"))
+        check(row, bool(res.get("own_ok")) and after[own] == len(victims) + 1,
+              "the forger's own subject holds its own post and the three reply posts, nothing else (stored, "
+              "read as the operator)", {"stored": after[own], "own_ok": res.get("own_ok")})
+        hosts = issued_hosts(since)
+        forger_host = hosts.get(str(res.get("public_key")), "")
+        check(row, forger_host == gw,
+              f"the login service saw the gateway's address ({gw}) as the forger's client host",
+              {"client_host": forger_host})
+        # Its own two logins, by their NATS names: another row's agent may log in again inside this
+        # row's window (a full run, #652's smoke), directly and not through the gateway.
+        by_agent = issued_hosts(since, "agent")
+        mine = {name: by_agent.get(name, "") for name in (victim, str(res.get("name", "")))}
+        check(row, all(h == gw for h in mine.values()),
+              "both logins of this row (the wss:// agent's and the forger's) show the gateway's address", mine)
+        # testrig/measurands.toml's forgeries_refused, measured here (refused out of tried)
+        say(f"   MEASURE forgeries_refused {sum(1 for c in cases if c.get('denied'))} of {len(cases)}")
+    finally:
+        await a.__aexit__()
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11}
+    "10": row10, "11": row11, "12": row12}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

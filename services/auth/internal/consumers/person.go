@@ -18,7 +18,8 @@ import (
 // points 5 and 6). A person's credential has no JetStream right at all: the
 // login service makes, per login, push consumers that deliver onto
 // deliver.person.<login>.<what> (presence, stats, the theft notices of
-// the person's own anchor, RT-6.34, and the goal records, RT-6.46), the only
+// the person's own anchor, RT-6.34, the goal records, RT-6.46, and the ask
+// cards, #667), the only
 // subjects that credential may subscribe to, and none else. The deliver subject names no person: the
 // console never derives a name; it reads it from the login's own record
 // (PersonRecordSubject), which only this login's presence consumer delivers. They carry the person and the login in their
@@ -79,7 +80,7 @@ func PersonGoalsName(person, login string) string {
 }
 
 // PersonDeliver is the deliver subject of one of a login's consumers
-// ("presence", "stats", "notices" or "goals"): deliver.person.<login>.<what>.
+// ("presence", "stats", "notices", "goals" or "askcards"): deliver.person.<login>.<what>.
 func PersonDeliver(login, what string) string {
 	return DeliverPrefix + "." + PersonDeliverToken + "." + login + "." + what
 }
@@ -187,6 +188,49 @@ const PersonGoalsHistory = GoalsMaxAge
 // push without flow control, like the stats consumer's history; the stream holds at most 1000
 // records of 32 KiB per home.
 func (m *Manager) EnsurePersonGoals(ctx context.Context, person string, id Identity, login string, channels []string) (bool, error) {
+	return m.ensurePersonRecords(ctx, personRecords{
+		stream: GoalsStream, what: "goals", on: m.GoalsOn, soft: m.goalsSoft, history: PersonGoalsHistory,
+		filter: func(ch string) string { return m.cfg.Goals + "." + ch + ".v1" },
+	}, person, id, login, channels)
+}
+
+// PersonAskCardsName is the login's askcards consumer, on ASKCARDS (#667).
+// Service-side only, like the others.
+func PersonAskCardsName(person, login string) string {
+	return person + "_" + login + "_askcards"
+}
+
+// EnsurePersonAskCards makes or keeps the login's askcards consumer on ASKCARDS (#667, RT-6.43 step 3):
+// the cards of exactly the channels it is handed, the ones whose ask records the login's
+// presence consumer reads (<presence>.ask.<ch>.*, personFilters) and nothing wider, each
+// as <askcards>.<ch>.*.*, from a day back (AskCardsMaxAge: the whole stream), delivered on
+// deliver.person.<login>.askcards. It says whether this login made or checked it with no
+// error swallowed: only then may the credential read that subject (callout). Everything
+// else is EnsurePersonGoals's: none without the ASKCARDS stream (AskCardsOn) or without a
+// channel, where an existing consumer of this person's own is deleted; a channel the
+// person no longer sees makes the consumer anew; a consumer of that name that is someone
+// else's refuses the login, any other failure is logged (askCardsSoft) and the next login
+// tries again.
+func (m *Manager) EnsurePersonAskCards(ctx context.Context, person string, id Identity, login string, channels []string) (bool, error) {
+	return m.ensurePersonRecords(ctx, personRecords{
+		stream: AskCardsStream, what: "askcards", on: m.AskCardsOn, soft: m.askCardsSoft, history: AskCardsMaxAge,
+		filter: func(ch string) string { return m.cfg.AskCards + "." + ch + ".*.*" },
+	}, person, id, login, channels)
+}
+
+// personRecords is one of a login's consumers made per channel it is handed
+// (EnsurePersonGoals, EnsurePersonAskCards).
+type personRecords struct {
+	stream  string                                                           // GOALS or ASKCARDS
+	what    string                                                           // the name's and the deliver subject's last token
+	on      func() bool                                                      // the stream is there
+	soft    func(context.Context, string, func(context.Context) error) error // goalsSoft or askCardsSoft
+	history time.Duration                                                    // how far back it starts
+	filter  func(ch string) string                                           // the channel's filter
+}
+
+func (m *Manager) ensurePersonRecords(ctx context.Context, r personRecords, person string, id Identity, login string,
+	channels []string) (bool, error) {
 	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
 		return false, fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
 	}
@@ -196,43 +240,44 @@ func (m *Manager) EnsurePersonGoals(ctx context.Context, person string, id Ident
 			return false, fmt.Errorf("consumers: channel %q is not valid", ch)
 		}
 	}
-	if !m.GoalsOn() {
+	if !r.on() {
 		return false, nil
 	}
 	defer m.lock("person\x00" + person)()
+	name := person + "_" + login + "_" + r.what
 	if len(channels) == 0 {
-		return false, m.goalsSoft(ctx, person, func(ctx context.Context) error {
-			return m.dropPersonGoals(ctx, person, login)
+		return false, r.soft(ctx, person, func(ctx context.Context) error {
+			return m.dropPersonConsumer(ctx, r.stream, name, person)
 		})
 	}
 	filters := make([]string, 0, len(channels))
 	for _, ch := range channels {
-		filters = append(filters, m.cfg.Goals+"."+ch+".v1")
+		filters = append(filters, r.filter(ch))
 	}
-	start := m.cfg.Now().Add(-PersonGoalsHistory)
+	start := m.cfg.Now().Add(-r.history)
 	cfg := &nats.ConsumerConfig{
-		Durable: PersonGoalsName(person, login), DeliverSubject: PersonDeliver(login, "goals"),
+		Durable: name, DeliverSubject: PersonDeliver(login, r.what),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
 		FilterSubjects: filters, InactiveThreshold: PersonInactiveThreshold,
 		Metadata:      id.into(map[string]string{metaPerson: person, metaPersonLogin: login, metaChannels: strings.Join(channels, ",")}),
 		MemoryStorage: true,
 	}
 	verified := false
-	err := m.goalsSoft(ctx, person, func(ctx context.Context) error {
-		err := m.ensurePersonConsumer(ctx, GoalsStream, cfg, person)
+	err := r.soft(ctx, person, func(ctx context.Context) error {
+		err := m.ensurePersonConsumer(ctx, r.stream, cfg, person)
 		verified = err == nil
 		return err
 	})
 	return verified, err
 }
 
-// dropPersonGoals deletes the login's goals consumer when it is this person's own.
-func (m *Manager) dropPersonGoals(ctx context.Context, person, login string) error {
-	ci, err := m.info(ctx, GoalsStream, PersonGoalsName(person, login))
+// dropPersonConsumer deletes a login's consumer on stream when it is this person's own.
+func (m *Manager) dropPersonConsumer(ctx context.Context, stream, name, person string) error {
+	ci, err := m.info(ctx, stream, name)
 	if err != nil || ci == nil || ci.Config.Metadata[metaPerson] != person || ci.Config.Metadata[metaAgent] != "" {
 		return err
 	}
-	return m.delete(ctx, GoalsStream, ci.Name)
+	return m.delete(ctx, stream, ci.Name)
 }
 
 // SetNoticesOpen says whether the notices bucket is open (RT-6.35 step 6): a

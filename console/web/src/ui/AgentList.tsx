@@ -34,6 +34,33 @@ export const REPO_NOTE = "A repo group is the exact string an agent states: bus 
  * agent states, so two agents saying the same bare name share one and a group proves no
  * common repository. A component of its own, so `AgentList` stays at the complexity the
  * ratchet pins. */
+
+
+/** The row's state: the pill, the background work (#664) and the last post. */
+function StatusCell({ card, state, pill, waits }: { card: AgentCard; state: string; pill: boolean; waits: boolean }) {
+  const bg = backgroundText(card)
+  return (
+    <div className="agents__status" title={[card.state, bg, waits ? "waits on you" : ""].filter(Boolean).join(" · ")}>
+      {pill && <span className={`pill pill--${state}`}>{card.state}</span>}
+      {bg && <span className="muted small">{bg}</span>}
+      <span className="muted small">
+        {card.lastPostAt ? <>last post {since(card.lastPostAt)}</>
+          : <span title={NO_LAST_POST}>last post {EMPTY}</span>}
+      </span>
+    </div>
+  )
+}
+
+/** "2 subagents, 1 background job" for the background work a card states (#664); "" for none. */
+export function backgroundText(card: Pick<AgentCard, "background">): string {
+  const b = card.background
+  if (!b) return ""
+  const parts: string[] = []
+  if (b.subagents) parts.push(`${b.subagents} subagent${b.subagents === 1 ? "" : "s"}`)
+  if (b.jobs) parts.push(`${b.jobs} background job${b.jobs === 1 ? "" : "s"}`)
+  return parts.join(", ")
+}
+
 function RepoNote({ by }: { by: GroupBy }) {
   if (by !== "repo") return null
   return (
@@ -379,13 +406,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
           </span>
         )}
       </div>
-      <div className="agents__status" title={`${card.state}${waits ? " · waits on you" : ""}`}>
-        {by !== "status" && <span className={`pill pill--${state}`}>{card.state}</span>}
-        <span className="muted small">
-          {card.lastPostAt ? <>last post {since(card.lastPostAt)}</>
-            : <span title={NO_LAST_POST}>last post {EMPTY}</span>}
-        </span>
-      </div>
+      <StatusCell card={card} state={state} pill={by !== "status"} waits={waits} />
       <div className="agents__work">
         {(repo || card.branch || card.pr) && (
           <span className="agents__where mono small muted"

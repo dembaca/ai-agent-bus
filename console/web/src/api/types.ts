@@ -130,6 +130,9 @@ export interface AgentCard {
    * never the presence's own time. */
   helloAt: number | null
   lastPostAt: number | null
+  /** Background work that outlives a turn, as its presence states it (#664): counts only,
+   * `null` when none runs or an older MCP server states none. */
+  background: { subagents: number; jobs: number } | null
   /** The post id of its HELLO: opens the HELLO thread in the detail. */
   helloPostId: string
   /** The task rows it holds, shown in the detail only (point 6): the card
@@ -235,6 +238,9 @@ export interface Ask {
   cardSha256?: string
   /** The record does not carry the ask's whole wording: answer it in the chat. */
   cut?: boolean
+  /** The texts are the ask's whole wording, from its full card (#667 part 2): a `cut` record
+   * does not stop the answer then. */
+  full?: boolean
   /** The console may answer it (RT-6.43 step 14): an ask over NATS, whole, open, of a
    * reachable agent whose release reads console answers. A hint; the server checks again. */
   consoleAnswer?: boolean

@@ -384,7 +384,7 @@ def env_is_test(path: str) -> bool:
 def env_scan_kind(path: str) -> str:
     """``quoted``, ``any`` or ``""`` (not scanned), by the file's suffix/name."""
     name = path.rsplit("/", 1)[-1]
-    if "." not in name and (path.startswith(("bin/", "hooks/", "adapters/"))
+    if "." not in name and (path.startswith(("cli/", "hooks/", "adapters/"))
                             or name in ENV_ANY_NAMES):
         return "any"  # the shell without a suffix, and the image files
     if name.endswith(ENV_QUOTED_SUFFIXES):
@@ -479,7 +479,7 @@ def check_env_names() -> None:
     except ValueError as exc:
         error(ENV_PAGE, None, str(exc))
         return
-    if len(page["old"]) < 100 or len(page["registrar"]) != 10:
+    if len(page["old"]) < 100 or len(page["registrar"]) != 9:  # #671: MM_REGISTRAR_KEYS left for CB_RECORD_SIGNERS
         error(ENV_PAGE, None, f"parsed {len(page['old'])} mapped and "
                               f"{len(page['registrar'])} registrar names: the tables did not read")
         return

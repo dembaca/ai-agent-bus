@@ -27,8 +27,9 @@ def clean(monkeypatch):
 
 def test_the_console_script_and_python_m_start_the_entry_point():
     scripts = tomllib.loads((MCP / "pyproject.toml").read_text())["project"]["scripts"]
-    # The name before the rename to Choirbus (#356) stays, for MCP configurations written by hand.
-    assert scripts == {"choirbus-mcp": "choirbus.entry:main", "mattermost-ai-agent-bus-mcp": "choirbus.entry:main"}
+    # The name before the rename to Choirbus (#356) went in 0.113.0: an MCP configuration written by
+    # hand names choirbus-mcp.
+    assert scripts == {"choirbus-mcp": "choirbus.entry:main"}
     main = (SRC / "__main__.py").read_text()
     assert "from .entry import main" in main
 

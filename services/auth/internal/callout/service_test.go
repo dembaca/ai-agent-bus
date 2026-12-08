@@ -47,9 +47,11 @@ const (
         "$JS.API.INFO", "$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY", "$JS.API.STREAM.INFO.KV_BUS_DIRECTORY", "$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>", "$KV.BUS_DIRECTORY.>",
         "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>", "$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*",
         "$JS.FC.PRESENCE.*.*", "$JS.FC.*.*.PRESENCE.*.*", "$JS.FC.KV_BUS_DIRECTORY.*.*", "$JS.FC.*.*.KV_BUS_DIRECTORY.*.*"`
-	jsGoalsRights  = `"$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS", "$JS.API.CONSUMER.*.GOALS", "$JS.API.CONSUMER.*.GOALS.>"`
-	jsRights       = jsBaseRights + ", " + jsGoalsRights
-	jsNoticeRights = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
+	jsGoalsRights = `"$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS", "$JS.API.CONSUMER.*.GOALS", "$JS.API.CONSUMER.*.GOALS.>"`
+	// jsAskCardsRights are the four of the ASKCARDS stream (#667).
+	jsAskCardsRights = `"$JS.API.STREAM.CREATE.ASKCARDS", "$JS.API.STREAM.INFO.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS.>"`
+	jsRights         = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights
+	jsNoticeRights   = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
         "$KV.BUS_NOTICES.>", "$JS.API.CONSUMER.*.KV_BUS_NOTICES", "$JS.API.CONSUMER.*.KV_BUS_NOTICES.>", "$JS.FC.KV_BUS_NOTICES.*.*", "$JS.FC.*.*.KV_BUS_NOTICES.*.*"`
 	jsNoticeSubscribe = `"_INBOX.>", "notice.confirm.*.*"`
 )
@@ -72,6 +74,12 @@ func (l *lab) grantConfirm() { l.t.Helper(); l.grant("jsnosub", jsRights+", "+js
 // grantGoals gives jsnogoals the GOALS stream's four rights the same way.
 func (l *lab) grantGoals() { l.t.Helper(); l.grant("jsnogoals", jsBaseRights+", "+jsNoticeRights) }
 
+// grantAskCards gives jsnoaskcards the ASKCARDS stream's four rights the same way.
+func (l *lab) grantAskCards() {
+	l.t.Helper()
+	l.grant("jsnoaskcards", jsBaseRights+", "+jsGoalsRights+", "+jsNoticeRights)
+}
+
 // jsGoalsStreamOnly are the GOALS stream's rights without those of its consumers.
 const jsGoalsStreamOnly = `"$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS"`
 
@@ -81,7 +89,7 @@ const jsGoalsStreamOnly = `"$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.G
 func (l *lab) withdrawGoalConsumers() {
 	l.t.Helper()
 	l.rewrite(jsUserConf("jsgoalslost", jsRights+", "+jsNoticeRights, `"_INBOX.>"`),
-		jsUserConf("jsgoalslost", jsBaseRights+", "+jsGoalsStreamOnly+", "+jsNoticeRights, `"_INBOX.>"`))
+		jsUserConf("jsgoalslost", jsBaseRights+", "+jsGoalsStreamOnly+", "+jsAskCardsRights+", "+jsNoticeRights, `"_INBOX.>"`))
 }
 
 // rewrite replaces old by new in the server's configuration and reloads it.
@@ -190,6 +198,12 @@ accounts {
     # The same with every right; withdrawGoalConsumers takes those on the GOALS
     # stream's consumers away by a reload, as a rollback of the server would.
     `+jsUserConf("jsgoalslost", jsRights+", "+jsNoticeRights, `"_INBOX.>"`)+`,
+    # The same without the four rights of the ASKCARDS stream (a server not
+    # updated yet, #667); grantAskCards gives them by a reload.
+    `+jsUserConf("jsnoaskcards", jsBaseRights+", "+jsGoalsRights+", "+jsNoticeRights, `"_INBOX.>"`)+`,
+    # The same with the ASKCARDS stream's rights but without those of its
+    # consumers: a person's askcards consumer cannot be made (#667).
+    `+jsUserConf("jsnocardcons", jsBaseRights+", "+jsGoalsRights+`, "$JS.API.STREAM.CREATE.ASKCARDS", "$JS.API.STREAM.INFO.ASKCARDS", `+jsNoticeRights, `"_INBOX.>"`)+`,
     # The same without the right to publish attestations: a refused publish
     # must refuse the login (RT-6.41).
     { user: jsnoatt, password: pwd, permissions: {
@@ -202,7 +216,7 @@ authorization {
   auth_callout {
     issuer: "`+issuerPub+`"
     account: AUTH
-    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnosub, jsnogoals, jsnogoalcons, jsgoalslost, jsnoatt ]
+    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnosub, jsnogoals, jsnogoalcons, jsgoalslost, jsnoaskcards, jsnocardcons, jsnoatt ]
     xkey: "`+xkeyPub+`"
   }
 }
@@ -239,7 +253,10 @@ authorization {
 	if wrap != nil {
 		ch = wrap(ch)
 	}
-	cfg := Config{Account: "BUS", Lobby: "lobby", Timeout: timeout}.WithDefaults()
+	// The limit per source is off in the lab (#652): its tests log in many
+	// times from 127.0.0.1, refusals included; limit_test.go tests the limit,
+	// and a lab that wants it sets it in edit.
+	cfg := Config{Account: "BUS", Lobby: "lobby", Timeout: timeout, Limit: Limit{Off: true}}.WithDefaults()
 	if edit != nil {
 		edit(&cfg)
 	}

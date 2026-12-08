@@ -528,6 +528,9 @@ test("RT-6.27 step 2: the server is found like the OpenCode plugin finds it", as
   assert.equal(busFile(env, ws), join(dir, `endpoint-${sha16(ws)}.env`))
   assert.equal(busFile(env, ws), ocBusFile(env, ws), "the same file as the OpenCode plugin's")
   assert.deepEqual(await hookApi(env, join(ws, "."))("GET", "/v1/handoff"), { context: "" })
+  // #610: the file wins over an old corral host hook's endpoint in the environment
+  const stale = { ...env, CB_BUS_ENDPOINT: "http://127.0.0.1:9", CB_BUS_KEY: "stale-key" }
+  assert.deepEqual(await hookApi(stale, ws)("GET", "/v1/handoff"), { context: "" })
   assert.equal(busRoot({}, join(REPO, "pi", "choirbus.ts")), REPO)
   assert.equal(busRoot({ CB_AGENT_BUS_ROOT: REPO }, "/nowhere/x.ts"), REPO)
   assert.equal(waitSec(), 50)
@@ -1131,7 +1134,7 @@ test("RT-6.34: a grant that starts after the session start reaches the TUI at th
   answers["/v1/turn-end"] = undefined
 })
 
-// The login command (RT-6.34 step 10, #555): the lines of bin/choirbus-login.sh for the same
+// The login command (RT-6.34 step 10, #555): the lines of cli/choirbus-login.sh for the same
 // answer (tests/vectors/login-lines.json), in the UI alone, never in the model's context.
 const LOGIN_CASES = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "login-lines.json"), "utf8")).cases
 

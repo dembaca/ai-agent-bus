@@ -26,6 +26,10 @@ const (
 	// from the chat's BUS stream (RT-6.46): the bridge writes one for the
 	// home's crown holder, the home's agents and the console read it.
 	GoalsStream = "GOALS"
+	// AskCardsStream keeps the full ask cards on <askcards>.<home>.<agent>.<ask seq>,
+	// one per open ask (#667): an agent publishes its own, in its home alone, and a
+	// console login reads those of its channels through its askcards consumer.
+	AskCardsStream = "ASKCARDS"
 )
 
 // DefaultStatsPrefix is the STATS lines' subject prefix when none is set
@@ -35,6 +39,10 @@ const DefaultStatsPrefix = "stats"
 // DefaultGoalsPrefix is the goal records' subject prefix when none is set
 // (CB_AUTH_GOALS_PREFIX).
 const DefaultGoalsPrefix = "goals"
+
+// DefaultAskCardsPrefix is the ask cards' subject prefix when none is set
+// (CB_AUTH_ASKCARDS_PREFIX, #667).
+const DefaultAskCardsPrefix = "askcards"
 
 // DefaultReqPrefix is the request subjects' prefix when none is set
 // (CB_AUTH_REQ_PREFIX, as the bridge's CB_BRIDGE_REQ_PREFIX defaults to it).
@@ -80,10 +88,20 @@ const (
 	goalsAgeCeiling        = 90 * 24 * time.Hour
 	goalsPerSubjectCeiling = 1000
 
+	// AskCardsMaxAge is how long an ask card stays (#667): a day, like an
+	// orphaned presence subject; an answered or dropped ask's card is gone with
+	// it at the latest then. An existing ASKCARDS with a longer age is refused,
+	// a shorter one is left as it is.
+	AskCardsMaxAge = 24 * time.Hour
+
 	DefaultBusMaxBytes      int64 = 1 << 30
 	DefaultPresenceMaxBytes int64 = 16 << 20
 	DefaultStatsMaxBytes    int64 = 1 << 30
 	DefaultGoalsMaxBytes    int64 = 1 << 30
+	// DefaultAskCardsMaxBytes: ASKCARDS discards the oldest card when full, so
+	// one agent that floods it pushes out only cards, never a presence, a crown
+	// claim or an ask record (they are on PRESENCE).
+	DefaultAskCardsMaxBytes int64 = 64 << 20
 )
 
 const (
@@ -93,6 +111,9 @@ const (
 	// goalsMaxMsgSize holds a home's whole snapshot: several goals with their
 	// steps, links and estimate (RT-6.46).
 	goalsMaxMsgSize = 32768
+	// askCardsMaxMsgSize holds one full ask card: 16 000 characters of wording
+	// and the JSON around them (#667).
+	askCardsMaxMsgSize = 20480
 )
 
 // BusStreamJSON is the creation request of the BUS stream for the subject
@@ -140,6 +161,17 @@ func GoalsStreamJSON(prefix string, maxBytes int64) string {
 		int64(GoalsMaxAge), GoalsMaxMsgsPerSubject, maxBytes, goalsMaxMsgSize))
 }
 
+// AskCardsStreamJSON is the creation request of the ASKCARDS stream (#667): one
+// card per subject <askcards>.<home>.<agent>.<ask seq>, a day at most, 20 KiB
+// each, the oldest discarded. maxBytes <= 0 takes DefaultAskCardsMaxBytes.
+func AskCardsStreamJSON(prefix string, maxBytes int64) string {
+	if maxBytes <= 0 {
+		maxBytes = DefaultAskCardsMaxBytes
+	}
+	return streamJSON(AskCardsStream, prefix+".>", fmt.Sprintf(`"max_age":%d,"max_msgs_per_subject":1,"max_bytes":%d,"max_msg_size":%d`,
+		int64(AskCardsMaxAge), maxBytes, askCardsMaxMsgSize))
+}
+
 func streamJSON(name, subject, limits string) string {
 	return fmt.Sprintf(`{"name":%q,"subjects":[%q],"retention":"limits","storage":"file","discard":"old",
 %s,"num_replicas":1,"no_ack":true,"duplicate_window":%d,
@@ -156,8 +188,8 @@ const DuplicateWindow = 100 * time.Millisecond
 var ErrUnsafeStream = errors.New("stream configuration is unsafe")
 
 // pinned says what of a stream's per-subject cap, message size and storage differs from the
-// one created for the stats and the goal records: a cap within 1 and perSubject, exactly
-// msgSize bytes a message, on file.
+// one created for the stats, the goal records and the ask cards: a cap within 1 and
+// perSubject, exactly msgSize bytes a message, on file.
 func pinned(got map[string]any, perSubject, msgSize int) []string {
 	var bad []string
 	num := func(k string) float64 { v, _ := got[k].(float64); return v }
@@ -171,6 +203,23 @@ func pinned(got map[string]any, perSubject, msgSize int) []string {
 		bad = append(bad, "storage is not file")
 	}
 	return bad
+}
+
+// ageCeilings are the longest max_age checkStream allows a stream; MaxHistory
+// for one not named.
+var ageCeilings = map[string]time.Duration{
+	PresenceStream: PresenceMaxAge,
+	StatsStream:    statsAgeCeiling,
+	GoalsStream:    goalsAgeCeiling,
+	AskCardsStream: AskCardsMaxAge,
+}
+
+// pinnedAs are the streams whose per-subject cap and message size checkStream
+// pins as created (pinned): STATS (RT-6.43), GOALS (RT-6.46), ASKCARDS (#667).
+var pinnedAs = map[string]struct{ perSubject, msgSize int }{
+	StatsStream:    {statsPerSubjectCeiling, statsMaxMsgSize},
+	GoalsStream:    {goalsPerSubjectCeiling, goalsMaxMsgSize},
+	AskCardsStream: {1, askCardsMaxMsgSize},
 }
 
 // checkStream compares the configuration the server kept with the safety
@@ -209,14 +258,9 @@ func checkStream(name, subject string, got map[string]any) error {
 		bad = append(bad, "retention is not limits")
 	}
 	maxAge := time.Duration(num("max_age"))
-	limit := MaxHistory
-	switch name {
-	case PresenceStream:
-		limit = PresenceMaxAge
-	case StatsStream:
-		limit = statsAgeCeiling
-	case GoalsStream:
-		limit = goalsAgeCeiling
+	limit, ok := ageCeilings[name]
+	if !ok {
+		limit = MaxHistory
 	}
 	if maxAge <= 0 || maxAge > limit {
 		bad = append(bad, fmt.Sprintf("max_age is not within 0 and %s", limit))
@@ -232,11 +276,8 @@ func checkStream(name, subject string, got map[string]any) error {
 	if name == PresenceStream && num("max_msgs_per_subject") != 1 {
 		bad = append(bad, "max_msgs_per_subject is not 1")
 	}
-	switch name {
-	case StatsStream: // RT-6.43: pinned as created
-		bad = append(bad, pinned(got, statsPerSubjectCeiling, statsMaxMsgSize)...)
-	case GoalsStream: // RT-6.46: pinned as created
-		bad = append(bad, pinned(got, goalsPerSubjectCeiling, goalsMaxMsgSize)...)
+	if p, ok := pinnedAs[name]; ok { // pinned as created
+		bad = append(bad, pinned(got, p.perSubject, p.msgSize)...)
 	}
 	if set(got["subject_transform"]) {
 		bad = append(bad, "subject_transform is set")

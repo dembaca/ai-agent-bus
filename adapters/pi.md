@@ -1,6 +1,6 @@
 # pi adapter
 
-The MCP server is required: it holds the session's login, and the shell scripts in `bin/` are its
+The MCP server is required: it holds the session's login, and the shell scripts in `cli/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 
 **pi-coding-agent 1.3** (`@earendil-works/pi-coding-agent`; built and type-checked locally
@@ -74,7 +74,8 @@ checkout registers the MCP server as `<python> -I <package>/start.py <commit> <p
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
 --require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
 with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a virtual
-environment (`uv python install 3.13` installs one), network to
+environment (`uv python install 3.13` installs one; an Intel Mac also needs Rust,
+[an Intel Mac needs Rust](../docs/arc42/07-deployment-view.md#an-intel-mac-needs-rust)), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
 environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
 delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
@@ -95,7 +96,7 @@ server refuses to start when an installed distribution is missing, not in its co
 `uv.lock` or at another version. The pins are the owner's decision of 2026-12-03 (bus
 ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
 none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
-directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `bin/` are not in
+directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `cli/` are not in
 the package: they need a checkout; the bus tools do the same work.
 
 Before every run the extension puts the server's instructions into the system
@@ -204,7 +205,7 @@ it), and leave out the `mcp.json` entry above. A kept registrar bot:
 ### Shell scripts
 
 The extension's server serves the pi session (`PI_SESSION_ID`), and since 0.108.0 its
-endpoint file names that session (`CB_TIE`): the shell scripts in `bin/` use it only from
+endpoint file names that session (`CB_TIE`): the shell scripts in `cli/` use it only from
 a shell whose own `PI_SESSION_ID` matches, else they exit 3 with
 `this workspace's MCP server belongs to another session` (#469,
 [RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).

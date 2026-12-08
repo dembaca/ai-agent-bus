@@ -2,7 +2,7 @@
 coordinator run's crown-log reading, the login service's copied parts, and a gated
 live run against a real nats-server.
 
-The live tests need a nats-server (`CB_NATS_SERVER`, `MM_NATS_SERVER` or `PATH`) and
+The live tests need a nats-server (`CB_NATS_SERVER` or `PATH`) and
 the bus synced (`uv sync --directory mcp`); without either they skip, and with
 `CB_TESTRIG_REQUIRE_BUS=1` a missing bus fails as in the other bus tests.
 """
@@ -420,11 +420,12 @@ def test_user_entry_grants_what_perms_go_grants():
     perms = (REPO / "services" / "auth" / "internal" / "callout" / "perms.go").read_text()
     body = perms[perms.index("func (s Subjects) permissions("):]
     body = body[:body.index("\n}\n")]
-    assert len(re.findall(r"p\.Pub\.Allow\.Add\(", body)) == 8
+    assert len(re.findall(r"p\.Pub\.Allow\.Add\(", body)) == 9
     assert len(re.findall(r"p\.Sub\.Allow\.Add\(", body)) == 1
     entry = natsrig.user_entry("UKEY", "agent-x")
     for subject in ("bus.ch.agents.agent-x", "presence.crown.agents.agent-x",
-                    "presence.ask.agents.agent-x", "presence.member.agents.agent-x",
+                    "presence.ask.agents.agent-x", "askcards.agents.agent-x.*",
+                    "presence.member.agents.agent-x",
                     "bus.dm.*.agent-x", "presence.testrig.agent-x", "stats.agent-x",
                     "req.*.agent-x", "deliver.agent-x.>"):
         assert f'"{subject}"' in entry

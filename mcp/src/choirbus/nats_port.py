@@ -38,7 +38,8 @@ bus's own props (`a2a`) travel as flat keys `<CB_PROPS_PREFIX>a2a_<key>`, the
 agent's own `<CB_PROPS_PREFIX>…` props as they are; the agent card and anything
 else are not sent with a post. The card's harness, model, task, branch and open asks
 ride the agent's presence instead (`card_source`, RT-6.37), for the operator console;
-the open asks go as one record on `<presence>.ask.<home>.<name>` (`ask_source`) and each
+the open asks go as one record on `<presence>.ask.<home>.<name>` (`ask_source`), each open
+ask's full card on `<askcards>.<home>.<name>.<seq>` (`publish_cards`, #667 part 2), and each
 STATS part on `<stats>.<name>` (`publish_stats`), RT-6.43.
 
 Memory. What arrives is kept per channel, at most `memory` posts (the lowest stream
@@ -168,6 +169,7 @@ _NATS_ID = "nats_id"  # after the props prefix: the NATS post the bridge's copy 
 # Plan B piece 6 (RT-6.11): an ask over NATS carries its card, its alternatives and the one person it
 # mentions as flat props after the props prefix; the bridge posts the card and keeps that one mention.
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text
+_DEBUG_CARD = "debug_card"  # a post's debug card (RT-6.31 step 5), when it is no ask, as JSON text
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
@@ -224,7 +226,25 @@ def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standi
     return (got if got[1] in standing and pending(got[1]) else None), handed_by
 
 
-def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None, within: bool) -> str:
+def _awaited_of(got: tuple[str, str, float] | None, now: float, standing: Sequence[str], within: bool,
+                last_claim: Callable[[str], float]) -> str:
+    """#618 (RT-6.38 step 12, RT-6.6): the taker a release named whose take has not landed yet: the
+    handover is young (HANDOVER_SEC) and within its bound (two crown beats from the release), its
+    holder and taker stand, and the taker has made no claim since the release. It holds the view
+    until its take lands (then _handover_of counts the handover), or, should it never take, until
+    the bound ends and the claim order decides again; '' otherwise. Before, the claim order named a
+    third agent in that gap, which acted as the 👑 for up to a minute (#618)."""
+    if got is None or not within or not (now - got[2] < natsbus.HANDOVER_SEC):
+        return ""
+    taker = got[1]
+    # a claim at the release's very time counts as one since it, as the bridge reads it (#618 nit)
+    if got[0] not in standing or taker not in standing or last_claim(taker) >= got[2]:
+        return ""
+    return taker
+
+
+def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None, within: bool,
+                 awaited: str = "") -> str:
     """RT-6.38 step 12, RT-6.6 (#588, #593): the view's holder. While a handover counts (_handover_of) and
     `within` its bound (NatsPort._crown_handover: younger than two crown beats, 2 × CB_CROWN_BEAT_SEC by
     the server's time, counted from the later of the release claim and the taker's take claim), it is
@@ -237,6 +257,8 @@ def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | Non
     order in the next view."""
     if handover is not None and within:
         return handover[1]
+    if awaited:
+        return awaited  # #618: the named taker, until its take lands or the bound ends
     return standing[0] if standing else ""
 
 
@@ -516,6 +538,18 @@ def wire_props(props: Mapping[str, Any] | None, prefix: str) -> dict[str, natsbu
         elif isinstance(k, str) and k.startswith(prefix) and _scalar(v):
             out[k] = v
     return out
+
+
+def debug_wire(props: Mapping[str, Any] | None, prefix: str) -> dict[str, natsbus.Prop]:
+    """RT-6.31 step 5 (#608): the debug card of a post that is no ask, as `debug_card` (JSON text
+    of the one grey card), which the bridge posts in grey under its copy; {} without one. An ask's
+    rides in its `ask_card` after the ask's own (ask_wire)."""
+    cards = (props or {}).get("attachments")
+    found = [c for c in cards if a2a.is_debug(c)] if isinstance(cards, list) else []
+    if not found:
+        return {}
+    (card,) = links.card_texts(found[-1:], for_people)
+    return {f"{prefix}{_DEBUG_CARD}": json.dumps(card, ensure_ascii=False, separators=(",", ":"))}
 
 
 def ask_wire(props: Mapping[str, Any] | None, message: str, prefix: str) -> dict[str, natsbus.Prop]:
@@ -1763,7 +1797,9 @@ class NatsPort:
                          "names": self.names_of(name), "create_at": 0, "presence": presence, "emoji": "", "status": card.state or "",
                          "text": " · ".join(p for p in (card.usage, card.release) if p),
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
-                         "crown": reachable and bool(holder) and holder == name, "nats": True})
+                         "crown": reachable and bool(holder) and holder == name, "nats": True,
+                         "background": _background_words(card),
+                         "stated": _stated(card)})
         return rows
 
     def home_named(self, channel_id: str) -> str:
@@ -2152,7 +2188,7 @@ class NatsPort:
         """As nats_name without a request, for the synchronous members; raises
         while the homes are not resolved (nothing can tell then)."""
         if self._ids is None:
-            raise NatsPortError("the NATS homes are not resolved yet: nothing is sent")
+            raise NatsPortRefusal("the NATS homes are not resolved yet: nothing is sent")
         return next((n for n, cid in self._ids.items() if cid == channel_id), None)
 
     async def _home_or(self, channel_id: str | None) -> str:
@@ -2273,11 +2309,11 @@ class NatsPort:
             if where != name:
                 name, cid = where, (self._ids or {})[where]
         if cid in self._closed_ids:
-            raise NatsPortError("this channel runs over NATS (plan B piece 12), but the channel record of "
+            raise NatsPortRefusal("this channel runs over NATS (plan B piece 12), but the channel record of "
                                 "the login service holds no id for it: not reachable, nothing sent")
         if name is None:
             if root_id and parse_post_id(root_id):
-                raise NatsPortError("a reply to a NATS post goes into its own NATS home, "
+                raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
                                     "not into another channel: nothing sent")
             return await self.inner.post(await self._for_mattermost(message), channel_id=channel_id,
                                          root_id=root_id, props=props, file_ids=file_ids)
@@ -2303,7 +2339,7 @@ class NatsPort:
         if file_ids or (kind == a2a.ASK and not asks_on):
             # For people (an ask for a human, files): Mattermost, as before.
             if root_id and parse_post_id(root_id):
-                raise NatsPortError("an ask or a post with files is for people and goes to Mattermost, "
+                raise NatsPortRefusal("an ask or a post with files is for people and goes to Mattermost, "
                                     "where it cannot be a reply to a NATS post: post it top-level "
                                     "(no root_id) in the home; nothing sent")
             # An ask (a home with piece 6 off) keeps its mention, as the server cleaned it.
@@ -2319,10 +2355,12 @@ class NatsPort:
             # bridge whose fresh signal says it posts asks in this home: else nobody sees it.
             if ASK_PIECE not in bus.bridge_pieces(name):
                 raise NatsPortError(
-                    f"asks in ~{name} go over NATS (plan B piece 6), but no fresh signal of the "
+                    f"asks in ~{name} go over NATS (plan B piece 6), but no fresh word from the "
                     "bridge says it posts them there (the bridge is down, older, or its switch is "
                     "not read yet): nothing sent; ask again later, or ask in your terminal")
             wire |= ask_wire(props, message, self._s.props_prefix)
+        else:
+            wire |= debug_wire(props, self._s.props_prefix)
         return await self._send(bus, name, message, wire, root=root)
 
     async def _post_files(self, name: str, message: str, root_id: str, kind: str | None,
@@ -2340,18 +2378,18 @@ class NatsPort:
         bus = self._require()
         if FILES_PIECE not in bus.bridge_pieces(name):
             raise NatsPortError(
-                f"files in ~{name} go over NATS (plan B piece 8), but no fresh signal of the bridge "
+                f"files in ~{name} go over NATS (plan B piece 8), but no fresh word from the bridge "
                 "says it attaches them there (the bridge is down, older, or its switch is not read "
                 "yet): nothing sent, the file ids stay yours; post again later")
         if kind in (a2a.ASK, a2a.REMINDER):
-            raise NatsPortError("an ask carries no files over NATS (plan B piece 8): ask without "
+            raise NatsPortRefusal("an ask carries no files over NATS (plan B piece 8): ask without "
                                 "them and post the files in the ask's thread; nothing sent")
         root: int | None = None
         mm_root: str | None = None
         if root_id and parse_post_id(root_id) is None:
             # A person's post: piece 7's people-reply route, with the files.
             if not _ID.fullmatch(root_id):
-                raise NatsPortError("a reply's root is neither a NATS post nor a Mattermost post id: "
+                raise NatsPortRefusal("a reply's root is neither a NATS post nor a Mattermost post id: "
                                     "nothing sent")
             if not self._piece7(name):
                 raise NatsPortError(
@@ -2362,7 +2400,7 @@ class NatsPort:
             mm_root = root_id
         elif root_id:
             root = self._id_in(root_id, name, "a reply's root")
-        wire = wire_props(props, self._s.props_prefix)
+        wire = wire_props(props, self._s.props_prefix) | debug_wire(props, self._s.props_prefix)
         try:
             post = await self._send(bus, name, message, wire, root=root, mm_root=mm_root,
                                     files=tuple(file_ids))
@@ -2393,7 +2431,7 @@ class NatsPort:
         bridge checks the post is in that channel and makes every mention plain but a reminder's
         own (`ask_to`, piece 6's rule). No Mattermost call; a failure raises."""
         if not _ID.fullmatch(root_id):
-            raise NatsPortError("a reply's root is neither a NATS post nor a Mattermost post id: nothing sent")
+            raise NatsPortRefusal("a reply's root is neither a NATS post nor a Mattermost post id: nothing sent")
         bus = self._require()
         self._carries_replies(bus, name)
         wire = wire_props(props, self._s.props_prefix)
@@ -2401,13 +2439,15 @@ class NatsPort:
             # A reminder of this session's ask from before the switch re-pings the asked person
             # (RT-6.11 step 7): the bridge keeps that one mention by piece 6's rule.
             wire |= ask_wire(props, message, self._s.props_prefix)
+        else:
+            wire |= debug_wire(props, self._s.props_prefix)
         return await self._send(bus, name, message, wire, mm_root=root_id)
 
     def _carries_replies(self, bus: BusLike, name: str) -> None:
         if REPLY_PIECE not in bus.bridge_pieces(name):
             raise NatsPortError(
                 f"replies and reactions to people's posts in ~{name} go over NATS (plan B piece 7), "
-                "but no fresh signal of the bridge says it posts them there (the bridge is down, "
+                "but no fresh word from the bridge says it posts them there (the bridge is down, "
                 "older, or its switch is not read yet): nothing sent; try again later")
 
     async def _send(self, bus: BusLike, name: str, message: str, wire: dict[str, natsbus.Prop], *,
@@ -2524,7 +2564,7 @@ class NatsPort:
             raise
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
-            raise NatsPortError("the bridge's answer to a DM names no Mattermost post")
+            raise NatsPortRefusal("the bridge's answer to a DM names no Mattermost post")
         return username
 
     async def _dm_recipient(self, bus: BusLike, to: str) -> str:
@@ -2605,7 +2645,7 @@ class NatsPort:
         got = parse_post_id(post_id)
         if got is None:
             if parse_dm_id(post_id) is not None:
-                raise NatsPortError("a reaction to a direct message is not carried over NATS yet: "
+                raise NatsPortRefusal("a reaction to a direct message is not carried over NATS yet: "
                                     "answer the agent with a DM (post_message to=); nothing sent")
             ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
@@ -2704,7 +2744,7 @@ class NatsPort:
 
     async def _react_mm(self, ch: str, post_id: str, emoji: str, remove: bool = False) -> None:
         if not _ID.fullmatch(post_id):
-            raise NatsPortError("a reaction's post is neither a NATS post nor a Mattermost post id: nothing sent")
+            raise NatsPortRefusal("a reaction's post is neither a NATS post nor a Mattermost post id: nothing sent")
         bus = self._require()
         self._carries_replies(bus, ch)
         await bus.react_mm(ch, post_id, emoji, remove=remove)
@@ -2715,19 +2755,19 @@ class NatsPort:
         got = parse_post_id(post_id)
         if got is None:
             if parse_dm_id(post_id) is not None:
-                raise NatsPortError("a reaction to a direct message is not carried over NATS yet: "
+                raise NatsPortRefusal("a reaction to a direct message is not carried over NATS yet: "
                                     "there is none to take off; nothing sent")
             ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
                 await self._react_mm(ch, post_id, emoji, remove=True)
                 return
-            raise NatsPortError("only a NATS post id (n1:<channel>:<n>) has a NATS reaction to remove")
+            raise NatsPortRefusal("only a NATS post id (n1:<channel>:<n>) has a NATS reaction to remove")
         self._home(got[0])
         await self._require().unreact(got[0], got[1], emoji)
 
     def _home(self, channel: str) -> None:
         if channel not in self._channels():
-            raise NatsPortError(f"~{channel} is no NATS home of this session: nothing sent")
+            raise NatsPortError(f"~{channel} is no NATS home here: nothing sent")
 
     # --- receiving -----------------------------------------------------------------------
     async def _on_event(self, ev: Event) -> None:
@@ -3464,9 +3504,10 @@ class NatsPort:
     async def _console_answer(self, ev: natsbus.AnswerEvent) -> str:
         """_on_console_answer's checks and its reaction; the reason it was dropped, "" when told.
         It counts only for an open ask of this session (_own_open_ask; a resolved one is none)
-        in its home, whose whole wording the record carried (not `cut`), whose card hash it
-        carries (natsbus.ask_card_sha256 of the session's own ask, over its id and wording,
-        compared in constant time), with a choice the ask offers (console_emoji), and unless it
+        in its home, whose card hash it carries, compared in constant time: the full card's
+        (natsbus.ask_card_sha256_v2 of the session's own ask, over its id and whole wording, #667
+        part 2), or, for an ask whose whole wording the record carried (not `cut`), the record's
+        (natsbus.ask_card_sha256), with a choice the ask offers (console_emoji), and unless it
         repeats its person's last answer (_new_answer). The author is the subject's anchor, the time the
         stream's. Then it goes the reaction's way, `via: console`: trust, approver and the 24 h
         are judged as for a chat reaction (server._event_items)."""
@@ -3484,13 +3525,17 @@ class NatsPort:
             return "the ask is not in this session's home"  # the record lists the home's asks alone
         try:
             shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
+            full = natsbus.ask_card_sha256_v2(ask)
         except (UnicodeError, ValueError) as exc:  # no card a console could hash
             return f"the card cannot be hashed ({type(exc).__name__})"
         bus = self._live()
-        if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
-            return "the card was cut"  # the console showed less than its wording: answer in the chat
-        if not hmac.compare_digest(got.card, card):
-            return "the card does not match the ask's"
+        # #667 part 2: a v2 hash covers the ask's whole wording (its full card on ASKCARDS), so
+        # it counts also for an ask the record cut; v1 counts only for one it did not cut.
+        if not natsbus.card_whole(ask) or not hmac.compare_digest(got.card, full):
+            if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
+                return "the card was cut"  # the console showed less than its wording: answer in the chat
+            if not hmac.compare_digest(got.card, card):
+                return "the card does not match the ask's"
         emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"
@@ -4960,14 +5005,15 @@ class NatsPort:
             return (got is not None and flags.get(agent, (False, ""))[0]
                     and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
 
-        handover, handed_by, holder = self._crown_handover(bus, home, (me, order, standing), agents, records_on,
-                                                           info, pending)
+        handover, handed_by, holder, awaited = self._crown_handover(bus, home, (me, order, standing), agents,
+                                                                    records_on, info, pending)
         return lease.CrownView(me=me, holder=holder, candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
                                why=why, take_pending=pending(me), handover=handover,
-                               takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by)
+                               takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by,
+                               awaited=awaited)
 
     def _crown_owner(self, bus: BusLike, agent: str, records_on: bool) -> owners.Owner:
         """The owner the standing rule reads of `agent` (crown_view): its login record's circle, else,
@@ -4981,8 +5027,8 @@ class NatsPort:
     def _crown_handover(self, bus: BusLike, home: str, who: tuple[str, Sequence[str], Sequence[str]],
                         agents: Mapping[str, owners.Owner | None], records_on: bool,
                         info: Mapping[str, tuple[int, float]], pending: Callable[[str], bool],
-                        ) -> tuple[tuple[str, str, float] | None, str, str]:
-        """(handover, handed_by, holder) of crown_view (RT-6.38 step 12, #588, #593); `who` is (this
+                        ) -> tuple[tuple[str, str, float] | None, str, str, str]:
+        """(handover, handed_by, holder, awaited) of crown_view (RT-6.38 step 12, #588, #593); `who` is (this
         session, the claimants, those that stand). The bound: two crown beats from the later of the
         release claim and the taker's latest claim (its take), so a take late in the window still gets a
         full bound. Within it, a releaser that left after its release (bye or stale) still counts as
@@ -4998,7 +5044,9 @@ class NatsPort:
             if within and self._left_releaser(bus, got[0], who, agents, records_on):
                 ids = [*standing, got[0]]
         handover, handed_by = _handover_of(got, bus.server_now, me, ids, pending)
-        return handover, handed_by, _view_holder(standing, handover, within)
+        awaited = "" if handover is not None else _awaited_of(
+            got, bus.server_now, ids, within, lambda a: info.get(a, (0, 0.0))[1])
+        return handover, handed_by, _view_holder(standing, handover, within, awaited), awaited
 
     def _left_releaser(self, bus: BusLike, releaser: str, who: tuple[str, Sequence[str], Sequence[str]],
                        agents: Mapping[str, owners.Owner | None], records_on: bool) -> bool:
@@ -5113,14 +5161,14 @@ class NatsPort:
         from . import requests
 
         if not self.permission_bridge():
-            raise NatsPortError("no fresh signal of the bridge says it relays permission prompts "
+            raise NatsPortError("no fresh word from the bridge says it relays permission prompts "
                                 f"in ~{self._s.home} (plan B piece 10): the prompt stays in the terminal")
         result = await requests.request(self._require(), "permission",  # type: ignore[arg-type]
                                         {"op": "prompt", "channel": self._s.home, "id": request_id,
                                          "to": anchor, "name": name, "text": for_people(text)})
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
-            raise NatsPortError("the bridge's answer to a permission prompt names no Mattermost post")
+            raise NatsPortRefusal("the bridge's answer to a permission prompt names no Mattermost post")
         return post
 
     async def permission_note(self, request_id: str, text: str, *, close: bool) -> None:
@@ -5287,6 +5335,20 @@ def _describe(exc: BaseException) -> str:
     if isinstance(exc, NatsBusError | LoginError | NatsPortError | ValueError):
         return f"{type(exc).__name__}: {exc}"
     return type(exc).__name__
+
+
+def _stated(card: natsbus.PresenceCard) -> dict[str, str]:
+    """#688: what the presence card states now (model, task, branch), the roster's source over
+    NATS, where a second announce's reply card does not cross; '' for a field it leaves out."""
+    return {"model": card.model or "", "task": card.task or "", "branch": card.branch or ""}
+
+
+def _background_words(card: natsbus.PresenceCard) -> str:
+    """The roster's words for the background work a card states (#664): '' for none."""
+    from . import background
+
+    pair = card.background
+    return background.words({"subagents": pair[0], "jobs": pair[1]}) if pair else ""
 
 
 async def _owner_of(login: natsbus.LoginLike) -> str:

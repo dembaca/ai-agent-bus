@@ -1,0 +1,20 @@
+# The stack's HTTPS gateway in front of the NATS WebSocket listener (smoke row 12, #660):
+# TLS ends here, with a certificate of the stack's own CA (seed.sh, gateway.pem), and
+# /nats goes on in plain WebSocket to nats:8080 inside the compose network, as the
+# operator guide's chapter 2 describes for a cloud agent's wss:// path. Caddy adds
+# X-Forwarded-For with the client's address; NATS writes it only into its own log
+# line and hands the login service this container's address (RISK-26).
+{
+	auto_https off
+	admin off
+}
+
+https://:9443 {
+	tls /run/secrets/gateway.pem /run/secrets/gateway-key.pem
+	handle /nats {
+		reverse_proxy nats:8080
+	}
+	handle {
+		respond 404
+	}
+}

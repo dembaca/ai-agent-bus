@@ -11,7 +11,7 @@
 #                due: one block, the answer first.
 #   3. listen  — in a project channel, stay reachable for CB_LISTEN_SEC
 #                (default 5400; the 👑 coordinator CB_LISTEN_COORD_SEC, default
-#                7200): the agent starts bin/choirbus-listen.sh in the
+#                7200): the agent starts cli/choirbus-listen.sh in the
 #                background and ends its turn; the runtime wakes it when a
 #                message arrives. Waiting costs no model calls.
 # Only when all three let go does the status flip to 💤 idle.
@@ -32,12 +32,12 @@ LOGIN_LINE=""
 THEFT_LINE=""
 THEFT_KEYS="[]"
 
-# shellcheck source=../bin/choirbus-lib.sh
-CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/choirbus-lib.sh"
+# shellcheck source=../cli/choirbus-lib.sh
+CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../cli" && pwd)/choirbus-lib.sh"
 cb_read_hook_input
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
 
-BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
+BIN="$(cd "$(dirname "$0")/../cli" && pwd)"
 
 # Whatever way the hook ends, a stop it did not block ends the turn: note it, so
 # the summary can say how long turns run (RT-6.9). A blocked stop is a forced
@@ -49,7 +49,7 @@ trap turn_end EXIT
 # Drain rounds per turn before a count that wait_for_events cannot clear is
 # treated as stale. Bounds the hook against looping forever.
 MAX_DRAIN=3
-# Waiting costs no model calls (bin/choirbus-listen.sh), so the window is long.
+# Waiting costs no model calls (cli/choirbus-listen.sh), so the window is long.
 # Claude Code stops a background command after 2 h at most, which caps it.
 MAX_BG_SEC=7200
 LISTEN_SEC="${CB_LISTEN_SEC:-5400}"
@@ -64,6 +64,11 @@ LISTEN_COORD_SEC="${CB_LISTEN_COORD_SEC:-7200}"
 # past the deadline fails like an unreachable server: the check counts as
 # nothing to do (RT-6.17).
 cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 8 ))"
+
+# The background work Claude Code still runs after this turn (#664): its counts, from this
+# Stop's input, for the presence card. One local POST, numbers only; nothing without jq or
+# without the list.
+cb_background_report
 
 # A NATS login approval that is waiting now reaches the terminal here too (#198): a
 # grant can start after the session-start hook ran. One line per login: the shown mark
@@ -108,10 +113,18 @@ theft_shown() {
 # reaches the human (a session without a bot, plan B; #198, RT-6.34).
 if ! cb_bus_me; then
   read_login
-  msg="$LOGIN_LINE"
-  if [[ -n "$msg" ]]; then cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
-  msg="$(theft_banner "$msg")"
-  [[ -z "$msg" ]] || jq -nc --arg m "$msg" '{systemMessage:$m}'
+  msg="$(theft_banner "$LOGIN_LINE")"
+  # A Claude Code cloud session (#670): the model is handed the line to show, once: not again
+  # in a stop this hook's block caused, so a shown mark that fails never loops.
+  if [[ "$(jq -r '.stop_hook_active // false' <<<"$CB_HOOK_INPUT" 2>/dev/null)" != true ]] &&
+    reason="$(cb_remote_login "$LOGIN_LINE")"; then
+    TURN_BLOCKED=1
+    jq -nc --arg r "$reason" --arg m "$msg" '{decision:"block", reason:$r, systemMessage:$m}'
+  elif [[ -n "$msg" ]]; then
+    jq -nc --arg m "$msg" '{systemMessage:$m}'
+  fi
+  # marked shown only once it was printed (#198, #670)
+  if [[ -n "$LOGIN_LINE" ]]; then cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
   theft_shown
   exit 0
 fi
@@ -128,18 +141,19 @@ presence() {  # presence working|idle | presence listening UNTIL
 }
 
 # Turn state: which checks already ran this turn, keyed on the bot.
-DRAINS=0 SIGNOFF_ASKED=0 BY_BUS=0
+DRAINS=0 SIGNOFF_ASKED=0 BY_BUS=0 LOGIN_HANDED=0
 STATE="$(cb_turn_state_file 2>/dev/null)" || STATE=""
 if [[ -n "$STATE" && -f "$STATE" ]]; then
   while IFS='=' read -r k v; do
     [[ "$v" =~ ^[0-9]+$ ]] || continue
     case "$k" in
       DRAINS) DRAINS="$v" ;; SIGNOFF_ASKED) SIGNOFF_ASKED="$v" ;; BY_BUS) BY_BUS="$v" ;;
+      LOGIN_HANDED) LOGIN_HANDED="$v" ;;
     esac
   done <"$STATE"
 fi
 
-# Listen window (bin/choirbus-listen.sh): kept outside the turn state, because a
+# Listen window (cli/choirbus-listen.sh): kept outside the turn state, because a
 # turn the runtime starts to deliver a message clears the turn state like any
 # new prompt, and the window has to survive that.
 LISTEN_SINCE=0 LISTEN_UNTIL=0 LISTEN_ASKED=0 LISTEN_STARTED=0 LISTEN_PID=0 LISTEN_POST=""
@@ -157,7 +171,8 @@ fi
 save_state() {
   [[ -n "$STATE" ]] || return 0
   cb_state_mkdir "$(dirname "$STATE")" || return 0
-  printf 'DRAINS=%s\nSIGNOFF_ASKED=%s\nBY_BUS=%s\n' "$DRAINS" "$SIGNOFF_ASKED" "$BY_BUS" >"$STATE" 2>/dev/null || true
+  printf 'DRAINS=%s\nSIGNOFF_ASKED=%s\nBY_BUS=%s\nLOGIN_HANDED=%s\n' "$DRAINS" "$SIGNOFF_ASKED" "$BY_BUS" \
+    "$LOGIN_HANDED" >"$STATE" 2>/dev/null || true
 }
 
 save_listen() {
@@ -179,13 +194,12 @@ block() {
   TURN_BLOCKED=1
   save_state
   local m="${2:-}"
-  if [[ -n "$LOGIN_LINE" ]]; then
-    m="${m:+$m$'\n'}$LOGIN_LINE"
-    cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true
-  fi
+  [[ -z "$LOGIN_LINE" ]] || m="${m:+$m$'\n'}$LOGIN_LINE"
   m="$(theft_banner "$m")"
   jq -nc --arg r "$1" --arg m "$m" \
     '{decision:"block", reason:$r} + (if $m == "" then {} else {systemMessage:$m} end)'
+  # marked shown only once it was printed (#198, #670)
+  if [[ -n "$LOGIN_LINE" ]]; then cb_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
   theft_shown
   exit 0
 }
@@ -340,6 +354,14 @@ my_last_post && have_post=1
 # cannot mark never blocks in a loop. Both due: one block, the answer first.
 # Same words as turnend.answer (RT-6.20).
 read_login
+# A Claude Code cloud session (#670, RT-6.34 step 4): the person sees only the agent's replies,
+# so a waiting login's line goes to the model to show, once per login (block marks it shown)
+# at most once a turn and never in a stop a block caused, so a shown mark that fails never loops.
+if [[ "$LOGIN_HANDED" -eq 0 && "$(jq -r '.stop_hook_active // false' <<<"$CB_HOOK_INPUT" 2>/dev/null)" != true ]] &&
+  remote_login="$(cb_remote_login "$LOGIN_LINE")"; then
+  LOGIN_HANDED=1
+  block "$remote_login" "" login
+fi
 CHANNEL=0; cb_channel_push && CHANNEL=1
 answer_reason="" answer_banner=""
 reminded() { cb_bus POST /v1/reminded "$(jq -nc --argjson ids "$UNANSWERED_IDS" '{post_ids: $ids}')"; }

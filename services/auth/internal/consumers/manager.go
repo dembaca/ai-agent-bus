@@ -62,9 +62,10 @@ type Config struct {
 	Presence string // subject prefix of presence and crown claims
 	Stats    string // subject prefix of the STATS lines (RT-6.43); "": DefaultStatsPrefix
 	Goals    string // subject prefix of the goal records (RT-6.46); "": DefaultGoalsPrefix
+	AskCards string // subject prefix of the ask cards (#667); "": DefaultAskCardsPrefix
 	Req      string // the request subjects' prefix (RT-6.46 checks the goals prefix against it); "": req
 	// Sizes of the streams in bytes; 0 takes the defaults.
-	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes int64
+	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
 	// to after this long; 0 takes an hour.
 	InactiveThreshold time.Duration
@@ -120,10 +121,14 @@ type Manager struct {
 	// The goal records (RT-6.46): off while a GoalsStarter has not made the
 	// GOALS stream; an agent's goals consumer that fails is logged at most
 	// every notices.OffLogEvery with the number unlogged since.
-	noGoals atomic.Bool
-	gmu     sync.Mutex
-	glogged time.Time
-	gquiet  int64
+	noGoals  atomic.Bool
+	goalsLog softLog
+
+	// The ask cards (#667): off while an AskCardsStarter has not made the
+	// ASKCARDS stream; a person's askcards consumer that fails is logged like a
+	// goals consumer.
+	noAskCards  atomic.Bool
+	askCardsLog softLog
 }
 
 type agentLock struct {
@@ -157,6 +162,9 @@ func (cfg *Config) defaults() {
 	if cfg.Goals == "" {
 		cfg.Goals = DefaultGoalsPrefix
 	}
+	if cfg.AskCards == "" {
+		cfg.AskCards = DefaultAskCardsPrefix
+	}
 	if cfg.Req == "" {
 		cfg.Req = DefaultReqPrefix
 	}
@@ -173,7 +181,8 @@ func (cfg *Config) defaults() {
 
 // checkPrefixes refuses a prefix that is no subject token, or that two streams share.
 func (cfg *Config) checkPrefixes() error {
-	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats, "goals prefix": cfg.Goals} {
+	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats, "goals prefix": cfg.Goals,
+		"askcards prefix": cfg.AskCards} {
 		if !prefixRE.MatchString(v) || v == DeliverPrefix {
 			return fmt.Errorf("consumers: %s %q: letters, digits, - and _, not %q", what, v, DeliverPrefix)
 		}
@@ -189,6 +198,9 @@ func (cfg *Config) checkPrefixes() error {
 	}
 	if cfg.Goals == cfg.Req {
 		return errors.New("consumers: the goals prefix must differ from the request prefix: the bridge answers requests there")
+	}
+	if slices.Contains([]string{cfg.Bus, cfg.Presence, cfg.Stats, cfg.Goals, cfg.Req}, cfg.AskCards) {
+		return errors.New("consumers: the askcards prefix must differ from the bus, the presence, the stats, the goals and the request prefix")
 	}
 	return nil
 }
@@ -249,19 +261,22 @@ func isAPI(err error, code int) bool {
 	return errors.As(err, &e) && e.ErrCode == code
 }
 
-// EnsureStreams creates the streams BUS, PRESENCE, STATS and GOALS when they
-// are missing. A stream that exists is read back and refused with
+// EnsureStreams creates the streams BUS, PRESENCE, STATS, GOALS and ASKCARDS
+// when they are missing. A stream that exists is read back and refused with
 // ErrUnsafeStream when a safety setting differs.
 func (m *Manager) EnsureStreams(ctx context.Context) error {
 	if err := m.EnsureCoreStreams(ctx); err != nil {
 		return err
 	}
-	return m.EnsureGoals(ctx)
+	if err := m.EnsureGoals(ctx); err != nil {
+		return err
+	}
+	return m.EnsureAskCards(ctx)
 }
 
-// EnsureCoreStreams is EnsureStreams without GOALS, which the login service
-// makes with a GoalsStarter: a server without its rights does not stop the
-// start (RT-6.46).
+// EnsureCoreStreams is EnsureStreams without GOALS and ASKCARDS, which the
+// login service makes with a GoalsStarter and an AskCardsStarter: a server
+// without their rights does not stop the start (RT-6.46, #667).
 func (m *Manager) EnsureCoreStreams(ctx context.Context) error {
 	for _, s := range []struct{ name, cfg, subject string }{
 		{BusStream, BusStreamJSON(m.cfg.Bus, m.cfg.BusMaxBytes), m.cfg.Bus + ".>"},
@@ -1108,17 +1123,16 @@ func (m *Manager) RemoveOwner(ctx context.Context, owner string) error {
 // BrakeCheck is the emergency brake (callout.Brake): Holds says by which key
 // it holds an identity, "" when it does not (RT-6.35 step 5).
 type BrakeCheck interface {
-	Holds(sub, anchor, name string) string
+	Holds(sub, anchor string) string
 }
 
 // SweepBrake removes the consumers of every identity the brake holds, or of
-// all when it holds everyone: an agent's by the `sub` and the anchor in their
-// metadata and, while the brake still compares names, the owner's username; a
-// console login's (RT-6.43 step 1) by the `sub` and the anchor (#336). A
-// consumer made before 0.111.0 carries neither: its owner stands in for the
-// anchor, as it was the anchor before the directory's import, also once the
-// brake no longer compares names, since an agent the brake holds never logs in
-// again to have it written. A console login's consumer without them is made anew
+// all when it holds everyone: an agent's and a console login's (RT-6.43 step 1)
+// by the `sub` and the anchor in their metadata (#336; the owner's username
+// counted too until 0.112.0). A consumer made before 0.111.0 carries neither:
+// its owner stands in for the anchor, as it was the anchor before the
+// directory's import, also since the brake compares no names, since an agent
+// the brake holds never logs in again to have it written. A console login's consumer without them is made anew
 // with them at the login's next renewal; one of a person the brake holds, who
 // renews no more, is removed only by the global stop, else it ends by its
 // inactive threshold (PersonInactiveThreshold).
@@ -1136,17 +1150,21 @@ func brakeHolds(b BrakeCheck, md map[string]string) string {
 		if sub == "" && anchor == "" {
 			anchor = md[metaOwner]
 		}
-		return b.Holds(sub, anchor, md[metaOwner])
+		return b.Holds(sub, anchor)
 	case md[metaPerson] != "": // without an identity only the global stop holds it
-		return b.Holds(sub, anchor, "")
+		return b.Holds(sub, anchor)
 	}
 	return ""
 }
 
 // sweptStreams: the agents' streams and those of the console logins'
-// consumers: STATS, and the notices bucket while it is open.
+// consumers: STATS, ASKCARDS while it is there, and the notices bucket while
+// it is open.
 func (m *Manager) sweptStreams() []string {
 	out := append(agentStreams(m.GoalsOn()), StatsStream)
+	if m.AskCardsOn() {
+		out = append(out, AskCardsStream)
+	}
 	if !m.noNotices.Load() {
 		out = append(out, notices.Stream)
 	}

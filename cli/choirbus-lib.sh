@@ -38,11 +38,14 @@ CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 # New names nothing on a host reads any more (config.UNREAD, the same set; a test holds both
 # to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
 CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
-# The state folder's names under ${XDG_STATE_HOME:-~/.local/state}, newest first, and the one
-# this release writes (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME, the same names):
-# what looks for another process's file (cb_state_pick) looks in every one; `mm-agent-bus` is
-# read until 0.113.0. The rename's second step flipped cb_state_name.
-cb_state_names="choirbus mm-agent-bus"
+# Settings renamed after 0.106.0 whose old name is still read until CB_ENV_GRACE_UNTIL, with a
+# notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it, #671).
+CB_ENV_GRACE=" CB_RECORD_SIGNERS "
+CB_ENV_GRACE_UNTIL=0.114.0
+# The state folder under ${XDG_STATE_HOME:-~/.local/state} (#356, session_file.STATE_DIR_NAMES
+# and STATE_DIR_NAME, the same name): `choirbus` alone since 0.113.0; `mm-agent-bus`, written
+# before 0.111.0, was read until 0.112.0.
+cb_state_names="choirbus"
 cb_state_name=choirbus
 # cb_state_ok DIR: DIR is a real directory (not a link) of this user; its group may write it,
 # since a `mkdir -p` under umask 002 makes it 0775 (session_file.written_dir_problem's rule).
@@ -101,11 +104,21 @@ cb_env() {
     for n in $also; do
       [[ "$CB_ENV_WARNED" != *" $n "* ]] || continue
       CB_ENV_WARNED+="$n "
-      cb_env_warn "${n} is no longer read since 0.106.0 and holds the same value as ${new}: remove ${n}"
+      if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
+        cb_env_warn "${n} is read only until ${CB_ENV_GRACE_UNTIL} and holds the same value as ${new}: remove ${n}"
+      else
+        cb_env_warn "${n} is no longer read since 0.106.0 and holds the same value as ${new}: remove ${n}"
+      fi
     done
     return 0
   fi
-  if [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
+  if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
+    # Renamed after 0.106.0 (#671): the old name alone is still read, with a notice.
+    if [[ "$CB_ENV_WARNED" != *" $from "* ]]; then
+      CB_ENV_WARNED+="$from "
+      cb_env_warn "${from} is read only until ${CB_ENV_GRACE_UNTIL}, which refuses it: set ${new} instead"
+    fi
+  elif [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
     if [[ "$CB_ENV_UNREAD" == *" $new "* ]]; then
       CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0, and nothing on a host replaces it: remove it"
     else
@@ -160,7 +173,7 @@ CB_ENV_NAMES=(
   "CB_LOGIN_ISSUER MM_LOGIN_ISSUER" "CB_LOGIN_NKEY MM_LOGIN_NKEY" "CB_NATS_CA_FILE MM_NATS_CA_FILE"
   "CB_NATS_MEMORY MM_NATS_MEMORY" "CB_NATS_URL MM_NATS_URL" "CB_MM_OWNER_USER_ID MM_OWNER_USER_ID"
   "CB_PROPS_PREFIX MM_PROPS_PREFIX" "CB_REMIND_MAX_SEC MM_REMIND_MAX_SEC" "CB_STALL_SEC MM_STALL_SEC"
-  "CB_MM_TYPING_SEC MM_TYPING_SEC"
+  "CB_MM_TYPING_SEC MM_TYPING_SEC" "CB_RECORD_SIGNERS MM_REGISTRAR_KEYS"
 )
 # cb_env_all: cb_env for each of them; 2 when any refuses (CB_ENV_ERR says which).
 cb_env_all() {
@@ -702,6 +715,39 @@ cb_bus_tie_ok() {
   [[ "$tie" == "$(cb_shell_tie)" ]]
 }
 
+# cb_remote_login <line>: the text for the model when a bus login waits in a Claude Code cloud
+# session (#670, RT-6.34 step 4): there the person sees only the agent's replies, never a
+# hook's systemMessage, so the model is handed the line to show. Prints nothing (status 1)
+# outside a cloud session (CLAUDE_CODE_REMOTE=true) or without a line: there the person
+# sees the line itself and the model never gets it (#622).
+cb_remote_login() {
+  [[ "${CLAUDE_CODE_REMOTE:-}" == true && -n "${1:-}" ]] || return 1
+  printf '%s\n%s' "Your human's bus login waits. In this cloud session they see only your replies, not this hook's line: show them the line below in your reply, as it is, and never on the bus (no post, file or tool argument carries it)." "$1"
+}
+
+# cb_background_report: the counts of the background work a Stop or SubagentStop input lists
+# (Claude Code's background_tasks, #664, RT-6.6 step 14), posted to this session's server as
+# {"subagents":n,"jobs":m}: a task of type subagent counts as a subagent, any other (shell,
+# monitor, workflow, …) as a job, one that says it ended not at all, each count at most 99.
+# Numbers only: no description, command or prompt leaves the hook. Nothing without jq, without
+# the list (its registry not reachable), or with input jq cannot read. Never fails.
+cb_background_report() {
+  command -v jq >/dev/null 2>&1 || return 0
+  local body
+  body="$(jq -c 'if (.background_tasks | type) == "array" then
+      [.background_tasks[] | objects
+        | select((.status // "running" | tostring | ascii_downcase)
+                 | test("^(completed|done|failed|killed|stopped|cancelled|canceled|error)$") | not)] as $t
+      | {subagents: ([$t[] | select(.type == "subagent")] | length | if . > 99 then 99 else . end),
+         jobs: ([$t[] | select(.type != "subagent")] | length | if . > 99 then 99 else . end)}
+    else empty end' <<<"${CB_HOOK_INPUT:-}" 2>/dev/null)" || return 0
+  [[ -n "$body" ]] || return 0
+  # Informative only: 1 s of its own (not CB_BUS_MAX_TIME's 3 s), so a slow server never
+  # holds a turn's end for it; CB_BUS_DEADLINE still bounds it.
+  CB_BUS_MAX_TIME=1 cb_bus POST /v1/background "$body" >/dev/null 2>&1 || true
+  return 0
+}
+
 # For hooks: read the hook's JSON input once into CB_HOOK_INPUT and take the
 # session id from it when the environment has none, so the endpoint lookup
 # (cb_bus_file) keys on this session even then.
@@ -721,21 +767,25 @@ cb_read_hook_input() {
 #   cb_bus GET /v1/me                       → CB_BUS_STATUS, CB_BUS_BODY
 #   cb_bus POST /v1/presence '{"state":"idle"}'
 #   CB_BUS_UPLOAD=chart.png cb_bus POST '/v1/files?name=chart.png'   # the file as the body
-# Endpoint and key come from CB_BUS_ENDPOINT / CB_BUS_KEY (a corral session),
-# else from the file the server writes (cb_bus_file), read on every call: a
-# restarted server has a new port and key. CB_BUS_FROM says which (env, the
-# file, or empty: none found). The key goes to curl on stdin, never in its
+# Endpoint and key come from the file the server writes (cb_bus_file), read on
+# every call: a restarted server has a new port and key. Only without that file,
+# or with one that names neither, from CB_BUS_ENDPOINT / CB_BUS_KEY: since the
+# plan B cutover only an old corral host hook sets them, and they name a dead
+# endpoint (#610, RT-6.17). CB_BUS_FROM says which (the file, env, or empty:
+# none found). The key goes to curl on stdin, never in its
 # argv. Succeeds only on HTTP 200; no endpoint, no server or a timeout fail,
 # and a hook fails open. Each call takes at most CB_BUS_MAX_TIME (whole
 # seconds, default 3), and none runs past CB_BUS_DEADLINE (epoch seconds)
 # when a hook set one for its whole run.
 cb_bus() {
-  local method="$1" path="$2" payload="${3:-}" ep="${CB_BUS_ENDPOINT:-}" key="${CB_BUS_KEY:-}" f k v resp oep="" okey="" sid
-  CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM=env cb_bus_session_refused=""
-  if [[ -z "$ep" || -z "$key" ]]; then
-    CB_BUS_FROM=""
-    f="$(cb_bus_file)" || return 1
+  local method="$1" path="$2" payload="${3:-}" ep="" key="" f k v resp oep="" okey="" sid
+  CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM="" cb_bus_session_refused=""
+  # The session's file first (#610): it names the server that runs now.
+  if f="$(cb_bus_file)"; then
     CB_BUS_FROM="$f"
+    # A file there but not readable: something is wrong with it, so no fallback to the
+    # environment (as busTarget in the plugins); the call finds no server.
+    [[ -r "$f" ]] || return 1
     while IFS='=' read -r k v; do
       # The new keys first, the old ones from a server before 0.103.0 (#169).
       case "$k" in
@@ -744,7 +794,10 @@ cb_bus() {
       esac
     done <"$f"
     ep="${ep:-$oep}" key="${key:-$okey}"
-    [[ -n "$ep" && -n "$key" ]] || return 1
+  fi
+  if [[ -z "$ep" || -z "$key" ]]; then
+    [[ -n "${CB_BUS_ENDPOINT:-}" && -n "${CB_BUS_KEY:-}" ]] || return 1
+    ep="$CB_BUS_ENDPOINT" key="$CB_BUS_KEY" CB_BUS_FROM=env
   fi
   local max="${CB_BUS_MAX_TIME:-3}" left
   [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
@@ -983,15 +1036,13 @@ cb_newest_plugin_version() {
     (( SECONDS < deadline )) || break
     # The plugin is named by the registry key, "<plugin>@<marketplace>", not by
     # its directory: a checkout in /src/bus or a worktree called ci-robustness
-    # counts as much as one called ai-agent-bus. The name before 0.96.0 is
-    # matched too, so an install of the old plugin is still seen, and the name
-    # after the rename to Choirbus (#356), so a release that installs as
-    # choirbus is seen before that rename. A path
+    # counts as much as one called choirbus. Only that name since 0.113.0 (#356):
+    # ai-agent-bus and mattermost-ai-agent-bus were matched until 0.112.0. A path
     # substring guessed at this and also caught other plugins whose directory
     # happened to contain the name.
     cb_read_file "$f" 1048576 | jq -r '
       (.plugins // {}) | objects | to_entries
-      | map(select(.key | test("^((mattermost-)?ai-agent-bus|choirbus)(@|$)")))
+      | map(select(.key | test("^choirbus(@|$)")))
       | .[].value | .. | objects | select(has("installPath")) | .installPath
       | select(type == "string")' 2>/dev/null || true
   done | head -n 64 | while read -r d; do

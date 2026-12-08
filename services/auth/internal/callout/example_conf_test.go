@@ -321,7 +321,7 @@ func TestOnlyTheLoginServicesJetStreamUserAnswersFlowControl(t *testing.T) {
 		"$JS.FC._." + accountHash("BUS") + ".PRESENCE.c.Ab3x.more",
 		"$JS.ACK.PRESENCE.bye.1.1.1.1.0", "$JS.ACK._." + accountHash("BUS") + ".PRESENCE.bye.1.1.1.1.0",
 		"$JS.API._." + accountHash("BUS") + ".PRESENCE.c.Ab3x", "$KV._." + accountHash("BUS") + ".PRESENCE.c.Ab3x"}
-	for _, s := range []string{consumers.BusStream, consumers.StatsStream, consumers.GoalsStream, "KV_OTHER"} {
+	for _, s := range []string{consumers.BusStream, consumers.StatsStream, consumers.GoalsStream, consumers.AskCardsStream, "KV_OTHER"} {
 		refused = append(refused, fcV1(s), fcV2(s))
 	}
 	for _, p := range want {
@@ -811,7 +811,11 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			// the homes' goal records (RT-6.46), which the bridge writes, and
 			// the agents' consumers on them
 			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.GoalsStream, "$JS.API.STREAM.INFO."+consumers.GoalsStream,
-				"$JS.API.CONSUMER.*."+consumers.GoalsStream, "$JS.API.CONSUMER.*."+consumers.GoalsStream+".>",
+				"$JS.API.CONSUMER.*."+consumers.GoalsStream, "$JS.API.CONSUMER.*."+consumers.GoalsStream+".>")
+			// the ask cards (#667), which the agents write, and each console
+			// login's consumer on them
+			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.AskCardsStream, "$JS.API.STREAM.INFO."+consumers.AskCardsStream,
+				"$JS.API.CONSUMER.*."+consumers.AskCardsStream, "$JS.API.CONSUMER.*."+consumers.AskCardsStream+".>",
 				"presence.person.*.v1")
 			kv := "KV_" + directory.DefaultBucket
 			pub = append(pub, "$JS.API.INFO", "$JS.API.STREAM.CREATE."+kv, "$JS.API.STREAM.INFO."+kv,
@@ -910,7 +914,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The GOALS stream (RT-6.46) is made with the example's rights too.
+	// The GOALS stream (RT-6.46) and the ASKCARDS stream (#667) are made with
+	// the example's rights too (EnsureStreams above).
 	for range 2 { // made, then found
 		dir, err := directory.Open(ctx5(t), js, "", false)
 		if err != nil {

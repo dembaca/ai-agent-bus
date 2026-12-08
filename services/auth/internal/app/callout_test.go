@@ -43,6 +43,30 @@ func TestWithoutANATSURLThereIsNoCallout(t *testing.T) {
 	}
 }
 
+// The callout's limit per source (#652): on by default, its three settings
+// read, and 0 for the rate turns it off.
+func TestTheCalloutLimitsSettings(t *testing.T) {
+	s, _, err := LoadSettings(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := s.Callout.Limit; l.Off || l.Rate != callout.DefaultCalloutRate || l.Burst != callout.DefaultCalloutBurst || len(l.Gateways) != 0 {
+		t.Fatalf("default limit %+v", l)
+	}
+	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_CALLOUT_RATE": "2.5", "CB_AUTH_CALLOUT_BURST": "50",
+		"CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.0/24, 192.0.2.7"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := s.Callout.Limit; l.Off || l.Rate != 2.5 || l.Burst != 50 || len(l.Gateways) != 2 {
+		t.Fatalf("limit %+v", l)
+	}
+	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_CALLOUT_RATE": "0"}))
+	if err != nil || !s.Callout.Limit.Off {
+		t.Fatalf("rate 0: %+v, %v", s.Callout.Limit, err)
+	}
+}
+
 func TestSettings(t *testing.T) {
 	s, on, err := LoadSettings(env(map[string]string{"CB_AUTH_REQUEST_TIMEOUT": "1s", "CB_AUTH_NAME_BINDING": "openid-only"}))
 	if !on || err != nil {
@@ -111,6 +135,12 @@ func TestSettings(t *testing.T) {
 		"admin, non-loopback, no TLS": {"CB_AUTH_ADMIN_LISTEN_ADDR": "10.0.0.5:8081", "CB_AUTH_DIRECTORY_ADMIN_GROUP": "dir-admins"},
 		"admin cert, no key":          {"CB_AUTH_ADMIN_TLS_CERT_FILE": "/run/secrets/c"},
 		"admin key, no cert":          {"CB_AUTH_ADMIN_TLS_KEY_FILE": "/run/secrets/k"},
+		"callout rate, no number":     {"CB_AUTH_CALLOUT_RATE": "fast"},
+		"callout rate below zero":     {"CB_AUTH_CALLOUT_RATE": "-1"},
+		"callout burst of zero":       {"CB_AUTH_CALLOUT_BURST": "0"},
+		"callout burst, no number":    {"CB_AUTH_CALLOUT_BURST": "many"},
+		"callout gateway by name":     {"CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.1,gateway.example.org"},
+		"callout gateway with a port": {"CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.1:443"},
 	} {
 		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: %v", name, err)

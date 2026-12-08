@@ -7,7 +7,7 @@ for them. The pin only finds the post; its author's account id decides,
 against this session's own trusted humans (ADR-001). Never a webhook's,
 a bot's or an agent's post, never a reply (step 2).
 
-With the registrar's keys pinned (MM_REGISTRAR_KEYS, ADR-006 phase 2, step 8)
+With the registrar's keys pinned (CB_RECORD_SIGNERS, ADR-006 phase 2, step 8)
 only the registrar's signed record counts, which a trusted human sets with
 `/agent-mandate` (`off` removes it): a pinned post mandates nothing, and the
 coordinator's server answers a trusted human's one with how it is set (observe).
@@ -183,10 +183,10 @@ async def _newest(client: ChatPort, home: str, pinned: Sequence[Post]) -> _Read:
                          at_ms=_at(p), until_ms=end), "")
 
 
-NO_KEYS = ("no valid signing key in MM_REGISTRAR_KEYS (unset or broken) and records only in this home: "
+NO_KEYS = ("no valid signing key in CB_RECORD_SIGNERS (unset or broken) and records only in this home: "
            "a pinned post mandates nothing, so none holds")
 OTHER_HOME = ("the crown of ~{home} is another home's: its holder is known here only from the "
-              "bridge's signed crown record, and CB_RECORDS_URL is not set or MM_REGISTRAR_KEYS "
+              "bridge's signed crown record, and CB_RECORDS_URL is not set or CB_RECORD_SIGNERS "
               "holds no valid key")
 CROWN_NONE = "the bridge has no crown record for ~{home}: its holder is not known here"
 CROWN_NOT_KNOWN = ("the bridge does not know the crown of ~{home} yet (it has not read the crown "
@@ -251,7 +251,7 @@ def records_only(client: ChatPort) -> bool:
 
 
 def signed() -> bool:
-    """Whether the registrar's keys are pinned (MM_REGISTRAR_KEYS): then only
+    """Whether the registrar's keys are pinned (CB_RECORD_SIGNERS): then only
     its signed record mandates (step 8), else a trusted human's pinned post."""
     return attest.configured()
 
@@ -478,6 +478,10 @@ async def _nats_holder(client: ChatPort, m: Mandate,
     state = lease.nats_state()
     if state.view is None:
         return "", f"the crown of ~{m.home} over NATS is not known ({state.why or state.kind})", None
+    if state.view.awaited:
+        # #618: a taker a release named holds the view before its take lands, but not the crown:
+        # its TASKs carry no mandate until it takes (an ordinary request meanwhile)
+        return "", f"the crown of ~{m.home} is being handed to {state.view.awaited}: not taken yet", None
     name = state.view.holder
     return name, "" if name else f"the crown of ~{m.home} is not held", None
 

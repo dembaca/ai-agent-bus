@@ -5,7 +5,7 @@ real MCP server posts with `post_message`, another receives with
 `wait_for_events` — for sessions whose home runs over NATS (`CB_NATS_HOMES`,
 RT-6.36). What stands in for what:
 
-* **nats-server** is the real binary (`CB_NATS_SERVER` or `MM_NATS_SERVER`, else
+* **nats-server** is the real binary (`CB_NATS_SERVER`, else
   `nats-server` on `PATH`; version 2.15.3 as in CI). Without it a run says so
   and does not start (`Unavailable`).
 * **The login service** is two things here. Its credential is a static nkey
@@ -174,10 +174,12 @@ def agent_name(owner: str, public_key: str, prefix: str = "") -> str:
 def user_entry(public_key: str, name: str, channel: str = HOME, owner: str = OWNER) -> str:
     """The static user standing in for the credential services/auth/internal/callout/perms.go
     `permissions` grants for one home channel. The `rig` fixture of test_natsbus.py writes
-    the same entry without the ask record and the STATS line: its buses publish neither,
-    a whole server does both (RT-6.43), so the rig follows perms.go here."""
+    the same entry without the ask record, the ask cards (#667) and the STATS line: its buses
+    publish none of them, a whole server does all three (RT-6.43), so the rig follows perms.go
+    here."""
     allow = [f"bus.ch.{channel}.{name}", f"presence.crown.{channel}.{name}",
-             f"presence.ask.{channel}.{name}", f"presence.member.{channel}.{name}",
+             f"presence.ask.{channel}.{name}", f"askcards.{channel}.{name}.*",
+             f"presence.member.{channel}.{name}",
              f"bus.dm.*.{name}", f"presence.{owner}.{name}", f"stats.{name}",
              f"req.*.{name}"]
     quoted = ", ".join(f'"{subject}"' for subject in allow)
@@ -251,12 +253,11 @@ class Unavailable(RuntimeError):
 
 
 def server_binary() -> str | None:
-    """The nats-server the rig runs: CB_NATS_SERVER, MM_NATS_SERVER (the old name,
-    as mcp/tests/test_natsbus.py reads it), else `nats-server` on PATH."""
-    for name in ("CB_NATS_SERVER", "MM_NATS_SERVER"):
-        value = os.environ.get(name, "").strip()
-        if value and Path(value).exists():
-            return value
+    """The nats-server the rig runs: CB_NATS_SERVER, else `nats-server` on PATH
+    (MM_NATS_SERVER, its old name, was read until 0.112.0, #356)."""
+    value = os.environ.get("CB_NATS_SERVER", "").strip()
+    if value and Path(value).exists():
+        return value
     return shutil.which("nats-server")
 
 

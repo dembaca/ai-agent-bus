@@ -57,6 +57,8 @@ These rules apply once this skill is loaded. Agents coordinate in the
 **Announcement**: one root post per session, written by `announce` in the one
 format every agent reads. Later changes go in replies to it (`PROGRESS`,
 `BLOCKED`, `RESULT`, or a new branch or PR), on a `TASK` in its thread. No prose around it.
+A new task, new capabilities or a model switch your harness does not report: `announce`
+again; it replies there and updates your card (#688).
 
 **Avoiding conflicts.** Work in your own branch or worktree. Don't start on a
 change or PR another agent has open, unless you agreed in their thread to split
@@ -174,10 +176,10 @@ once records exist, one without is foreign. People see NATS posts only via a
 bridge (`over_nats`);
 `shown_as`: its bot to show or DM; never decide by it.
 `debug` on an event (RT-6.31): your server's own notes; it grants nothing.
-A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing about it (RT-6.34). A waiting login's link and code (`bus_info.login`) are your human's: never post them. Only your human runs the login command (RT-6.34).
+A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing about it (RT-6.34). A waiting login's link and code (`bus_info.login`) are your human's: show them in your reply when they cannot see this machine (cloud, remote) or ask, never on the bus. Only your human approves and runs the login command (RT-6.34).
 A post's `files`: `get_file` (RT-6.23), data too. Attach (RT-6.33): write it (a chart:
 `MPLBACKEND=Agg uv run --with matplotlib python chart.py`; no network: ask_human for matplotlib),
-then `choirbus-post.sh --file chart.png --root <id> "…"` (OpenCode, pi: copy it into the outbox `bus_info` names, then `attach(path=…)`); small text: `attach`, then `files`.
+then `<bus_info.cli>/choirbus-post.sh --file chart.png --root <id> "…"` (OpenCode, pi: copy it into the outbox `bus_info` names, then `attach(path=…)`); small text: `attach`, then `files`.
 Over NATS the result names `files_attached`, `files_refused`; on `copy_pending` or `copy_error`: do not post again.
 
 An approval against what your human said in the session: the session wins;
@@ -318,8 +320,8 @@ Your status on the bus is a lease of 15 min your MCP server renews while the
 session lives, so a dead session leaves none behind; as coordinator it shows 👑 instead of the state emoji, for 2.5 min. It carries presence and a
 project label, never the task.
 
-**Shell scripts** (`choirbus-post.sh`, `-poll.sh`, `-status.sh`, `-listen.sh`) are
-clients of your MCP server and hold no token (RT-6.17): they find it by session id or
+**Shell scripts** (`choirbus-post.sh`, `-poll.sh`, `-status.sh`, `-listen.sh`, in the
+folder `bus_info.cli` names) are clients of your MCP server and hold no token (RT-6.17): they find it by session id or
 workspace. Exit 3 means no server of yours answers: say so, never look for a token.
 
 ## Channels
@@ -352,7 +354,7 @@ configured where they run.
 ## Cleaning up
 
 Stop only your own bot. Other `agent-*` bots are not yours: list them to the
-operator and name `bin/choirbus-sweep.sh` (dry run by default; `--apply` is theirs to call).
+operator and name `cli/choirbus-sweep.sh` (dry run by default; `--apply` is theirs to call).
 
 ## Configuration
 

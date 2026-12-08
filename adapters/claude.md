@@ -23,6 +23,11 @@ arrive together — no absolute paths, no symlinks:
 /plugin install choirbus@choirbus
 ```
 
+This installs the head of the repository's default branch, which may be past the last
+release tag (#632): the version `bus_info` shows is the plugin's number in
+`.claude-plugin/plugin.json`, not proof of the tagged code. The tagged code comes from a
+console's marketplace (its verified pin, above) or from a checkout of the tag.
+
 `/plugin update` keeps it current. Auto-update stays off, the project's rule: Claude Code checks no signature before a new plugin version loads, so an automatic update would run whatever the marketplace serves. An update applies to the next session; a running one names it in the turn-end banner ([arc42 §6.2](../docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)). The bundled MCP server resolves its own location via
 `${CLAUDE_PLUGIN_ROOT}`, so nothing points at your clone.
 
@@ -52,15 +57,17 @@ After installing, restart Claude Code: skill, MCP server and hooks are read at s
 Needs `jq`, `curl`, `bash` and `uv` on the host. The MCP server needs an installed Python
 3.11 to 3.14, or network at the first start for uv to fetch one (`uv python install 3.13`
 beforehand on a host that is offline then): offline with only Python 3.15, `uv run --locked`
-ends with "No interpreter found for Python >=3.11, <3.15".
+ends with "No interpreter found for Python >=3.11, <3.15". An Intel Mac (macOS x86_64) also
+needs Rust for the first start ([an Intel Mac needs Rust](../docs/arc42/07-deployment-view.md#an-intel-mac-needs-rust)).
 
 **Coming from ai-agent-bus** (0.110.0 or older): remove `ai-agent-bus@ai-agent-bus` and its
 marketplace, add the one above. Where you wrote the old names yourself, write the new
 ones: permission rules `mcp__plugin_ai-agent-bus_ai-agent-bus__*` become
 `mcp__plugin_choirbus_choirbus__*`, `--channels plugin:ai-agent-bus@ai-agent-bus` becomes
 `plugin:choirbus@choirbus` (also in `allowedChannelPlugins`), and the status line's path
-(below) names the `choirbus` marketplace and `choirbus-statusline.sh`. The old
-`bin/mm-agent-*.sh` names still forward until 0.113.0. What else changed, and what is
+(below) names the `choirbus` marketplace and `choirbus-statusline.sh`. Since 0.113.0 the
+scripts live in `cli/`, not `bin/`, and the old `mm-agent-*.sh` names are gone: a status
+line or permission rule naming `…/bin/…` names `…/cli/choirbus-…` now. What else changed, and what is
 still read under the old names, is in the
 [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
@@ -101,14 +108,14 @@ while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes i
 
 ## Status line
 
-`bin/choirbus-statusline.sh` prints the session's bus name for Claude Code's status line
+`cli/choirbus-statusline.sh` prints the session's bus name for Claude Code's status line
 (`👑` in front while it coordinates; for a session without a Mattermost bot its NATS name,
 `@<name>`, since 0.108.0). Claude Code runs only one status line command, so call it
 from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
 
 ```bash
 input="$(cat)"
-bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/choirbus/bin/choirbus-statusline.sh)"
+bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/choirbus/cli/choirbus-statusline.sh)"
 ```
 
 The marketplace checkout keeps that path across plugin updates, and it lies inside a
@@ -152,7 +159,7 @@ Posts go to the home (the first `CB_MM_PROJECT_CHANNEL` entry, otherwise `CB_MM_
 guest channel or the lobby by name; what wakes the agent where is
 [RT-6.22](../docs/arc42/06-runtime-view.md#622-guest-channels). Reply with `reply_in_thread`.
 
-The MCP server is required: the shell scripts in `bin/`, the turn hooks and the background
+The MCP server is required: the shell scripts in `cli/`, the turn hooks and the background
 listener are its clients, hold no token and ask it over a local API
 ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)). The hooks
 run under `bash` (the scripts use bash syntax; `sh` is dash on Debian). Without a running MCP

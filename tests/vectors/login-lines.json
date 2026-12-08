@@ -1,5 +1,5 @@
 {
-  "about": "The login command's lines (RT-6.34 step 10): for each answer of GET /v1/login/state, the lines bin/choirbus-login.sh prints and the OpenCode plugin's and the pi extension's loginLines() return (null: no login state, an error). A case with `status` is answered with that HTTP status; the plugins read a 503's body for the login routes, as the script does. Read by tests/hooks/test_login_command.py, opencode/test/plugin.test.ts and pi/test/extension.test.ts, so the three cannot drift.",
+  "about": "The login command's lines (RT-6.34 step 10): for each answer of GET /v1/login/state, the lines cli/choirbus-login.sh prints and the OpenCode plugin's and the pi extension's loginLines() return (null: no login state, an error). A case with `status` is answered with that HTTP status; the plugins read a 503's body for the login routes, as the script does. Read by tests/hooks/test_login_command.py, opencode/test/plugin.test.ts and pi/test/extension.test.ts, so the three cannot drift.",
   "cases": [
     {
       "name": "a waiting device login: only the named fields, never a token",

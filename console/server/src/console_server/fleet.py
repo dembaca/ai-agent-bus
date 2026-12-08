@@ -123,6 +123,8 @@ class Fleet:
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
     _notice_cseq: int = 0
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
+    # (home, agent, ask seq) -> the full card read from ASKCARDS (#667), None without a book
+    card_lookup: Callable[[str, str, int], natsbus.OpenAsk | None] | None = None
     _presence_cseq: int = 0
     _server_now: float = 0.0
     # the clocks beside each server stamp: (server time, monotonic time)
@@ -510,6 +512,10 @@ class Fleet:
             # null for every other agent and from an older MCP server
             "lastPostAt": (last_post_at(stated.last_post, presence[0])
                            if agent in mine else None),
+            # background work that outlives a turn, as the presence states it (#664): counts
+            # only, null when none runs or an older MCP server states none
+            "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}
+                           if stated.background else None),
             "helloPostId": "",
             "tasks": [],
         }
@@ -761,14 +767,35 @@ class Fleet:
         card's hash, `cut`, and whether the buttons may show — an ask over NATS, its whole
         wording in the record, open, of a reachable agent whose release reads answers. A
         hint for the page; the route checks it all again."""
-        card = _card(ask)
-        card["sha256"] = natsbus.ask_card_sha256(ask)
+        whole = self.full_card(agent, ask) if ask.mm.startswith(f"n1:{home}:") else None
+        card = _card(ask) if whole is None else _card(whole, chosen=ask.chosen)
+        card["sha256"] = natsbus.ask_card_sha256(ask) if whole is None \
+            else natsbus.ask_card_sha256_v2(whole)
         card["cut"] = ask.cut
+        if whole is not None:
+            card["full"] = True    # no key otherwise: the record's own wording, as before
+            # the title too: the v2 hash covers the whole one, so the row shows the whole one
+            row["need"] = card_text(whole.title, natsbus.ASK_CARD_TEXT_MAX) or row["need"]
         card["console_answer"] = (
-            ask.mm.startswith(f"n1:{home}:") and not ask.cut and not row["agent_gone"]
+            ask.mm.startswith(f"n1:{home}:") and (not ask.cut or whole is not None)
+            and not row["agent_gone"]
             and row["end"] != "expired" and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
         return card
+
+    def full_card(self, agent: str, ask: natsbus.OpenAsk) -> natsbus.OpenAsk | None:
+        """The full card of `ask`, an ask of `agent`'s fresh record (#667): the card book's, when
+        its mm, kind and asked are the record ask's and the agent's release takes v2 hashes;
+        else None (the record's wording, the v1 hash)."""
+        parts = ask.mm.split(":")
+        if (self.card_lookup is None or len(parts) != 3 or parts[0] != "n1"
+                or not parts[2].isascii() or not parts[2].isdigit() or len(parts[2]) > 18
+                or not answers.release_full_cards(self.release_of(agent))):
+            return None
+        got = self.card_lookup(parts[1], agent, int(parts[2]))
+        if got is None or (got.mm, got.kind, got.asked) != (ask.mm, ask.kind, ask.asked):
+            return None
+        return got
 
     def answer_target(self, anchor: str | None, ask_id: str
                       ) -> tuple[str, natsbus.OpenAsk] | None:
@@ -817,18 +844,22 @@ class Fleet:
             "version", "")
 
 
-def _card(ask: natsbus.OpenAsk) -> dict[str, Any]:
+def _card(ask: natsbus.OpenAsk, chosen: str | None = None) -> dict[str, Any]:
     """An ask's card as `/v1/asks` hands it to whom it may see it: plain text, cleaned again
     (control and direction characters out; the texts keep their line breaks), "" for a part
     the ask has none of, `answers` in the order it was posted with ([] for none), `chosen`
     the one a trusted human's reaction picked (None for none or a reply)."""
+    # a full card (chosen given: the record's) is cleaned with the whole-card bound, not the record's
+    big = natsbus.ASK_CARD_TEXT_MAX
+    lim = (natsbus.ASK_CONTEXT_MAX, natsbus.ASK_RECOMMENDATION_MAX, natsbus.ASK_WHERE_MAX,
+           natsbus.ASK_DECISION_MAX) if chosen is None else (big, big, big, big)
     answers = [card_text(a, natsbus.ASK_ANSWER_MAX) or "" for a in ask.answers]
-    chosen = card_text(ask.chosen, natsbus.ASK_ANSWER_MAX) or None
+    chosen = card_text(ask.chosen if chosen is None else chosen, natsbus.ASK_ANSWER_MAX) or None
     return {
-        "context": card_block(ask.context, natsbus.ASK_CONTEXT_MAX) or "",
-        "recommendation": card_block(ask.recommendation, natsbus.ASK_RECOMMENDATION_MAX) or "",
-        "where": card_text(ask.where, natsbus.ASK_WHERE_MAX) or "",
-        "decision": card_block(ask.decision, natsbus.ASK_DECISION_MAX) or "",
+        "context": card_block(ask.context, lim[0]) or "",
+        "recommendation": card_block(ask.recommendation, lim[1]) or "",
+        "where": card_text(ask.where, lim[2]) or "",
+        "decision": card_block(ask.decision, lim[3]) or "",
         "answers": answers,
         "chosen": chosen if chosen in answers else None,
     }

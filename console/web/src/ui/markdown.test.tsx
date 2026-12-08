@@ -329,6 +329,8 @@ describe("the detail view's ask need (#519)", () => {
     const block = html.slice(html.indexOf('aria-label="The ask"'))
     expect(block).toContain('<strong class="detail__ask-need">Merge <strong>PR 118</strong> <code>now</code>? ' +
       "&lt;img src=x onerror=alert(1)&gt; [docs](javascript:alert(1))</strong>")
-    expect(block).not.toMatch(/<img|<p>|<a /)
+    // the need itself: the block's own "Open on the Asks page" link (#669) comes after it
+    const need = block.slice(block.indexOf('class="detail__ask-need"'), block.indexOf('<span class="muted">'))
+    expect(need).not.toMatch(/<img|<p>|<a /)
   })
 })

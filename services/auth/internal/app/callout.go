@@ -4,6 +4,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -142,6 +143,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			Presence: get("CB_AUTH_PRESENCE_PREFIX"),
 			Stats:    get("CB_AUTH_STATS_PREFIX"),
 			Goals:    get("CB_AUTH_GOALS_PREFIX"),
+			AskCards: get("CB_AUTH_ASKCARDS_PREFIX"),
 			Req:      get("CB_AUTH_REQ_PREFIX"),
 		},
 	}
@@ -173,7 +175,8 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.AdminTLSKeyFile = get("CB_AUTH_ADMIN_TLS_KEY_FILE")
 	s.DirectoryAdminGroup = get("CB_AUTH_DIRECTORY_ADMIN_GROUP")
 	s.StatsChannel = statsChannel(env)
-	if err := adminSettings(s); err != nil {
+	// The admin API's settings, and the callout's limit per source (#652).
+	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit)); err != nil {
 		return Settings{}, true, err
 	}
 	if s.DirectoryBucket != "" && !bucketRE.MatchString(s.DirectoryBucket) {
@@ -233,6 +236,33 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	}
 	s.Callout = s.Callout.WithDefaults()
 	return s, true, nil
+}
+
+// calloutLimit reads the auth callout's limit per source (#652):
+// CB_AUTH_CALLOUT_RATE (requests per second and source, 0 turns it off),
+// CB_AUTH_CALLOUT_BURST and CB_AUTH_CALLOUT_GATEWAYS (IPs and CIDRs that carry
+// many clients). A bad value refuses the start.
+func calloutLimit(get func(string) string, l *callout.Limit) error {
+	if v := get("CB_AUTH_CALLOUT_RATE"); v != "" {
+		r, err := strconv.ParseFloat(v, 64)
+		if err != nil || r < 0 || r > 1000 {
+			return fmt.Errorf("%w: CB_AUTH_CALLOUT_RATE: a number from 0 (off) to 1000, got %q", ErrConfig, v)
+		}
+		l.Rate, l.Off = r, r == 0
+	}
+	if v := get("CB_AUTH_CALLOUT_BURST"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 10000 {
+			return fmt.Errorf("%w: CB_AUTH_CALLOUT_BURST: a number from 1 to 10000, got %q", ErrConfig, v)
+		}
+		l.Burst = n
+	}
+	gw, err := callout.ParseGateways(get("CB_AUTH_CALLOUT_GATEWAYS"))
+	if err != nil {
+		return fmt.Errorf("%w: CB_AUTH_CALLOUT_GATEWAYS: %v", ErrConfig, err)
+	}
+	l.Gateways = gw
+	return nil
 }
 
 // adminSettings checks the admin API's settings.
@@ -303,22 +333,37 @@ func WarnLobbyUnset(s Settings, log *slog.Logger) {
 		"falls back to a Mattermost bot", "setting", "CB_AUTH_LOBBY")
 }
 
-// startStreams makes the core streams and starts the goal records (RT-6.46): without the GOALS
-// stream's rights (a server not updated yet) the service starts all the same, the goal records
-// off with one throttled line, and makes the stream once a reload grants them; an existing GOALS
-// with unsafe settings found at the first try stops the start, one found later keeps them off.
-// stop ends the goals starter and waits for it.
+// startStreams makes the core streams and starts the goal records (RT-6.46) and the ask cards
+// (#667): without the GOALS or the ASKCARDS stream's rights (a server not updated yet) the
+// service starts all the same, that stream's records off with one throttled line, and makes the
+// stream once a reload grants them; an existing GOALS or ASKCARDS with unsafe settings found at
+// the first try stops the start, one found later keeps them off. stop ends both starters and
+// waits for them.
 func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *slog.Logger) (stop func(), err error) {
 	if err := mgr.EnsureCoreStreams(startCtx); err != nil {
 		return nil, fmt.Errorf("streams: %w", err)
 	}
-	goalsCtx, goalsStop := context.WithCancel(ctx)
-	goalsDone, err := consumers.GoalsStarter{M: mgr, Log: log}.Start(goalsCtx)
-	if err != nil {
-		goalsStop()
-		return nil, fmt.Errorf("streams: %w", err)
+	runCtx, stopAll := context.WithCancel(ctx)
+	starters := []func(context.Context) (<-chan struct{}, error){
+		consumers.GoalsStarter{M: mgr, Log: log}.Start,
+		consumers.AskCardsStarter{M: mgr, Log: log}.Start,
 	}
-	return func() { goalsStop(); <-goalsDone }, nil
+	var dones []<-chan struct{}
+	stop = func() {
+		stopAll()
+		for _, d := range dones {
+			<-d
+		}
+	}
+	for _, start := range starters {
+		done, err := start(runCtx)
+		if err != nil {
+			stop()
+			return nil, fmt.Errorf("streams: %w", err)
+		}
+		dones = append(dones, done)
+	}
+	return stop, nil
 }
 
 // RunCallout starts the callout and serves until ctx ends. Errors before it
@@ -390,7 +435,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
-		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, Req: s.Callout.Subjects.Req,
+		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, AskCards: s.Callout.Subjects.AskCards, Req: s.Callout.Subjects.Req,
 		Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)

@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -24,11 +23,12 @@ var subRE = regexp.MustCompile(`^[A-Za-z0-9_=-]{1,128}$`)
 // subPrefix starts a line that holds a Keycloak identity by its `sub`.
 const subPrefix = "sub:"
 
-// holdsByName: a plain line also holds the token's username of today, the
-// brake's old key, so nobody it held before 0.111.0 escapes while the keys
-// switch (#336). 0.113.0 drops it; the sweep keeps matching a consumer that
+// A plain line held the token's username of today too, the brake's old key,
+// until 0.112.0 (#336), so nobody it held before 0.111.0 escaped while the keys
+// switched. Since 0.113.0 a line holds by the sub or the anchor alone: a new
+// identity is held once its first anchor is written (the name, when it is
+// free), before anything else. The sweep keeps matching a consumer that
 // carries no identity by its owner (consumers.Manager.SweepBrake).
-var holdsByName = func() *atomic.Bool { var b atomic.Bool; b.Store(true); return &b }()
 
 // ErrStopped: the emergency brake holds this owner, or everyone.
 var ErrStopped = errors.New("stopped by the emergency brake")
@@ -38,7 +38,6 @@ const (
 	ByAll    = "all"
 	BySub    = "sub"
 	ByAnchor = "anchor"
-	ByName   = "name"
 )
 
 // Brake is the emergency brake: a file with one key per line, or a line "*"
@@ -80,7 +79,7 @@ func NewBrake(path string, warn func(n int, line string)) *Brake {
 // Stopped returns ErrStopped when the brake holds everyone: a line "*", or a
 // configured file that cannot be read.
 func (b *Brake) Stopped() error {
-	if b.Holds("", "", "") != "" {
+	if b.Holds("", "") != "" {
 		return ErrStopped
 	}
 	return nil
@@ -98,10 +97,10 @@ func (b *Brake) Keyed() bool {
 	return b.readErr != nil || b.all || len(b.anchors) > 0 || len(b.subs) > 0
 }
 
-// Holds says by which key the brake holds an identity: ByAll, BySub, ByAnchor
-// or ByName, "" when it does not. An empty argument is not compared; name is
-// the token's username, compared while holdsByName is on.
-func (b *Brake) Holds(sub, anchor, name string) string {
+// Holds says by which key the brake holds an identity: ByAll, BySub or
+// ByAnchor, "" when it does not. An empty argument is not compared. The token's
+// username is no key since 0.113.0 (#336).
+func (b *Brake) Holds(sub, anchor string) string {
 	if b == nil || b.path == "" {
 		return ""
 	}
@@ -115,8 +114,6 @@ func (b *Brake) Holds(sub, anchor, name string) string {
 		return BySub
 	case anchor != "" && b.anchors[strings.ToLower(anchor)]:
 		return ByAnchor
-	case holdsByName.Load() && name != "" && b.anchors[strings.ToLower(name)]:
-		return ByName
 	}
 	return ""
 }

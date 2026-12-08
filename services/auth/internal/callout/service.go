@@ -7,6 +7,7 @@
 package callout
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
@@ -153,18 +154,18 @@ func (s *Service) anchorOf(ctx context.Context, id token.Identity) (string, erro
 			return "", fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
 		}
 	}
-	if by := s.brake.Holds("", anchor, ""); by != "" {
+	if by := s.brake.Holds("", anchor); by != "" {
 		s.logHold(by, id, anchor)
 		return anchor, ErrStopped
 	}
 	return anchor, nil
 }
 
-// braked refuses an identity the emergency brake holds (RT-6.39 step 4): by its `sub`, by the
-// anchor the directory holds for it (without a directory its username, as before ADR-016), and
-// while holdsByName is on by today's username. It reads the directory only when the brake has a
-// line, and a read that fails refuses the login. A hold by the username alone is logged with the
-// line that keeps holding the identity once the name match is gone (0.113.0).
+// braked refuses an identity the emergency brake holds (RT-6.39 step 4): by its `sub` and by the
+// anchor the directory holds for it (without a directory its username, as before ADR-016). Since
+// 0.113.0 today's username alone holds nothing (#336): a new identity is held once its first anchor
+// is written. It reads the directory only when the brake has a line, and a read that fails refuses
+// the login.
 func (s *Service) braked(ctx context.Context, id token.Identity) error {
 	if !s.brake.Keyed() {
 		return nil
@@ -182,7 +183,7 @@ func (s *Service) braked(ctx context.Context, id token.Identity) error {
 			}
 		}
 	}
-	by := s.brake.Holds(id.Subject, known, id.Owner)
+	by := s.brake.Holds(id.Subject, known)
 	if by == "" {
 		return nil
 	}
@@ -190,22 +191,10 @@ func (s *Service) braked(ctx context.Context, id token.Identity) error {
 	return ErrStopped
 }
 
-// logHold logs a hold of the brake with the key that matched; a hold by the
-// username alone also with the identity's anchor and the line that keeps
-// holding it once the name match is gone (0.113.0). Agent and console logins
-// alike (#336).
+// logHold logs a hold of the brake with the key that matched. Agent and console
+// logins alike (#336).
 func (s *Service) logHold(by string, id token.Identity, anchor string) {
 	s.log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor)
-	switch {
-	case by == ByName && anchor == "":
-		// A new identity: its first login takes this name as its anchor when the name is free,
-		// so the line holds it then too; the sub line holds it in any case.
-		s.log.Warn("emergency brake: held by the username alone; a new identity, whose first anchor is this name when it is free",
-			"owner", id.Owner, "line", subPrefix+id.Subject)
-	case by == ByName:
-		s.log.Warn("emergency brake: held by the username alone; from 0.113.0 only the anchor or the sub holds",
-			"owner", id.Owner, "anchor", anchor, "line", subPrefix+id.Subject)
-	}
 }
 
 // reconcile makes the agent's consumers and, when this login did not make or check its goals
@@ -245,6 +234,7 @@ type Service struct {
 	log      *slog.Logger
 	now      func() time.Time
 	pending  chan struct{}
+	limit    *sources // the requests per source (#652, limit.go)
 
 	subMu    sync.Mutex          // guards subLocks
 	subLocks map[string]*subLock // one lock per identity while its account record is written
@@ -304,7 +294,7 @@ func (s *Service) consumerHook() Consumers {
 // may be nil only when the server sends requests unencrypted, which the
 // caller allows explicitly; brake may be nil.
 func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake *Brake, log *slog.Logger) (*Service, error) {
-	if err := cfg.check(); err != nil {
+	if err := cmp.Or(cfg.check(), cfg.Limit.check()); err != nil {
 		return nil, err
 	}
 	if pub, err := issuer.PublicKey(); err != nil || !nkeys.IsValidPublicAccountKey(pub) {
@@ -318,9 +308,13 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 	if v == nil || ch == nil || log == nil {
 		return nil, errors.New("callout: verifier, channels and logger must be set")
 	}
+	if cfg.Limit.Off {
+		log.Warn("auth callout", "event", "no limit per source",
+			"reason", "CB_AUTH_CALLOUT_RATE=0: every request reaches the token check (#652)")
+	}
 	return &Service{cfg: cfg, issuer: issuer, xkey: xkey, verifier: v, channels: ch, brake: brake,
 		log: log, now: time.Now, pending: make(chan struct{}, MaxPending),
-		aliasMu: make(chan struct{}, 1)}, nil
+		limit: newSources(cfg.Limit, log), aliasMu: make(chan struct{}, 1)}, nil
 }
 
 // Subject is where the NATS server sends auth callout requests.
@@ -385,16 +379,19 @@ func (s *Service) handle(ctx context.Context, m *nats.Msg) {
 	// What may follow the answer (plan B's records) runs with its own short
 	// context once it is sent, whatever way handle ends.
 	defer later.run(serve, &s.bg)
-	userJWT, more, err := s.authorize(ctx, req, now)
+	userJWT, more, err := s.answer(ctx, req, now)
 	who = append(who, more...)
 
 	resp := jwt.NewAuthorizationResponseClaims(req.UserNkey)
 	resp.Audience = req.Server.ID
 	resp.IssuedAt = now.Unix()
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrTooMany):
+		resp.Error = err.Error() // logged by the limit, not once per request
+	case err != nil:
 		resp.Error = err.Error()
 		s.log.Info("auth callout", append([]any{"event", "refused"}, append(who, "reason", err.Error())...)...)
-	} else {
+	default:
 		resp.Jwt = userJWT
 		s.log.Info("auth callout", append([]any{"event", "issued"}, who...)...)
 	}
@@ -413,6 +410,30 @@ func (s *Service) handle(ctx context.Context, m *nats.Msg) {
 		return
 	}
 	_ = m.Respond([]byte(out))
+}
+
+// answer is authorize behind the limit per source (#652): a source over its
+// limit is refused before the token is checked, and a refused login weighs
+// FailureWeight requests, unless the service caused the refusal itself.
+func (s *Service) answer(ctx context.Context, req *jwt.AuthorizationRequestClaims, now time.Time) (string, []any, error) {
+	host := req.ClientInformation.Host
+	if !s.limit.admit(host, now) {
+		return "", nil, ErrTooMany
+	}
+	userJWT, more, err := s.authorize(ctx, req, now)
+	if err != nil && !ownFault(err) {
+		s.limit.failed(host, now)
+	}
+	return userJWT, more, err
+}
+
+// ownFault: the service's own deadline or the chat not answering, not the
+// client's doing. Such a refusal weighs one request, so an honest team behind
+// one address is not held after an outage. (A JWKS that cannot be fetched
+// shows as an unknown key, which a bad token shows too: that one weighs ten.)
+func ownFault(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, token.ErrDirectory)
 }
 
 type afterAnswerKey struct{}

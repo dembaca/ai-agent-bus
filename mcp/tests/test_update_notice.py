@@ -30,13 +30,13 @@ def test_newer_installed_version_is_found(monkeypatch, tmp_path):
     assert server._newer_installed() == "0.26.0"
 
 
-def test_the_old_plugin_name_is_still_found(monkeypatch, tmp_path):
-    """Before 0.96.0 the plugin was mattermost-ai-agent-bus; an install of it
-    still counts, or an update would go unnoticed across the rename."""
+def test_an_old_plugin_name_is_found_no_more(monkeypatch, tmp_path):
+    """#356's last step (0.113.0): an install under `mattermost-ai-agent-bus` (before 0.96.0)
+    or `ai-agent-bus` (before 0.111.0), read until 0.112.0, is no newer release of this plugin."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(server, "VERSION", "0.25.1")
     _install(tmp_path, "0.26.0", key="mattermost-ai-agent-bus@old")
-    assert server._newer_installed() == "0.26.0"
+    assert server._newer_installed() is None
 
 
 def test_another_plugin_in_a_lookalike_path_is_ignored(monkeypatch, tmp_path):

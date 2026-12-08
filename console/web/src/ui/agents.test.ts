@@ -22,7 +22,7 @@ function card(name: string, state: AgentState | string, extra: Partial<AgentCard
     crown: false, harness: "claude-code", model: "opus", task: "", role: "member",
     for: "dion", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
     branch: "main", pr: null, ctx: null, limits: null, version: "0.103.0",
-    openAsks: 0, asksForOperator: 0, helloAt: 0, lastPostAt: null, helloPostId: "",
+    openAsks: 0, asksForOperator: 0, helloAt: 0, lastPostAt: null, background: null, helloPostId: "",
     tasks: [], ...extra,
   }
 }
@@ -168,5 +168,16 @@ describe("the drawer on a narrow window (#367)", () => {
     expect(css).toMatch(/\.drawer \{ left: 0; width: auto; min-width: 0;/)
     expect(css.slice(css.indexOf(".drawer {"), css.indexOf(".hint {"))).not.toContain("100vw")
     expect(sourceText("ui/TopBar.tsx")).toContain('setProperty("--topbar-now"')
+  })
+})
+
+describe("backgroundText (#664)", () => {
+  it("says the background work a card states, or nothing", async () => {
+    const { backgroundText } = await import("./AgentList")
+    expect(backgroundText({ background: null })).toBe("")
+    expect(backgroundText({ background: { subagents: 0, jobs: 0 } })).toBe("")
+    expect(backgroundText({ background: { subagents: 1, jobs: 0 } })).toBe("1 subagent")
+    expect(backgroundText({ background: { subagents: 2, jobs: 1 } })).toBe("2 subagents, 1 background job")
+    expect(backgroundText({ background: { subagents: 0, jobs: 3 } })).toBe("3 background jobs")
   })
 })

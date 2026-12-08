@@ -33,7 +33,7 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        ask_human on one line, posted when the
                                        open one is answered or resolved
 
-The background listener (bin/choirbus-listen.sh) wakes the agent for any
+The background listener (cli/choirbus-listen.sh) wakes the agent for any
 reaction on an open ask that is not SEEN. resolve() drops the ask and its SEEN
 lines. A yes approves only within APPROVAL_SEC of the ask: a later answer is
 handed to the agent as expired. Asks older than MAX_AGE_SEC are forgotten.
@@ -227,7 +227,7 @@ def chosen_answers(uid: str) -> dict[str, str]:
 
 
 CARD_PARTS = ("context", "recommendation", "decision", "where")
-CARD_PART_MAX = 2000  # characters of one part kept in the file (the record takes fewer)
+CARD_PART_MAX = 16_000  # characters of one part kept in the file: the full card's bound (#667 part 2)
 
 
 def _all_cards(uid: str) -> dict[str, str]:
@@ -237,6 +237,21 @@ def _all_cards(uid: str) -> dict[str, str]:
         out.pop(pid, None)
         out[pid] = blob
     return out
+
+
+# The CARD line's mark that its parts are the ask's whole wording, written by 0.113.0 and later
+# (#667 part 2's review): an entry of an earlier release kept each part cut at 2000 characters, so
+# its full card is none. A reader before 0.113.0 reads CARD_PARTS alone and skips it.
+FULL_MARK = "full"
+
+
+def card_full(blob: str) -> bool:
+    """Whether a CARD line holds the ask's whole wording (FULL_MARK)."""
+    try:
+        data = json.loads(base64.b64decode(blob))
+    except (ValueError, TypeError):
+        return False
+    return isinstance(data, dict) and data.get(FULL_MARK) == "1"
 
 
 def card_of(blob: str) -> dict[str, str]:
@@ -364,7 +379,11 @@ def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str =
            answers={post_id: base64.b64encode(json.dumps(answers).encode()).decode()}
            if answers else None,
            kind={post_id: "question"} if kind == "question" else None,
-           card={post_id: base64.b64encode(json.dumps(parts).encode()).decode()}
+           # UTF-8 before base64, not \u escapes (#667 part 2): a 16 000-character part in CJK
+           # would be some 96 KB escaped; every reader since 0.103.0 json-loads the decoded bytes
+           # FULL_MARK: written by a release that keeps the whole wording (#667 part 2)
+           card={post_id: base64.b64encode(json.dumps(parts | {FULL_MARK: "1"}, ensure_ascii=False)
+                                           .encode()).decode()}
            if parts else None)
 
 
@@ -386,7 +405,9 @@ def records(uid: str) -> list[tuple[str, int, str, str, str, bool, dict[str, Any
             continue
         human = whom[pid].split(" ")[0]
         card: dict[str, Any] = card_of(cards.get(pid, ""))
-        card |= {"answers": answers_of(uid, pid), "chosen": picks.get(pid, "")}
+        # whole: a card this release wrote, or none at all (the ask had no parts to cut)
+        card |= {"answers": answers_of(uid, pid), "chosen": picks.get(pid, ""),
+                 "full": pid not in cards or card_full(cards[pid])}
         out.append((pid, int(at), "" if human == "-" else human, heads.get(pid, ""),
                     ks.get(pid) or "approval", pid in done, card))
     return out

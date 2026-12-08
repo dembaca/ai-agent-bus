@@ -51,6 +51,7 @@ import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Tracker } from "./usage.ts"
+import { LOGIN_RPC } from "./login-rpc.ts"
 
 export const SERVER = "choirbus"
 export const SKILL = "choirbus"
@@ -173,7 +174,7 @@ export function reportConflict(e: EnvConflict): void {
 }
 
 // A setting of one of the bus's own files: the last line of either spelling
-// wins (bin/choirbus-lib.sh's cb_kv and config.value read alike).
+// wins (cli/choirbus-lib.sh's cb_kv and config.value read alike).
 export function fileFirst(text: string, names: readonly string[]): string {
   let got = ""
   for (const line of text.split("\n")) {
@@ -196,18 +197,14 @@ function real(dir: string): string | null {
 
 // The endpoint file of the workspace's MCP server (an OpenCode location, a pi
 // session's directory), whose CB_WORKSPACE names that real directory (RT-6.17
-// step 2; the name as cb_bus_file in bin/choirbus-lib.sh writes it). No session id, no other
+// step 2; the name as cb_bus_file in cli/choirbus-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
-// The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
-// release writes (STATE_DIR_NAME): a server of a release that writes `choirbus` is found as well
-// as one that writes `mm-agent-bus`, which is read until 0.113.0. Each folder counts
-// only as a real directory of this user; the one this release writes may be open to the group (a
-// shell's `mkdir -p` under umask 002 makes it 0775: session_file.written_dir_problem), every other
-// one must be closed to group and others (session_file.other_state_dirs). Where several hold the
-// file, the newer by mtime in whole seconds, a tie going to the newer name (cb_state_pick, the
-// same rule).
-export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
+// The state folder (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME): `choirbus` alone since
+// 0.113.0; `mm-agent-bus`, written before 0.111.0, was read until 0.112.0. It counts only as a real
+// directory of this user, which may be open to the group (a shell's `mkdir -p` under umask 002
+// makes it 0775: session_file.written_dir_problem).
+export const STATE_NAMES = ["choirbus"]
 export const STATE_NAME = "choirbus"
 
 const trustedDir = (dir: string, mask: number): boolean => {
@@ -251,7 +248,7 @@ export const theftKeysOf = (r: any): string[] =>
   Array.isArray(r?.theft_keys) ? r.theft_keys.filter((k: unknown): k is string => typeof k === "string") : []
 
 // The login command (RT-6.34 step 10, #555): `/choirbus-login [again]` shows this session's NATS
-// login as bin/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
+// login as cli/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
 // fields of the server's answer, never the answer itself, so nothing else it might carry is shown.
 // tests/vectors/login-lines.json holds the lines all three must print for the same answer.
 export const LOGIN_COMMAND = "choirbus-login"
@@ -305,35 +302,44 @@ export async function loginCommand(bus: (method: "GET" | "POST", path: string, b
   return loginLines(r)?.join("\n") ?? "The MCP server gave no login state."
 }
 
+// Where this session's server answers (#610, RT-6.17): the file it writes first, since it names
+// the server that runs now; the environment's CB_BUS_ENDPOINT/CB_BUS_KEY only without one, or
+// with one that names neither. Since the plan B cutover only an old corral host hook sets those,
+// and they name a dead endpoint. Endpoint and key always come from one place. null: no server
+// (missing() is called when there is no file either), or a conflict in the environment's names.
+export function busTarget(env: Env, directory: string,
+                          missing: () => void = () => {}): { endpoint: string; key: string } | null {
+  const f = busFile(env, directory)
+  if (f) {
+    try {
+      const text = readFileSync(f, "utf8")
+      const found = { endpoint: fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
+                      key: fileFirst(text, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
+      if (found.endpoint && found.key) return found
+    } catch {
+      return null
+    }
+  }
+  try {
+    const found = { endpoint: relayEnv(env, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
+                    key: relayEnv(env, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
+    if (found.endpoint && found.key) return found
+  } catch (e) {
+    if (!(e instanceof EnvConflict)) throw e
+    reportConflict(e)
+    return null
+  }
+  if (!f) missing()
+  return null
+}
+
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
                         client: { session?: () => string; forbidden?: () => void } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
   return async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
-    let endpoint = ""
-    let key = ""
-    try {
-      endpoint = relayEnv(env, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"])
-      key = relayEnv(env, ["CB_BUS_KEY", "MM_BUS_KEY"])
-    } catch (e) {
-      if (!(e instanceof EnvConflict)) throw e
-      reportConflict(e)
-      return null
-    }
-    if (!endpoint || !key) {
-      const f = busFile(env, directory)
-      if (!f) {
-        missing()
-        return null
-      }
-      try {
-        const text = readFileSync(f, "utf8")
-        endpoint = fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"])
-        key = fileFirst(text, ["CB_BUS_KEY", "MM_BUS_KEY"])
-      } catch {
-        return null
-      }
-      if (!endpoint || !key) return null
-    }
+    const target = busTarget(env, directory, missing)
+    if (!target) return null
+    const { endpoint, key } = target
     const session = client.session?.() || ""
     try {
       const res = await fetch(endpoint.replace(/\/$/, "") + path, {
@@ -535,26 +541,50 @@ export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg |
 }
 // keep-in-step: end
 
-// Registers `/choirbus-login` with OpenCode's command domain (2.x; an OpenCode without it gets
-// none). A session that does not carry the bus is told so; the argument is the prompt's text with
-// the command's own name taken off.
-export function addLoginCommand(command: Plugin.Context["command"] | undefined, s: {
+// The waiting login line of a `/v1/login` answer: the server's own wording (#198), else the
+// link and the code together (the person types the code there), else "".
+export function waitingLine(r: any): string {
+  if (typeof r?.line === "string" && r.line) return r.line
+  const link = typeof r?.link === "string" ? r.link : ""
+  const code = typeof r?.user_code === "string" ? r.user_code : ""
+  return link && code ? `Bus login: open ${link}, log in and type the code ${code} shown here.` : ""
+}
+
+// The login for the person alone (#622, RT-6.34 step 10): the calls the package's TUI entry makes
+// (../tui.ts: `/choirbus-login [again]`, the waiting line at its start, `shown` once it showed
+// it), answered for the bound session, and the event that carries the waiting line to it.
+// Nothing here goes into a session, so the model never reads the link or the code. An OpenCode
+// without an RPC domain gets none, and an emit no TUI hears is dropped: nothing queues or repeats.
+export async function addLoginRpc(rpc: Plugin.Context["rpc"] | undefined, s: {
   bus: (method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>
   mine: (sessionID: string) => Promise<boolean>
-  show: (sessionID: string, text: string) => Promise<boolean>
-}): Promise<unknown> {
-  if (typeof command?.transform !== "function") return Promise.resolve()
-  const run = async (id: string, args: string): Promise<void> => {
-    const text = (await s.mine(id)) ? await loginCommand(s.bus, args) : NO_BUS
-    // The person sees nothing when the session refuses the message: say so in the log.
-    if (!(await s.show(id, text))) console.warn(`[${SERVER}] /${LOGIN_COMMAND}: the session took no message, nothing shown`)
+  session: () => string
+}): Promise<{ registration: { dispose: () => Promise<void> }; emit: (sessionID: string, text: string) => Promise<void> }> {
+  if (typeof rpc?.register !== "function") return { registration: { dispose: async () => {} }, emit: async () => {} }
+  const ours = async (): Promise<boolean> => {
+    const id = s.session()
+    return id !== "" && (await s.mine(id))
   }
-  return command.transform((editor) => {
-    editor.add({ name: LOGIN_COMMAND,
-      description: "This session's bus login: its state, a waiting approval's link and code, or a new approval (again)",
-      execute: (input) => run(String(input.sessionID),
-                              String(input.prompt?.text ?? "").replace(new RegExp(`^\\s*/?${LOGIN_COMMAND}\\b`), "")) })
+  const command = async (args: string) => ({ text: (await ours()) ? await loginCommand(s.bus, args) : NO_BUS })
+  const reg = await rpc.register(LOGIN_RPC, {
+    state: () => command(""),
+    again: () => command("again"),
+    pending: async () => ({ text: (await ours()) ? waitingLine(await s.bus("GET", "/v1/login")) : "" }),
+    shown: async () => {
+      if (await ours()) await s.bus("POST", "/v1/login/shown", {})
+      return {}
+    },
   })
+  return {
+    registration: reg as any,
+    emit: async (sessionID: string, text: string) => {
+      try {
+        await reg.events.emit("line", { sessionID, text })
+      } catch {
+        // no TUI attached, or the event refused: the next turn end offers the line again
+      }
+    },
+  }
 }
 
 // The long poll's wait in seconds: the option, else WAIT_SEC; 10 to 55 (a
@@ -688,7 +718,7 @@ export function bindings(): Map<string, Bound> {
 
 // What a top-level session that does not carry the bus is told (RT-6.20 step 1).
 export const NO_BUS = "No bus in this session: this OpenCode server already carries the bus for another session " +
-  "(one agent, one bot), and the shell scripts in bin/ refuse its MCP server too. Start `opencode` on its own for " +
+  "(one agent, one bot), and the shell scripts in cli/ refuse its MCP server too. Start `opencode` on its own for " +
   "this session, in its own checkout or worktree (under corral: its own corral session; adapters/opencode.md)."
 // What the bound session is told when the bus server it reaches serves
 // another OpenCode session (RT-6.18 step 6, #469): a restart with a new
@@ -707,13 +737,14 @@ export function renamedText(old: string, now: string): string {
     `(threads, asks, trust): say so in your next HELLO (announce) if others knew you as @${old}.`
 }
 
-// The names the bus's MCP server is known by: the one this plugin adds and the one before the
-// rename to Choirbus (#356), so an entry configured by hand under the old name is the bus too.
-const SERVER_NAMES = new Set([SERVER, "ai-agent-bus"])
+// The name the bus's MCP server is known by: the one this plugin adds. `ai-agent-bus`, the name
+// before the rename to Choirbus, was read until 0.112.0 (#356).
+const SERVER_NAMES = new Set([SERVER])
 
-// A local MCP entry that runs the bus's server, under any name.
+// A local MCP entry that runs the bus's server, under any name (`choirbus-mcp`; the console script
+// `mattermost-ai-agent-bus-mcp` is gone since 0.113.0, #356).
 const runsBus = (cfg: any): boolean =>
-  Array.isArray(cfg?.command) && cfg.command.some((a: unknown) => String(a).includes("choirbus-mcp") || String(a).includes("mattermost-ai-agent-bus-mcp"))
+  Array.isArray(cfg?.command) && cfg.command.some((a: unknown) => String(a).includes("choirbus-mcp"))
 
 // The MCP transform of a location whose sessions do not carry the bus under
 // relay variables: every bus server goes, the plugin's name and a
@@ -868,6 +899,15 @@ const TRACKED = /^session\.(step\.(started|ended|failed)|(text|reasoning)\.ended
 const fresh = (): Turn => ({ busy: false, idleAt: Date.now(), drains: 0, signoffAsked: false, byBus: false, aborted: false,
   inFlight: false, listening: false, heldSince: 0, wakeKey: "", wakeRepeats: 0, wakeAfter: 0, sent: "", turn: false, compactOnly: false })
 
+/** The name a model selection reports (#688): `<provider>/<model>`, one line of at most 80
+ * characters; "" for anything else. */
+export function modelName(m: any): string {
+  const id = typeof m?.id === "string" ? m.id : ""
+  const provider = typeof m?.providerID === "string" ? m.providerID : ""
+  const name = (provider && id ? `${provider}/${id}` : id).trim()
+  return name.length > 0 && name.length <= 80 && !/[\u0000-\u001f\u007f]/.test(name) ? name : ""
+}
+
 export async function setup(ctx: Plugin.Context) {
   const options = (ctx.options ?? {}) as Options
   const directory = String(ctx.location.directory)
@@ -902,6 +942,8 @@ export async function setup(ctx: Plugin.Context) {
   let last = "" // the top-level session that had a prompt or ended a turn last: the one a wake starts
   let wakeFailedAt = 0
   let closed = false
+  // The waiting login line's way to the person, set once the RPC is registered (addLoginRpc, #622).
+  let loginRpc: (sessionID: string, text: string) => Promise<void> = async () => {}
   // The token split per top-level session (RT-6.9 step 2): in memory, a reload starts it afresh.
   let split: Split | null = null
   const trackers = new Map<string, Tracker>()
@@ -1040,7 +1082,21 @@ export async function setup(ctx: Plugin.Context) {
   // One call at a time: the prompt hook's `working` and an interrupt's `idle`
   // (the event stream) never overtake each other.
   const setPresence = presenceQueue((state) => bus("POST", "/v1/presence", { state, label }))
-  const presence = (state: "working" | "idle") => setPresence(state)
+  const presence = (state: "working" | "idle") => {
+    if (state === "working") kidsSent = -1 // the server drops the count at a turn's start (#664)
+    return setPresence(state)
+  }
+  // Background work (#664, RT-6.6 step 14): the bound session's subagents, the child sessions of its
+  // tree whose execution runs, as a count for the presence card; numbers only, never a prompt.
+  // OpenCode runs no background shell job: jobs stays 0.
+  const kids = new Set<string>()
+  let kidsSent = -1
+  const reportKids = async () => {
+    const n = Math.min(kids.size, 99)
+    if (n === kidsSent) return
+    kidsSent = n
+    await bus("POST", "/v1/background", { subagents: n, jobs: 0 })
+  }
   // Reachable between turns, renewed by the server's heartbeat (RT-6.6 step 1).
   const reachable = () => setPresence("bus")
 
@@ -1150,11 +1206,12 @@ export async function setup(ctx: Plugin.Context) {
         t.busy = true
         await stat("block", { kind: r.action })
         await inject(r.action, String(r.reason))
-        const banner = [String(r.banner || ""), login, theft].filter(Boolean).join("\n")
+        // The banner is the session's text: the login line never rides in it (#622), it goes to
+        // the person alone (showLogin).
+        const banner = [String(r.banner || ""), theft].filter(Boolean).join("\n")
         if (await send(id, String(r.reason), r.action, banner)) {
-          // The line rode in the banner: mark it shown only now that it went out (#198).
-          if (login) await bus("POST", "/v1/login/shown", {})
           if (theft && theftKeys.length) await bus("POST", "/v1/notice/shown", { keys: theftKeys })
+          await showLogin(id, login)
           return
         }
         t.busy = false
@@ -1322,14 +1379,12 @@ export async function setup(ctx: Plugin.Context) {
     }
   }
 
-  // The NATS login approval waiting now, as one synthetic line in the TUI (#198):
-  // link and code only, never a token; marked shown so a later turn does not repeat it.
-  // The login line of a session's start (#198): its own synthetic text, not the
-  // human's, and marked shown only after it really went out.
+  // The NATS login approval waiting now (#198): link and code only, never a token, and only to
+  // the person, as an event the package's TUI shows (#622; addLoginRpc). The TUI marks it shown
+  // once it showed it; until then a later turn end offers it again. Never into the session.
   const showLogin = async (id: string, text: string): Promise<void> => {
     if (!text || !(await mine(id))) return
-    if (!(await send(id, text, "context", "Choirbus: login approval"))) return
-    await bus("POST", "/v1/login/shown", {})
+    await loginRpc(id, text)
   }
 
   // The theft warning of a copied login key (RT-6.34): the server's line for the human, put in
@@ -1347,24 +1402,42 @@ export async function setup(ctx: Plugin.Context) {
       // start=1: every live theft warning, again at each session start while it lives (RT-6.34).
       const r = await bus("GET", "/v1/login?start=1")
       await showTheft(id, typeof r?.theft === "string" ? r.theft : "", theftKeysOf(r))
-      const line = typeof r?.line === "string" ? r.line : ""
-      if (line) {
-        await showLogin(id, line) // the server's own wording (#198)
-        return
-      }
-      const link = typeof r?.link === "string" ? r.link : ""
-      const code = typeof r?.user_code === "string" ? r.user_code : ""
-      if (!link || !code) return // the link and the code together: the person types the code there
-      await showLogin(id, `Bus login: open ${link}, log in and type the code ${code} shown here.`)
+      await showLogin(id, waitingLine(r))
     } catch {
       // no server yet: a later turn's end shows the same line
     }
   }
 
+  // The bound session's subagents by their executions (#664): one starts, one ends or goes.
+  // After the bound session's own execution ends the count goes again, since its turn's
+  // `working` cleared it on the server while subagents may still run.
+  const KID_ENDS = new Set(["session.deleted", "session.execution.succeeded", "session.execution.failed"])
+  const kidEvent = async (type: string, id: string, d: any) => {
+    if (!id) return
+    if (carries(id)) {
+      if (KID_ENDS.has(type) && kids.size) await reportKids()
+      return
+    }
+    const ended = KID_ENDS.has(type) || (type === "session.execution.interrupted" && d.reason !== "superseded")
+    if (ended && kids.delete(id)) await reportKids()
+    if (type !== "session.execution.started" || tops.get(id) || kids.has(id) || !(await inTree(id))) return
+    kids.add(id)
+    await reportKids()
+  }
+
+  // #688: the bound session's model, as OpenCode selects it, keeps the card current (the server
+  // posts one line in the HELLO thread per real switch, at most one a minute).
+  const modelEvent = async (type: string, id: string, d: any) => {
+    if (type !== "session.model.selected" || !carries(id)) return
+    const name = modelName(d?.model)
+    if (name) await bus("POST", "/v1/usage", { model: name })
+  }
   const onEvent = async (ev: any) => {
     const d = ev?.data ?? {}
     const id = String(d.sessionID || "")
     const type = String(ev?.type || "")
+    await kidEvent(type, id, d)
+    await modelEvent(type, id, d)
     if (split && TRACKED.test(type) && (await mine(id))) counting(() => track(id)?.event(type, d))
     switch (type) {
       case "session.created":
@@ -1444,11 +1517,11 @@ export async function setup(ctx: Plugin.Context) {
     // location's MCP server, which speaks as the bound session's bot: its bus
     // tool calls are pointed at a tool that fails with the reason (RT-6.20
     // step 1), not refused by a throw alone.
-    // The login command (RT-6.34 step 10, #555). The server plugin API has no output for the
-    // person alone, so its lines go into the session as the login line (#198) does, with no
-    // turn started; they carry no more than that line. Shown only to the person: #622.
-    await keep(addLoginCommand(ctx.command, { bus, mine,
-      show: (id: string, text: string) => send(id, text, "context", "AI agent bus: login") }))
+    // The login command and the waiting line go to the person alone, through the package's TUI
+    // entry (RT-6.34 step 10, #622): see addLoginRpc. Never into the session.
+    const lr = await addLoginRpc((ctx as any).rpc, { bus, mine, session: () => bound()?.id || "" })
+    registrations.push(lr.registration)
+    loginRpc = lr.emit
     const tool: any = (ctx as any).tool
     if (typeof tool?.hook !== "function" || typeof tool?.transform !== "function") {
       console.warn(`[${SERVER}] this OpenCode has no tool hook: a second session of this server could call the bus ` +

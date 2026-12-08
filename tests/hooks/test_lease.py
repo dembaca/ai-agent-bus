@@ -13,7 +13,7 @@ import pytest
 from conftest import CHANNEL, ME, TEAM, VSEG, hook_api
 from choirbus import lease
 
-STATUS = "bin/choirbus-status.sh"
+STATUS = "cli/choirbus-status.sh"
 
 
 def live_crown(run) -> None:

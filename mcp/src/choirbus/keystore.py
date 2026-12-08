@@ -31,18 +31,20 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import errno
 import fcntl
 import hashlib
 import logging
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, Self
@@ -55,11 +57,11 @@ NKEY_SEED = "nkey_seed"
 # The keychain's service of every entry this release writes; the account is the entry name.
 # The rename to Choirbus (#356) flipped it from "mm-agent-bus-login" in its second step.
 SERVICE = "choirbus-login"
-# Every service name of the login's entries, newest first (#356). A read looks under the one
-# this release writes first, then under the others, so a release that writes the new one and
-# one that writes the old one find each other's entries; reading the written one first leaves
-# no shadow to plant under a name nothing writes yet. The old one is read until 0.113.0.
-SERVICES = ("choirbus-login", "mm-agent-bus-login")
+# Every service name of the login's entries a read looks under (#356). Since 0.113.0 the one this
+# release writes alone: `mm-agent-bus-login` was read until 0.112.0, and its items are removed
+# once (remove_old_login).
+SERVICES = (SERVICE,)
+OLD_SERVICE = "mm-agent-bus-login"
 # How long a keychain call may take: one that hangs (a locked keychain's dialog,
 # a sandbox that denies the Mach lookup) is killed and counts as an error.
 OP_TIMEOUT = 10.0
@@ -543,7 +545,7 @@ def store_directory(environ: Mapping[str, str] | None = None, folder: str | None
     sandbox's private one; else `login/` in the host's one per-user state
     directory (`session_file.host_state_dir`, from the process environment).
     `folder`: the state folder's name, by default the one this release writes
-    (session_file.STATE_DIR_NAME); carry_login names an older one."""
+    (session_file.STATE_DIR_NAME); _login_dirs names the one before the rename."""
     env = os.environ if environ is None else environ
     name = folder or session_file.STATE_DIR_NAME
     if under_corral(env):
@@ -552,66 +554,166 @@ def store_directory(environ: Mapping[str, str] | None = None, folder: str | None
     return session_file.state_base() / name / "login"
 
 
-def carry_login(environ: Mapping[str, str] | None = None) -> list[str]:
-    """Once the state folder's name changes (#356), copy the login store of each older
-    folder into this release's, once (session_file.copy_dir_once: the source stays for a
-    release that still reads it, only a newer source replaces a file); its long values
-    (`overflow/`) too. Nothing while this release writes the oldest name, as it does until
-    the rename flips session_file.STATE_DIR_NAME. Each entry's copy holds that entry's lock
-    (_entry_lock), so a copy never overwrites a refresh written meanwhile. The entries copied."""
-    new = store_directory(environ)
-    locks = HostFile(new)
-
-    def held(name: str) -> AbstractContextManager[bool]:  # one lock dir for both copies
-        return _entry_lock(locks, name)
-
-    done: list[str] = []
-    for old in session_file.older_state_names():
-        src = store_directory(environ, old)
-        if not src.is_dir() or not _login_target(new):
-            continue
-        done += session_file.copy_dir_once(src, new, held)
-        done += session_file.copy_dir_once(src / "overflow", new / "overflow", held)
-    return done
-
-
-@contextmanager
-def _entry_lock(locks: HostFile, name: str) -> Iterator[bool]:
-    """The lock load, refresh and store take for entry `name` (HostFile.try_lock, the file a
-    keychain store of that directory locks too), held around its copy (#356). True when held,
-    or where the file system has no locks (the store goes on without them too); False while
-    another process holds it: that entry is left, and a refresh it writes is newer anyway."""
-    try:
-        handle = locks.try_lock(name)
-    except (KeyStoreError, OSError):  # a file no entry name locks (the marker), or no locks here
-        yield True
-        return
-    if handle is None:
-        yield False
-        return
-    try:
-        yield True
-    finally:
-        locks.unlock(handle)
+def _login_dirs(environ: Mapping[str, str] | None) -> tuple[Path, Path] | None:
+    """(this release's `login/`, the old folder's) for remove_old_login (#356): from the process
+    environment without `environ` (store_directory), else from `environ` alone, never the
+    process's, so a caller or test that names an environment cannot reach a real home: its
+    sandbox home under corral, its `XDG_STATE_HOME`, else its `HOME`'s `.local/state`. None when
+    it names neither XDG_STATE_HOME nor HOME."""
+    old_name = session_file.OLD_STATE_DIR_NAME
+    if environ is None:
+        return store_directory(None), store_directory(None, old_name)
+    if under_corral(environ):
+        if not environ.get("HOME"):
+            return None
+        base = Path(environ["HOME"]) / ".local" / "state"
+    elif environ.get("XDG_STATE_HOME"):
+        base = Path(environ["XDG_STATE_HOME"])
+    elif environ.get("HOME"):
+        base = Path(environ["HOME"]) / ".local" / "state"
+    else:
+        return None
+    return base / session_file.STATE_DIR_NAME / "login", base / old_name / "login"
 
 
-def _login_target(new: Path) -> bool:
-    """The target `login/` and its state folder exist (0700, made if missing), checked before
-    anything is written: the state folder by the rule of the folder this release writes (this
-    user's real directory, its group may write it: a shell's `mkdir -p` under umask 002 makes
-    it 0775, session_file.written_dir_problem), judged before `login/` is made in it; `login/`
-    itself this user's real directory that nobody else can write. A link there would take the
-    refresh token behind it."""
-    try:
-        new.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if not session_file.written_dir_problem(new.parent):
-            new.mkdir(exist_ok=True, mode=0o700)
-    except OSError:
+# The marker in store_directory() that the old login copies were removed (#356, once per host).
+OLD_LOGIN_REMOVED = "old_login_removed"
+# How many items of the old keychain service one removal deletes at most (a loop bound).
+_OLD_ITEMS_MAX = 64
+
+
+def remove_old_login(environ: Mapping[str, str] | None = None, *, platform: str = sys.platform,
+                     runner: Runner = run, find_tool: Callable[[str], str | None] | None = None) -> bool:
+    """#356, as 0.111.0's entry promised: the release that stops reading the old names removes
+    the old copies of the login, refresh tokens and nkey seeds that no release reads any more.
+    Once per host (the marker OLD_LOGIN_REMOVED in this release's login directory): the old
+    state folder's `login/` (`mm-agent-bus/login`, store_directory's place under that name), only
+    a real directory of this user, opened with O_NOFOLLOW at every step, never through a link;
+    and the keychain's items of the exact service `mm-agent-bus-login`. Logged by path or
+    service, never by content. A failure is logged and stops nothing; the marker is written only
+    when both are done, so a failed removal is tried at the next start; a link or another user's
+    folder in the old place is left, logged once, and counts as done. Whether it is done.
+    Every path comes from `environ` when one is given (_login_dirs), never the process's: an
+    environment that names neither `XDG_STATE_HOME` nor `HOME` removes nothing."""
+    dirs = _login_dirs(environ)
+    if dirs is None:
         return False
-    if not session_file.written_dir_problem(new.parent) and session_file.trusted_dir(new):
+    new, old = dirs
+    env = os.environ if environ is None else environ
+    try:
+        if HostFile(new).load(OLD_LOGIN_REMOVED):
+            return True
+    except (KeyStoreError, OSError):
+        pass  # unreadable: try, the removal is idempotent
+    ok = _remove_old_folder(old)
+    if not under_corral(env):
+        ok = _remove_old_items(platform, runner, find_tool or _find_tool) and ok
+    if ok:
+        try:
+            HostFile(new).save(OLD_LOGIN_REMOVED, "1")
+        except (KeyStoreError, OSError) as exc:
+            log.info("key store: the old login's removal is not marked (%s)", type(exc).__name__)
+    return ok
+
+
+def _remove_old_folder(login: Path) -> bool:
+    """Remove `login` (the old state folder's `login/`) and what is in it, by descriptors: its
+    parent and it each opened with O_NOFOLLOW and judged this user's real directory (fstat), every
+    entry removed relative to its directory's descriptor, a subdirectory only when it is a real
+    one (never a link followed). True when it is gone or never was, and when a link or another
+    user's directory stands there: that is left, logged once, and not tried again (not ours);
+    False when a removal failed, to be tried at the next start."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        base = os.open(login.parent.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError:
         return True
-    log.warning("key store: %s is not this user's own directory: the older login store is not copied", new)
-    return False
+    except OSError as exc:
+        log.warning("key store: the old login %s was not removed (%s)", login, type(exc).__name__)
+        return False
+    try:
+        try:
+            parent = os.open(login.parent.name, flags, dir_fd=base)
+        except FileNotFoundError:
+            return True
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                return _left(login.parent)  # the old state folder is a link
+            raise
+        try:
+            if session_file.dir_problem(os.fstat(parent), 0):
+                return _left(login.parent)
+            try:
+                fd = os.open(login.name, flags, dir_fd=parent)
+            except FileNotFoundError:
+                return True
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    return _left(login)  # a link or no directory at `login/`
+                raise
+            try:
+                if session_file.dir_problem(os.fstat(fd), 0):
+                    return _left(login)
+                _empty_dir(fd)
+            finally:
+                os.close(fd)
+            os.rmdir(login.name, dir_fd=parent)
+            log.warning("key store: removed the old login store %s (#356: no release reads it)", login)
+            return True
+        finally:
+            os.close(parent)
+    except OSError as exc:  # a link (ELOOP), another user's, or a removal that failed
+        log.warning("key store: the old login %s was not removed (%s)", login, type(exc).__name__)
+        return False
+    finally:
+        os.close(base)
+
+
+def _left(path: Path) -> bool:
+    """A link or another user's directory where the old login would be: not ours to remove.
+    Logged (once: the caller then marks the removal done) and left as it is."""
+    log.warning("key store: %s is a link or not this user's own directory: left, not removed (#356)", path)
+    return True
+
+
+def _empty_dir(fd: int) -> None:
+    """Remove every entry of the directory open as `fd`, relative to it: a file or a link by
+    unlink (a link itself, never its target), a real subdirectory by recursing into it, opened
+    with O_NOFOLLOW."""
+    for name in os.listdir(fd):
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                _empty_dir(sub)
+            finally:
+                os.close(sub)
+            os.rmdir(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
+
+
+def _remove_old_items(platform: str, runner: Runner, find_tool: Callable[[str], str | None]) -> bool:
+    """Delete every keychain item of the exact old service (OLD_SERVICE): macOS's `security`
+    deletes one per call, so it runs until none is found (at most _OLD_ITEMS_MAX); libsecret's
+    `secret-tool clear service …` clears all with that attribute at once. True when none is left
+    or there is no keychain tool; a failure is logged by the service's name."""
+    if platform == "darwin" and (tool := find_tool("security")):
+        for _ in range(_OLD_ITEMS_MAX):
+            r = runner([tool, "delete-generic-password", "-s", OLD_SERVICE], None, OP_TIMEOUT)
+            if r.code == _MAC_NOT_FOUND:
+                return True
+            if r.code != 0:
+                break
+        log.warning("key store: the old keychain items of %s were not all removed", OLD_SERVICE)
+        return False
+    if platform.startswith("linux") and (tool := find_tool("secret-tool")):
+        r = runner([tool, "clear", "service", OLD_SERVICE], None, OP_TIMEOUT)
+        if r.code == 0 or (r.code == 1 and not r.err.strip()):
+            return True
+        log.warning("key store: the old secret service items of %s were not removed", OLD_SERVICE)
+        return False
+    return True
 
 
 def _find_tool(name: str) -> str | None:
@@ -748,10 +850,9 @@ def _choose(environ: Mapping[str, str] | None = None, *, platform: str = sys.pla
     unrecorded, with a warning and without a probe: never an exception."""
     directory = store_directory(environ)
     try:
-        carry_login(environ)
-    except OSError as exc:  # the copy is a convenience: a store that cannot take it starts empty
-        log.warning("key store: the login store of the older state folder was not copied (%s)",
-                    type(exc).__name__)
+        remove_old_login(environ, platform=platform, runner=runner, find_tool=find_tool)
+    except Exception as exc:  # noqa: BLE001 — a clean-up: it never stops the start (#356)
+        log.warning("key store: the old login was not removed (%s)", type(exc).__name__)
     files = HostFile(directory)
     if under_corral(environ):
         return files, "corral sandbox"
