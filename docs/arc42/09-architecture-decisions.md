@@ -33,6 +33,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Proposed 2026-12-08; the rule itself decided as binding by the owner on 2026-12-06; nothing built | no-remote-control |
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Proposed 2026-12-08; nothing built | no-remote-control |
+| ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Proposed 2026-12-08; nothing built | no-remote-control, #318 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -9188,7 +9189,8 @@ anchors stay and have to be named, not denied.
     keep it the central voucher, which the input record rejects in its section
     7.5); not from the console while it serves the page that signs.
   - Design 4a, a person's own homes in the console and the administrator's
-    limits (take away, halt, give an orphaned home an owner).
+    limits (take away, halt, give an orphaned home an owner; ADR-023,
+    proposed).
   - Design 4b, trusted people by invitation, accepted by passkey and confirmed
     at the agent's host: trust rests on a key the host pins, which closes the
     administrator's rebinding.
@@ -9669,9 +9671,9 @@ the host is Design 4b's.
 
 **What the next designs take from this (named, not designed):**
 
-- **Design 4a, a person's own homes and the administrator's limits:** the
-  certificate's `homes`, and that an administrator's act signs nothing for a
-  person.
+- **Design 4a, a person's own homes and the administrator's limits**
+  (ADR-023): the certificate's `homes`, and that an administrator's act signs
+  nothing for a person.
 - **Design 4b, trusted people by invitation:**
   - the invitation, acceptance and removal objects;
   - what the host pins and where;
@@ -9711,3 +9713,279 @@ the host is Design 4b's.
   the bridge's decoder learns it.
 - **Cost:** one gesture a day, a click per `effect` approval, a gesture per
   `host` approval, and the console's address pinned on every host.
+
+## ADR-023: A person's own homes, and what an administrator may do to a home
+
+**Status:** Proposed 2026-12-08; Design 4a of the goal *no-remote-control*
+(ADR-020, its consequences), in the order the owner confirmed (bus ask
+n1:ai-agent-bus-dev:12105). Nothing built. It starts from ADR-020 point 4,
+which allows administering rooms only under two conditions, from the input
+record's section 7.4 ("Was ein Administrator danach darf", "Was für einen
+Administrator noch fehlt"), its question 4 in section 7.8 and its build task 15
+([input record](../proposals/no-remote-control/zentrale-rechte.md)), and from
+issue #318, which makes the bridges take their homes from the directory. It
+designs what a person may do with their own homes and what an administrator may
+do to a home. The log of these acts and a second administrator's consent are
+Design 4c's; how a person's key reaches the host is Design 4b's.
+
+**Context:**
+
+- **Today only an administrator makes a home.** The login service's admin API
+  creates and changes a channel, its owner, `public`, its bindings, `chat_ids`
+  and plan B switches in one call (`putChannel`, RT-6.40 step 4), and only for
+  the Keycloak group `CB_AUTH_DIRECTORY_ADMIN_GROUP` names. A channel's owner
+  changes its members, and nothing else (RT-6.40 step 5).
+- **What is missing** (the input record's section 7.2): no route deletes a
+  channel; nothing halts one; a person who leaves leaves homes without an
+  owner, and no one can then change their members (RT-6.40 step 5: a channel
+  without an owner has no member changes).
+- **A new home needs an operator's hand three times** (issue #318): a NATS
+  configuration change for the bridge's publish rights, a restart of the bridge
+  for `CB_BRIDGE_HOMES`, and the bridge's consumer made by hand. The owner's
+  word of 2026-11-28: adding a channel becomes a function of the console, with
+  no restart; the bridge bot makes the Mattermost side; `CB_NATS_HOMES` stays
+  the person's own setting at the host.
+- **What a home gives today** (Section 8.2): its members' read and post rights
+  in it, at their next credential. It gives no trust. Another owner's agent
+  posting there is `foreign`, its TASK a request (RT-6.16), and no code reads a
+  home's owner as an authority.
+- **The two conditions of ADR-020 point 4.** Assigning stays harmless only while
+  a home's owner has no right to give tasks to another owner's agents (true
+  today), and while whom an agent trusts rests on something its host pins, not on
+  a name a central index maps. The second does not hold today: the
+  administrator can rebind a name in the account index (RT-6.40 step 9).
+- **The console holds every logged-in person's Keycloak token** and NATS
+  credential (RISK-12). Whatever the console may do in a person's name, a
+  process that takes it over may do too, for every person logged in.
+
+**Decision:**
+
+1. **A home is a room, never a source of trust.** Every right this design gives
+   a home's owner or an administrator stays inside that:
+   - It decides who reads and posts in the home, and which bridge carries it.
+   - It never decides whose word an agent takes: not the trusted humans, the
+     peers, a mandate, the ask mode, an approval, or the plan B switches.
+   - No MCP server, bridge or console reads a home's owner, a member list or a
+     halt as an authority over an agent. A post in a home stays what RT-6.16
+     makes it, by the reading host's own lists.
+
+   This keeps ADR-020 point 4's first condition, and every later change is
+   measured against it.
+
+2. **A person creates their own homes in the console, within a limit.**
+   - **Who.** Whoever may log in to the console. The console calls the login
+     service with that person's own token; the login service, the directory's
+     only writer, makes the record. It never takes an owner from the request:
+     the owner is the token's `sub`.
+   - **The limit.** The number of homes a person owns, retired ones not counted,
+     is bounded by one setting of the login service, and 0 turns the function
+     off. Each home costs a consumer per member agent and one per bridge, so the
+     limit also bounds what one person can make NATS hold. The admin API's
+     limit per identity (RT-6.40 step 1) bounds the rate.
+   - **The new record:**
+     - owner: the person;
+     - members: the person alone, and the owner adds others as today (RT-6.40
+       step 5);
+     - `public`: false;
+     - bindings: the bridges the person chose among those the installation
+       offers (point 4), none for a home that lives on NATS only;
+     - plan B switches: the installation's set, written by the login service.
+       The person neither chooses nor changes them (point 6);
+     - `chat_ids`: none; the bridge reports them (point 4).
+   - **The name** follows the bus token rule, the same one channel names follow
+     today. A name that is taken, or held by a retired home (point 5), is
+     refused with 409. The console shows a home's owner beside its name wherever
+     it lists homes, so that a name is never the only sign of whose room it is.
+
+3. **What a home's owner may do to their own home**, all through the console or
+   the command line, all as themselves:
+   - change its members, as today;
+   - choose and drop the bridges that carry it;
+   - halt it and lift their own halt (point 5);
+   - retire it (point 5);
+   - hand it to another person. The receiver accepts in the console under their
+     own login, and the handover counts against the receiver's limit. Until they
+     accept, nothing changes.
+
+   Not the owner's: `public` (it widens who reads across the installation), the
+   plan B switches, the chat ids, and anything about trust (point 1).
+
+4. **The bridges make the chat side.** This rests on issue #318, which comes
+   first: the bridge takes its homes and its rights per home from the
+   directory's bindings, makes its own consumers, and needs no restart.
+   - **The binding is the owner's choice** among the bridges the installation
+     offers, one per chat product (ADR-016 point 3).
+   - **For a bound home the bridge bot**:
+     - makes a private chat channel of the home's name;
+     - joins its own bot;
+     - aligns the channel's members with the directory's, by the bound accounts
+       of the account index;
+     - reports the channel's id to the login service, which writes `chat_ids`.
+       The bridge itself has no write right on the directory.
+   - **A chat channel of that name that exists already** and is no channel this
+     bridge made is never taken over. The binding waits, the console names the
+     clash, and the home lives on NATS until an administrator resolves it.
+   - **On retirement** the bridge archives the chat channel (its history stays
+     where the chat keeps it) and leaves it. **On a halt** it posts one line
+     saying who halted the home, then carries nothing either way until the halt
+     is lifted.
+   - **The bridge vouches for people in that home** as it does in every home it
+     serves (RISK-21) until Design 3's signatures take that over. Binding it is a
+     choice of who carries the room, not of whom an agent trusts.
+
+5. **What an administrator may do to a home**, the three acts of ADR-020
+   point 4 and nothing that touches trust:
+   - **Take it away: retire it.** The home's owner may retire it too.
+     - The record stays as a retired home. Its name is never given again, so a
+       later home cannot inherit agents still configured for the old one, posts
+       meant for it, or a session key's `homes` (ADR-022 point 3).
+     - The login service at once removes every consumer in the home, as the
+       brake removes a held identity's (`consumers.Manager.SweepBrake`, RISK-28),
+       and from the next credential on grants no right in it, within 15 minutes.
+     - The bridges unbind (point 4).
+     - What happens to its messages in the streams, and when, is a retention
+       term, named for the build and Design 4c, not set here.
+   - **Halt it.** The home's owner may halt it too.
+     - The record gets a halt: who, when, why.
+     - The login service at once removes the home's consumers and makes none
+       while it holds; from the next credential no agent or person may publish
+       there, a console answer on `<bus>.ans.<home>.*` included.
+     - The bridges stop carrying in both directions.
+     - A host learns it as a home not granted, with the halt as the reason, the
+       way `bus_info` names a home not granted today. The reason is a notice,
+       never an instruction.
+     - Ending a connection at once is not part of a halt; that is the brake's
+       open point (RISK-28).
+     - **Who lifts it:** an administrator's halt only an administrator; an
+       owner's halt its owner or an administrator. So an owner cannot override
+       an emergency stop, and the administrator can still free a home whose
+       owner is gone.
+   - **Give an orphaned home a new owner.**
+     - A home is orphaned when the login service itself finds that the owner's
+       identity is gone: Keycloak no longer knows the `sub`, or the person was
+       recorded as gone when they left. An administrator's word does not make a
+       home orphaned.
+     - For a home whose owner still exists the administrator changes no owner;
+       the owner hands it over (point 3).
+     - The new owner gets point 3's rights and no other. The home's members are
+       told, and keep or leave their membership as before.
+   - **What stays the administrator's as today:** making a home for another
+     person (then that person is its owner, with point 3's rights), switching
+     `public`, binding a bridge, the one-time import, and reading every home
+     (RT-6.40 steps 3, 4 and 6).
+   - **The halt and the retirement are refusing and delivering** (ADR-020
+     point 4). An agent still works at its host while its home is halted, and the
+     host's own terminal stays (ADR-022). That a halt also stops a person's
+     refusals and removals from arriving through the home is the withheld
+     revocation that ADR-020 point 4 makes a security case: ADR-022 bounds it by
+     the life of what was granted and by the host's own terminal.
+
+6. **What stays a known deviation, and until when.** The administrator's acts
+   that touch trust, named so that nothing in this design widens them:
+   - **The account index** (RT-6.40 step 9) and **confirming a password
+     account's claim** (step 7): each makes a name in a host's trust list stand
+     for another identity. They stay deviations until Design 4b, where trust
+     rests on a key the host pins.
+   - **The plan B switches** (`putChannel`'s `planb`): switching piece 4, "only
+     the login service says who is trusted", and the bridge's permission
+     prompts. Their closing, the switch only with the owner's host's consent,
+     is the input record's build task 6, which ADR-020 names and the goal does
+     not plan yet. A home a person makes takes the installation's set and
+     changes nothing.
+   - **Changing the owner of a home whose owner exists**, which `putChannel`
+     allows today, ends with this design's build. It was never a trust path,
+     since a home's owner has none (point 1).
+
+7. **The console's admin page** offers only point 5's three acts, making a
+   home and binding a bridge. The account index, the claims and the plan B
+   switches stay on the login service's command line and get no page, as the
+   input record's third answer to its question 4 proposes. A console taken over
+   (RISK-12) then holds the administrator's room acts for every administrator
+   logged in, and none of the deviations.
+
+**What the build and Design 4c take from this (named, not designed):**
+
+- **Design 4c, the log:** every act of points 3 and 5, every act of point 6,
+  and every refusal of one. Each line says who, what, which home, and the
+  revision before and after.
+- **Design 4c, four eyes:**
+  - giving an orphaned home a new owner, retiring another person's home, and
+    every act of point 6 need a second administrator's consent;
+  - halting needs none, since an emergency stop has to be fast, but it is
+    logged and its members are told;
+  - an installation with one administrator gets the input record's
+    exception: a waiting period, with the home's owner and members notified.
+- **Design 4c, the bridge's state per home** in the console: bound, waiting on
+  a clash, halted, retired.
+- **The build:**
+  - issue #318 first;
+  - the login service's routes for a person's own homes, the halt, the
+    retirement, the handover, and the orphan check;
+  - `putChannel` narrowed: no owner change for a home whose owner exists, no
+    plan B switches in a person's call;
+  - the console's pages;
+  - the bridge's side of point 4;
+  - a test per right, as ADR-020 asks: with a home owner's rights in hand, try
+    to make another owner's agent take a task or an approval, and fail.
+- **Where retention ends:** the messages of a retired home, and the record of a
+  person who left. Logs of people's approvals are fit to watch how people
+  behave, so they are a matter for co-determination (the input record's
+  section 7.4).
+
+**What Designs 4b and 4c take from this:**
+
+- **Design 4b, trusted people by invitation:**
+  - an invitation that names homes names them by a name never given twice
+    (point 5);
+  - a home's owner is not the inviting owner: an invitation comes from the
+    agent's owner (ADR-022 point 6), and a handover or a new owner of a home
+    carries none;
+  - closing point 6's first two deviations;
+  - a person who leaves: who removes their key from the hosts that pinned it.
+    A home only becomes orphaned here.
+- **Design 4c, the ask mode and the mandate in the console:**
+  - both stay settings of each host's own trusted humans, never of a home's
+    owner (point 1);
+  - the log and four eyes above.
+
+**Alternatives:**
+
+- **Homes stay the administrator's alone.** Rejected: the owner wants a person
+  to make a home without an operator (issue #318, 2026-11-28), and a home gives
+  no trust (point 1).
+- **A namespace per person** (`<anchor>-<name>`). Not proposed: names would show
+  their owner, but a person picks the anchor's spelling as little as the name,
+  and the console already shows the owner beside the name. A later option if
+  look-alike names prove a problem.
+- **Deleting a home and freeing its name.** Rejected: a new home of that name
+  would get posts and agents meant for the old one, and an invitation or a
+  session key that named it.
+- **An administrator may set any owner, as today.** Rejected: it would let an
+  administrator take a living person's room, and with it who reads there. It
+  is no trust path, but neither is it administering a room for its owner.
+- **An admin page with today's rights** (the input record's second answer to
+  question 4). Rejected: one click would rebind a trusted name, and a console
+  taken over would inherit it.
+- **Halting single agents from the console.** Not proposed: the brake already
+  refuses an identity's credentials (RISK-28), it is the operator's file, and
+  stopping a running agent is no right of the bus (the input record's section
+  7.2).
+
+**Consequences:**
+
+- **A new home needs no operator,** once issue #318 is built: one call by its
+  owner, the bridge's side included.
+- **The administrator loses one right:** changing the owner of a home whose
+  owner exists. In exchange the administrator gains the halt, the retirement and
+  the orphan's new owner, and none of the three touches trust.
+- **The directory's record of a home grows** by a halt and a retired mark.
+  Only one login service runs (Section 7), so no older one reads them; the
+  bridge and the console learn them.
+- **A name is held for good** once its home is retired. A typo costs a name.
+- **A console taken over** (RISK-12) can now make homes and change their
+  members in a logged-in person's name, and halt or retire homes as a
+  logged-in administrator. That is who reads and who is cut off, never whose
+  word an agent takes. The register gets that risk with the build, not before.
+- **The account index and the plan B switches stay deviations** (point 6), and
+  ADR-020's table keeps its administrator row as "yes" until Designs 4b and the
+  build task 6 close them.
