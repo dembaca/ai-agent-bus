@@ -32,6 +32,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Decided 2026-12-07 by the owner (go on #673), built for 0.113.0 | #673, #356 |
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Proposed 2026-12-08; the rule itself decided as binding by the owner on 2026-12-06; nothing built | no-remote-control |
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Proposed 2026-12-08; nothing built | no-remote-control |
+| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Proposed 2026-12-08; nothing built | no-remote-control |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -9179,7 +9180,8 @@ anchors stay and have to be named, not denied.
     and privileged tools): the unit by which an approval needs a person's own
     key and by which an owner's rules spare asks (ADR-021, proposed).
   - Design 3, approvals and invitations signed by a key the person holds (a
-    passkey that certifies a session key; the experiment in the input record):
+    passkey that certifies a session key; the experiment in the input record;
+    ADR-022, proposed):
     takes vouching for a person's word away from the bridge, NATS and the
     chat, and, with Design 4b, where the host pins the person's key, from the
     login service and Keycloak too (a key the login service certified would
@@ -9233,8 +9235,9 @@ measure of 2026-12-06 (the input record's
 three classes is the record's own proposal ("ein Vorschlag des Verfassers und
 noch gemeinsam anzusehen"), and it waits for the owner's confirmation: the ask
 of 2026-12-08 confirmed the order of the designs, not the cut. The owner
-accepting this ADR confirms it. The classes are measured on the asks of nine
-days
+accepting this ADR confirms it. The owner has since confirmed the cut (bus
+ask n1:ai-agent-bus-dev:12141, 2026-12-08). The classes are measured on the
+asks of nine days
 ([the count](../proposals/no-remote-control/ask-count.md)). Placed here as an
 ADR, not in the proposals folder: it decides a rule that RT-6.11, RT-6.13,
 RT-6.25 and RT-6.26 will follow and that two later designs build on, while the
@@ -9404,3 +9407,227 @@ count beside it is data, so it stays in the input record's folder.
 - **Two refusals in 263 asks** say that more keys do not make approvals more
   attentive. The asks fall only with standing rules for `effect`, the class
   that is half of them.
+
+## ADR-022: Approvals and invitations signed by a key the person holds
+
+**Status:** Proposed 2026-12-08; Design 3 of the goal *no-remote-control*
+(ADR-020), built on the classes of ADR-021, whose cut the owner confirmed (bus
+ask n1:ai-agent-bus-dev:12141). Nothing built. It starts from the input
+record's section 7.4, rank 3, and its "middle way", which the owner called
+acceptable on 2026-12-06, and from the experiment beside it
+([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
+It designs what is signed and what the host checks. How a person's key reaches
+the host is Design 4b's.
+
+**Context:**
+
+- **Today a host takes a person's word by who may publish it.**
+  - A person's post or reaction comes from the bridge, and a console answer
+    from the person's console login, both as plain JSON (Section 8.2).
+  - Whoever runs the bridge, NATS, the chat, the login service or Keycloak can
+    therefore approve as any trusted person: the "yes" rows of ADR-020's table.
+- **A signature by a key only the person holds** moves the vouching from those
+  services to the host, which checks it against a key it pinned.
+- **The owner's limit is that the bus must not need constant attention.** The
+  count beside ADR-021 shows about 28 asks a day, all to one person: 14 of
+  class `effect` and 3 of class `host`.
+  - A passkey gesture per approval would cost about 17 gestures a day, each with
+    a system dialog.
+  - The middle way costs one gesture a day for a session key, then a click for
+    `effect`, and a fresh gesture only for `host`.
+- **The input record's reviewers set three limits** (section 7.9):
+  - binding a wording to a signature works only as an own build;
+  - what is shown is not what is signed;
+  - "one click" is not true of a passkey.
+
+**Decision:**
+
+1. **Two keys, as in the experiment.**
+   - **The person's passkey** (WebAuthn, user verification required), bound to
+     the console's web origin.
+   - **A session key** (ECDSA P-256, made in the browser by WebCrypto as not
+     extractable, kept in the browser's storage until it expires). Once a day
+     the passkey certifies it with one gesture.
+   - Algorithms the host accepts: ES256 and EdDSA for the passkey (RS256 where
+     an authenticator offers nothing else), P-256 for the session key.
+
+2. **What each class takes** (ADR-021 point 4):
+
+   | Class | Signed with | The person's step |
+   |-------|-------------|-------------------|
+   | `approach` | Nothing: it approves no action | A reply or a reaction, as today |
+   | `effect` | The session key | A click, while the session key holds |
+   | `host` | The passkey itself, over this one approval, with user verification | A fresh gesture with the system's dialog |
+
+   - **No and remarks are not signed.** Only an answer that approves needs a
+     signature. A "no" withholds, and a forged "no" is a refusal, which
+     ADR-020 point 4 allows.
+
+3. **What is signed.** Every signed object is encoded canonically, with the
+   rules of the ask card v2 (`natsbus.ask_card_bytes_v2`): sorted keys, no
+   spaces, UTF-8, and texts normalised as the card normalises them. One
+   implementation exists per language, with shared test vectors. A passkey
+   signs the SHA-256 of these bytes as its WebAuthn challenge; the session key
+   signs the bytes themselves.
+   - **The approval:**
+     - `v` and `kind: "approval"`;
+     - `ask`, the ask's id (`n1:<home>:<seq>`), and `agent`, the asking
+       session's NATS name;
+     - `card`, the ask card's v2 digest, which ties the approval to the wording
+       the asking server wrote;
+     - `class`, `action`, `object` and `scope`, the typed action of ADR-021
+       point 3, as the ask carries it;
+     - `answer`, the chosen answer;
+     - `signer`, the person's anchor, and `key`, the id of the passkey or
+       session key that signs;
+     - `exp`, at most 10 minutes after signing, and `nonce`, 16 random bytes.
+   - **The session key's certificate:**
+     - `kind: "session-key"`;
+     - the public key, `signer`, `iat`, and `exp`, at most 8 hours later;
+     - `classes: ["effect"]`, never `host`;
+     - `homes`, the homes it may approve in;
+     - `nonce`.
+   - **The envelope.** A signed approval travels in the console answer
+     (`<bus>.ans.<home>.<anchor>`, RT-6.11 step 8) as one more field beside
+     `ask`, `choice` and `card`. It carries the approval and either the
+     passkey's assertion or the session key's signature together with its
+     certificate and that certificate's assertion. Nothing in it relies on the
+     carrier: the bridge, NATS or the console may carry it, and none of them
+     can change it unseen.
+
+4. **What the host pins and checks.** It is the asking agent's own server,
+   never a central service.
+   - **It pins, per trusted person:**
+     - the passkey's public key or keys, one per device;
+     - the console's origin and the WebAuthn relying party id;
+     - the longest session key's life it accepts (8 hours by default).
+
+     They lie where the agent cannot write (the input record's section 7.4).
+     How they get there is Design 4b's.
+   - **It checks an approval, in this order:**
+     1. the format, and the ask: open, its own, its `card` and typed action
+        equal to the approval's;
+     2. `exp` against its own clock (a minute's skew allowed), and that the
+        nonce is unused;
+     3. `signer` is a pinned person who may answer this class (ADR-021 point
+        4);
+     4. for `host`: the passkey's assertion over this approval, with the
+        origin, the relying party, presence and user verification;
+     5. for `effect`: the certificate's assertion (likewise), the
+        certificate's life within the pinned limit, `effect` among its
+        classes, the home among its homes, and the session key's signature
+        over the approval.
+   - **One approval approves one ask once.** The used nonces are kept on disk
+     until their `exp`, and the ask closes with its first approval.
+   - **The signature counter is not relied on:** synced passkeys report none.
+
+5. **Invitations** (the signed objects only; the flow and the pinning are
+   Design 4b's):
+   - **The invitation:** the inviting owner signs, with a fresh gesture, since
+     it changes trust (`host`, action `trust`). It names:
+     - the agents or homes it covers;
+     - the classes the invitee may answer;
+     - a term, `exp`, and `nonce`.
+   - **The acceptance:** the invitee signs, with a fresh gesture of their own
+     passkey, the invitation's digest together with the public key they
+     accept with.
+   - **The confirmation** pins that key at the host. It is the owner's step
+     there, Design 4b's.
+   - **The removal:** the owner signs it like an invitation. The host acts on
+     it at once, and from the host's own terminal too.
+
+**Where the experiment falls short** (it says so itself in its README):
+
+- **The key comes to the host through the page's server.** In truth it must be
+  a step at the host (Design 4b).
+- **It knows one person and one device:** no lost key, no synced passkeys.
+- **Its encoding is JavaScript's own,** with sorted keys and nothing
+  normalised. Here it is the card's rules, with test vectors.
+- **The session key dies with the tab.** Here it lives in the browser's
+  storage until it expires, which lets a script of the same page use it all
+  that time (the limit below).
+- **Its approval binds no card digest, no signer and no key id.** Its
+  certificate names no homes, and its classes are its own three, not
+  ADR-021's.
+- **The used nonces live in memory.** Here they are kept until they expire,
+  across restarts.
+- **It was not tried with a real passkey.** Its 18 checks use a stand-in.
+- **It shows what this design keeps as a limit:** the page shows one thing and
+  has another signed, and the host accepts it.
+
+**Its limits, said plainly:**
+
+- **The login service and Keycloak.** This design takes vouching from the
+  bridge, NATS and the chat. It takes it from the login service and Keycloak
+  only with Design 4b, where the host pins the person's key at a step of its
+  own. A key that came through them, or that the login service certified,
+  would leave them the voucher (ADR-020's consequences, the input record's
+  section 7.5).
+- **The console stays an anchor while it serves the page that signs**
+  (ADR-020 point 5).
+  - Its script holds the session key's use for up to 8 hours. It can have the
+    person sign one thing while showing another, and it can sign `effect`
+    approvals in the person's name while the key lasts.
+  - The passkey is bound to its origin, so a change of its domain makes every
+    pinned key worthless.
+  - Against that, the host offers its own terminal for `host` asks, the one
+    path no central service serves, and keeps the session key's life short.
+- **Withheld revocations.** Every path that takes something away runs through
+  services that can hold it back: a person's removal, a lost device's key, a
+  standing rule's end, a session key given up early.
+  - The design bounds what that costs by the life of what was granted: 8 hours
+    for a session key, the term of an invitation or a rule.
+  - It offers the host's own terminal for a removal.
+  - A revocation a central service holds back is a security case (ADR-020
+    point 4).
+  - A list of revoked session keys is not proposed: a host could not tell a
+    list held back from an empty one.
+- **Synced passkeys** bring the sync service in as an anchor (ADR-020 point
+  5), and they reach at most the middle assurance level of NIST SP 800-63B-4.
+  A device-bound key for `host` is a later step.
+- **The model and the host itself** stay outside the rule (ADR-020 point 5).
+  The check runs in the plugin code the host's sessions share (RISK-37).
+
+**What the next designs take from this (named, not designed):**
+
+- **Design 4a, a person's own homes and the administrator's limits:** the
+  certificate's `homes`, and that an administrator's act signs nothing for a
+  person.
+- **Design 4b, trusted people by invitation:**
+  - the invitation, acceptance and removal objects;
+  - what the host pins and where;
+  - how a key reaches the host, which this design depends on for the login
+    service and Keycloak.
+- **Design 4c, the ask mode and the mandate in the console:**
+  - the standing rule as a signed record of the owner's own, checked like an
+    approval and bounded by its term;
+  - the log of administrators' acts.
+
+**Alternatives:**
+
+- **A gesture per approval in every class.** Rejected: about 17 system dialogs
+  a day in the count, the constant attention the owner rules out.
+- **Short-lived certificates from the login service** instead of the person's
+  own keys. Rejected in the input record's section 7.5: the login service
+  would stay the place everyone trusts.
+- **WebAuthn's transaction extensions,** which would show the signed text in
+  the authenticator's own dialog. Not available: browsers dropped them in
+  2020, and the secure payment confirmation exists only for payments.
+- **A phone app with a display of its own,** the one remedy against "shown is
+  not signed". Later: it is a product of its own.
+
+**Consequences:**
+
+- **A host on this design stops taking approvals by publish right alone.**
+  - For `effect` and `host`, an approval without a valid signature approves
+    nothing once the host has pinned the person's key.
+  - Before that, today's rules hold, as a known deviation of ADR-020.
+  - A host that pins no key stays as it is today.
+- **Answers in the chat become answers of the `approach` class only,** and "no"
+  answers. An `effect` or `host` approval needs the console page or the host's
+  own terminal.
+- **The console answer grows a field and becomes the one carrier of
+  approvals.** The bridge may carry it too: it can drop the answer, never
+  forge it.
+- **Cost:** one gesture a day, a click per `effect` approval, a gesture per
+  `host` approval, and the console's address pinned on every host.
