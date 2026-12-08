@@ -9331,7 +9331,7 @@ count beside it is data, so it stays in the input record's folder.
 4. **Who answers, and with what proof.** Each row has two columns:
    - **Today** is what the code does. Where it falls short in who may answer
      (any trusted human for `host`), that is a gap to this design's target: the
-     owner's own choice, which ADR-020 point 4 leaves him. Where it falls short
+     owner's own choice, which ADR-020 point 4 leaves to the owner. Where it falls short
      in the proof (a chat answer, a console answer), it is a known deviation of
      ADR-020.
    - **Target** is what the next designs build.
