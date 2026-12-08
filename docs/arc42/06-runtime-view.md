@@ -2011,7 +2011,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     answers from the session's own reading (steps 6 and 8) what the start page
     shows, so the browser counts nothing over the presence cards: per group the
     agents' names (the rows are drawn from the fleet stream's cards), the state
-    counts by status group (`waiting`, `working`/`bus`, `listening`/`online`,
+    counts by status group (`waiting`, `working`, `listening`/`online`/`bus`,
     `idle`/`away`/`silent`, `offline`, else `other`; a card's state word as
     ADR-015 point 5 orders it: `offline`, then `waiting` while one of the agent's
     asks of step 6 no trusted human answered yet, then the state word its presence

@@ -792,10 +792,11 @@ def _ask_record(at: float, seq: int, answered: bool = False) -> tuple[str, bytes
 
 
 @pytest.mark.parametrize(("stated", "shown"), [
-    ("working", "working"), ("bus", "working"), ("listening", "listening"), ("idle", "idle"),
+    ("working", "working"), ("bus", "bus"), ("listening", "listening"), ("idle", "idle"),
 ])
 def test_the_card_shows_the_state_word_the_presence_states(stated: str, shown: str) -> None:
-    """Since 0.105.0 a presence states its state word; `bus` is work and shows as `working`."""
+    """Since 0.105.0 a presence states its state word; `bus` is its own word, "on the bus"
+    (a server in no turn, e.g. under OpenCode's background service), never `working`."""
     f = Fleet()
     feed(f, _stated(stated))
     assert f.state_of(AGENT_A) == shown

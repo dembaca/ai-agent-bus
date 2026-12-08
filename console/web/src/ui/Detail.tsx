@@ -4,7 +4,7 @@ import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from
 import { clock, since } from "../clock"
 import {
   NO_AGENT_ROW, NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
-  rowTokensToday, stateClass, tokenCount,
+  rowTokensToday, stateClass, stateText, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
@@ -55,7 +55,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
           <h1 className="mono" title={card ? nameTitle(card) : named?.id}>{title}</h1>
           <NameSub name={named} />
           {named?.shared && <SharedMark />}
-          {card && <span className={`pill pill--${stateClass(card.state)}`}>{card.state}</span>}
+          {card && <span className={`pill pill--${stateClass(card.state)}`}>{stateText(card.state)}</span>}
           {card?.crown && (
             <span className="pill pill--bus pill--plain detail__crown">
               <CrownIcon size={12} /> coordinator of {card.home}

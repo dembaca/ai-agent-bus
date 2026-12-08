@@ -880,13 +880,14 @@ def test_groups_sum_tokens_only_of_what_the_operator_may_see() -> None:
 
 def test_groups_by_status_use_the_status_groups_and_never_guess_an_unknown_state() -> None:
     from console_server import groups
-    assert groups.status_of("bus") == "working" and groups.status_of("away") == "idle"
+    # `bus`, on the bus and in no turn (an OpenCode background service's servers), is not work
+    assert groups.status_of("bus") == "listening" and groups.status_of("away") == "idle"
     assert groups.status_of("dreaming") == "other"
     # the card's own words (Fleet.state_of): waiting first, then the precedence's order
     assert groups.status_of("waiting") == "waiting" and groups.status_of("online") == "listening"
     assert groups.STATUS_ORDER[:2] == ("waiting", "working")
     cards = [{"state": s} for s in ("waiting", "working", "bus", "idle", "offline")]
-    assert groups._counts(cards) == {"waiting": 1, "working": 2, "listening": 0, "idle": 1,
+    assert groups._counts(cards) == {"waiting": 1, "working": 1, "listening": 1, "idle": 1,
                                      "offline": 1, "other": 0}
 
 def test_the_hourly_buckets_change_no_report_and_old_lines_have_none(monkeypatch) -> None:

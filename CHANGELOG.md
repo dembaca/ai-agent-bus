@@ -3,6 +3,18 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Changed
+
+- **The console shows the state `bus` as "on the bus", not "working"** (ADR-015 point 5, RT-6.43
+  step 11). An MCP server that renews its presence while its session is in no turn states `bus`,
+  also one that never ran a turn. The console showed it as working, so the servers that OpenCode
+  2.x's background service (`opencode serve --service`) keeps alive after its window closed looked
+  busy. The card, the detail and the graph now say "on the bus", and `/v1/groups` counts it with
+  listening: reachable, not working. `adapters/opencode.md` says how to find that service's
+  servers and end them.
+
 ## 0.113.0
 
 Needs: hosts on 0.111.0 or newer first, or each person logs in again.

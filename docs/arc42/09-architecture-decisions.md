@@ -5767,8 +5767,10 @@ The console is the operators' view of the bus itself.
    owner's observation of 2026-12-04 the console shows it
    (`Fleet.state_of`), the first that holds: `offline` (a `bye`, or no
    presence fresher than 90 s); `waiting` while the agent's ask record
-   (RT-6.43 step 6) holds an ask no trusted human answered yet; `working`
-   for `working` or `bus`; `listening`; `idle`; else the presence's own
+   (RT-6.43 step 6) holds an ask no trusted human answered yet; `working`;
+   `listening`; `bus`, shown as "on the bus" (reachable and in no turn, also a
+   server that never ran one, as under OpenCode's background service,
+   2026-12-08); `idle`; else the presence's own
    `online` (or `away`) from a host before 0.105.0, which states no word:
    nothing is guessed. The list, its state bar and its groups follow that
    order, offline last. The state word is the agent's own claim, display
@@ -5803,7 +5805,7 @@ The console is the operators' view of the bus itself.
    branch, task, harness, model or PR; while it is active the groups with
    hits show unfolded without touching the remembered folds, and clearing
    it brings them back. The status groups are
-   working (`working`, `bus`), listening (`listening`, `online`), idle
+   working (`working`), listening (`listening`, `online`, `bus`), idle
    (`idle`, `away`, `silent`), offline, and other: a state the console does
    not know is never guessed into a group. **The server counts**
    (`GET /v1/groups`, point 10): the state counts, the reachable agents, the

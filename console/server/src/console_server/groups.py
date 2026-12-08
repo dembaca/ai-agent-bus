@@ -19,12 +19,13 @@ SCOPES = ("mine", "trusting", "everyone")
 
 # The state words by status group (the card's word is Fleet.state_of's, ADR-015 point 5):
 # `waiting` an agent with an ask no human answered yet; an MCP server before 0.105.0
-# states no word, so its card says the presence's online/away; `bus` and `silent` are
-# words of the Mattermost status text, kept so an older word still lands in its group.
+# states no word, so its card says the presence's online/away; `bus`, on the bus and in no
+# turn, is reachable but not working, so it counts with listening; `silent` is a word of the
+# Mattermost status text, kept so an older word still lands in its group.
 STATUS_GROUPS: dict[str, tuple[str, ...]] = {
     "waiting": ("waiting",),
-    "working": ("working", "bus"),
-    "listening": ("listening", "online"),
+    "working": ("working",),
+    "listening": ("listening", "online", "bus"),
     "idle": ("idle", "away", "silent"),
     "offline": ("offline",),
 }
