@@ -9229,8 +9229,12 @@ anchors stay and have to be named, not denied.
 (ADR-020, its consequences), in the order the owner confirmed (bus ask
 n1:ai-agent-bus-dev:12105). Nothing built. The classes follow the owner's
 measure of 2026-12-06 (the input record's
-[section 7.4](../proposals/no-remote-control/zentrale-rechte.md)); they are
-measured on the asks of nine days
+[section 7.4](../proposals/no-remote-control/zentrale-rechte.md)). The cut into
+three classes is the record's own proposal ("ein Vorschlag des Verfassers und
+noch gemeinsam anzusehen"), and it waits for the owner's confirmation: the ask
+of 2026-12-08 confirmed the order of the designs, not the cut. The owner
+accepting this ADR confirms it. The classes are measured on the asks of nine
+days
 ([the count](../proposals/no-remote-control/ask-count.md)). Placed here as an
 ADR, not in the proposals folder: it decides a rule that RT-6.11, RT-6.13,
 RT-6.25 and RT-6.26 will follow and that two later designs build on, while the
@@ -9273,10 +9277,28 @@ count beside it is data, so it stays in the input record's folder.
 
 2. **The asking agent's own server sets the class, never a central service.**
    The agent declares it; the server lifts it by the words of a higher class,
-   as the floor lifts a question today, and never lowers it. A permission
-   prompt is `host` by its nature. A reader (the console, the bridge, another
-   agent) shows the class it is given and treats one it does not know as
-   `host`.
+   as the floor lifts a question today, and never lowers it.
+   - **The lift into `host` is narrow.** Under the target, a lift into `host`
+     costs a fresh gesture and leaves fewer people who may answer, so only
+     unambiguous forms lift into it: sandbox, secret, token, credential, log
+     in, install, permission rule. Words that turn up in ordinary asks ("key",
+     "trust", "settings", as in "the release keys" or "a key question") lift
+     nothing on their own; the agent's declared class and action decide there.
+   - **A lift carries its action.** The word that lifted names the action (the
+     floor's "merge" is the action `merge`, "install" is `install`). The
+     object and scope stay the agent's.
+   - **A permission prompt is classed by its tool and input.** A prompt for a
+     tool the owner listed at the host as a write outside (a comment in an
+     issue tracker, say) is `effect`. Every other prompt is `host`: a shell
+     command, a write outside the workspace, a tool not on the list. The
+     relay log of the count shows why the list matters: 10 prompts in one
+     afternoon, all for one tool that writes a comment.
+   - **Readers.** A reader (the console, the bridge, another agent) shows the
+     class it is given. A class it does not know counts as `host`. An ask
+     without the field, which is every ask from today's servers, is shown as
+     unclassed and keeps today's rules, question or approval (RT-6.25). Calling
+     it `host` would change nothing at the asking server, which checks no class
+     today, and would only mislabel every old ask.
 
 3. **An ask carries its class and a typed action**, beside its free text: the
    input record's reviewers found that what a person approves must be the
@@ -9284,10 +9306,21 @@ count beside it is data, so it stays in the input record's folder.
 
    - `class`;
    - `action`, a word from the class's closed list:
-     - for `host`: `tool`, `sandbox`, `secret`, `install`, `trust`, `settings`;
+     - for `host`: `tool` (a harness's tool call), `run` (code started on the
+       host outside a harness's tool call), `sandbox`, `secret`, `login` (a
+       login, or a token's rights), `install` (with an update or a version
+       pin), `trust` (who the agent trusts or who approves, a mandate, the ask
+       mode, release keys), `permission` (a harness's permission rule),
+       `settings`;
      - for `effect`: `merge`, `tag`, `release`, `publish`, `deploy`, `push`,
-       `delete`, `write`, `spend`, `run`;
+       `delete`, `write`, `spend`, `run` (a costly run elsewhere, such as CI);
      - `approach` has none;
+     - signing and pushing a tag is `effect`, since it publishes a version of
+       the project. What a host then takes is decided by the release keys and
+       the pin a host trusts, so those are `host`;
+     - the asking server refuses an action that is not on its class's list,
+       and names the list. A reader that meets a word it does not know treats
+       the ask as `host`;
    - `object`, what it acts on: a repository with its PR, branch, tag or
      commit; a package with its version; a host path; a recipient;
    - `scope`, how far it reaches: one PR, a version, until when.
@@ -9296,15 +9329,18 @@ count beside it is data, so it stays in the input record's folder.
    an action follows from the answer, the agent asks for it in its own class.
 
 4. **Who answers, and with what proof.** Each row has two columns:
-   - **Today** is what the code does. Where it falls short of the target, it is
-     a known deviation of ADR-020.
+   - **Today** is what the code does. Where it falls short in who may answer
+     (any trusted human for `host`), that is a gap to this design's target: the
+     owner's own choice, which ADR-020 point 4 leaves him. Where it falls short
+     in the proof (a chat answer, a console answer), it is a known deviation of
+     ADR-020.
    - **Target** is what the next designs build.
 
    | Class | Who may answer | Proof, today | Proof, target |
    |-------|----------------|--------------|---------------|
    | `approach` | A trusted human of the asking session; in ask mode `coordinator` the home's 👑 advises first (RT-6.25) | A reply or a reaction, in the chat or the console | The same: no signature, since it approves no action. A mandate (ADR-006) gives tasks of this class, never approvals |
-   | `effect` | A trusted human of the asking session who approves (RT-6.42) | A reply or a reaction, in the chat or the console | Signed by the person's session key, a click after the day's passkey gesture (Design 3); or covered by a standing rule of the owner's, within its action, object, scope and term |
-   | `host` | The session's responsible human (the agent's owner), or a person the owner named for this class at the host itself, never centrally. Today any trusted human of the session who approves, and for a permission prompt the responsible human (RT-6.13) | A reply, a reaction or a permission verdict, in the chat, the console or the terminal | A fresh gesture of the person's own key for this one approval (Design 3), or the host's own terminal. Never a standing rule, a mandate, the 👑, or a chat answer alone |
+   | `effect` | A trusted human of the asking session who approves (RT-6.42) | A reply or a reaction, in the chat or the console | Signed by the person's session key, a click after the day's passkey gesture (Design 3); or covered by a standing rule of the owner's: a record of the owner's own, within its action, object, scope and term. Not a mandate, which gives the 👑 tasks and never approvals (RT-6.26, ADR-001) |
+   | `host` | The session's responsible human (the agent's owner), or a person the owner named for this class at the host itself, never centrally. Today any trusted human of the session who approves, and for a permission prompt the responsible human (RT-6.13) | A reply, a reaction or a permission verdict, in the chat, the console or the terminal | A fresh gesture of the person's own key for this one approval (Design 3), or the host's own terminal. Never a standing rule, a mandate, the 👑, or a chat answer alone. The console stays an anchor for it while it serves the page that signs (ADR-020 point 5); the terminal is the one path no central service serves |
 
 5. **Counted, not guessed.** The asking server counts its asks per class, and
    how each was answered, as part of its statistics (RT-6.9). So the number of
@@ -9326,16 +9362,18 @@ count beside it is data, so it stays in the input record's folder.
     count, the release branch's merges after a review ok, the standing go the
     owner gives by hand today);
   - no profile covers `host`.
-- **Design 4c, the ask mode and the mandate in the console:** the standing rule
-  is a mandate that grows a class, an action list, a scope and a term. Its
-  setter is the owner's own key, not the bridge.
+- **Design 4c, the ask mode and the mandate in the console:** the form of the
+  standing rule. It is a record of the owner's own, set by the owner's key and
+  not by the bridge, with a class, an action list, a scope and a term. It is
+  not a mandate: a mandate gives the 👑 tasks, and an `effect` rule held by the
+  crown would let it approve by proxy, against RT-6.25 and ADR-001.
 
 **Alternatives:**
 
 - **Classes by reversibility and reach**, the concept paper's section 3.4 (not
-  in this repository). Rejected: the owner chose to cut by the protection of
-  the host and privileged tools. Reversibility shows in a standing rule's scope
-  instead.
+  in this repository). Not proposed: the owner's measure cuts by the
+  protection of the host and privileged tools. Reversibility shows in a
+  standing rule's scope instead.
 - **The two kinds of today, question and approval.** Rejected: they cannot say
   where a person's own key is needed. In the count they put a merge and a
   sandbox grant in one class, and 16 host asks are approvals only because the
@@ -9347,9 +9385,12 @@ count beside it is data, so it stays in the input record's folder.
 **Consequences:**
 
 - **The floor becomes two word lists**, `host` and `effect`. The `host` list is
-  new (sandbox, secret, token, key, login, trust, permission, settings), and
-  `install` moves into it. The count lists the forms the floor misses today: a
-  German verb ("mergen"), "open one GitHub issue", "file the report".
+  new and narrow (point 2), and `install` moves into it. The count lists the
+  forms the floor misses today: a German verb ("mergen"), "open one GitHub
+  issue", "file the report", "carry out the switch-on".
+- **Over-lifting costs something under the target:** a lift into `effect` costs
+  a click, and a lift into `host` costs a gesture and narrows who may answer.
+  Today a lift only makes a question an approval.
 - **An ask and its card gain fields** (`class`, `action`, `object`, `scope`).
   An older reader ignores them; the console shows them.
 - **Classifying by words stays a heuristic** that only lifts. What a person

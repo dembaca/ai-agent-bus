@@ -60,7 +60,7 @@ What the asks were about:
   - priority or order, 5;
   - other, 8.
 - **Host:**
-  - a harness permission prompt passed on, 4;
+  - a harness permission prompt passed on, 4 (see below);
   - a sandbox grant, 3;
   - credentials, 3;
   - release keys, 3;
@@ -75,7 +75,10 @@ What the asks were about:
 direct message. The one relay log on the counting host holds a single session's afternoon
 (2026-12-02): 10 prompts, all for one tool that writes a comment in an issue tracker, 2 of them
 answered from the bus and the rest in the terminal. The asks above include 6 where an agent passed
-on that its harness had refused an action and asked the person to allow it there.
+on that its harness had refused an action and asked the person to allow it there, or to do it
+themselves: 4 are counted as passed-on prompts, and the other 2 as a permission rule and a token's
+rights. All 6 are `host`, though most of the refused actions were merges or pushes. That is why
+ADR-021 classes a prompt by its tool and input, not as `host` by its nature.
 
 ## Against today's rule
 
@@ -84,7 +87,8 @@ on that its harness had refused an action and asked the person to allow it there
 
 - **26 asks of the approach class** name an action word: the question is about a release, a tag or a
   merge without approving one ("hold the tag until the fix is in", "mark the release goal done").
-  The rule lifts them to approvals. That is harmless, since it errs towards the person.
+  The rule lifts them to approvals. Today that costs the person nothing more than an approval
+  would; under ADR-021's target, a lift costs a click or a gesture, so the lists must stay narrow.
 - **16 asks of the host class name no word of the rule:** a sandbox grant, whether a key is in a
   container, approving a login. Today these are approvals only because the agent declared them so.
   The rule knows no host words; the one it has, "install", hit only a question about a name.
@@ -97,7 +101,8 @@ on that its harness had refused an action and asked the person to allow it there
   such as a release branch's PRs after a review ok (the standing go the owner already gives by hand),
   would spare most of them.
 - **Approach is two fifths.** Most of these are decisions of content, which no signature makes safer
-  and which the owner answers with a click.
+  and which the owner answers with a click. The 15 asks to start a session count here too: they ask
+  the person to start or wake one, and the agent itself starts nothing.
 - **Host is one tenth, about three a day.** That is the class where the owner's measure asks for a
   fresh gesture of the person's own key, and it is rare enough to bear one.
 - **Almost nothing is refused.** An approval that is nearly always yes is the habit the input
