@@ -35,6 +35,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Proposed 2026-12-08; nothing built | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner pins their own passkey at each host with a one-time code; the agent's owner signs an invitation, the person accepts with their own key and proves a code passed outside the bus without sending it, and the owner confirms at the host; on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor | Proposed 2026-12-08; nothing built | no-remote-control |
+| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks, the standing rule approves `effect` asks the owner's record covers, without a click; both, the ask mode and debug signed with a fresh gesture in the console and checked by each host against its pins; the bridge's state per home shown; a hash-chained log; four eyes for the orphan's owner, another's retirement and the account index | Proposed 2026-12-08; nothing built | no-remote-control |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -9200,7 +9201,7 @@ anchors stay and have to be named, not denied.
   - Design 4c, the ask mode and the mandate set in the console, the bridge's
     state per home, and an unchangeable log of what administrators do (the log
     half of the input record's build task 8): a mandate's setter no longer
-    comes from the bridge alone.
+    comes from the bridge alone (ADR-025, proposed).
 - **The code paths need designs beyond these:** a host that checks a
   version's signature against a chain of keys, with protection against a
   downgrade (RISK-33, RISK-42); the switch "only the login service says who is
@@ -9682,7 +9683,7 @@ the host is Design 4b's.
   - what the host pins and where;
   - how a key reaches the host, which this design depends on for the login
     service and Keycloak.
-- **Design 4c, the ask mode and the mandate in the console:**
+- **Design 4c, the ask mode and the mandate in the console** (ADR-025):
   - the standing rule as a signed record of the owner's own, checked like an
     approval and bounded by its term;
   - the log of administrators' acts.
@@ -10017,7 +10018,7 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
   - closing the first deviation of point 7;
   - a person who leaves: who removes their key from the hosts that pinned it.
     Here a home only becomes orphaned, by point 5's check.
-- **Design 4c, the ask mode and the mandate in the console:**
+- **Design 4c, the ask mode and the mandate in the console** (ADR-025):
   - both stay settings of each host's own trusted humans, never of a home's
     owner (point 1);
   - the mandate no longer depends on its home's bridge (point 6);
@@ -10434,7 +10435,7 @@ built.
 
 **What Design 4c and the build take from this (named, not designed):**
 
-- **Design 4c:**
+- **Design 4c** (ADR-025):
   - the standing rule and the mandate as records signed by the owner's key
     pinned under point 3, checked like approvals;
   - the console's view of each person's invitations, pending pins and terms,
@@ -10517,3 +10518,276 @@ built.
   and its provider becomes that host's anchor.
 - **A host without a sandbox** keeps its pins only as safe as its harness's
   prompt, and `bus_info` says so.
+
+## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
+
+**Status:** Proposed 2026-12-08; Design 4c, the last design of the goal
+*no-remote-control* (ADR-020, its consequences). Nothing built. It builds on the
+classes of ADR-021, the signed objects and checks of ADR-022, the homes and
+administrator's acts of ADR-023 and the pins of ADR-024. It separates two
+things the owner asked to keep apart (bus thread jcp7fp4f9p8p3g7rpod7ezqxty, n1:ai-agent-bus-dev:12250): the
+mandate, who may give an agent work, and the standing rule, what an agent may
+do without asking. It designs how both, the ask mode and the debug switch are
+set, the bridge's state per home in the console, and the log and four eyes the
+earlier designs hand to it. No code is designed here; the build tasks are
+named.
+
+**Context:**
+
+- **Today a home's records are the bridge's word.** A trusted human types
+  `/agent-mandate`, `/agent-ask-mode` or `/agent-debug` in Mattermost. The
+  bridge signs a record with its own key, naming the setter as it saw them,
+  and hosts check that key (`CB_RECORD_SIGNERS`, RT-6.25 step 8, RT-6.26 step
+  8, RT-6.31). So the bridge's operator, and whoever acts as a chat account,
+  sets a mandate or a mode in a trusted person's name: ADR-020's table, the
+  bridge's row.
+- **ADR-021 makes all of them class `host`, action `trust`:** a mandate, the
+  ask mode and the release keys decide whom an agent takes words from.
+- **The standing rule exists only as words.** The owner gives a go in text
+  ("merge the docs-only PRs of 4b and 4c after the 👑's review ok"), and each
+  merging agent still needs a 👍 on its own ask, since the server credits only
+  an answer to its own ask (RT-6.11). ADR-021 names the target: a record of the
+  owner's own, for class `effect`, with an action list, object, scope and term,
+  checked by the host like a signed approval (ADR-022). It is not a mandate:
+  a rule held by the 👑 would let the crown approve by proxy (RT-6.25, ADR-001).
+- **ADR-023 hands over** the mandate's dependence on its home's bridge (point
+  6), the log of administrators' acts, four eyes for the acts that change
+  another person's home or a name's identity (point 7), and the order of the
+  console's administrator page (point 8).
+- **ADR-024 hands over** the console's view of invitations and pins, and the
+  lockout of a person who leaves, with a notice to owners. What it leaves
+  open, the words of class `approach` through the account index (RISK-15),
+  four eyes can narrow but not close.
+
+**Decision:**
+
+1. **The mandate and the standing rule are two records.**
+
+   | | Mandate | Standing rule |
+   |---|---|---|
+   | What it decides | Who may give the agents of a home work: a `TASK` by the named 👑 counts as the setter's (`mandated`, RT-6.26) | What an agent may do without asking: an ask whose typed action it covers counts as approved |
+   | Class it grants | Tasks, `approach` words only. Never an approval | Approvals of class `effect` only. Never `host` |
+   | Who sets it | A person pinned on the host with class `host` for that home (ADR-021, ADR-024) | The agent's owner only, the host's responsible human |
+   | Held by | The holder of a named home's crown | Nobody: it is the owner's word, read by the host |
+   | Term | 7 days by default, at most 30 (RT-6.26 step 3) | 7 days by default, at most 30 |
+
+   - The two never stand in for each other: a mandated `TASK` "merge PR #12"
+     is a task to prepare the merge and ask for it (RT-6.26 step 7), and a
+     standing rule gives no one work.
+   - An agent that both has a mandated task and a rule covering its action
+     still goes through the ask (point 3): the rule answers it.
+
+2. **How a record is set and carried.**
+   - **Every record is a signed object** in ADR-022 point 3's encoding: kinds
+     `mandate`, `standing-rule`, `ask-mode`, `debug`, each with the home (by
+     name, never given twice, ADR-023 point 5) or, for a standing rule, the
+     agents or homes it covers, the setter's anchor and key id, `iat`, `exp`
+     (its term) and `nonce`. An `off` is a record of the same kind with
+     `state: "off"`.
+   - **Signed with a fresh gesture**, since each is class `host`, action
+     `trust` (`settings` for `debug`): the setter makes it on the console's
+     page for the home.
+   - **Carried** on a subject per home that only a person's console login
+     publishes on, as for answers (ADR-022 point 4), kept last per home, kind
+     and setter. The carrier can drop a record; it cannot change one unseen.
+   - **Checked by each host** against its own pins (ADR-024 point 1): the
+     signature, the setter pinned with class `host` whose scope covers that
+     home (for a rule: the host's responsible human), the time, and the newest
+     `iat` per home, kind and setter. That newest `iat` is kept on disk, so a
+     replayed older record never undoes an `off`.
+   - **Several setters:** of the records a host accepts for one home and kind,
+     the newest `iat` holds. A setter the host does not pin counts nothing
+     there; two hosts in one home can therefore read different mandates, as
+     today two sessions with different trusted humans can (RT-6.26 step 2).
+   - **On a pinned host only these records count.** The bridge's records of
+     the slash commands count nothing there. On a host without a pin the
+     bridge's records stay as today, a known deviation, until it pins
+     (ADR-024 point 9); the slash commands are removed once no supported host
+     reads them, with a `Needs:` line in that release.
+   - **The mandate leaves its bridge.** It no longer comes from the home's
+     bridge, so ADR-023 point 6's dependence ends. It still ends with its
+     home's halt or retirement, and when its setter leaves the home (ADR-023
+     point 6): those are refusals the login service's records carry.
+
+3. **What the standing rule covers, and how it answers an ask.**
+   - **Its fields:** the agents (by NATS name) or homes; a list of `effect`
+     actions (ADR-021 point 3: `merge`, `tag`, `push`, …); the objects (a
+     repository, with a base branch or a pattern of branches); the scope (a
+     limit the typed action states: one PR at a time, a count per day); the
+     term; and a text of conditions.
+   - **The host checks what it can:** the ask's class is `effect`, its
+     action is in the list, its object matches, its scope lies within the
+     rule's, the term holds, and the rule's count is not used up.
+   - **The conditions are text.** "After the 👑's review ok naming the head
+     and green CI" is shown with the rule and repeated in each ask it answers,
+     but the host does not verify it: a review is an agent's post, and the
+     agent itself reports CI. The rule is only as narrow as what the host
+     checks, so the console's page shows that line by line, and an owner who
+     needs a condition checked keeps the per-ask approval.
+   - **It answers the ask, it does not skip it.** The agent still calls
+     `ask_human` with its typed action. Its server finds the covering rule,
+     settles the ask as approved by it (`approved_by: rule <digest>`), and
+     posts that in the ask's thread as an `fyi`, so people see each use. The
+     ask counts in the statistics by class and by "answered by a rule"
+     (ADR-021 point 5). No human click is needed: that is the second click
+     the owner wants gone.
+   - **Withheld or ended.** An `off` acts at once on receipt; a withheld `off`
+     is a security case bounded by the term (at most 30 days), and the owner
+     can end every rule at the host's terminal (`choirbus-trust rules off`),
+     which needs no console.
+   - **Never `host`,** never a permission prompt, never held by the 👑, never
+     set by anyone but the agent's owner. A host refuses a rule that names a
+     `host` action.
+
+4. **The ask mode and the debug switch** follow point 2 as they are:
+   `direct` or `coordinator` (RT-6.25), the debug categories (RT-6.31), set on
+   the home's console page by a person pinned with class `host` there. The
+   default stays `CB_ASK_ROUTE` and debug off. A mode never approves anything
+   (RT-6.25 step 4); only its setter changes.
+
+5. **The bridge's state per home in the console.** The home's page shows, read
+   only, what the bridge's signal and the directory say: bound, waiting on a
+   clash, halted, retired (ADR-023 points 4 and 5), with the time of the last
+   signal. It is a picture of delivery, never a source of trust: no host reads
+   it. An administrator's act on it (halt, retire, the orphan's new owner)
+   comes with point 6's log and point 7's four eyes.
+
+6. **The log: one record of acts, open to see, hard to change unseen.**
+   - **What it holds**, one entry per act or refusal: who (anchor), what, which
+     home, the revision before and after, and the signed object or consent
+     behind it.
+     - the administrators' acts of ADR-023 points 3, 5 and 7, the lockout of a
+       person who leaves (ADR-024 point 8), and a mandate point 2 ends with its
+       home;
+     - the owners' acts on their homes (members, bridges, halt, retirement,
+       handover, offers);
+     - the records of points 2 to 4, as the console carried them.
+
+     It holds no approval of an ask and no use of a standing rule: those stay
+     in the asking host's statistics. A log of people's approvals would be fit
+     to watch how people behave, a matter for co-determination (the input
+     record's section 7.4).
+   - **How it resists change.** A JetStream stream with no delete, purge or
+     rewrite for any user, each entry holding the SHA-256 of the one before.
+     The console, every bridge, and any host that wishes keep the newest head
+     they saw. The NATS operator can still hold back or drop the tail, which is
+     a refusal (ADR-020 point 4), but cannot change or remove an entry without
+     breaking the chain against a head someone kept. It is tamper-evident, not
+     tamper-proof; that is said where the console shows it.
+   - **Signed where a person acts.** An administrator's act in the console is
+     signed with the administrator's passkey, a fresh gesture, and the entry
+     carries it. An act on the login service's command line is logged as the
+     service's own word and marked so (`via: cli`); it stays for the
+     operator's emergency and the acts that get no page (ADR-023 point 8).
+   - **Who reads it:** administrators all of it; a home's owner and members
+     the entries of that home; a person the entries about themselves. Its
+     retention ends where ADR-023 says a retired home's messages end.
+
+7. **Four eyes.**
+   - **These acts need a second administrator's consent:** giving an orphaned
+     home a new owner, retiring another person's home, every act of ADR-023
+     point 7 (the account index, a password account's claim, the plan B
+     switches), and the version pin (ADR-020's consequences).
+   - **The form:** the first administrator signs the act as a proposal; a
+     second administrator, another anchor with another key, signs a consent
+     naming its digest within 24 hours. The login service applies it only with
+     both, and the log holds both.
+   - **One administrator:** the act waits 72 hours, the home's owner and
+     members, or for a name the owners whose hosts pin that anchor, are told at
+     once, and any of them can stop it with a signed objection. The log says
+     which way it went.
+   - **The halt needs none**, since an emergency stop must be fast: it is
+     logged and its members are told (ADR-023).
+   - **What this does for ADR-024's open words.** Rebinding a chat account in
+     the account index then takes two administrators, or a wait with notice
+     to the owners who pin that person. That narrows the `approach` deviation
+     of RISK-15; it does not close it, since two administrators together still
+     can. Closing it needs a person's tasks signed, which the goal does not
+     plan.
+
+8. **The administrator's page and its order** (ADR-023 point 8). With this
+   log and four eyes built, the administrator's three acts (halt, retire, the
+   orphan's new owner) come to the console's page. The account index, the
+   claims and the plan B switches still get no page: they stay on the command
+   line, with four eyes and the log.
+
+**What the build takes from this (named, not designed):**
+
+- the record kinds `mandate`, `standing-rule`, `ask-mode`, `debug`, their
+  test vectors in ADR-022's shared file, and the MCP server's check, its kept
+  newest `iat`, and the rule's answer to an ask (`approved_by`);
+- the console's pages per home: mandate, ask mode, debug, the standing rules
+  with what the host checks shown line by line, the bridge's state, and the
+  person's invitations and pins (ADR-024);
+- the carrier subject per home and its stream;
+- `choirbus-trust rules off` at the host;
+- the bridge's slash commands kept for unpinned hosts, then removed with a
+  `Needs:` line;
+- the log's stream, its chain, the kept heads, and its reader in the console;
+- the login service's proposals and consents, the 72-hour wait with notices
+  and objections, and the administrator's page;
+- the changes to Sections 6 (RT-6.25, RT-6.26, RT-6.31) and 8.2 and the risk
+  register, with the code;
+- a test per right, as ADR-020 asks: with the bridge's key, a chat account, a
+  home's owner or one administrator in hand, try to set a mandate, a mode or a
+  standing rule another owner's host takes, or apply a four-eyes act alone,
+  and fail.
+
+**What the owner accepts with ADR-020 to ADR-025** (the goal's last step, one
+ask):
+
+- **The rule:** no central role makes another owner's agent take a task, an
+  approval or code; refusing and delivering stay allowed, a withheld
+  revocation is a security case; the named anchors stay (ADR-020).
+- **Three classes** `host`, `effect`, `approach`, each with its proof
+  (ADR-021).
+- **Signed approvals:** a passkey gesture a day for a session key, a click per
+  `effect`, a gesture per `host`; unsigned approvals count nothing on a pinned
+  host (ADR-022).
+- **Homes are rooms:** a person's own homes, the administrator's halt, retire
+  and orphan check, names never reused (ADR-023).
+- **Trust by invitation:** pinned at each host by the owner's step there,
+  terms of at most 90 days after the last look, the console as the named
+  anchor (ADR-024).
+- **Mandate and standing rule apart,** both set by a person's key; the log and
+  four eyes for administrators (ADR-025).
+- **What stays open, named:** the words of class `approach` through the
+  account index (RISK-15); the console while it serves the signing page; a
+  host without a pin or without a sandbox; build tasks 5, 6 and 9 of the input
+  record, which the goal does not plan.
+- **The take-backs** of three earlier decisions, each where its design
+  proposes it (ADR-020's consequences): the bridge alone vouching for people,
+  the login service alone saying who is trusted, and the version's signature
+  checked only where the administrator pins it.
+
+**Alternatives:**
+
+- **One record for both, a mandate that also approves.** Rejected: a rule held
+  by the 👑 would let the crown approve by proxy (ADR-021, RT-6.25), and the
+  owner asked for two concepts.
+- **The standing rule skips the ask.** Rejected: people would not see its uses,
+  and the statistics could not judge what it spares (ADR-021 point 5).
+- **Conditions the host verifies** (a review ok, a green CI). Not proposed: the
+  review is an agent's post and CI is reported by the agent; a verified
+  condition needs a signed review or a CI attestation, which is later work.
+- **Records signed by the bridge, as today, with a person's name inside.**
+  Rejected: the bridge would stay the voucher.
+- **A log in a database of the console.** Rejected: whoever runs the console
+  would change it unseen. The chain and the kept heads make a change visible
+  to anyone who kept one.
+- **Four eyes for the halt.** Rejected: an emergency stop must be fast; the
+  log and the notice to members are its check.
+
+**Consequences:**
+
+- **The second click goes:** a merge an owner's rule covers is approved by the
+  rule, visible in its ask's thread, counted, and bounded by the rule's term.
+- **The slash commands end** on pinned hosts, and with them the bridge's row
+  for mandates and modes in ADR-020's table.
+- **Cost:** a fresh gesture per mandate, mode, debug switch and rule; a second
+  administrator or a 72-hour wait for the acts of point 7; the log's stream
+  and its kept heads.
+- **The `approach` deviation narrows** to what two administrators can do
+  together, or one after a wait the affected owners saw.
+- **The goal's designs are complete** with this one: what is built next is the
+  build tasks the six ADRs name.
