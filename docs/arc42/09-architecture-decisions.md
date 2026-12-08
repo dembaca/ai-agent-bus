@@ -9108,10 +9108,15 @@ anchors stay and have to be named, not denied.
      something away, that is a security case, and the designs treat it as one.
    - **Administering rooms and delivery.** Creating homes, binding bridges,
      giving an orphaned home an owner, choosing a version among the signed
-     ones. Assigning stays harmless only while two things hold: a home's owner
-     has no right to give tasks to another owner's agents (true today, Section
-     8.2), and whom an agent trusts rests on something its host pins, not on a
-     name a central index maps.
+     ones. Assigning (setting who owns a home, who belongs to it, and which
+     identity a chat name stands for in the account index) stays harmless only
+     while two things hold: a home's owner has no right to give tasks to
+     another owner's agents (true today, Section 8.2), and whom an agent trusts
+     rests on something its host pins, not on a name a central index maps. The
+     second does not hold today: a host's trust list names people, and the
+     administrator can rebind a name in the account index (point 6, the first
+     row). Until Design 4b closes that, the account index is a known deviation,
+     not administration.
    - **Carrying.** A service may carry words and code that the host checks
      itself: a signature by a key the host pinned, a fingerprint its person
      confirmed.
@@ -9145,8 +9150,8 @@ anchors stay and have to be named, not denied.
    | Operator of the console | yes | yes | Answers asks as the people logged in there (since 0.111.0, RISK-12); sets the pin and the keys that check it for Claude Code hosts that install from its marketplace (RISK-33); a person who accepts a new address and fingerprint from it follows the login service and bridge they name (RISK-41) |
    | Operator of Keycloak | yes | yes | Makes and impersonates identities and fills the administrators' and approvers' groups |
    | Operator of the chat | yes | yes | Acts as any account; the bridge carries it under the account's anchor |
-   | Operator of the package registry | indirectly | yes | Publishes the packages OpenCode and pi hosts install, unchecked (RISK-42) |
-   | Writers of the source repository | indirectly | yes | Claude Code hosts follow the default branch unchecked; the publish workflow ships the packages (RISK-42) |
+   | Operator of the package registry | yes, indirectly | yes | Publishes the packages OpenCode and pi hosts install, unchecked (RISK-42) |
+   | Writers of the source repository | yes, indirectly | yes | Claude Code hosts follow the default branch unchecked; the publish workflow ships the packages (RISK-42) |
    | A home's owner | no | no | Membership makes no one trusted |
    | The crown | no | no | Its posts are a request to another owner's agent; a mandate counts only from the receiver's own trusted human |
 
@@ -9174,29 +9179,37 @@ anchors stay and have to be named, not denied.
     key and by which an owner's rules spare asks.
   - Design 3, approvals and invitations signed by a key the person holds (a
     passkey that certifies a session key; the experiment in the input record):
-    takes vouching for a person away from the login service, the bridge, NATS,
-    the chat and Keycloak; not from the console while it serves the page that
-    signs.
+    takes vouching for a person's word away from the bridge, NATS and the
+    chat, and, with Design 4b, where the host pins the person's key, from the
+    login service and Keycloak too (a key the login service certified would
+    keep it the central voucher, which the input record rejects in its section
+    7.5); not from the console while it serves the page that signs.
   - Design 4a, a person's own homes in the console and the administrator's
     limits (take away, halt, give an orphaned home an owner).
   - Design 4b, trusted people by invitation, accepted by passkey and confirmed
     at the agent's host: trust rests on a key the host pins, which closes the
     administrator's rebinding.
   - Design 4c, the ask mode and the mandate set in the console, the bridge's
-    state per home, and an unchangeable log of what administrators do: a
-    mandate's setter no longer comes from the bridge alone.
+    state per home, and an unchangeable log of what administrators do (the log
+    half of the input record's build task 8): a mandate's setter no longer
+    comes from the bridge alone.
 - **The code paths need designs beyond these:** a host that checks a
   version's signature against a chain of keys, with protection against a
   downgrade (RISK-33, RISK-42); the switch "only the login service says who is
   trusted" only with the owner's host's consent; the settings outside the
-  fingerprint under it (RISK-41). The input record's build tasks 5, 6, 8 and 9
-  describe them; the goal does not plan them yet.
-- **It partly takes back three of the owner's decisions** (the paper's section
-  7.5): that the bridge alone vouches for people over NATS (ADR-014's plan B),
-  that over NATS only the login service says who is trusted (plan B piece 4),
-  and that a release's signature is checked only where the administrator pins
-  it (ADR-015's addition of 2026-12-03). Each is taken back by the design that
-  replaces it, on the owner's decision there; until then it stands, as a known
+  fingerprint under it (RISK-41). The input record's build tasks 5, 6 and 9
+  describe them. So does the other half of its build task 8: a second
+  administrator's consent (four eyes) for the administrator's acts and for
+  the version pin. The goal does not plan these yet.
+- **It puts three of the owner's decisions up for a partial take-back** (the
+  paper's section 7.5): that the bridge alone vouches for people over NATS, by
+  its publish right with no signature per event (ADR-016's addition of
+  2026-11-24, point 2, which reversed ADR-014 point 10's plan of a signature
+  per event); that over NATS only the login service says who is trusted (plan
+  B piece 4); and that a release's signature is checked only where the
+  administrator pins it (ADR-015's addition of 2026-12-03). The design that
+  replaces each one proposes the take-back, and the owner decides it there;
+  until then the decision stands, and the path it leaves open is a known
   deviation.
 - **The console's answers** (since 0.111.0) are a known deviation until a key
   the person holds covers them (Design 3).
