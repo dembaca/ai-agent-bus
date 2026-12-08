@@ -37,6 +37,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner pins their own passkey at each host with a one-time code; the agent's owner signs an invitation, the person accepts with their own key and proves a code passed outside the bus without sending it, and the owner confirms at the host; on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
+| ADR-027 | The review record: the reviewing session's server signs, with a host key its owner certified, an account bound to the head, the base and the merge's tree, made by another session and run than the author's, with findings and a test run it ran itself; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; CI counts as the server's read until a signed CI attestation, named as later work | Proposed 2026-12-08; nothing built | orchestration-modes |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -11339,3 +11340,287 @@ ADR-023. No code is designed here; the build tasks are named.
   without pins, stays `coordinator`, as today.
 - **The skill splits** into core and patterns, which keeps each agent's
   context to its own pattern.
+
+---
+
+## ADR-027: The review record: a signed account of another session's review
+
+**Status:** Proposed 2026-12-08; Design 2 of the goal *orchestration-modes*.
+Nothing built. The owner decided that the record is designed in this step and
+built after the pattern setting of ADR-026 (ask n1:ai-agent-bus-dev:12362).
+It uses the signed objects and checks of ADR-022, the pins of ADR-024, the
+standing rule of ADR-025 and the patterns of ADR-026. No code is designed
+here; the build tasks are named.
+
+**Context:**
+
+- **Today a review is a post.** An agent, often the 👑, writes "review ok at
+  7dec5d9c" in a thread (RT-6.14). Nobody can tell from it:
+  - whether that agent read the change, or which commit it read;
+  - whether it ran the tests, and on what;
+  - whether it is a session other than the author's. A sub-agent of the
+    author's session posts under the author's name (the skill's
+    *Sub-agents*), and one person's sessions all show that person as owner.
+- **ADR-025 left the conditions of a standing rule without effect.** "After
+  the 👑's review ok naming the head and green CI" is shown with the rule, but
+  the host approves the same when no review happened: a review is an agent's
+  post and the agent reports CI itself. ADR-025's alternatives name the way
+  out: a signed review or a CI attestation, as later work.
+- **What a host can check is what is signed by a key it can trust** (ADR-022
+  point 5, ADR-024 point 1). A post, a NATS subject or the login service's
+  record proves who sent something, not what was checked.
+- **No agent approves a merge** (the owner's answer, ask
+  n1:ai-agent-bus-dev:12348; ADR-020, ADR-021). A review record must never
+  become the approval that answer rules out.
+
+**Decision:**
+
+1. **What a review record is.**
+   - **A signed object the reviewing session's bus server issues** when its
+     agent concludes a review, before the agent posts its `DONE` or `RESULT`.
+     It is evidence: it approves nothing, it never satisfies a signed approval
+     (ADR-022 point 3), and without a standing rule that names it (point 4)
+     nothing reads it but people.
+   - **It is bound to exact commits:**
+     - `head`, the commit reviewed (the PR's head, full id);
+     - `base`, the base branch's commit the review merged onto;
+     - `tree`, the tree id of the merge of `head` onto `base`, which the
+       server computes itself in a fresh worktree. Where `head` already
+       contains `base`, `tree` is `head`'s own tree. A tree, not a merge
+       commit, since a merge commit's id also depends on its time and
+       committer;
+     - `repo`, the repository as the ask's object names it (ADR-021 point 3).
+   - **It is made by another session than the author's.** The record names:
+     - `reviewer`, the reviewing session's NATS name, and `run`, the harness
+       run that session belongs to (the id the harness gives a run and every
+       session it spawns, as the MCP server reads it at start);
+     - `author`, the NATS name of the session that posted the `RESULT`
+       naming `head`, and `result`, that post's id. The reviewing server reads
+       the post from its home's stream; it does not take the name from its
+       agent.
+
+     The server refuses to issue a record where `reviewer` equals `author`,
+     where its own `run` equals the run the author's presence names, or where
+     the `RESULT` cannot be read. A sub-agent shares its parent's server, so
+     it can never review its parent's work.
+   - **It holds the findings and a test run:**
+     - `verdict`: `ok`, `changes` or `blocked`;
+     - `findings`, the agent's text, at most 8 KiB, and its SHA-256, also
+       posted in the thread so people read what the record holds;
+     - `test`, the run on the merged state: `command`, the tree it ran on
+       (equal to `tree`), `exit`, `seconds`, and the SHA-256 of its output.
+       The server runs the command itself, in the worktree it merged, not the
+       agent's shell (point 5).
+     - `ci`, optional: the check runs on `head` as the server read them
+       (point 5).
+   - **`iat`, `exp` and `nonce`**, as every signed object (point 3), and an
+     `id` of 16 random bytes.
+   - **Encoding:** `kind: "review-record"`, `v: 1`, in ADR-022 point 3's
+     canonical JSON, with its test vectors in a file of its own beside
+     ADR-022's.
+
+2. **Who signs it, and what that proves.**
+   - **A host key.** Each host that may review makes an Ed25519 key, kept
+     where the agent cannot read or write (the input record's section 7.4, as
+     ADR-022's pins). The server signs every review record of every session on
+     that host with it.
+   - **Its owner certifies it.** A `review-host` record, signed by the host's
+     owner with a fresh gesture (class `host`, action `trust`: it decides
+     whose reviews a rule may count), names:
+     - the host key's public key and id;
+     - the owner's anchor and key id;
+     - `iat`, `exp` at most 90 days later (as ADR-024's pins), `nonce`.
+
+     It is carried on the owner's console subjects like ADR-025's records,
+     and `choirbus-trust records off review-host` on the host ends it there.
+   - **A checking host accepts** a review record only when:
+     - its signature verifies with a host key named by a `review-host` record
+       that verifies against a person this host pins (ADR-024), for any class;
+     - that `review-host` record held at the review record's `iat`, and its
+       `off` came after it, if at all;
+     - the review record's `iat` lies no later than now plus a minute and
+       its `exp` after now. A record holds 7 days at most, 24 hours by
+       default: a review of a commit that waited longer is done again;
+     - no newer `review-withdraw` of the same `id` holds (point 3).
+
+     No central key is added: the chain ends in the owner's pinned passkey,
+     as ADR-024 asked of every trust a host relies on.
+   - **What it proves:** a host, which a person this host pins certified, says
+     that its session `reviewer` concluded `verdict` on `head`, merged onto
+     `base` as `tree`, and that `command` exited `exit` on `tree` there.
+   - **What it does not prove:**
+     - **No person approved anything.** The record is an agent's account
+       (ADR-020, ADR-021); it can narrow a person's standing rule (point 4),
+       never stand in for one.
+     - **Not that the review was competent or honest.** The agent writes the
+       findings and picks the verdict.
+     - **Not that the reviewer was free of injection.** The change under
+       review is the likeliest place for a prompt injection that turns a
+       reviewer's verdict.
+     - **Not that the tests are meaningful.** The command ran and exited; it
+       may test nothing, and the change may have changed the tests.
+     - **Not separation on one host.** Two sessions on one host share its key:
+       if an agent there reads the key, it signs any record for any session of
+       that host. Point 4's `other_host` asks for a reviewer on another host.
+       Separation of runs on one host rests on the host's sandbox.
+
+3. **Term, replay and withdrawal.**
+   - **Bound, not spent.** A record names its commits, so it cannot be moved
+     to another change. Within its term it may back several asks for the
+     same commits (a merge and a tag), since it is evidence, not an approval.
+     The standing rule's count still limits each use (ADR-025 point 3).
+   - **A moved base needs a new record.** An ask for a merge names the base's
+     commit it expects; a record for another `base` does not count.
+   - **Withdrawal.** The reviewing server signs a `review-withdraw` with the
+     same host key, naming the record's `id`, when its agent takes the verdict
+     back. A host keeps the newest per `id` on disk, as ADR-025 point 2 keeps
+     records, so a replayed record never undoes a withdrawal.
+   - **Carried on a subject of the reviewer's own**,
+     `<bus>.review.<agent>.<id>`, which the auth callout grants only to that
+     agent (RT-6.35); kept per subject. The carrier can drop a record, never
+     change one unseen; the asking agent's server fetches it by `id`.
+
+4. **How a standing rule uses it.**
+   - **A typed condition, `requires`.** ADR-025's rule gains one field beside
+     its text of conditions:
+     - `review`: how many records, from distinct reviewers on distinct runs,
+       1 by default, at most 3;
+     - `reviewers`: the persons whose certified hosts count, by anchor; the
+       rule's owner by default;
+     - `other_host`: the reviewer's host differs from the asking agent's;
+     - `tests`: `required` or `none`;
+     - `ci`: `required` or `none` (point 5).
+   - **The host checks, for an ask its rule would cover:**
+     - the ask names the records' ids (a new `review` argument of
+       `ask_human`), and its server fetched and verified each (point 2);
+     - each record's `repo` and `head` equal the ask's object and commit, and
+       for `merge` its `base` equals the base commit the ask names;
+     - each `verdict` is `ok`;
+     - each `reviewer` and `run` differs from the asking session's and the
+       record's `author`, and the reviewers differ from each other;
+     - `tests: required`: each record holds a test run with `exit` 0 on its
+       `tree`;
+     - `ci: required`: each record's CI entries name `head`, every required
+       check concluded `success`, none is missing;
+     - `other_host`: the signing host key is not the asking host's.
+
+     All of these hold, or the rule does not answer and the ask goes to a
+     person as without a rule.
+   - **After a merge** the asking server reads the merge commit's tree and
+     compares it with the record's `tree`. A difference is posted as an `fyi`
+     in the ask's thread and logged as a security case: the merge landed a
+     different result than the one reviewed.
+   - **Only narrowing.** `requires` can make a rule answer fewer asks, never
+     more. A rule without it is ADR-025's rule, unchanged. A review record
+     without a rule approves nothing. A host that does not know `requires`
+     refuses the whole rule, as ADR-022's readers refuse an unknown key, so
+     that rule answers nothing there; the release that brings it names its
+     version in a `Needs:` line.
+   - **What a satisfied condition still does not prove:** point 2's list. The
+     owner who signs a rule with `requires` trusts the reviewers' competence
+     and honesty, and accepts that an injected reviewer may pass a change;
+     the console says so before the gesture. `review: 2` with `other_host`
+     makes one turned reviewer not enough.
+   - **The record helps people too.** Without a rule, the ask's card shows its
+     verified records (`reviewed by <alias> at <head>: tests ok`), so the
+     person who clicks sees what was checked. It is shown, never counted as an
+     answer.
+
+5. **The test run's evidence.**
+   - **The reviewing server runs it.** The agent names the command; the server
+     runs it in the worktree it merged, with the agent's environment and a
+     time limit, and records the exit, the time and its output's digest. The
+     agent can choose a command that tests nothing, and it can change the
+     host's environment. The record states only what ran and how it ended.
+   - **CI counts as a reported fact.** The record may hold `ci`: the name,
+     conclusion and head of each check run, as the reviewing server read them
+     from the forge's API with its own token at `iat`. That is the server's
+     word about the forge, not the forge's signature. `ci: required` adds the
+     server's read to the agent's word, nothing more.
+   - **A signed CI attestation is later work, named:** the CI run signs what
+     it ran on with its workflow identity (the forge's OIDC token, a
+     transparency log), and a host pins the workflow and the repository. Then
+     `ci: required` can check the forge's own statement. It is not designed
+     here.
+
+6. **Under the patterns (ADR-026).**
+   - **`coordinator`:** the 👑 assigns the reviewer, as today, and only a
+     session other than the author's. It may review itself when it is not the
+     author: its record is a reviewer's, and its crown adds nothing to it. The
+     👑 approves nothing; its review is evidence like any other.
+   - **`ad-hoc`:** the author posts an open call `REVIEW` naming the PR and
+     `head` (ADR-026 point 5). The first counted `ACK` takes it; the author
+     and sessions of its run cannot take it (their `ACK` does not count). The
+     stall watch follows an untaken or unfinished review up.
+   - **The partner** (ADR-026 point 6) may review and issue a record for
+     people to read, but a host does not count a partner's record for a rule's
+     `requires`: no standing rule answers in its work, and none on its word.
+   - **The merging agent asks**, as today (RT-6.11): it names the records in
+     its ask, and a person or a rule answers.
+
+7. **Open points, named:**
+   - **The harness run's id.** Point 1 relies on the harness naming one run
+     for every session it spawns. Where a harness names none, `run` is the
+     session's own and the record says so; separation of runs is then the
+     NATS name's alone.
+   - **Several reviewers in one record.** Not proposed: each reviewer signs
+     its own, so one turned reviewer cannot speak for another.
+
+**What the build takes from this (named, not designed):**
+
+- the record kinds `review-record`, `review-withdraw` and `review-host`, with
+  their test vectors;
+- the MCP server's side:
+  - the host key, kept where the agent cannot reach it;
+  - a `review` tool that merges in a fresh worktree, runs the test, reads CI,
+    signs, publishes and posts the findings;
+  - its refusals: the author, the author's run, an unreadable `RESULT`;
+  - the session's `run` in its presence, so a reviewing server can compare
+    it;
+  - `ask_human`'s `review` argument, the check of point 2 and point 4, the
+    card's line, and the tree check after a merge;
+- the subject `<bus>.review.<agent>.*` in the auth callout's grants;
+- the standing rule's `requires` field and its check (ADR-025 point 3);
+- the console's page for `review-host` and for `requires`, with its warning;
+- `choirbus-trust records off review-host`;
+- the log entry in the home's chain (ADR-025 point 6);
+- the changes to RT-6.11 (the ask's `review` argument and its card),
+  RT-6.14 (the `REVIEW` word and the findings post), RT-6.19 (an open review
+  followed up), RT-6.35 (the grant) and a new scenario for the review record,
+  with their tests;
+- a test per right, as ADR-020 asks. With the author's session, a session of
+  its run, a host no pinned person certified, a withdrawn record or one for
+  another `base`, try to make a rule answer, and fail.
+
+**Alternatives:**
+
+- **The login service certifies each session's key.** Not proposed: it
+  would make the login service alone say whose review counts, which ADR-024
+  takes back for trust. It stays possible as an extra source if a host pins
+  the login service's key one day.
+- **The owner certifies each reviewing session.** Not proposed: a gesture per
+  session, for sessions that come and go by the hour. The host key with a 90-day
+  term costs one gesture per host.
+- **The agent signs, not its server.** Rejected: the agent could sign any
+  commit and any test result; the server at least merges and runs itself.
+- **A review record that approves.** Rejected: the owner decided no agent
+  approves merges (ask n1:ai-agent-bus-dev:12348).
+- **The 👑's review counts more.** Rejected: the crown routes, it vouches for
+  nothing (ADR-021, ADR-026 point 2).
+- **CI's result taken from the agent's post.** Rejected: that is ADR-025's
+  condition without effect again.
+
+**Consequences:**
+
+- **A rule's condition can hold.** "Reviewed by another session, tests green
+  on the merged state" becomes something a host checks, not text.
+- **A review shows what it checked.** People see the commits, the test and the
+  findings behind a "review ok".
+- **The limits stay named:** a turned or careless reviewer still passes a
+  change, and two sessions on one host are as separate as its sandbox.
+- **Cost:**
+  - one fresh gesture per reviewing host each 90 days;
+  - one merge and one test run per review on the reviewing host;
+  - a new review whenever the base moves or 7 days pass.
+- **Nothing changes until an owner asks for it.** Without `requires` and
+  `review-host` records, reviews stay posts and rules stay ADR-025's.
