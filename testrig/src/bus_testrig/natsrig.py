@@ -174,10 +174,12 @@ def agent_name(owner: str, public_key: str, prefix: str = "") -> str:
 def user_entry(public_key: str, name: str, channel: str = HOME, owner: str = OWNER) -> str:
     """The static user standing in for the credential services/auth/internal/callout/perms.go
     `permissions` grants for one home channel. The `rig` fixture of test_natsbus.py writes
-    the same entry without the ask record and the STATS line: its buses publish neither,
-    a whole server does both (RT-6.43), so the rig follows perms.go here."""
+    the same entry without the ask record, the ask cards (#667) and the STATS line: its buses
+    publish none of them, a whole server does all three (RT-6.43), so the rig follows perms.go
+    here."""
     allow = [f"bus.ch.{channel}.{name}", f"presence.crown.{channel}.{name}",
-             f"presence.ask.{channel}.{name}", f"presence.member.{channel}.{name}",
+             f"presence.ask.{channel}.{name}", f"askcards.{channel}.{name}.*",
+             f"presence.member.{channel}.{name}",
              f"bus.dm.*.{name}", f"presence.{owner}.{name}", f"stats.{name}",
              f"req.*.{name}"]
     quoted = ", ".join(f'"{subject}"' for subject in allow)
