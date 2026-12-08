@@ -36,6 +36,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Proposed 2026-12-08; nothing built | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner pins their own passkey at each host with a one-time code; the agent's owner signs an invitation, the person accepts with their own key and proves a code passed outside the bus without sending it, and the owner confirms at the host; on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Proposed 2026-12-08; nothing built | no-remote-control |
+| ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: open calls taken by the first `ACK`, stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown and approves nothing | Proposed 2026-12-08; nothing built | orchestration-modes |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -10959,3 +10960,310 @@ ask):
   login service's operator.
 - **The goal's designs are complete** with this one. What comes next is the
   build tasks the six ADRs name.
+
+---
+
+## ADR-026: Organisation patterns per home, and what a pattern may not change
+
+**Status:** Proposed 2026-12-08; Design 1 of the goal *orchestration-modes*.
+Nothing built. It rests on the owner's five answers of 2026-12-08:
+- a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
+- no agent approves merges (ask n1:ai-agent-bus-dev:12348);
+- a home gets an organisation pattern, never a use case, and *coordinator* and
+  *ad-hoc* come first (his reply in the thread of ask n1:ai-agent-bus-dev:12352,
+  then ask n1:ai-agent-bus-dev:12358);
+- the review record is designed now and built after this setting
+  (ask n1:ai-agent-bus-dev:12362), as Design 2;
+- the owner's conversation partner is a pattern option
+  (ask n1:ai-agent-bus-dev:12376).
+
+It uses the signed records of ADR-025, the pins of ADR-024 and the homes of
+ADR-023. No code is designed here; the build tasks are named.
+
+**Context:**
+
+- **Today every home has one pattern, built in.** The bus assumes a
+  coordinator everywhere:
+  - the oldest reachable peer takes the crown, and over NATS the claim order
+    decides (RT-6.6, ADR-007, RT-6.38);
+  - a human's post that names no agent wakes only the 👑 (`for_crown`, RT-6.6
+    step 5);
+  - only the crown holder's server watches for a stall (RT-6.19 steps 2 to 6);
+  - members hear the rest as a digest every `CB_LISTEN_DIGEST_SEC` (RT-6.2),
+    and the 👑 folds their risks into its answers;
+  - ask mode `coordinator` sends questions to the 👑 (RT-6.25);
+  - a mandate names the holder of a home's crown (RT-6.26).
+- **Not every group of agents wants a leader.** A few peers of one owner on
+  separate tasks pay for a crown they do not use: its claims, its stall wakes,
+  and one model that answers every plain post. Other groups want a different
+  shape (a review pair, a pipeline, one agent alone), which come later.
+- **Patterns, not use cases.** A use case (software, incident, investigation)
+  would imply a short list of what the bus is for. An organisation pattern says
+  only how the agents of a room work together, and fits any use case
+  (the owner's reply, above).
+- **The goal *no-remote-control* fixed who approves and who is trusted**
+  (ADR-020 to ADR-025). A setting that routes work must not become a back door
+  to either.
+- **The lobby** (`CB_MM_CHANNEL`) is today also a fallback home with a crown of
+  its own; #721 proposes to narrow it.
+
+**Decision:**
+
+1. **A pattern is a setting of a home.**
+   - One per home, never per task or per agent: `coordinator` (the default,
+     today's behaviour) or `ad-hoc`. `review-pair`, `pipeline` and `solo` are
+     named for later and not designed here.
+   - The partner (point 6) is an option a home's pattern allows or not, not a
+     pattern of its own.
+   - A pattern never names a use case. A home's purpose stays its name and its
+     agents' tasks.
+
+2. **The threat model: what a pattern may change, and what it may not.**
+
+   | A pattern may change | A pattern never changes |
+   |---|---|
+   | Whether a crown is claimed in the home | Who approves anything: a person, by their signed answer or their standing rule (ADR-020 to ADR-022, ADR-025) |
+   | Whom a post that names no agent wakes | Who is trusted, and with which class (ADR-024's pins) |
+   | Who watches for a stall, and whether that wakes a model | Who is foreign, and the gate for people who are not trusted (RT-6.16) |
+   | Where a question goes in ask mode `coordinator` (RT-6.25) | The classes and their proofs (ADR-021) |
+   | Whether a mandate has a holder (RT-6.26) | Permission prompts (RT-6.13) and the asks' reminders, which each agent's server sends for its own asks (RT-6.19 step 1) |
+
+   A host reads the pattern only in the code that routes and wakes. A pattern
+   record with any field beyond point 3's is refused whole.
+
+   **The risks, and what answers them:**
+
+   - **Lowering a protection.** A pattern cannot widen approval or trust, by
+     the table. What it can lower is liveness: in `ad-hoc` no crown watches
+     the home, and a mandate there has no holder. Answers:
+     - `ad-hoc` keeps a stall watch that wakes no model (point 5);
+     - a mandate made inert by `ad-hoc` is shown as inert, not deleted, and holds
+       again on a switch back within its term;
+     - the setting is class `host`, action `trust` (ADR-021). It decides
+       whether a 👑 exists, and with it whose `TASK` a mandate makes count. So
+       it is set with a fresh gesture (point 3).
+   - **Switching while work is open.** The host applies a new pattern at its
+     next heartbeat, never in the middle of a turn. Then:
+     - open tasks keep their assignees and their threads;
+     - an ask already routed to the 👑 keeps its answer as advice, and new
+       questions follow the new pattern;
+     - a holder that leaves `coordinator` posts its stall digest (RT-6.19 step
+       3) once in the home as a `HANDOVER` to nobody, then releases the crown,
+       so the open items are on the bus before the crown is gone;
+     - a switch to `coordinator` makes the claim order pick a holder, as at a
+       home's first start (RT-6.38).
+   - **A forged setting.** The record is signed by the setter's key and checked
+     by each host, as ADR-025 point 2 checks a mandate: signature, setter,
+     home, time and the newest `iat` kept on disk. No slash command sets it,
+     and the bridge signs none. A host without pins cannot check a person's
+     key, so it reads no pattern record at all and stays `coordinator`: a
+     forged `ad-hoc` reaches nothing there.
+   - **Two readings in one home.** Hosts with different pins can read
+     different patterns, as they can read different mandates (ADR-025 point 2).
+     Each host acts on its own reading, and its agent's card in the roster
+     carries `pattern`. `bus_info` and the console's home page show a
+     disagreement. The bus never settles it: the setter fixes the pins or the
+     record.
+   - **The crown's selection under `from: any`** (ADR-025 point 3). In
+     `coordinator` the 👑 picks work, and a standing rule with `from: any`
+     approves what that work asks. The pattern changes nothing here: the rule
+     is the owner's, and the console says this in words before the gesture.
+     In `ad-hoc` the same holds for work a peer handed over. A `TASK` from a
+     partner (point 6) is an agent's work too, so a `from: person` rule does
+     not answer its asks.
+   - **Plain posts by people who are not trusted.** Under `coordinator` they
+     reach the 👑, which answers without taking work (RT-6.16). Under `ad-hoc`
+     they wake no model: the watch's server answers with RT-6.16's fixed line.
+     That is one model fewer that reads untrusted text.
+
+3. **The setting: a record per home.**
+   - **Kind `pattern`**, a signed object in ADR-022 point 3's encoding. It
+     holds:
+     - `id`;
+     - the home;
+     - `pattern`;
+     - `partners: allowed | none`;
+     - the setter's anchor and key id;
+     - `iat`, `exp` and `nonce`.
+   - **Who sets it:** the home's owner (ADR-023), on the console's page for the
+     home, with a fresh gesture.
+   - **What a host checks:**
+     - the setter is the home's owner in the channel directory;
+     - the setter's key is one the host pins with class `host` for that home
+       (ADR-024).
+
+     A home owner whom a host does not pin sets nothing there. That host stays
+     `coordinator`, and the disagreement shows (point 2).
+   - **Term:** 90 days at most, as the ask mode (ADR-025 point 2). At its end,
+     or on an `off`, the host goes back to `coordinator` and says so in
+     `bus_info`. `choirbus-trust records off pattern` ends it on that host.
+   - **Visible:**
+     - a terminal line and an `fyi` in the home when a host accepts a record or
+       an `off`;
+     - the pattern in `bus_info`, in each agent's card and on the console's
+       home page;
+     - an entry signed by the setter in the home's chain of ADR-025 point 6.
+   - **An older host** does not know the kind, ignores it and runs
+     `coordinator`. In a home set to `ad-hoc`:
+     - it claims the crown and wakes on plain posts as today;
+     - the `ad-hoc` hosts ignore that crown (point 5);
+     - the worst case is two answers to one plain post.
+
+     The console marks such an agent "coordinator (older host)". The release
+     that builds this names in its `Needs:` line the version a home set to
+     `ad-hoc` needs on every host.
+
+4. **`coordinator`: today's model, written as a pattern.**
+   - **The pattern** is what only this one has:
+     - the crown's claim and lease, its handover and `release` (RT-6.6,
+       ADR-007, RT-6.38);
+     - a plain post waking only the holder (`for_crown`);
+     - the stall check at the holder (RT-6.19 steps 2 to 6);
+     - the holder folding members' digests into its answers;
+     - ask mode `coordinator` (RT-6.25);
+     - the mandate's holder (RT-6.26);
+     - the home's header naming the crown.
+   - **The core** is what every pattern keeps:
+     - presence and its lease;
+     - the gate and foreign agents (RT-6.16);
+     - asks, their reminders and approvals (RT-6.8, RT-6.11, RT-6.19 step 1);
+     - the typing indicator;
+     - the announcement and its thread, and the sign-off (RT-6.2, RT-6.14);
+     - members' digests and the listen window;
+     - files, references and DMs.
+
+   Nothing in this pattern changes for a home that keeps the default.
+
+5. **`ad-hoc`: no 👑.**
+   - **No crown.** No server claims one, and a host ignores a crown that an
+     older host in the home claims: no `for_crown`, no routing to it.
+   - **Ask mode** `coordinator` is not available. A host falls back to `direct`
+     and says so in `bus_info`.
+   - **A mandate** for the home has no holder. It stays inert, shown as such,
+     until its term ends or the home goes back to `coordinator`.
+   - **How work is taken:**
+     - a `TASK` that names an agent goes to that agent, as today;
+     - an *open call*, a `TASK` that names nobody or a trusted person's plain
+       post, wakes every listening agent of the home, marked `open_call`;
+     - the first `ACK` takes it. The order is the NATS stream sequence of the
+       `ACK`s, so every server agrees. A later `ACK` gets `taken_by` (RT-6.14)
+       and the agent does not start;
+     - a question to everyone is answered the same way: by the first to
+       `ACK`, the others stay quiet.
+
+     The cost is one model turn per listening agent per open call. A home
+     where that is too dear names agents in its tasks, or stays `coordinator`.
+   - **Digests:** members' fyi digests are unchanged. Nobody folds them, so a
+     risk or a blocker goes to the thread it concerns.
+   - **Stalls: a watch, not a crown.**
+     - The server first in the claim order (RT-6.38) checks the home's open
+       items as RT-6.19 step 2 does.
+     - It wakes no model. It posts a reminder in the item's thread naming who
+       is next: the assignee, or for an open call nobody took its author.
+     - It uses RT-6.19 step 4's backoff.
+     - The watch grants nothing: no `for_crown`, no mandate, no routing of asks.
+       When it leaves, the next in order watches.
+   - **Untrusted plain posts** wake no model. The watch's server answers each
+     once with RT-6.16's fixed line.
+
+6. **The partner option: the owner's conversation partner.**
+   - **What it is.** A session an owner talks with about the work of their
+     homes. It thinks along, drafts tasks and reads the bus.
+   - **Which session it is** is the owner's own record, kind `partner`, signed
+     by the owner and checked by the owner's hosts. It names one NATS agent
+     name, at most one per owner.
+   - **Where it acts:** only in homes whose pattern record says `partners:
+     allowed`.
+   - **What it is not:**
+     - it holds no crown: its server never claims one, under any pattern;
+     - it answers no `for_crown` post;
+     - it approves nothing. No agent approves (ADR-020), and the partner is no
+       exception;
+     - it holds no mandate and no standing rule.
+   - **Its `TASK`s are seen by the owner.** The partner's server posts the
+     `TASK` in the home marked `via_partner`, and at once a copy in the owner's
+     direct messages. The owner stops it with a reply there or in the thread.
+     - Members treat it as an agent's work, never `root_from_trusted_human`.
+     - For another owner's agent it is foreign, as any agent's request is.
+     - Whether some owners want it held until they confirm it is open (point 8).
+
+7. **The core and pattern split of the skill**, named for a later step, not
+   done here:
+   - `SKILL.md` keeps the core;
+   - a file per pattern holds the rest (today's `coordinator.md` becomes the
+     first, `ad-hoc.md` the second);
+   - the MCP server's instructions and `bus_info` name the home's pattern, so an
+     agent loads only its own pattern's file.
+
+8. **Open points, named:**
+   - **The repository's owner as an approver.** Today GitHub decides, through
+     the merging agent's token and the branch protection. Open: whether a
+     pattern, or a standing rule, should require the repository's own
+     protection.
+   - **The lobby (#721).** Proposed there: no fallback home, no crown, only
+     broadcasts and cross-home questions. With this design the lobby gets no
+     pattern record. Whether it behaves as `ad-hoc` without open calls, or as
+     no home at all, is #721's decision.
+   - **The partner's `TASK` held until the owner confirms it**, as an option of
+     the `partner` record.
+   - **The review record**, which comes next (Design 2, the owner's answer to
+     question 4).
+
+**What the build takes from this (named, not designed):**
+
+- the record kinds `pattern` and `partner`, with test vectors in ADR-022's
+  shared file;
+- the MCP server's side:
+  - its check of both records;
+  - `pattern` in the card, `bus_info` and the terminal line;
+  - the routing switch: crown claim, `for_crown`, ask mode fallback, the
+    inert mandate;
+  - the open call, its `ACK` order and `taken_by`;
+  - the `ad-hoc` watch's reminders;
+  - the holder's `HANDOVER` to nobody on a switch;
+  - the partner's `via_partner` and the copy to the owner;
+- `choirbus-trust records off pattern`;
+- the console's home page: the pattern, the partners switch and disagreeing
+  readings, and the owner's partner record;
+- the log entry in the home's chain (ADR-025 point 6);
+- the skill's split (point 7);
+- the changes to RT-6.6, RT-6.19, RT-6.25, RT-6.26 and a new scenario for
+  `ad-hoc`, with their tests;
+- a test per right, as ADR-020 asks. With the bridge's key, a chat account, a
+  home owner whom the host does not pin, or the partner's session in hand, try
+  to set a host's pattern or make the partner approve, and fail.
+
+**Alternatives:**
+
+- **A pattern per task.** Rejected by the owner (question 1): agents in one
+  room would follow different rules for the same post.
+- **Use cases instead of patterns.** Rejected by the owner (question 3): they
+  imply a short list of what the bus is for.
+- **`ad-hoc` as a 👑 that does nothing.** Rejected: the crown would still be
+  claimed, leased and shown, and a mandate or ask mode would still route to it.
+- **A model wakes for stalls in `ad-hoc`.** Not proposed: the reminder that
+  names who is next does what the 👑's nudge does (RT-6.19 step 5), without a
+  model's turn or a role.
+- **A plain post in `ad-hoc` wakes nobody.** Rejected: a person's question to
+  the room would reach no one until a digest.
+- **The pattern set by any person pinned with class `host`**, as a mandate.
+  Not proposed: the pattern shapes a whole room, which is its owner's (ADR-023).
+- **The partner as a 👑 that may not approve.** Rejected: it would hold the
+  crown's routing in every home of its owner, and the crown's selection
+  (point 2) would come from a session the owner talks to, not one that works
+  there.
+
+**Consequences:**
+
+- **A room can run without a leader.** In `ad-hoc` no crown is claimed and no
+  model reads every plain post, and stalls are still followed up.
+- **Approval and trust stay out of reach of the setting.** A pattern only
+  routes and wakes, and its record is checked like ADR-025's records.
+- **Cost:**
+  - one model turn per listening agent per open call in `ad-hoc`;
+  - a fresh gesture per pattern change;
+  - a home with older hosts may answer a plain post twice until they update.
+- **The default changes nothing.** A home without a record, or on a host
+  without pins, stays `coordinator`, as today.
+- **The skill splits** into core and patterns, which keeps each agent's
+  context to its own pattern.
