@@ -336,3 +336,47 @@ func shortCtx(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+// #723, RT-6.15 step 7: a post's text and its ask's card are linked in one session, under one
+// bound: the links and the lookups are counted across all its texts.
+func TestASessionSharesTheBoundAcrossThePostsTexts(t *testing.T) {
+	l, _ := newLinker()
+	link, done := l.Session(context.Background(), home)
+	text := link(strings.Repeat(idA+" ", maxLinks-2))
+	card := link(strings.Repeat(idA+" ", 5))
+	done()
+	if n := strings.Count(text, "/agents/pl/") + strings.Count(card, "/agents/pl/"); n != maxLinks {
+		t.Fatalf("linked %d across the text and the card, the bound is %d", n, maxLinks)
+	}
+	if strings.Count(card, "/agents/pl/") != 2 {
+		t.Fatalf("the card got %q", card)
+	}
+	// the lookups too: 300 ids that are no post, split over two texts
+	l, rd := newLinker()
+	link, done = l.Session(context.Background(), home)
+	defer done()
+	for part := 0; part < 2; part++ {
+		var ids []string
+		for i := 0; i < 150; i++ {
+			ids = append(ids, fmt.Sprintf("%026d", part*1000+i))
+		}
+		_ = link(strings.Join(ids, " "))
+	}
+	if rd.total() > maxLookups {
+		t.Fatalf("%d reads for one post's texts, the bound is %d", rd.total(), maxLookups)
+	}
+	// a card field's NATS id with a copy links, one without stays text
+	l, _ = newLinker()
+	link, done = l.Session(context.Background(), home)
+	defer done()
+	got := link("brief n1:home:7, ask n1:home:8")
+	if !strings.Contains(got, "(/agents/pl/"+idA+")") || !strings.Contains(got, "ask n1:home:8") {
+		t.Fatalf("a card's NATS ids: %q", got)
+	}
+	var nilLinker *Linker
+	link, done = nilLinker.Session(context.Background(), home)
+	defer done()
+	if link(idA) != idA {
+		t.Fatal("a nil linker's session must leave the text")
+	}
+}

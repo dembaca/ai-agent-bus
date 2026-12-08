@@ -15,6 +15,15 @@ before 0.5.0 are described in the git history.
   listening: reachable, not working. `adapters/opencode.md` says how to find that service's
   servers and end them.
 
+### Fixed
+
+- **The bridge links the post ids in an ask's card, not only in its text** (#723, RT-6.15 step 7).
+  An id an agent wrote in an ask's fields (Context, Recommendation, Decision, Where) stayed plain
+  text in Mattermost, while the same id in a post's text became a permalink. The card's field
+  values are now linked like the text, in one session with it, so a post's ten links and ten
+  lookups count across both; the card's title, fallback and field titles stay text, and a card
+  its links would push past its bound keeps its ids as text.
+
 ## 0.113.0
 
 Needs: hosts on 0.111.0 or newer first, or each person logs in again.

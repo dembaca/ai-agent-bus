@@ -619,3 +619,44 @@ func TestAPostsDebugCardIsPostedInGrey(t *testing.T) {
 		t.Fatalf("the ask's cards: %v", got)
 	}
 }
+
+// #723, RT-6.15 step 7: the post ids in an ask's card are linked like the post's text, in the
+// same session: its fields' values only, never the title (the question line),
+// the fallback or a field's title; a card the links would push past MaxCard keeps
+// its ids as text.
+func TestAnAsksCardLinksItsIdsInTheSameSessionAsTheText(t *testing.T) {
+	m, sink, _ := askMirror(t, true)
+	links := &fakePostLinks{}
+	m.PostLinks = links
+	raw := `[{"color":"#e8a317","fallback":"see ID","title":"Merge ID?","fields":[` +
+		`{"title":"Context ID","value":"brief ID","short":false}]}]`
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("🙋 @dembaca see ID", map[string]any{"x_ask_card": raw})); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.posts[len(sink.posts)-1]
+	c := got.props["attachments"].([]any)[0].(map[string]any)
+	f := c["fields"].([]any)[0].(map[string]any)
+	if f["value"] != "brief [post](/team/pl/ID)" {
+		t.Fatalf("the field's value: %q", f["value"])
+	}
+	if f["title"] != "Context ID" || c["title"] != "Merge ID?" || c["fallback"] != "see ID" {
+		t.Fatalf("linked where it must not: %+v", c)
+	}
+	if !strings.Contains(got.text, "see [post](/team/pl/ID)") {
+		t.Fatalf("the text: %q", got.text)
+	}
+	if links.sessions != 1 {
+		t.Fatalf("%d sessions for one post, want one shared by its text and its card", links.sessions)
+	}
+	// linked past MaxCard: the ids stay text, the card is posted as without links
+	long := strings.Repeat("x", MaxCard-60)
+	raw = `[{"color":"#e8a317","fallback":"f","title":"Q?","fields":[` +
+		`{"title":"Context","value":"` + long + ` ID ID ID","short":false}]}]`
+	if err := m.Handle(context.Background(), channel, "agent-a", 8, askMsg("🙋 @dembaca", map[string]any{"x_ask_card": raw})); err != nil {
+		t.Fatal(err)
+	}
+	c = sink.posts[len(sink.posts)-1].props["attachments"].([]any)[0].(map[string]any)
+	if v := c["fields"].([]any)[0].(map[string]any)["value"].(string); strings.Contains(v, "/team/pl/") || !strings.HasSuffix(v, " ID ID ID") {
+		t.Fatalf("a card past MaxCard with its links: %q", v[len(v)-40:])
+	}
+}

@@ -121,8 +121,10 @@ type Bots interface {
 // PostLinks turns the post ids of an agent's text, a post of the channel
 // channelID, into readable permalinks (internal/postlinks, #476, RT-6.15
 // step 7); what it cannot link stays as it was, and it never fails a post.
+// A session links the texts of one post, its text and its ask's card (#723),
+// under one bound; done ends it.
 type PostLinks interface {
-	Rewrite(ctx context.Context, channelID, text string) string
+	Session(ctx context.Context, channelID string) (rewrite func(string) string, done func())
 }
 
 // Mirror mirrors messages of one home.
@@ -215,12 +217,14 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		mmTarget = t
 	}
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
-	text := m.linkIDs(ctx, cid, msg.Text)
+	link, done := m.linker(ctx, cid)
+	defer done()
+	text := m.linkIDs(link, msg.Text)
 	keep, cards, asks := "", []any(nil), msg.Kind == message.Post && (m.asksOn() || msg.MMRoot != "")
 	in := msg.Props
 	if asks {
 		// Plan B piece 6: the ask's card and its one mention; its own keys never pass.
-		if keep, cards, err = m.ask(ctx, sender, id, msg); err != nil {
+		if keep, cards, err = m.ask(ctx, sender, id, msg, link); err != nil {
 			return err
 		}
 		m.logOutsider(ctx, cid, sender, keep)
@@ -361,17 +365,26 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 // linker adds, are never guarded. Links make a text longer: one that would pass
 // MaxPost keeps its ids as text (the guarded text, never the original), so Cut
 // never ends a post inside a link.
-func (m *Mirror) linkIDs(ctx context.Context, cid, text string) string {
+func (m *Mirror) linkIDs(link func(string) string, text string) string {
 	text = linkguard.Guard(text)
-	if m.PostLinks == nil {
+	if link == nil {
 		return text
 	}
-	linked := m.PostLinks.Rewrite(ctx, cid, text)
+	linked := link(text)
 	// measured as it is posted: defusing a mention adds a character to each @
 	if utf8.RuneCountInString(DefuseMentions(linked)) > MaxPost {
 		return text
 	}
 	return linked
+}
+
+// linker is the session that links the ids of one post of the channel cid, its
+// text and its ask's card under one bound (#723); nil without PostLinks.
+func (m *Mirror) linker(ctx context.Context, cid string) (func(string) string, func()) {
+	if m.PostLinks == nil {
+		return nil, func() {}
+	}
+	return m.PostLinks.Session(ctx, cid)
 }
 
 // own is the sender's own bot, nil for the bridge bot (RT-6.44).

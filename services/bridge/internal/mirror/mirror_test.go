@@ -421,12 +421,18 @@ func TestTheOwnBotsCopyNeutralisesTheSenderMark(t *testing.T) {
 	}
 }
 
-type fakePostLinks struct{ seen, channels []string }
+type fakePostLinks struct {
+	seen, channels []string
+	sessions       int
+}
 
-func (f *fakePostLinks) Rewrite(_ context.Context, channelID, text string) string {
-	f.seen = append(f.seen, text)
-	f.channels = append(f.channels, channelID)
-	return strings.ReplaceAll(text, "ID", "[post](/team/pl/ID)")
+func (f *fakePostLinks) Session(_ context.Context, channelID string) (func(string) string, func()) {
+	f.sessions++
+	return func(text string) string {
+		f.seen = append(f.seen, text)
+		f.channels = append(f.channels, channelID)
+		return strings.ReplaceAll(text, "ID", "[post](/team/pl/ID)")
+	}, func() {}
 }
 
 func TestPostIdsAreLinkedInTheBridgeBotsTextAndTheOwnBotsAlike(t *testing.T) {

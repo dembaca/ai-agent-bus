@@ -140,13 +140,30 @@ type quota struct{ links, lookups int }
 // Rewrite returns text, a post of the channel dest, with its post ids linked
 // where it can; text it cannot improve comes back as it was.
 func (l *Linker) Rewrite(ctx context.Context, dest, text string) string {
-	if l == nil || l.Reader == nil || l.Channels == nil || !idPattern.MatchString(text) || l.isPaused() {
-		return text
+	rewrite, done := l.Session(ctx, dest)
+	defer done()
+	return rewrite(text)
+}
+
+// Session links the texts of one post of the channel dest, its text and its
+// ask's card (#723), under one quota (maxLinks, maxLookups) and one budget, so
+// a card adds no work beyond a post's bound. Each call of rewrite returns its
+// text linked where it can; done ends the budget.
+func (l *Linker) Session(ctx context.Context, dest string) (rewrite func(string) string, done func()) {
+	if l == nil || l.Reader == nil || l.Channels == nil || l.isPaused() {
+		return func(text string) string { return text }, func() {}
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	var b strings.Builder
 	q := &quota{links: maxLinks, lookups: maxLookups}
+	return func(text string) string { return l.rewrite(ctx, dest, text, q) }, cancel
+}
+
+// rewrite links the ids of one text under the session's quota.
+func (l *Linker) rewrite(ctx context.Context, dest, text string, q *quota) string {
+	if !idPattern.MatchString(text) {
+		return text
+	}
+	var b strings.Builder
 	for _, seg := range segments(text) {
 		if seg.code {
 			b.WriteString(seg.text)
