@@ -250,7 +250,7 @@ func (m *Mirror) withoutAsk(props map[string]any) map[string]any {
 // rule is left out and logged, the post goes without it. An error is a
 // lookup that failed for a while (a 5xx, a 429, the network): the reader
 // tries the message again; any other refusal counts as no person.
-func (m *Mirror) ask(ctx context.Context, sender, msgID string, msg message.Msg) (string, []any, error) {
+func (m *Mirror) ask(ctx context.Context, sender, msgID string, msg message.Msg, link func(string) string) (string, []any, error) {
 	text, props := msg.Text, msg.Props
 	kind := m.askKind(msg)
 	if kind == "" {
@@ -261,7 +261,7 @@ func (m *Mirror) ask(ctx context.Context, sender, msgID string, msg message.Msg)
 	}
 	var cards []any
 	if kind == "ask" {
-		cards = m.askCards(msgID, props)
+		cards = m.askCards(msgID, props, link)
 	}
 	name, _ := props[m.Prefix+askTo].(string)
 	name = strings.ToLower(name)
@@ -298,14 +298,15 @@ func (m *Mirror) ask(ctx context.Context, sender, msgID string, msg message.Msg)
 
 // askCards is the copy's attachments from an ask's card (Card), or the stand-in
 // holding its question when the bridge cannot take it (TitleCard, #621); logged
-// whenever the card is left out.
-func (m *Mirror) askCards(msgID string, props map[string]any) []any {
+// whenever the card is left out. link, when set, links the post ids in the
+// card's text and field values (#723).
+func (m *Mirror) askCards(msgID string, props map[string]any, link func(string) string) []any {
 	raw, ok := props[m.Prefix+askCard].(string)
 	if !ok {
 		m.cardSkipped(msgID, "the ask carries no card")
 		return nil
 	}
-	got, err := Card(raw)
+	got, err := linkedCard(raw, link)
 	if err != nil {
 		// #621: the copy keeps the question all the same, as a card of its own
 		cards := TitleCard(raw)
@@ -452,6 +453,13 @@ type card struct {
 // characters: a longer one loses its debug card first, then its longest texts
 // are cut (fitCard, #621). The result is the attachments prop of the copy.
 func Card(raw string) ([]any, error) {
+	return linkedCard(raw, nil)
+}
+
+// linkedCard is Card with the post ids of its text and field values
+// linked by link (#723, RT-6.15 step 7), where the cards still fit MaxCard
+// with the links; else every id stays text.
+func linkedCard(raw string, link func(string) string) ([]any, error) {
 	if !utf8.ValidString(raw) {
 		return nil, errors.New("the card is not valid UTF-8")
 	}
@@ -475,7 +483,7 @@ func Card(raw string) ([]any, error) {
 			return nil, errors.New("too many fields")
 		}
 	}
-	return fitCard(cards)
+	return fitCard(cards, link)
 }
 
 // cutMark ends a text the bridge cut to fit a card into MaxCard.
@@ -485,9 +493,16 @@ const cutMark = " … (cut)"
 // without the debug card after the ask's; else with the longest of the ask card's
 // texts cut, marked cutMark, until they fit. Never the ask's card dropped for its
 // length: a copy without it would show only the mention, and the question is lost.
-func fitCard(cards []card) ([]any, error) {
+// With link the ids are linked first; cards that the links would push past MaxCard
+// keep their ids as text, so a cut never ends inside a link (#723).
+func fitCard(cards []card, link func(string) string) ([]any, error) {
+	if link != nil {
+		if out, total := cleanCards(cards, link); total <= MaxCard {
+			return out, nil
+		}
+	}
 	for range 64 {
-		out, total := cleanCards(cards)
+		out, total := cleanCards(cards, nil)
 		if total <= MaxCard {
 			return out, nil
 		}
@@ -526,10 +541,18 @@ func longestText(c *card) *string {
 
 // cleanCards are the cards as the copy's attachments, each text neutralised as a
 // post's is (no mention, no sender mark), and how many characters they hold.
-func cleanCards(cards []card) ([]any, int) {
+// link, when set, links the post ids of the texts a person reads as markdown:
+// the card's text and its fields' values, after the guard, as linkIDs does for a
+// post's text (#723). Never linked: the title, which questionLine copies into the
+// post's text cut to maxQuestionLine, where a cut could end inside a link; the
+// fallback, shown plain in notifications; and the field titles, the server's own.
+func cleanCards(cards []card, link func(string) string) ([]any, int) {
 	total := 0
-	clean := func(s string) string {
+	clean := func(s string, linked bool) string {
 		s = linkguard.Guard(s) // RT-6.15 step 4 (#627): a card's link is checked like a post's
+		if linked && link != nil {
+			s = link(s)
+		}
 		total += utf8.RuneCountInString(s)
 		return DefuseMentions(unmark(s))
 	}
@@ -537,14 +560,14 @@ func cleanCards(cards []card) ([]any, int) {
 	for _, c := range cards {
 		fields := make([]any, 0, len(c.Fields))
 		for _, f := range c.Fields {
-			fields = append(fields, map[string]any{"title": clean(f.Title), "value": clean(f.Value), "short": f.Short})
+			fields = append(fields, map[string]any{"title": clean(f.Title, false), "value": clean(f.Value, true), "short": f.Short})
 		}
-		a := map[string]any{"color": c.Color, "fallback": clean(c.Fallback), "fields": fields}
+		a := map[string]any{"color": c.Color, "fallback": clean(c.Fallback, false), "fields": fields}
 		if c.Title != "" {
-			a["title"] = clean(c.Title)
+			a["title"] = clean(c.Title, false)
 		}
 		if c.Text != "" {
-			a["text"] = clean(c.Text)
+			a["text"] = clean(c.Text, true)
 		}
 		out = append(out, a)
 	}
