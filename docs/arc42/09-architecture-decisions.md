@@ -31,6 +31,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
 | ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Decided 2026-12-07 by the owner (go on #673), built for 0.113.0 | #673, #356 |
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Proposed 2026-12-08; the rule itself decided as binding by the owner on 2026-12-06; nothing built | no-remote-control |
+| ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Proposed 2026-12-08; nothing built | no-remote-control |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -9176,7 +9177,7 @@ anchors stay and have to be named, not denied.
   there:
   - Design 2, classes of actions by the owner's measure (protection of the host
     and privileged tools): the unit by which an approval needs a person's own
-    key and by which an owner's rules spare asks.
+    key and by which an owner's rules spare asks (ADR-021, proposed).
   - Design 3, approvals and invitations signed by a key the person holds (a
     passkey that certifies a session key; the experiment in the input record):
     takes vouching for a person's word away from the bridge, NATS and the
@@ -9221,3 +9222,144 @@ anchors stay and have to be named, not denied.
 - **Cost:** more is decided at the host: pinning a person's key, confirming an
   invitation, a step for a new version. The anchors under point 5 are named in
   the docs instead of being implied.
+
+## ADR-021: The classes of what an agent asks a human for
+
+**Status:** Proposed 2026-12-08; Design 2 of the goal *no-remote-control*
+(ADR-020, its consequences), in the order the owner confirmed (bus ask
+n1:ai-agent-bus-dev:12105). Nothing built. The classes follow the owner's
+measure of 2026-12-06 (the input record's
+[section 7.4](../proposals/no-remote-control/zentrale-rechte.md)); they are
+measured on the asks of nine days
+([the count](../proposals/no-remote-control/ask-count.md)). Placed here as an
+ADR, not in the proposals folder: it decides a rule that RT-6.11, RT-6.13,
+RT-6.25 and RT-6.26 will follow and that two later designs build on, while the
+count beside it is data, so it stays in the input record's folder.
+
+**Context:**
+
+- **Today an ask is a question or an approval** (RT-6.25 step 1). `ask_human`
+  takes `kind`, and `askroute.floor` lifts a question to an approval when its
+  words name an action with effect (merge, deploy, release, install, delete,
+  push, external write, spending).
+- **Every approval weighs the same.** A trusted human's yes in the chat, in the
+  console or as a reaction approves within 24 h (RT-6.11, RT-6.42).
+- **A harness's permission prompt is a separate path** (RT-6.13): a direct
+  message to the responsible human.
+- **What ADR-020 needs is a measure of weight:** for which approvals a person's
+  own key is needed (Design 3), and which ones an owner's standing rule may
+  spare.
+- **The count** (2026-11-29 to 2026-12-08): 263 asks, all to the owner,
+  about 28 a day, only 2 refused.
+  - 131 had an effect outside the session, 84 of them merges.
+  - 104 were about approach and order.
+  - 28 touched the host or the agent's rights.
+- **Today's floor mis-sorts some asks:** of the 28 that touched the host, it
+  knew none by a word of its own.
+
+**Decision:**
+
+1. **Three classes, by the owner's measure,** the higher one counting when an
+   ask touches two:
+
+   | Class | What it covers | Share in the count |
+   |-------|----------------|--------------------|
+   | `host` (high) | The host and the agent's rights: every permission prompt of a harness (RT-6.13); leaving the sandbox or widening it; secrets, keys, tokens and logins; installing, updating or removing software, plugins or hooks on a host; who the agent trusts, who approves, a mandate, the ask mode (whose word it takes); a host's or person's settings | 28 of 263 |
+   | `effect` (medium) | Project content with an effect outside the session: merge, tag, release, publish, deploy, push to a shared branch, delete what others use, write outside the bus (an issue, a comment, a message), spend money or start a costly run | 131 of 263 |
+   | `approach` (low) | Approach and order: a design choice, scope, priority, who does what, which goal next, a question of content with no effect of its own | 104 of 263 |
+
+   A merge is `effect`, not `host`: the owner's word ("merges are not
+   necessarily the high class").
+
+2. **The asking agent's own server sets the class, never a central service.**
+   The agent declares it; the server lifts it by the words of a higher class,
+   as the floor lifts a question today, and never lowers it. A permission
+   prompt is `host` by its nature. A reader (the console, the bridge, another
+   agent) shows the class it is given and treats one it does not know as
+   `host`.
+
+3. **An ask carries its class and a typed action**, beside its free text: the
+   input record's reviewers found that what a person approves must be the
+   typed action, not the prose the agent wrote (section 7.9). The fields:
+
+   - `class`;
+   - `action`, a word from the class's closed list:
+     - for `host`: `tool`, `sandbox`, `secret`, `install`, `trust`, `settings`;
+     - for `effect`: `merge`, `tag`, `release`, `publish`, `deploy`, `push`,
+       `delete`, `write`, `spend`, `run`;
+     - `approach` has none;
+   - `object`, what it acts on: a repository with its PR, branch, tag or
+     commit; a package with its version; a host path; a recipient;
+   - `scope`, how far it reaches: one PR, a version, until when.
+
+   The free text stays the explanation. An `approach` ask names no action: if
+   an action follows from the answer, the agent asks for it in its own class.
+
+4. **Who answers, and with what proof.** Each row has two columns:
+   - **Today** is what the code does. Where it falls short of the target, it is
+     a known deviation of ADR-020.
+   - **Target** is what the next designs build.
+
+   | Class | Who may answer | Proof, today | Proof, target |
+   |-------|----------------|--------------|---------------|
+   | `approach` | A trusted human of the asking session; in ask mode `coordinator` the home's 👑 advises first (RT-6.25) | A reply or a reaction, in the chat or the console | The same: no signature, since it approves no action. A mandate (ADR-006) gives tasks of this class, never approvals |
+   | `effect` | A trusted human of the asking session who approves (RT-6.42) | A reply or a reaction, in the chat or the console | Signed by the person's session key, a click after the day's passkey gesture (Design 3); or covered by a standing rule of the owner's, within its action, object, scope and term |
+   | `host` | The session's responsible human (the agent's owner), or a person the owner named for this class at the host itself, never centrally. Today any trusted human of the session who approves, and for a permission prompt the responsible human (RT-6.13) | A reply, a reaction or a permission verdict, in the chat, the console or the terminal | A fresh gesture of the person's own key for this one approval (Design 3), or the host's own terminal. Never a standing rule, a mandate, the 👑, or a chat answer alone |
+
+5. **Counted, not guessed.** The asking server counts its asks per class, and
+   how each was answered, as part of its statistics (RT-6.9). So the number of
+   approvals per person and day can be watched by class, and a standing rule
+   judged by what it spares. The count beside this ADR is the baseline: about
+   28 a day.
+
+**What the next designs take from this (named, not designed):**
+
+- **Design 3, approvals signed by a key the person holds:**
+  - the class decides the proof: `host` a fresh gesture, `effect` the session
+    key, `approach` none;
+  - what is signed is the typed action (class, action, object, scope), bound to
+    the ask's id, the asking session, an expiry and a nonce;
+  - the canonical encoding and the key's path to the host are Design 3's.
+- **The goal orchestration-modes, its approval points:**
+  - a profile's approval points are these classes;
+  - a profile may say which `effect` actions a standing rule covers (in the
+    count, the release branch's merges after a review ok, the standing go the
+    owner gives by hand today);
+  - no profile covers `host`.
+- **Design 4c, the ask mode and the mandate in the console:** the standing rule
+  is a mandate that grows a class, an action list, a scope and a term. Its
+  setter is the owner's own key, not the bridge.
+
+**Alternatives:**
+
+- **Classes by reversibility and reach**, the concept paper's section 3.4 (not
+  in this repository). Rejected: the owner chose to cut by the protection of
+  the host and privileged tools. Reversibility shows in a standing rule's scope
+  instead.
+- **The two kinds of today, question and approval.** Rejected: they cannot say
+  where a person's own key is needed. In the count they put a merge and a
+  sandbox grant in one class, and 16 host asks are approvals only because the
+  agent declared them so.
+- **More classes** (a separate one for releases, or for writes outside the
+  bus). Not now: the count gives no class that the three leave without a
+  proof. A later count may split one.
+
+**Consequences:**
+
+- **The floor becomes two word lists**, `host` and `effect`. The `host` list is
+  new (sandbox, secret, token, key, login, trust, permission, settings), and
+  `install` moves into it. The count lists the forms the floor misses today: a
+  German verb ("mergen"), "open one GitHub issue", "file the report".
+- **An ask and its card gain fields** (`class`, `action`, `object`, `scope`).
+  An older reader ignores them; the console shows them.
+- **Classifying by words stays a heuristic** that only lifts. What a person
+  approves is the typed action the agent declared. A steered agent can still
+  call a merge an approach question: then it holds no approval for a merge, and
+  the harness's own prompts and the sandbox remain what stops the act (ADR-020:
+  the model is out of the rule's scope).
+- **The `host` class asks the owner more often than any other person:** about
+  three asks a day in the count. A team that wants someone else to answer them
+  names that person at the host.
+- **Two refusals in 263 asks** say that more keys do not make approvals more
+  attentive. The asks fall only with standing rules for `effect`, the class
+  that is half of them.

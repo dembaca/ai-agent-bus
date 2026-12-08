@@ -14,6 +14,7 @@ this repository on 2026-12-06. They are German, as written; this note is English
 |---|---|
 | [`zentrale-rechte.md`](zentrale-rechte.md) | Section 7 of the concept paper: the rule, who can do what today, where the rule does not hold yet, a ranked proposal, four questions with the consequences of each answer, and 16 build tasks |
 | [`pruefberichte.md`](pruefberichte.md) | The shortened reports of three independent reviewers (code, cryptography, usability and acceptance) on the paper's first draft, with their sources |
+| [`ask-count.md`](ask-count.md) | The asks of nine days in the bus's home, counted by the classes of ADR-021 (Design 2), with the method; English, added 2026-12-08 |
 | [`poc-passkey-freigabe/`](poc-passkey-freigabe/) | A runnable experiment: a person signs approvals with a passkey (once a day for a session key, or a fresh gesture for the high class), and a stand-in for the agent's host checks them. Node only, no packages; `node test.mjs` runs its 18 checks. An experiment, not code the build uses and not a design for one |
 
 ## How it relates to the docs
