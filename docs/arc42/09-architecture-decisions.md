@@ -9358,7 +9358,8 @@ count beside it is data, so it stays in the input record's folder.
     key, `approach` none;
   - what is signed is the typed action (class, action, object, scope), bound to
     the ask's id, the asking session, an expiry and a nonce;
-  - the canonical encoding and the key's path to the host are Design 3's.
+  - the canonical encoding is Design 3's (ADR-022); the key's path to the host
+    is Design 4b's.
 - **The goal orchestration-modes, its approval points:**
   - a profile's approval points are these classes;
   - a profile may say which `effect` actions a standing rule covers (in the
@@ -9459,18 +9460,31 @@ the host is Design 4b's.
    | `effect` | The session key | A click, while the session key holds |
    | `host` | The passkey itself, over this one approval, with user verification | A fresh gesture with the system's dialog |
 
-   - **No and remarks are not signed.** Only an answer that approves needs a
-     signature. A "no" withholds, and a forged "no" is a refusal, which
-     ADR-020 point 4 allows.
+   - **For an `effect` or `host` ask, every answer but the refusal needs a
+     signature.** The refusal is the 👎, or the answer an approval names as its
+     no (`no-go`). Of choices A to D the host cannot tell which one approves,
+     so each of them is signed.
+   - A forged refusal is a refusal, which ADR-020 point 4 allows. Remarks are
+     not signed and decide nothing.
 
-3. **What is signed.** Every signed object is encoded canonically, with the
-   rules of the ask card v2 (`natsbus.ask_card_bytes_v2`): sorted keys, no
-   spaces, UTF-8, and texts normalised as the card normalises them. One
-   implementation exists per language, with shared test vectors. A passkey
-   signs the SHA-256 of these bytes as its WebAuthn challenge; the session key
-   signs the bytes themselves.
-   - **The approval:**
-     - `v` and `kind: "approval"`;
+3. **What is signed.**
+   - **Encoding.** Every signed object is canonical JSON by the card v2's
+     rules (`natsbus.ask_card_bytes_v2`: sorted keys, no spaces, UTF-8 not
+     escaped, no NaN), with four more rules for these objects:
+     - numbers are integers only;
+     - bytes are base64url without padding;
+     - `object` and `scope` are taken verbatim from the ask's card, which
+       already holds them normalised, so the approval and the card compare
+       byte for byte;
+     - a reader refuses an unknown `v`, `kind` or key, and a missing one: it
+       fails closed (the input record's section 7.4).
+
+     The test vectors go into a new file, `tests/vectors/signed-approval.json`, one
+     file that the Python, Go and TypeScript implementations share. A passkey signs
+     the SHA-256 of the bytes as its WebAuthn challenge; the session key signs
+     the bytes themselves.
+   - **The signed approval:**
+     - `v: 1` and `kind: "signed-approval"` (not `approval`, an ask's kind);
      - `ask`, the ask's id (`n1:<home>:<seq>`), and `agent`, the asking
        session's NATS name;
      - `card`, the ask card's v2 digest, which ties the approval to the wording
@@ -9478,63 +9492,124 @@ the host is Design 4b's.
      - `class`, `action`, `object` and `scope`, the typed action of ADR-021
        point 3, as the ask carries it;
      - `answer`, the chosen answer;
-     - `signer`, the person's anchor, and `key`, the id of the passkey or
-       session key that signs;
-     - `exp`, at most 10 minutes after signing, and `nonce`, 16 random bytes.
+     - `signer`, the person's anchor, and `key`, the id of the passkey (its
+       credential id) or of the session key that signs;
+     - `iat`, `exp` at most 10 minutes later, and `nonce`, 16 random bytes.
    - **The session key's certificate:**
-     - `kind: "session-key"`;
-     - the public key, `signer`, `iat`, and `exp`, at most 8 hours later;
+     - `v: 1` and `kind: "session-key"`;
+     - the public key, `signer`, `iat`, and `exp` at most 8 hours later;
      - `classes: ["effect"]`, never `host`;
      - `homes`, the homes it may approve in;
      - `nonce`.
-   - **The envelope.** A signed approval travels in the console answer
-     (`<bus>.ans.<home>.<anchor>`, RT-6.11 step 8) as one more field beside
-     `ask`, `choice` and `card`. It carries the approval and either the
-     passkey's assertion or the session key's signature together with its
-     certificate and that certificate's assertion. Nothing in it relies on the
-     carrier: the bridge, NATS or the console may carry it, and none of them
-     can change it unseen.
+   - **The signed permission verdict** (RT-6.13). A permission prompt is classed
+     by its tool (ADR-021 point 2) and signed like an approval, with these
+     changes:
+     - `kind: "signed-verdict"`;
+     - the prompt's request id and tool instead of `ask` and `card`;
+     - the SHA-256 of the preview the harness sent, instead of the typed action;
+     - `behavior: "allow"`.
 
-4. **What the host pins and checks.** It is the asking agent's own server,
+     It travels from the console's view of permission prompts (ADR-015's
+     addition of 2026-11-28, decided and not built), never from the chat.
+
+4. **The carrier: the console answer, format v2.**
+   - **What changes.** A signed approval with a certificate and two assertions
+     is over 1 KiB, and today's console answer is format v1, exactly its keys,
+     at most 1024 bytes (RT-6.11 step 8). The login service holds a person's
+     credential to that size (`callout.MaxAnswer`).
+     - Format v2 adds one key, `proof`: the signed approval plus either the
+       passkey's assertion, or the session key's signature together with its
+       certificate and that certificate's assertion.
+     - Its limit is 8 KiB, and the login service raises the person
+       credential's payload limit to it.
+     - The other keys stay as they are.
+   - **Who decodes it:**
+     - the asking agent's server, which checks it (point 5);
+     - the bridge, which notes console answers today and decodes exactly
+       format v1, against `tests/vectors/console-answer.json`. It learns v2,
+       and a vector file of its own.
+   - **Who carries it.** Only the person's console login publishes on
+     `<bus>.ans.<home>.<anchor>`; the bridge has no right there. Nothing in the
+     proof relies on the carrier: the console, the login service and NATS can
+     drop a signed answer, none of them can change it unseen.
+   - **An older host** drops a v2 body as not format v1 (RT-6.11 step 8's
+     error table), so a signed answer approves nothing there. The console
+     sends v2 only to a host whose release supports it, and v1, unsigned, to
+     an older one.
+
+5. **What the host pins and checks.** It is the asking agent's own server,
    never a central service.
    - **It pins, per trusted person:**
-     - the passkey's public key or keys, one per device;
+     - the passkey's public keys, one per device, each with its credential id;
      - the console's origin and the WebAuthn relying party id;
      - the longest session key's life it accepts (8 hours by default).
 
      They lie where the agent cannot write (the input record's section 7.4).
      How they get there is Design 4b's.
-   - **It checks an approval, in this order:**
-     1. the format, and the ask: open, its own, its `card` and typed action
-        equal to the approval's;
-     2. `exp` against its own clock (a minute's skew allowed), and that the
-        nonce is unused;
-     3. `signer` is a pinned person who may answer this class (ADR-021 point
-        4);
-     4. for `host`: the passkey's assertion over this approval, with the
-        origin, the relying party, presence and user verification;
-     5. for `effect`: the certificate's assertion (likewise), the
-        certificate's life within the pinned limit, `effect` among its
-        classes, the home among its homes, and the session key's signature
-        over the approval.
+   - **Once it pins any key, unsigned approvals of `effect` and `host` approve
+     nothing, from anyone.** The rule is per host, not per person: otherwise a
+     plain answer forged under another trusted person, one without a pinned
+     key, would still approve.
+     - The rule covers a chat answer, a reaction, a v1 console answer and an
+       unsigned permission verdict; the terminal's own dialog stays.
+     - Such a host's server gives every ask a class: the declared one, or else
+       `approach` for a question and `effect` for an approval, each lifted by
+       its words (ADR-021 point 2). So none of its asks is unclassed.
+   - **It checks a signed approval, in this order, by its own clock** (skew:
+     one minute):
+     1. the format: `v`, `kind` and exactly its keys, as point 3 says;
+     2. the ask: open, its own, and its `card` and typed action equal to the
+        approval's;
+     3. the time:
+        - `iat` no later than now plus the skew;
+        - `exp` after now, no later than `iat` plus 10 minutes, and no later
+          than now plus 10 minutes plus the skew;
+        - the nonce unused;
+     4. the signer: a pinned person who may answer this class (ADR-021
+        point 4);
+     5. the passkey's assertion, for `host` directly and for `effect` over the
+        certificate:
+        - the key is chosen by the assertion's credential id among that
+          person's pinned keys;
+        - `clientDataJSON.type` is `webauthn.get` and `crossOrigin` is false or
+          missing;
+        - the origin is the pinned one, and the challenge equals
+          base64url(SHA-256(the canonical bytes));
+        - the authenticator data starts with SHA-256 of the pinned relying
+          party id, with the flags for presence and user verification set;
+        - the signature verifies over authenticator data ‖
+          SHA-256(clientDataJSON);
+     6. for `effect`, the certificate:
+        - its `iat` no later than now plus the skew;
+        - its `exp` after now and no later than now plus the pinned life plus
+          the skew, so that a future `iat` cannot stretch it (the
+          experiment's flaw, `verify.mjs`);
+        - `effect` among its classes and the home among its homes;
+        - then the session key's signature over the approval's bytes, ECDSA
+          P-256 with SHA-256, its value raw r‖s (IEEE P1363, as WebCrypto
+          gives it).
    - **One approval approves one ask once.** The used nonces are kept on disk
-     until their `exp`, and the ask closes with its first approval.
+     until `exp` plus the skew, and the ask closes with its first approval.
    - **The signature counter is not relied on:** synced passkeys report none.
 
-5. **Invitations** (the signed objects only; the flow and the pinning are
-   Design 4b's):
-   - **The invitation:** the inviting owner signs, with a fresh gesture, since
-     it changes trust (`host`, action `trust`). It names:
+6. **Invitations**, the signed objects only, which Design 4b refines with its
+   flow and its pinning:
+   - **The invitation** (`kind: "invitation"`): the inviting owner signs, with
+     a fresh gesture, since it changes trust (`host`, action `trust`). It
+     names:
      - the agents or homes it covers;
      - the classes the invitee may answer;
-     - a term, `exp`, and `nonce`.
-   - **The acceptance:** the invitee signs, with a fresh gesture of their own
-     passkey, the invitation's digest together with the public key they
-     accept with.
+     - a term, `iat`, `exp`, and `nonce`.
+   - **The acceptance** (`kind: "acceptance"`): the invitee signs, with a fresh
+     gesture of their own passkey, the invitation's digest together with the
+     public key and credential id they accept with.
    - **The confirmation** pins that key at the host. It is the owner's step
      there, Design 4b's.
-   - **The removal:** the owner signs it like an invitation. The host acts on
-     it at once, and from the host's own terminal too.
+   - **The removal** (`kind: "removal"`): the owner signs it like an
+     invitation. The host acts on it at once, and from the host's own terminal
+     too.
+   - Each of these has `v` and is encoded and refused like an approval (point
+     3).
 
 **Where the experiment falls short** (it says so itself in its README):
 
@@ -9550,7 +9625,11 @@ the host is Design 4b's.
   certificate names no homes, and its classes are its own three, not
   ADR-021's.
 - **The used nonces live in memory.** Here they are kept until they expire,
-  across restarts.
+  plus the skew, across restarts.
+- **Its time checks trust the signer's clock.** It checks the certificate's
+  life as `exp` minus `iat` (`verify.mjs`), so a future `iat` stretches it,
+  and it does not check `crossOrigin`. Here both are checked by the host's
+  own clock and rules (point 5).
 - **It was not tried with a real passkey.** Its 18 checks use a stand-in.
 - **It shows what this design keeps as a limit:** the page shows one thing and
   has another signed, and the host accepts it.
@@ -9618,16 +9697,17 @@ the host is Design 4b's.
 
 **Consequences:**
 
-- **A host on this design stops taking approvals by publish right alone.**
-  - For `effect` and `host`, an approval without a valid signature approves
-    nothing once the host has pinned the person's key.
-  - Before that, today's rules hold, as a known deviation of ADR-020.
-  - A host that pins no key stays as it is today.
-- **Answers in the chat become answers of the `approach` class only,** and "no"
-  answers. An `effect` or `host` approval needs the console page or the host's
-  own terminal.
-- **The console answer grows a field and becomes the one carrier of
-  approvals.** The bridge may carry it too: it can drop the answer, never
-  forge it.
+- **A host that pins a key stops taking approvals by publish right alone.**
+  - For `effect` and `host`, an unsigned approval or verdict from anyone
+    approves nothing there.
+  - A host that pins no key stays as it is today, as a known deviation of
+    ADR-020.
+- **Answers in the chat become answers of the `approach` class only,** and
+  refusals. An `effect` or `host` approval needs the console page or the host's
+  own terminal. A permission prompt needs the console's view of prompts once it
+  is built, and the terminal until then.
+- **The console answer gets a format v2** (point 4): one key more, 8 KiB, a
+  higher payload limit for a person's credential at the login service, and
+  the bridge's decoder learns it.
 - **Cost:** one gesture a day, a click per `effect` approval, a gesture per
   `host` approval, and the console's address pinned on every host.
