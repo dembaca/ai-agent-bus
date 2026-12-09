@@ -43,7 +43,12 @@ commands:
   ls                                  list the channels
   show <channel>                      show a channel and its revision
   create <channel> [--owner <sub>] [--public]
-  owner <channel> <sub|->             set the owner ("-" clears it)
+                                      --owner only your own sub: a home for
+                                      another person is an offer (next)
+  offer <channel> <name>              offer a home to a person by chat username:
+                                      a new one, one without an owner, or one
+                                      whose owner Keycloak no longer knows; they
+                                      accept it in the console (ADR-023)
   public <channel> on|off             make a channel public or private
   planb <channel> <n,...|->           switch plan B pieces 1 to 15 on, the others off ("-": all off)
   members add <channel> <name>... [--sub <sub>...]
@@ -249,8 +254,8 @@ func (c *cli) check(pos []string) error {
 		return need(0, true)
 	case "show", "confirm", "drop", "create":
 		return need(1, true)
-	case "owner":
-		return need(2, true)
+	case "offer":
+		return checkOffer(pos, need)
 	case "chat-id":
 		return need(3, true)
 	case "public":
@@ -273,6 +278,17 @@ func (c *cli) check(pos []string) error {
 		return c.checkAccount(pos)
 	default:
 		return usageError("unknown command " + pos[0])
+	}
+	return nil
+}
+
+// checkOffer: offer <channel> <name>, the name a chat username.
+func checkOffer(pos []string, need func(int, bool) error) error {
+	if err := need(2, true); err != nil {
+		return err
+	}
+	if !accountNameRE.MatchString(pos[2]) {
+		return usageError("offer wants a chat username (a-z, 0-9, . _ -)")
 	}
 	return nil
 }
@@ -759,7 +775,13 @@ func (c *cli) command(pos []string) error {
 			return err
 		}
 		return c.printChannel(r)
-	case "owner", "public", "chat-id":
+	case "offer":
+		r, err := c.call("POST", "/v1/admin/homes/"+esc(pos[1])+"/offer", nil, map[string]string{"to": pos[2]})
+		if err != nil {
+			return err
+		}
+		return c.printChannel(r)
+	case "public", "chat-id":
 		path := "/v1/directory/channels/" + esc(pos[1])
 		cur, ch, err := c.read(path)
 		if err != nil {
@@ -767,11 +789,6 @@ func (c *cli) command(pos []string) error {
 		}
 		b := putBody{Owner: ch.Owner, Public: ch.Public, Bindings: ch.Bindings, ChatIDs: ch.ChatIDs}
 		switch pos[0] {
-		case "owner":
-			b.Owner = pos[2]
-			if pos[2] == "-" {
-				b.Owner = ""
-			}
 		case "chat-id": // chat-id <channel> <product> <id>; "-" as the id removes it
 			b.ChatIDs = maps.Clone(ch.ChatIDs)
 			if b.ChatIDs == nil {

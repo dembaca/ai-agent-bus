@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +84,13 @@ type Settings struct {
 	// CB_MM_STATS_CHANNEL as the MCP server reads it: default agents-stats,
 	// off, none, 0, false or empty: no import).
 	StatsChannel string
+	// A person's own homes (ADR-023): CB_AUTH_HOMES_PER_PERSON (default 3, 0:
+	// off), CB_AUTH_HOMES_RETIRED_TERM (default 720h), CB_AUTH_HOMES_PLANB and
+	// CB_AUTH_HOMES_BRIDGES.
+	HomesPerPerson   int
+	HomesRetiredTerm time.Duration
+	HomesPlanB       []int
+	HomesBridges     []string
 }
 
 // LoadSettings reads the callout's settings by their CB_AUTH_ names; an old
@@ -176,7 +184,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.DirectoryAdminGroup = get("CB_AUTH_DIRECTORY_ADMIN_GROUP")
 	s.StatsChannel = statsChannel(env)
 	// The admin API's settings, and the callout's limit per source (#652).
-	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit)); err != nil {
+	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s)); err != nil {
 		return Settings{}, true, err
 	}
 	if s.DirectoryBucket != "" && !bucketRE.MatchString(s.DirectoryBucket) {
@@ -262,6 +270,58 @@ func calloutLimit(get func(string) string, l *callout.Limit) error {
 		return fmt.Errorf("%w: CB_AUTH_CALLOUT_GATEWAYS: %v", ErrConfig, err)
 	}
 	l.Gateways = gw
+	return nil
+}
+
+// withPerson lets the admin API take the console's token. Person is set only
+// for a verifier that exists: a nil *token.Verifier in the interface is not nil.
+func withPerson(c *admin.Config, pv *token.Verifier, client string) {
+	if pv != nil {
+		c.Person, c.PersonClient = pv, client
+	}
+}
+
+// homesSettings reads the settings of a person's own homes (ADR-023); a bad
+// value refuses the start and names its variable.
+func homesSettings(get func(string) string, s *Settings) error {
+	s.HomesPerPerson, s.HomesRetiredTerm = 3, 720*time.Hour
+	if v := get("CB_AUTH_HOMES_PER_PERSON"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("%w: CB_AUTH_HOMES_PER_PERSON: a whole number from 0 (off), got %q", ErrConfig, v)
+		}
+		s.HomesPerPerson = n
+	}
+	if v := get("CB_AUTH_HOMES_RETIRED_TERM"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			return fmt.Errorf("%w: CB_AUTH_HOMES_RETIRED_TERM: a duration from 0, such as 720h, got %q", ErrConfig, v)
+		}
+		s.HomesRetiredTerm = d
+	}
+	if v := get("CB_AUTH_HOMES_PLANB"); v != "" {
+		var pieces []int
+		for _, f := range strings.Split(v, ",") {
+			n, err := strconv.Atoi(strings.TrimSpace(f))
+			if err != nil {
+				return fmt.Errorf("%w: CB_AUTH_HOMES_PLANB: plan B pieces (1 to 15) separated by commas, got %q", ErrConfig, v)
+			}
+			pieces = append(pieces, n)
+		}
+		p, err := directory.NormalPieces(pieces)
+		if err != nil {
+			return fmt.Errorf("%w: CB_AUTH_HOMES_PLANB: %v", ErrConfig, err)
+		}
+		s.HomesPlanB = p
+	}
+	if v := get("CB_AUTH_HOMES_BRIDGES"); v != "" {
+		for _, f := range strings.Split(v, ",") {
+			if f = strings.TrimSpace(f); f != "mattermost" || slices.Contains(s.HomesBridges, f) {
+				return fmt.Errorf("%w: CB_AUTH_HOMES_BRIDGES: only mattermost, once, got %q", ErrConfig, v)
+			}
+			s.HomesBridges = append(s.HomesBridges, f)
+		}
+	}
 	return nil
 }
 
@@ -545,7 +605,10 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		if binding == "" {
 			binding = "open"
 		}
-		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, NameBinding: binding, Log: log}
+		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, NameBinding: binding, Log: log,
+			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
+			HomesPlanB: s.HomesPlanB, HomesBridges: s.HomesBridges}
+		withPerson(&acfg, pv, s.Callout.Console.ClientID)
 		if s.StatsChannel != "" { // the STATS import (RT-6.45)
 			acfg.Stats = &admin.StatsImport{Channel: s.StatsChannel, Source: mm, Store: stats}
 		}

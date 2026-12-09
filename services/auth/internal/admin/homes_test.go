@@ -1,0 +1,504 @@
+package admin
+
+// The tests of a person's own homes (RT-6.50, ADR-023).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
+)
+
+const consoleClient = "bus-console"
+
+type homesEnv struct {
+	*env
+	now *time.Time
+}
+
+// fakeRealm is Persons: gone says who the realm no longer knows.
+type fakeRealm struct {
+	gone    map[string]bool
+	selfErr error
+	err     map[string]error
+}
+
+func (f *fakeRealm) Self(context.Context) error { return f.selfErr }
+func (f *fakeRealm) Exists(_ context.Context, sub string) (bool, error) {
+	if e := f.err[sub]; e != nil {
+		return false, e
+	}
+	return !f.gone[sub], nil
+}
+
+// setupHomes is setup with the console's client accepted on the person
+// routes, as the app wires it, and a clock the test moves.
+func setupHomes(t *testing.T, cfg Config) *homesEnv {
+	t.Helper()
+	chat := testrealm.NewChat("alice", "bob", "carol", "dave", "mal")
+	realm := testrealm.New(t)
+	pc := realm.Config()
+	pc.ClientID, pc.OtherClients = consoleClient, []string{testrealm.Client}
+	ctx2, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	pv, err := token.New(ctx2, pc, chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	e := &homesEnv{now: &now}
+	cfg.AdminGroup, cfg.Burst = testrealm.Group, 1000
+	cfg.Person, cfg.PersonClient = pv, consoleClient
+	cfg.Now = func() time.Time { return *e.now }
+	if cfg.HomesPerPerson == 0 && cfg.HomesRetiredTerm == 0 {
+		cfg.HomesPerPerson, cfg.HomesRetiredTerm = 2, 24*time.Hour
+	}
+	store := newStore(t)
+	if err := store.MarkImported(ctx(t), now); err != nil { // homes come after the import
+		t.Fatal(err)
+	}
+	h, err := New(cfg, realm.Verifier(chat), store, &fakeMM{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	other := func(c jwt.MapClaims) { c["groups"] = []string{"other"} }
+	e.env = &env{realm: realm, store: store, srv: srv, admin: realm.Token("alice", nil),
+		bob: realm.Token("bob", other), carol: realm.Token("carol", other)}
+	for _, n := range []string{"alice", "bob", "carol", "dave"} {
+		person(t, e.env, "sub-"+n, n)
+	}
+	return e
+}
+
+// console is a token of the console's client; admin keeps the admin group.
+func (e *homesEnv) console(owner string, admin bool) string {
+	return e.realm.Token(owner, func(c jwt.MapClaims) {
+		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
+		if !admin {
+			c["groups"] = []string{"other"}
+		}
+	})
+}
+
+func (e *homesEnv) send(t *testing.T, method, path, tok, body string, code int) string {
+	t.Helper()
+	got, out, _ := e.do(t, method, path, tok, body)
+	want(t, method+" "+path, got, code, out)
+	return out
+}
+
+func (e *homesEnv) home(t *testing.T, name string) directory.Channel {
+	t.Helper()
+	c, _, ok, err := e.store.Channel(ctx(t), name)
+	if err != nil || !ok {
+		t.Fatalf("home %s: %v %v", name, ok, err)
+	}
+	return c
+}
+
+func (e *homesEnv) create(t *testing.T, tok, name string) {
+	t.Helper()
+	e.send(t, "POST", "/v1/homes", tok, `{"name":"`+name+`"}`, 201)
+}
+
+func TestHomeCreateRecord(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour, HomesPlanB: []int{3, 1}, HomesBridges: []string{"mattermost"}})
+	code, body, hdr := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"mine","bridges":["mattermost"]}`)
+	want(t, "create", code, 201, body)
+	if hdr.Get("ETag") == "" {
+		t.Fatal("no ETag")
+	}
+	c := e.home(t, "mine")
+	if c.Owner != "sub-carol" || len(c.Members) != 1 || c.Members[0] != "sub-carol" || c.Public ||
+		len(c.PlanB) != 2 || c.PlanB[0] != 1 || c.Bindings["mattermost"] != "mine" || len(c.ChatIDs) != 0 {
+		t.Fatalf("record %+v", c)
+	}
+	// The owner is the token's, never the body's.
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"x","owner":"sub-bob"}`, 400)
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"Bad Name"}`, 400)
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"y","bridges":["slack"]}`, 400)
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"y","bridges":["mattermost","mattermost"]}`, 400)
+}
+
+func TestHomeNameTakenAlsoWhenRetired(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "POST", "/v1/homes", e.bob, `{"name":"mine"}`, 409)
+	e.send(t, "POST", "/v1/homes/mine/retire", e.carol, "", 200)
+	e.send(t, "POST", "/v1/homes", e.bob, `{"name":"mine"}`, 409)
+	// An older record of the directory holds the name too.
+	seed(t, e.env, directory.Channel{Name: "old", Owner: "sub-dave"})
+	e.send(t, "POST", "/v1/homes", e.bob, `{"name":"old"}`, 409)
+}
+
+func TestHomeLimitCountsRetiredWithinTheTermOnly(t *testing.T) {
+	e := setupHomes(t, Config{}) // two homes, a term of 24 hours
+	e.create(t, e.carol, "a")
+	e.create(t, e.carol, "b")
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"c"}`, 403)
+	e.send(t, "POST", "/v1/homes/a/retire", e.carol, "", 200)
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"c"}`, 403) // retired, still within the term
+	*e.now = e.now.Add(25 * time.Hour)
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"c"}`, 201)
+}
+
+func TestHomeLimitHoldsForConcurrentCreates(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 1, HomesRetiredTerm: time.Hour})
+	var wg sync.WaitGroup
+	codes := make(chan int, 6)
+	for _, n := range []string{"a", "b", "c", "d", "e", "f"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, _, _ := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"`+n+`"}`)
+			codes <- code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	made := 0
+	for c := range codes {
+		if c == 201 {
+			made++
+		}
+	}
+	if made != 1 {
+		t.Fatalf("%d homes created, want 1", made)
+	}
+}
+
+func TestHomesOffSetting(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 0, HomesRetiredTerm: time.Hour})
+	out := e.send(t, "POST", "/v1/homes", e.carol, `{"name":"a"}`, 403)
+	if !strings.Contains(out, "creating homes is off") {
+		t.Fatal(out)
+	}
+}
+
+func TestHomeHaltAndLift(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "DELETE", "/v1/homes/mine/halt", e.carol, "", 409)
+	e.send(t, "POST", "/v1/homes/mine/halt", e.carol, `{"why":"quiet"}`, 200)
+	if h := e.home(t, "mine").Halt; h == nil || h.Admin || h.By != "sub-carol" || h.Why != "quiet" {
+		t.Fatalf("halt %+v", h)
+	}
+	e.send(t, "POST", "/v1/homes/mine/halt", e.carol, "", 409)
+	e.send(t, "POST", "/v1/homes/mine/halt", e.carol, `{"why":"`+strings.Repeat("x", 201)+`"}`, 400)
+	e.send(t, "DELETE", "/v1/homes/mine/halt", e.carol, "", 200)
+	if e.home(t, "mine").Halt != nil {
+		t.Fatal("still halted")
+	}
+}
+
+func TestHomeAdministratorsHaltIsLiftedOnlyByAnAdministrator(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "POST", "/v1/homes/mine/halt", e.carol, `{}`, 200)
+	e.send(t, "POST", "/v1/admin/homes/mine/halt", e.admin, `{"why":"abuse"}`, 200) // replaces the owner's
+	if h := e.home(t, "mine").Halt; h == nil || !h.Admin || h.By != "sub-alice" {
+		t.Fatalf("halt %+v", h)
+	}
+	e.send(t, "DELETE", "/v1/homes/mine/halt", e.carol, "", 403)
+	e.send(t, "DELETE", "/v1/admin/homes/mine/halt", e.carol, "", 403)
+	e.send(t, "DELETE", "/v1/admin/homes/mine/halt", e.admin, "", 200)
+	e.send(t, "DELETE", "/v1/admin/homes/mine/halt", e.admin, "", 409)
+	e.send(t, "DELETE", "/v1/admin/homes/none/halt", e.admin, "", 404)
+	// Retired by an administrator.
+	e.send(t, "POST", "/v1/admin/homes/mine/retire", e.admin, "", 200)
+	if r := e.home(t, "mine").Retired; r == nil || !r.Admin {
+		t.Fatalf("retired %+v", r)
+	}
+}
+
+func TestHomeRetiredBlocksWrites(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 2, HomesRetiredTerm: time.Hour, HomesBridges: []string{"mattermost"}})
+	e.create(t, e.carol, "mine")
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"bob"}`, 200)
+	e.send(t, "POST", "/v1/homes/mine/retire", e.carol, "", 200)
+	c := e.home(t, "mine")
+	if c.Retired == nil || c.Retired.Admin || c.Offer != nil || c.Owner != "sub-carol" || len(c.Members) != 1 {
+		t.Fatalf("record %+v", c)
+	}
+	for _, r := range [][3]string{
+		{"PUT", "/bridges", `{"bridges":[]}`}, {"POST", "/halt", `{}`}, {"DELETE", "/halt", ""},
+		{"POST", "/retire", ""}, {"POST", "/handover", `{"to":"bob"}`}, {"DELETE", "/handover", ""},
+	} {
+		out := e.send(t, r[0], "/v1/homes/mine"+r[1], e.carol, r[2], 409)
+		if !strings.Contains(out, "retired") {
+			t.Fatalf("%v: %s", r, out)
+		}
+	}
+	e.send(t, "PATCH", "/v1/directory/channels/mine/members", e.carol, `{"add":["sub-bob"]}`, 409) // refused before any If-Match
+}
+
+func TestHomeHandoverAccept(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"carol"}`, 400)
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"nobody"}`, 404)
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"bob"}`, 200)
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"dave"}`, 200) // replaces
+	if o := e.home(t, "mine").Offer; o == nil || o.To != "sub-dave" || o.By != "sub-carol" {
+		t.Fatalf("offer %+v", o)
+	}
+	var list struct{ Owned, Offered []directory.Channel }
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", e.carol, "", 200)), &list); err != nil || len(list.Owned) != 1 || len(list.Offered) != 0 {
+		t.Fatalf("carol's list %+v %v", list, err)
+	}
+	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", dave, "", 200)), &list); err != nil || len(list.Offered) != 1 {
+		t.Fatalf("dave's list %+v %v", list, err)
+	}
+	e.send(t, "GET", "/v1/directory/channels/mine", dave, "", 200) // the receiver sees the record
+	e.send(t, "POST", "/v1/homes/mine/accept", e.bob, "", 404)
+	e.send(t, "POST", "/v1/homes/mine/accept", e.carol, "", 403)
+	e.send(t, "POST", "/v1/homes/mine/accept", dave, "", 200)
+	c := e.home(t, "mine")
+	if c.Owner != "sub-dave" || c.Offer != nil || len(c.Members) != 2 {
+		t.Fatalf("record %+v", c)
+	}
+	e.send(t, "POST", "/v1/homes/mine/halt", e.carol, "", 403) // carol is no owner now
+}
+
+func TestHomeAcceptOverTheLimit(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 1, HomesRetiredTerm: time.Hour})
+	e.create(t, e.carol, "mine")
+	e.create(t, e.bob, "his")
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"bob"}`, 200)
+	e.send(t, "POST", "/v1/homes/mine/accept", e.bob, "", 403)
+	e.send(t, "DELETE", "/v1/homes/mine/offer", e.bob, "", 200) // decline
+	if e.home(t, "mine").Offer != nil {
+		t.Fatal("offer kept")
+	}
+	e.send(t, "DELETE", "/v1/homes/mine/offer", e.bob, "", 404) // sees nothing now
+}
+
+func TestHomeWithdrawHandover(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "DELETE", "/v1/homes/mine/handover", e.carol, "", 409)
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"bob"}`, 200)
+	e.send(t, "DELETE", "/v1/homes/mine/handover", e.carol, "", 200)
+}
+
+func TestHomeBridgesKeepWhatAnAdministratorBound(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour, HomesBridges: []string{"mattermost"}})
+	e.create(t, e.carol, "mine")
+	c := e.home(t, "mine")
+	c.Bindings = map[string]string{"mattermost": "chat-name", "other": "x"}
+	c.ChatIDs = map[string]string{"mattermost": strings.Repeat("a", 26)}
+	if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	e.send(t, "PUT", "/v1/homes/mine/bridges", e.carol, `{"bridges":["mattermost"]}`, 200)
+	if c := e.home(t, "mine"); c.Bindings["mattermost"] != "chat-name" || c.Bindings["other"] != "x" || len(c.ChatIDs) != 1 {
+		t.Fatalf("kept %+v", c)
+	}
+	e.send(t, "PUT", "/v1/homes/mine/bridges", e.carol, `{"bridges":[]}`, 200)
+	if c := e.home(t, "mine"); len(c.Bindings) != 1 || c.Bindings["other"] != "x" || len(c.ChatIDs) != 0 {
+		t.Fatalf("dropped %+v", c)
+	}
+	e.send(t, "PUT", "/v1/homes/mine/bridges", e.carol, `{"bridges":["other"]}`, 400)
+}
+
+func mustRev(t *testing.T, e *homesEnv, name string) uint64 {
+	t.Helper()
+	_, rev, _, err := e.store.Channel(ctx(t), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rev
+}
+
+func TestHomeOwnerRoutesRefuseOthers(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	c := e.home(t, "mine")
+	c.Members = append(c.Members, "sub-bob")
+	if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range [][3]string{
+		{"PUT", "/bridges", `{"bridges":[]}`}, {"POST", "/halt", `{}`}, {"DELETE", "/halt", ""},
+		{"POST", "/retire", ""}, {"POST", "/handover", `{"to":"dave"}`}, {"DELETE", "/handover", ""},
+		{"POST", "/accept", ""}, {"DELETE", "/offer", ""},
+	} {
+		e.send(t, r[0], "/v1/homes/mine"+r[1], e.bob, r[2], 403)                                                                            // a member sees it, owns it not
+		e.send(t, r[0], "/v1/homes/mine"+r[1], e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} }), r[2], 404) // sees nothing
+	}
+}
+
+func TestHomeConsoleTokenOnPersonRoutesOnly(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 201)
+	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
+	e.send(t, "GET", "/v1/directory/channels", e.console("carol", false), "", 200)
+	e.send(t, "GET", "/v1/directory/channels/mine", e.console("carol", false), "", 200)
+	adm := e.console("alice", true)
+	for _, r := range [][2]string{
+		{"PUT", "/v1/directory/channels/x"}, {"POST", "/v1/directory/import"}, {"POST", "/v1/stats/import"},
+		{"GET", "/v1/directory/pending"}, {"POST", "/v1/directory/pending/x/confirm"}, {"DELETE", "/v1/directory/pending/x"},
+		{"GET", "/v1/directory/accounts/mattermost/x"}, {"PUT", "/v1/directory/accounts/mattermost/x"},
+		{"DELETE", "/v1/directory/accounts/mattermost/x"}, {"POST", "/v1/admin/homes/mine/halt"},
+		{"DELETE", "/v1/admin/homes/mine/halt"}, {"POST", "/v1/admin/homes/mine/retire"},
+		{"GET", "/v1/admin/homes/orphaned"}, {"POST", "/v1/admin/homes/mine/offer"},
+	} {
+		out := e.send(t, r[0], r[1], adm, "{}", 403)
+		if !strings.Contains(out, "this route takes the bus client's token") {
+			t.Fatalf("%v: %s", r, out)
+		}
+	}
+}
+
+func TestHomeConsoleTokenWithAdminGroupSeesNoPrivateChannels(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	adm := e.console("alice", true)
+	e.send(t, "GET", "/v1/directory/channels/mine", adm, "", 404)
+	if out := e.send(t, "GET", "/v1/directory/channels", adm, "", 200); strings.Contains(out, "mine") {
+		t.Fatal(out)
+	}
+	e.send(t, "GET", "/v1/directory/channels/mine", e.admin, "", 200) // the bus client's token does
+}
+
+func TestPutChannelRefusesAnOwnerChange(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	_, _, h := e.do(t, "GET", "/v1/directory/channels/mine", e.admin, "")
+	code, out, _ := e.do(t, "PUT", "/v1/directory/channels/mine", e.admin, `{"owner":"sub-bob"}`, "If-Match", h.Get("ETag"))
+	want(t, "owner change", code, 409, out)
+	if !strings.Contains(out, "handover or the orphan offer") {
+		t.Fatal(out)
+	}
+	code, out, _ = e.do(t, "PUT", "/v1/directory/channels/mine", e.admin, `{"owner":"sub-carol","public":true}`, "If-Match", h.Get("ETag"))
+	want(t, "same owner", code, 200, out)
+	if c := e.home(t, "mine"); c.Halt != nil || !c.Public {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestOrphanRoutesNeedARealm(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.send(t, "GET", "/v1/admin/homes/orphaned", e.admin, "", 501)
+	e.create(t, e.carol, "mine")
+	out := e.send(t, "POST", "/v1/admin/homes/mine/offer", e.admin, `{"to":"bob"}`, 501)
+	if !strings.Contains(out, "the orphan check needs a Keycloak read right (not configured)") {
+		t.Fatal(out)
+	}
+}
+
+// A home without an owner (the import leaves some, and a declined offer
+// leaves one) is offered without the realm's read right: only a home whose
+// owner might still exist needs the orphan check.
+func TestAnOwnerlessHomeIsOfferedWithoutARealm(t *testing.T) {
+	e := setupHomes(t, Config{})
+	if _, err := e.store.PutChannel(ctx(t), directory.Channel{Name: "imported", Members: []string{"sub-bob"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.send(t, "POST", "/v1/admin/homes/imported/offer", e.admin, `{"to":"dave"}`, 200)
+	if o := e.home(t, "imported").Offer; o == nil || o.To != "sub-dave" {
+		t.Fatalf("offer %+v", o)
+	}
+}
+
+// Before the import membership is Mattermost's: no home is made in the
+// directory, by a person or by an administrator's offer.
+func TestNoHomeBeforeTheImport(t *testing.T) {
+	e := setup(t, Config{HomesPerPerson: 3})
+	code, body, _ := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"early"}`)
+	want(t, "create before the import", code, 409, body)
+	code, body, _ = e.do(t, "POST", "/v1/admin/homes/early/offer", e.admin, `{"to":"carol"}`)
+	want(t, "offer before the import", code, 409, body)
+	if _, _, ok, _ := e.store.Channel(ctx(t), "early"); ok {
+		t.Fatal("a home was written before the import")
+	}
+}
+
+// No one becomes a home's owner without their own step (ADR-023 point 5): an
+// administrator's create names no other owner; their own name or none is fine.
+func TestAnAdministratorCreatesNoHomeForAnotherPerson(t *testing.T) {
+	e := setupHomes(t, Config{})
+	code, body, _ := e.do(t, "PUT", "/v1/directory/channels/theirs", e.admin, `{"owner":"sub-carol"}`, "If-None-Match", "*")
+	want(t, "create for another", code, 409, body)
+	code, body, _ = e.do(t, "PUT", "/v1/directory/channels/nobodys", e.admin, `{}`, "If-None-Match", "*")
+	want(t, "create without owner", code, 201, body)
+	code, body, _ = e.do(t, "PUT", "/v1/directory/channels/alices", e.admin, `{"owner":"sub-alice"}`, "If-None-Match", "*")
+	want(t, "create for oneself", code, 201, body)
+}
+
+func TestOrphanOffer(t *testing.T) {
+	realm := &fakeRealm{gone: map[string]bool{"sub-carol": true}, err: map[string]error{}}
+	e := setupHomes(t, Config{Realm: realm, HomesPlanB: []int{2}})
+	e.create(t, e.carol, "mine")
+	e.create(t, e.bob, "his")
+	var list struct{ Orphaned []directory.Channel }
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/admin/homes/orphaned", e.admin, "", 200)), &list); err != nil || len(list.Orphaned) != 1 || list.Orphaned[0].Name != "mine" {
+		t.Fatalf("orphaned %+v %v", list, err)
+	}
+	e.send(t, "POST", "/v1/admin/homes/his/offer", e.admin, `{"to":"dave"}`, 409) // its owner exists
+	realm.err["sub-carol"] = errors.New("realm down")
+	e.send(t, "POST", "/v1/admin/homes/mine/offer", e.admin, `{"to":"dave"}`, 409) // an error is no proof
+	realm.err = map[string]error{}
+	e.send(t, "POST", "/v1/admin/homes/mine/offer", e.admin, `{"to":"dave"}`, 200)
+	if o := e.home(t, "mine").Offer; o == nil || o.To != "sub-dave" || o.By != "sub-alice" {
+		t.Fatalf("offer %+v", o)
+	}
+	realm.selfErr = errors.New("no right")
+	e.send(t, "GET", "/v1/admin/homes/orphaned", e.admin, "", 502)
+	e.send(t, "POST", "/v1/admin/homes/mine/offer", e.admin, `{"to":"dave"}`, 502)
+	realm.selfErr = nil
+	// A home that does not exist yet is created with the offer.
+	e.send(t, "POST", "/v1/admin/homes/fresh/offer", e.admin, `{"to":"dave"}`, 201)
+	c := e.home(t, "fresh")
+	if c.Owner != "" || len(c.Members) != 0 || c.Public || len(c.PlanB) != 1 || c.Offer == nil || c.Offer.To != "sub-dave" {
+		t.Fatalf("fresh %+v", c)
+	}
+	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	e.send(t, "POST", "/v1/homes/fresh/accept", dave, "", 200)
+	if c := e.home(t, "fresh"); c.Owner != "sub-dave" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// ADR-020: a home owner's rights end at the room. Carol owns a home and bob
+// is a member of it; no route lets her change bob's channels, accounts,
+// trust or plan B.
+func TestADR020HomeOwnerCannotChangeAnythingOutsideTheRoom(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	c := e.home(t, "mine")
+	c.Members = append(c.Members, "sub-bob")
+	if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.PutChannel(ctx(t), directory.Channel{Name: "bobs", Owner: "sub-bob", Members: []string{"sub-bob"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range []string{e.carol, e.console("carol", false)} {
+		e.send(t, "PUT", "/v1/directory/channels/bobs", tok, `{"owner":"sub-carol"}`, 403)
+		e.send(t, "PUT", "/v1/directory/channels/mine", tok, `{"owner":"sub-carol"}`, 403)
+		e.send(t, "PUT", "/v1/directory/accounts/mattermost/bob", tok, `{"sub":"sub-carol"}`, 403)
+		e.send(t, "DELETE", "/v1/directory/accounts/mattermost/bob", tok, "", 403)
+		e.send(t, "POST", "/v1/directory/pending/bob/confirm", tok, "", 403)
+		e.send(t, "POST", "/v1/admin/homes/bobs/halt", tok, "{}", 403)
+		e.send(t, "POST", "/v1/admin/homes/bobs/retire", tok, "", 403)
+		e.send(t, "POST", "/v1/homes/bobs/halt", tok, "{}", 404)
+		e.send(t, "PATCH", "/v1/directory/channels/bobs/members", tok, `{"add":["sub-carol"]}`, 404)
+	}
+	if b := e.home(t, "bobs"); b.Owner != "sub-bob" || len(b.Members) != 1 || b.Halt != nil || b.Retired != nil {
+		t.Fatalf("bob's channel changed: %+v", b)
+	}
+}
