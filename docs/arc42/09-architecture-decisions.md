@@ -39,6 +39,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51), `CB_HOST` refused (RT-6.49) | manage-page |
+| ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Proposed 2026-12-10, not built; for 0.115.0 | #745 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -12249,3 +12250,81 @@ build tasks are named.
 - **The marketplace stays apart:** the fingerprint never comes from it, and
   plugin code through the console keeps the limits of the console as a release
   path (RISK-33) and of the packages as a second release path (RISK-42).
+
+## ADR-029: The console sets a home's ask mode, mandate and debug until ADR-025's records exist
+
+**Status:** Proposed 2026-12-10 for 0.115.0 ([#745](https://github.com/dembaca/choirbus/issues/745), the owner's
+decision on the bus, n1:ai-agent-bus-dev:13018: the slash commands go, the console sets
+these). Not built. An interim step on the way to ADR-025, which it does not change.
+
+**Context:**
+
+- **Today** a person types `/agent-ask-mode`, `/agent-mandate` or `/agent-debug` in
+  Mattermost; the bridge's command listener signs a record with the bridge's key, naming
+  the chat account it saw, and serves it at `/register/v1/modes|mandates|debug/<channel
+  id>` (RT-6.25 step 8, RT-6.26 step 8, RT-6.31). A host follows a record only when its
+  `set_by_id` is one of the session's own trusted humans.
+- **The split service in the lab** (#728): the slash commands still reach the old
+  registrar, the hosts read the bridge's records, so a mode set there reaches no session
+  that reads the bridge.
+- **ADR-025** (accepted) is the target: each record signed by the setter's own key with a
+  fresh gesture, carried on a person's console subjects, checked by each host against its
+  pins (ADR-024), the slash commands removed once no supported host reads them. It needs
+  ADR-022's keys and ADR-024's pins, neither built.
+- **ADR-023 point 8:** the console carries a person's acts on their own homes; an
+  administrator's acts on others' homes stay on `authd dir` until ADR-025's log and four
+  eyes exist. A console token gets 403 on every administrator route.
+
+**Decision:**
+
+1. **The slash commands and the bridge's command listener go** in 0.115.0
+   (`CB_BRIDGE_COMMANDS_LISTEN_ADDR`, `CB_BRIDGE_COMMANDS_ALLOW_HTTP`, the command
+   tokens, the POST routes, the three stores' write paths). The signed reads, their
+   claims and the bridge's key stay; the hosts read as today.
+2. **Who sets, where.**
+   - **The home's owner, for their own home, in the console** (the Homes page, an
+     "Agents" section): the ask mode, the mandate (which home's 👑, until, note) and the
+     debug categories with their end. The console writes with the person's own token
+     over the admin API it already uses (`CB_CONSOLE_DIRECTORY_API`); the login service
+     decides as the person (RT-6.50).
+   - **An administrator, for any home, on `authd dir` only** (ADR-023 point 8): the
+     console offers no administrator page for these until ADR-025's log and four eyes.
+   - A member who is no owner sets nothing; the console's operators group grants nothing
+     here.
+3. **The directory keeps them, the bridge signs them.** The login service writes the
+   three into the channel's directory record with the setter's username, anchor and the
+   act's time, and publishes them in the per-home record `presence.home.<ch>.v1` (#743),
+   which the bridge reads already. The bridge signs its records from it: `set_by` the
+   username, `set_by_id` `hu:<anchor>`, `set_at_ms` the act's time. No new right, no new
+   key.
+4. **The hosts' checks stay, and are never widened.**
+   - A session follows a record only when `set_by_id` is one of its own trusted humans,
+     as today: a home's owner's mandate binds only the agents that trust that owner,
+     never another owner's agents. A session without a bot holds `hu:<anchor>` among its
+     trusted humans (plan B piece 4), so the anchor form needs no host change.
+   - On a host that pins (ADR-024), ADR-025 point 2 holds unchanged: these bridge-signed
+     records count nothing there, only a record signed by a pinned person's key with
+     class `host` does. The record carries the setter's anchor so a host can tell the
+     setter, never so that it replaces the pin.
+5. **Nothing carries over.** A home without a setting is `direct` with no mandate and no
+   debug, as the bridge serves it today; a setting is made again in the console.
+
+**Alternatives:**
+
+- **Wait for ADR-025.** Keeps the slash commands, and the split service of #728, until
+  ADR-022 and ADR-024 are built.
+- **The console asks the bridge to sign.** It would make the bridge decide who may set,
+  a second authority beside the login service's directory.
+- **An administrator's page in the console now.** Refused by ADR-023 point 8 until
+  ADR-025's log and four eyes.
+
+**Consequences:**
+
+- **The bridge's operator can still set a record in a person's name** (ADR-020's table,
+  the bridge's row): the bridge still signs. ADR-029 moves the source from a chat command
+  to the login service, it closes nothing that ADR-025 closes. RISK entries stay.
+- **`Needs:`** the login service of 0.115.0 before the bridge; the three slash commands
+  removed in Mattermost. **`### Breaking`:** the commands and the listener's settings
+  refused at the bridge's start.
+- **Docs:** RT-6.25 step 8, RT-6.26 step 8 and RT-6.31 name the console as the setter,
+  the operator guide's chapter 6 goes, `docs/env-names.md` drops the listener's names.
