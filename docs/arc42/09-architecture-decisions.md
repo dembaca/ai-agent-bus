@@ -9731,7 +9731,12 @@ accepts under their own login, in the console or with `authd dir accept`, a
 step of their own on either path; the effects
 of a halt and a retirement in the login service, no grant and the consumers
 swept (RT-6.50 step 8); the administrator's acts on the command line and the
-orphan check with its read-only Keycloak client (RT-6.50 step 7); the host's
+orphan check with its read-only Keycloak client (RT-6.50 step 7); the console's
+pages for a person's own homes (point 8, RT-6.50 steps 10 and 11), open to
+every person under the bus's own login rule, which the login service checks on
+every route that takes the console's token (RT-6.50 step 1), while the
+operators group keeps today's views (RT-6.43 step 1; the owner's decision, ask
+n1:ai-agent-bus-dev:12489); the host's
 notice of the reason and the bridges' side follow. It starts from ADR-020 point 4,
 which allows administering rooms only under two conditions, from the input
 record's section 7.4 ("Was ein Administrator danach darf", "Was für einen
@@ -11744,9 +11749,12 @@ records (points 1, 3 and 4; RT-6.51), with a second tightening from that build's
 cross-review: where the mark lies, a `tls-only` from the environment is refused
 too, since the environment can come from a file an agent writes; and the removals
 of point 1: `CB_HOST` refused (RT-6.49), `CB_SETTINGS_URL` read for the last time
-with a notice; the console's manage page (point 6), the login's link and code
-outside the model (point 5) and `console-settings-fingerprint`'s part beyond the
-record's line are not built yet. It
+with a notice; and the console's part of point 6: "Add agents" on its Homes
+page with the join URL, `?owner=`, the command and the record's name, and a
+public page of its own at `/join[/<home>]`, each URL read back with the host's
+parser and never a fingerprint (RT-6.50 step 11, RT-6.51 step 11). The login's
+link and code outside the model (point 5) and `console-settings-fingerprint`'s
+part beyond the record's line are not built yet. It
 writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator

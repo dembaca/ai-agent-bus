@@ -15,8 +15,8 @@ and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTR
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
   create that names someone else as owner: no one becomes a home's owner without their own step.
   An administrator offers a home that has no owner, or a new one, with `authd dir offer <home>
-  <name>`. The person accepts it with `authd dir accept <home>`, or in the console once its page
-  comes. The operator guide's chapter 7 says how.
+  <name>`. The person accepts it with `authd dir accept <home>`, or on the console's Homes
+  page. The operator guide's chapter 7 says how.
 - **`CB_HOST` refuses the start** (ADR-028 point 1, RT-6.49). The single host name of 0.112.0
   derived the NATS address outside the settings' fingerprint, and no agent used it. A host that
   sets it, also empty, stops at the start in one line that names `choirbus join` and
@@ -32,7 +32,7 @@ and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTR
 
 - **A person makes their own homes** (ADR-023 points 2 and 3, RT-6.50). After the import, any
   person may make a home over the login service's admin API with their own token, from the
-  console once its page comes. On the command line a person accepts or declines a home offered
+  console's Homes page or the command line. On the command line a person accepts or declines a home offered
   to them (`authd dir accept`, `decline`). They are its owner from the token, never from the request. The
   owner can:
   - bind it to a bridge the service offers;
@@ -79,6 +79,29 @@ and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTR
   environment is refused, since a file an agent writes can set it; other hand-set values still beat
   served ones (RT-6.51 step 7 names that limit). Under corral, a join directory the sandbox can
   write keeps the session off the bus. The package gets the script `choirbus`.
+- **Every person logs in to the console; its Homes page and "Add agents"** (ADR-023 point 8,
+  ADR-028 point 6, RT-6.43 step 1, RT-6.50 steps 10 and 11; the owner's decision, ask
+  n1:ai-agent-bus-dev:12489). Every person with a token of the console's client gets in. The
+  operators group (`CB_CONSOLE_OPERATOR_GROUP`, still required) keeps today's four views, their
+  reads of the bus and the NATS reader; everyone else sees the Homes page alone, and those
+  views' routes answer them 403. On the Homes page a person:
+  - makes a home, changes its members and bridges, halts and lifts, retires, hands it over or
+    withdraws the offer;
+  - accepts or declines a home offered to them;
+  - gets "Add agents": the home's join URL with their username as `?owner=`, the command
+    `choirbus join '<url>'` and the TXT record's name, never a fingerprint.
+
+  The console makes each call to the login service as the person, from a fixed table of acts
+  that never reaches an administrator's route. It needs the login service's address in
+  `CB_CONSOLE_DIRECTORY_API` (`https://`, or `http://` on loopback) and, for a certificate the
+  system does not trust, `CB_CONSOLE_DIRECTORY_CA_FILE`; without it the page is off.
+  `GET /join[/<home>]` on the console is a public page that says what a join URL is and how
+  to use it, under the served settings' rate bound.
+- **The login service takes a console token only under the bus's own login rule** (RT-6.50
+  step 1). A person the directory does not know, or whose chat name no account record binds to
+  their `sub` (an unconfirmed claim, a name moving between identities), gets 403 `not under the
+  bus's login rule: <why>` on every route that takes a console token. `GET /v1/homes` names the
+  people of the homes it lists (`names`), so the console shows usernames, never a `sub`.
 - **The settings' fingerprint from DNS, and TLS only as the operator's choice** (ADR-028 point 2,
   RT-6.48 steps 18 and 19). Where the person sets no `CB_SETTINGS_FINGERPRINT`, the host reads it
   from the TXT record `_choirbus.<the console's host>` (`v=cb1 fp=<fingerprint>`, up to two during
@@ -96,6 +119,11 @@ and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTR
   and the TLS only choice with its risk.
 
 ### Changed
+
+- **The console's operators group no longer refuses a login** (RT-6.43 step 1). A person
+  outside it now gets a session for the Homes page; before, they got the error page. The
+  operator who wants the console closed to some people of the realm closes its Keycloak client
+  to them; the operator guide's console section says so.
 
 - **`CB_SETTINGS_URL` is read for the last time** (ADR-028 point 1). Set alone, it still names
   the console, with a notice at every start that names `choirbus join` and `CB_JOIN_URL`; a join
