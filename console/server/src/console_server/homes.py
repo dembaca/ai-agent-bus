@@ -179,7 +179,7 @@ class Directory:
         try:
             async with client.stream(method, self.base + path, headers=headers,
                                      content=content) as res:
-                raw = b""
+                raw = bytearray()
                 async for chunk in res.aiter_bytes():
                     raw += chunk
                     if len(raw) > ANSWER_MAX:

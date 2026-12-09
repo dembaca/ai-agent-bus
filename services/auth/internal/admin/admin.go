@@ -248,6 +248,10 @@ func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 			h.refuse(w, r, http.StatusTooManyRequests, "too many requests", "rate limit per identity", &id)
 			return
 		}
+		// the login rule's store reads come after the rate limit per identity
+		if h.viaPerson(raw) && !h.underRule(w, r, id) {
+			return
+		}
 		if kind == adminOnly && !h.isAdmin(id) {
 			h.refuse(w, r, http.StatusForbidden, "admin group required", "not in the admin group", &id)
 			return
@@ -262,7 +266,7 @@ func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 func (h *handler) verify(w http.ResponseWriter, r *http.Request, kind routeKind, raw string) (token.Identity, bool) {
 	var id token.Identity
 	var err error
-	viaPerson := h.cfg.PersonClient != "" && token.Client(raw) == h.cfg.PersonClient
+	viaPerson := h.viaPerson(raw)
 	if viaPerson {
 		if kind != anyPerson {
 			h.refuse(w, r, http.StatusForbidden, "this route takes the bus client's token", "console token on a route for the bus client", nil)
@@ -282,9 +286,14 @@ func (h *handler) verify(w http.ResponseWriter, r *http.Request, kind routeKind,
 	}
 	if viaPerson {
 		id.Groups = nil
-		return id, h.underRule(w, r, id)
 	}
 	return id, true
+}
+
+// viaPerson: the token is the console's client's (its `azp`, read unchecked;
+// verify then checks it with that client's verifier).
+func (h *handler) viaPerson(raw string) bool {
+	return h.cfg.PersonClient != "" && token.Client(raw) == h.cfg.PersonClient
 }
 
 // underRule answers and returns false when a console token's person is
