@@ -9,8 +9,8 @@
 #   https console, and the console serves the issuer and the chat address only when they are
 #   https (RT-6.48).
 # - Keycloak's one issuer is https://localhost:9081/realms/bus, for every caller: the login
-#   service, the console and the hosts. The login service still fetches the keys over the
-#   plain backchannel (KC_HOSTNAME_BACKCHANNEL_DYNAMIC).
+#   service, the console and the hosts, and every endpoint is on it. The login service still
+#   fetches the keys from the plain address its CB_AUTH_KEYCLOAK_JWKS_URL names.
 # - The console serves the settings (CB_CONSOLE_SERVE_*) and the join page at its https
 #   address; seed.sh raises the realm's device grants to 600 s, so a person can approve from
 #   a chat message.
@@ -24,6 +24,10 @@ services:
   keycloak:
     environment:
       KC_HOSTNAME: "https://localhost:9081"
+      # Every endpoint on the https address, also for a call through the loopback proxy's TLS
+      # (which reaches Keycloak in plain http): `authd dir` refuses a token endpoint that is not
+      # on the issuer's scheme and host. The login service's key fetch names its own address.
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "false"
 
   mattermost:
     environment:
@@ -63,26 +67,26 @@ services:
       CB_CONSOLE_SERVE_NATS_HOMES: "web-app,core-infra,agents"
       CB_CONSOLE_SERVE_MM_BRIDGE_BOT: choirbus-bridge
 
-  # A throwaway host (smoke row 13): the console's image, which holds the choirbus package,
-  # run as its nonroot user with walk.py. In the loopback namespace, localhost names what it
-  # names on the machine: the console, Keycloak and Mattermost over TLS, and NATS through
-  # walk.py's forwarder. Its home is the volume walk-home, which the row removes before
-  # each walk, so every walk starts without a join file.
+  # A throwaway host (smoke row 13): this checkout's MCP server installed from mcp/uv.lock
+  # (walker.Dockerfile), run as its own user with walk.py. In the loopback namespace,
+  # localhost names what it names on the machine: the console, Keycloak and Mattermost over
+  # TLS, and NATS through walk.py's forwarder. Its home is the volume walk-home, which the
+  # row removes before each walk, so every walk starts without a join file.
   walker:
-    image: ${COMPOSE_PROJECT_NAME:-choirbus-dev}-console
-    pull_policy: never
+    build:
+      context: ../..
+      dockerfile: dev/compose/walker.Dockerfile
     profiles: ["walk"]
     network_mode: "service:loopback"
     depends_on:
       console:
         condition: service_started
-    entrypoint: ["python3", "/walk/walk.py"]
     environment:
       SSL_CERT_FILE: /run/secrets/ca.pem
     volumes:
       - ./walk.py:/walk/walk.py:ro
       - ./secrets/ca.pem:/run/secrets/ca.pem:ro
-      - walk-home:/home/nonroot
+      - walk-home:/home/walker
 
 volumes:
   walk-home:

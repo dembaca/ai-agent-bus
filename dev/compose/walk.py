@@ -4,7 +4,7 @@ the `walker` container of the quick start profile (compose.quickstart.yml).
 `choirbus join` writes the join file into the home the user database names, never $HOME.
 On the machine that runs the row that would be the person's own ~/.config/choirbus, and
 under corral the command refuses to run at all. So the walk runs here, as the container's
-nonroot user, in a home that is a volume the row makes anew.
+own user, in a home that is a volume the row makes anew.
 
     walk.py join <url> [--fingerprint <fp>] [--owner <answer>] [--confirm <answer>]
         runs `choirbus join` on a pseudo-terminal (its yes is read from /dev/tty only),
@@ -18,7 +18,7 @@ nonroot user, in a home that is a volume the row makes anew.
         `_choirbus.localhost` with that TXT value and the server's resolver asks it, as the
         operator's zone would answer (RT-6.48 step 18); without it the lookup is the real one.
 
-Runs on the console image's Python (the choirbus package and dnspython are there). Nothing
+Runs on the walker image's Python (walker.Dockerfile: the choirbus package from mcp/uv.lock). Nothing
 here is read by a host or a service.
 """
 from __future__ import annotations

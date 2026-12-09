@@ -41,8 +41,19 @@ say() { printf '%s\n' "$*" >&2; }
 # here (smoke.py, dir.sh): COMPOSE_FILE with compose.quickstart.yml laid over compose.yml.
 QUICKSTART_LINE="COMPOSE_FILE=compose.yml:compose.quickstart.yml"
 quickstart() { grep -qx "$QUICKSTART_LINE" .env 2>/dev/null; }
-# profile <on|off>: the line written or dropped; the rest of .env is kept as it is.
+# profile <on|off>: the line written or dropped; the rest of .env is kept as it is. A stack is
+# seeded under one profile for good: a person's anchor in the directory and the account records
+# follows the issuer, which the profile changes (http or https), so on the other profile alice is
+# no member of anything and her sessions get no plan B records. secrets/profile says which.
 profile() {
+    local want=plain
+    if [ "$1" = on ]; then want=quickstart; fi
+    if [ -s "$SECRETS/profile" ] && [ "$(cat "$SECRETS/profile")" != "$want" ]; then
+        say "this stack was seeded with the $(cat "$SECRETS/profile") profile; the anchors follow the issuer,"
+        say "so the $want profile needs a fresh stack: ./seed.sh --down first"
+        return 1
+    fi
+    printf '%s\n' "$want" > "$SECRETS/profile"
     touch .env
     grep -v '^COMPOSE_FILE=' .env > .env.new || true
     if [ "$1" = on ]; then printf '%s\n' "$QUICKSTART_LINE" >> .env.new; fi
@@ -463,7 +474,7 @@ seed_stack() {
 
 case "${1:-}" in
     --up) profile off && docker compose up -d --build && seed_stack ;;
-    --quickstart) profile on && docker compose up -d --build && seed_stack &&
+    --quickstart) profile on && docker compose up -d --build && docker compose build walker && seed_stack &&
         say "quick start profile: the console's settings at https://localhost:9747/settings/v1 (CA: $SECRETS/ca.pem)" ;;
     --stack) seed_stack ;;
     "") say "next: docker compose up -d --build && ./seed.sh --stack (or ./seed.sh --up)" ;;

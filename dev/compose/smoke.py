@@ -1159,11 +1159,11 @@ def walk_join(*args: str) -> dict:
         return {"rc": None, "error": (r.stdout + r.stderr)[-600:]}
 
 
-def walker(name: str, txt: str = "") -> Agent:
+def walker(name: str, txt: str = "", approver: str | None = "alice") -> Agent:
     """The MCP server in the walker, over stdio, as a host's harness starts it; its device
     login answered as alice from this machine, through Keycloak's https address."""
     extra = ["-e", f"WALK_TXT={txt}"] if txt else []
-    return Agent(name, command=["docker", "compose", "run", "--rm", "-T", *extra, "walker", "serve"])
+    return Agent(name, approver, command=["docker", "compose", "run", "--rm", "-T", *extra, "walker", "serve"])
 
 
 def _check_join(row: str, j: dict, fingerprint: str) -> None:
@@ -1193,7 +1193,7 @@ async def _joined_on_bus(row: str, a: Agent, source: str, fingerprint: str) -> N
     check(row, info.get("on_bus") is True, f"{a.name}: on the bus", {k: info.get(k) for k in ("on_bus", "warning")})
     check(row, info.get("home") == HOME_CH, f"{a.name}: the home is the URL's, {HOME_CH}", info.get("home"))
     check(row, info.get("bot") in (None, ""), f"{a.name}: no bot (every channel over NATS, as served)", info.get("bot"))
-    check(row, s.get("source") == "console" and s.get("console") == CONSOLE,
+    check(row, s.get("source") == "console" and s.get("console") == f"{CONSOLE}/settings/v1",
           f"{a.name}: the settings come from the join URL's console", s)
     check(row, s.get("fingerprint_source") == source and s.get("computed") == fingerprint
           and fingerprint in (s.get("given") or []),

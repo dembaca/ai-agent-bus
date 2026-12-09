@@ -86,17 +86,21 @@ and smoke row 13 walks 0.114.0's join path on it
   signers stay empty, and 4 of the 6 fingerprinted values are set. Its join page is
   `https://localhost:9747/join/web-app?owner=alice`.
 - **Device grants live 600 s** instead of the test realm's 30 s, so a person can approve
-  from a chat message (`seed_keycloak` sets the realm's lifespan; `--up` sets it back).
-- **The walker** (service `walker`, profile `walk`, [`walk.py`](walk.py)): a throwaway host,
-  the console's image run as its nonroot user in the loopback namespace, where `localhost`
-  names what it names on the machine. `choirbus join` writes the join file into the home the
-  user database names, never `$HOME`, and refuses to run under corral, so row 13 walks it
-  there, in the volume `walk-home`, never in the home of the machine that runs the row.
+  from a chat message (`seed_keycloak` sets the realm's lifespan).
+- **The walker** (service `walker`, profile `walk`, [`walk.py`](walk.py)): a throwaway
+  host. It runs this checkout's MCP server installed from `mcp/uv.lock` as a host installs it
+  (`walker.Dockerfile`), as its own user in the loopback namespace, where `localhost` names
+  what it names on the machine. `choirbus join` writes the join file into the home the user
+  database names, never `$HOME`, and refuses to run under corral, so row 13 walks it there,
+  in the volume `walk-home`, never in the home of the machine that runs the row.
 
 The profile is the line `COMPOSE_FILE=compose.yml:compose.quickstart.yml` in `.env`, which
-every `docker compose` here reads (`smoke.py`, `dir.sh`). `./seed.sh --up` drops it and
-brings the plain stack back. The smoke rows run on either one: on the profile, the agents
-and `approve.py` trust the stack's CA through `SSL_CERT_FILE`.
+every `docker compose` here reads (`smoke.py`, `dir.sh`); `./seed.sh --up` drops it. **A
+stack keeps the profile it was seeded with** (`secrets/profile`): a person's anchor in the
+directory and the account records follows the issuer, which the profile changes, so on the
+other profile alice would be no member of anything. `seed.sh` refuses the switch; throw the
+stack away first (`./seed.sh --down`). The smoke rows run on either profile: on the quick
+start profile the agents and `approve.py` trust the stack's CA through `SSL_CERT_FILE`.
 
 To walk the quick start by hand from the machine, outside any sandbox, give the host the
 stack's CA (`SSL_CERT_FILE=dev/compose/secrets/ca.pem`), print the fingerprint beside the
@@ -161,7 +165,12 @@ settings or state), its device login answered as alice, every channel in
 | 10 | the goal record end to end (#326, RT-6.46), in `web-app` (public) and `ops-private` (private): the crown's `goal write` with two steps is stored and a non-crown session is refused naming the crown; a second agent reads it through `goal read`, and neither its ordinary post nor the goal record is marked foreign (the owner is bound by the account records); alice (a member) logs in at the console (Keycloak's form) and `/v1/goals` shows both goals with their steps, the writer and her estimate; bob (an operator, no member of `ops-private`) sees web-app's goal, as a public channel's and marked as written by an agent of another owner, and not the private one; mallory (no operator) gets none; the login service's log has no "goal records are off" line, the console's no refused subject | pass (33 checks) |
 | 11 | `CB_HOST` removed in 0.114.0 (RT-6.49, ADR-028): `CB_HOST=localhost` and `CB_HOST=https://localhost` each refuse the server's start in one line that names the join (`CB_JOIN_URL`, `choirbus join`), never the value | pass (2 checks) |
 | 12 | `wss://` through an HTTPS gateway (#660, RT-6.36 step 1): the gateway (`gateway.Caddyfile`) ends TLS with a certificate of the stack's CA and passes `/nats` to NATS's WebSocket listener (`nats:8080`, plain inside the network). An agent with `CB_NATS_URL=wss://localhost:9443/nats` logs in, gets on the bus and its post reaches Mattermost. A forging agent of the release (`forger.py`: choirbus's `Login` and `NatsBus`, the same `wss://` path, logged in as alice through the device flow) tries the sender suite's cases (`native_sender_test.go`): another agent's and the service subjects (JetStream, key-value, system, inbox, deliver, presence, attestations) with a victim's subject as the reply, the subscriptions it has no right to, and the trace headers that would copy its post elsewhere. Each must end in a permissions violation naming that subject: no error is no proof. The row asserts the number of cases (92, `forger.CASES`), so a list that shrank fails. The operator's stream counts show nothing stored on a victim's subject, and the forger's own subject holding exactly its own post and the three posts it sent with a victim's subject as the reply. The login service's `issued` lines show the gateway container's address as the client host of both logins (ADR-014's amendment of 2026-12-07, RISK-26). It prints `MEASURE forgeries_refused <refused> of <tried>` (`testrig/measurands.toml`). Two logins through the gateway, well under a limit per source; once the login service limits callout requests per source (#652), this row is where a case with many logins through the gateway belongs | pass (16 checks; 92 of 92 forgeries refused) |
-| 13 | the join path of 0.114.0 end to end (RT-6.51, ADR-028, #634), on the quick start profile only (otherwise not run). The console serves its settings over TLS without a login, and `console-settings-fingerprint` beside it prints the fingerprint the host computes. The join page `/join/web-app?owner=alice` shows the URL, the command and the TXT record's name `_choirbus.localhost`, never a fingerprint; a home the host's parser refuses answers 400. In the walker, `choirbus join` asks for the owner (taken from `?owner=`) and the typed `yes` at a terminal, and writes `join.json` (0600, in a 0700 directory) with the mark. A session started there gets on the bus as alice in `web-app` without a bot, its settings from the join URL's console, and its post reaches Mattermost: once with the fingerprint from the TXT record (`v=cb1 fp=…`, which walk.py's DNS stub answers for the operator's zone), once with it set by hand (`--fingerprint`). Without either it stays off, naming the record, and starts no login; a join answered `no` writes nothing | not run yet |
+| 13 | the join path of 0.114.0 end to end (RT-6.51, ADR-028, #634), on the quick start profile only (otherwise not run). The console serves its settings over TLS without a login, and `console-settings-fingerprint` beside it prints the fingerprint the host computes. The join page `/join/web-app?owner=alice` shows the URL, the command and the TXT record's name `_choirbus.localhost`, never a fingerprint; a home the host's parser refuses answers 400. In the walker, `choirbus join` asks for the owner (taken from `?owner=`) and the typed `yes` at a terminal, and writes `join.json` (0600, in a 0700 directory) with the mark. A session started there gets on the bus as alice in `web-app` without a bot, its settings from the join URL's console, and its post reaches Mattermost: once with the fingerprint from the TXT record (`v=cb1 fp=…`, which walk.py's DNS stub answers for the operator's zone), once with it set by hand (`--fingerprint`). Without either it stays off, naming the record, and starts no login; a join answered `no` writes nothing | pass (38 checks) |
+
+Run on 2026-12-09, against `release/0.114.0` at `dd6d3225` with #634 (the quick start profile and row 13),
+on a fresh stack with `./seed.sh --quickstart`: 170 checks passed, none failed, 2 not run (row 5's negative
+checks and row 6), no known failure; `forgeries_refused` 92 of 92. Row 13 alone: 38 checks. On a fresh plain
+stack (`./seed.sh --up`) rows 1 and 10 passed (40 checks), row 13 not run.
 
 Run on 2026-12-07, against `main` at `0a13da82` (the 0.112.0 release) with row 12 and the gateway added, on a fresh
 stack: 130 checks passed, none failed, 2 not run (row 5's remaining negative checks and row 6), no known failure;
