@@ -313,8 +313,9 @@ def test_tls_only_set_by_hand_is_the_persons_choice_on_this_host(store):
     env = {"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": " TLS-only "}
     state = run(env, store, zone(f"v=cb1 fp={OTHER}"))
     assert state.reason == "" and hostsettings.info()["fingerprint_source"] == "tls-only"
-    assert "(tls-only, from your own setting)" in hostsettings.info()["notices"][0]
-    assert len(hostsettings.info()["notices"]) == 1  # no "hand-set one wins" beside it
+    notices = hostsettings.info()["notices"]
+    assert any("(tls-only, from your own setting)" in n for n in notices)
+    assert not any("the hand-set one wins" in n for n in notices) and len(notices) == 2
 
 
 @pytest.mark.parametrize("text", [f"tls-only,{FP}", f"{FP},tls-only", "tls-only,"])
@@ -367,3 +368,24 @@ def test_the_join_directory_is_the_user_databases_home_not_home(monkeypatch, tmp
     monkeypatch.setenv("HOME", str(tmp_path))
     assert joinfile.directory() == Path(pwd.getpwuid(os.getuid()).pw_dir, ".config", "choirbus")
     assert not str(joinfile.directory()).startswith(str(tmp_path))
+
+
+def test_a_host_without_a_home_in_the_user_database_cannot_rule_the_mark_out(store, monkeypatch):
+    """The cross-review of #733: a container's uid without a passwd entry is no absent mark."""
+    def no_home() -> str:
+        raise KeyError("uid")
+    monkeypatch.setattr(joinfile, "_home", no_home)
+    with pytest.raises(OSError) as raised:
+        joinfile.directory()
+    assert not isinstance(raised.value, FileNotFoundError)
+    assert "the user database names no home" in joinfile.fingerprint_required({})
+    state = run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"))
+    assert "whether the mark join.fingerprint-required is there cannot be read" in state.reason
+    assert hostsettings.gate()
+
+
+def test_tls_only_by_hand_beside_a_published_fingerprint_says_the_host_could_compare(store):
+    state = run({"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": "tls-only"}, store, zone(f"v=cb1 fp={FP}"))
+    assert state.reason == ""
+    assert any("publishes a fingerprint: remove the setting and this host compares again" in n
+               for n in state.notices)

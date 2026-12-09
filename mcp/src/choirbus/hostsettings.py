@@ -367,7 +367,11 @@ def _beside(state: State, resolve: dnsfp.Resolve | None) -> None:
         state.dns = {"name": dnsfp.record_name(state.console), "refused": str(exc)}
         return
     state.dns = record.info()
-    if state.fingerprint_source != "hand":
+    if state.fingerprint_source == "tls-only":
+        if record.fingerprints:
+            state.notices += (f"{TLS_ONLY} is set by hand ({FINGERPRINT_ENV}), but {record.name} "
+                              "publishes a fingerprint: remove the setting and this host compares "
+                              "again (ADR-028)",)
         return
     if record.tls_only:
         state.notices += (f"{record.name} says {TLS_ONLY}, but a fingerprint is set by hand "
@@ -378,7 +382,9 @@ def _beside(state: State, resolve: dnsfp.Resolve | None) -> None:
         state.notices += (f"a fingerprint is set by hand ({FINGERPRINT_ENV}) and {record.name} "
                           f"holds {len(record.fingerprints)} fingerprint record(s): the hand-set "
                           "one wins, so a change of the six needs a new one by hand on this host; "
-                          f"remove {FINGERPRINT_ENV} once the record's fingerprint matches (ADR-028)",)
+                          f"remove {FINGERPRINT_ENV} once the record's fingerprint matches, after "
+                          f"the mark {joinfile.MARK} lies in ~/.config/choirbus (choirbus join "
+                          "writes it), so a forged tls-only from DNS stays refused (ADR-028)",)
 
 
 def _cache_read(state: State, corral: bool) -> str:

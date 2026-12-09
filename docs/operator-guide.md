@@ -735,9 +735,14 @@ else of the table above but what the console leaves out.
 8. **From a fingerprint by hand to the record** (the migration, from 0.114.0). Publish
    the record (step 5) with the fingerprint your people hold. Each host that still
    sets `CB_SETTINGS_FINGERPRINT` says at its start that a record exists and the
-   hand-set value wins; once the record is published, the person removes the setting
-   and restarts, and `bus_info.settings.fingerprint_source` says `dns`. Until then a
-   rotation still needs their new value by hand.
+   hand-set value wins; once the record is published, the person first makes sure the
+   mark "fingerprint required" lies on the host (`choirbus join` writes it; by hand:
+   `mkdir -p ~/.config/choirbus && touch ~/.config/choirbus/join.fingerprint-required`,
+   granted read-only under corral), then removes the setting and restarts, and
+   `bus_info.settings.fingerprint_source` says `dns`. Without the mark a host that
+   reads its fingerprint from DNS follows a forged `v=cb1 tls-only` (step 9); a
+   fingerprint set by hand has no such exposure. Until then a rotation still needs their
+   new value by hand.
 9. **TLS only, as your explicit choice.** An installation may follow its console
    without a fingerprint: publish `v=cb1 tls-only` as the only `v=cb1` record (beside
    an `fp` record it keeps every host off the bus), or a person sets
@@ -747,7 +752,8 @@ else of the table above but what the console leaves out.
    console breach then reaches every such host, with a new bridge record key (which
    decides whose records a host believes) and a new login. A host joined with a
    fingerprint required refuses a `tls-only` from DNS; its person sets it by hand if
-   you chose it. Under corral a host follows a `tls-only` record only where
+   you chose it. Only a host with the mark has that guard: one that ran `choirbus join`
+   (0.114.0) or whose person created the mark (step 8). Under corral a host follows a `tls-only` record only where
    `~/.config/choirbus` exists on the host and is granted read-only into the sandbox
    without the mark in it; elsewhere its person sets `tls-only` by hand. Never set
    `tls-only` on an agent's word.

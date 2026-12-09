@@ -30,12 +30,18 @@ def _home() -> str:
 
 
 def directory() -> Path:
-    """The host's settings directory; OSError when the user database names no home."""
+    """The host's settings directory; NoHome when the user database names none."""
     try:
         home = _home()
     except KeyError:
-        raise OSError(errno.ENOENT, "the user database names no home for this user") from None
+        raise NoHome("the user database names no home for this user") from None
     return Path(home, *DIR_PARTS)
+
+
+class NoHome(OSError):
+    """The user database names no home (a container's uid without a passwd entry). Never a
+    FileNotFoundError: a mark that cannot be looked for is not an absent one (the
+    cross-review of #733)."""
 
 
 def mark_path() -> Path:
@@ -51,6 +57,9 @@ def fingerprint_required(environ: Mapping[str, str] | None = None) -> str:
 
     try:
         path = mark_path()
+    except OSError as exc:  # no home: the mark cannot be ruled out
+        return f"whether the mark {MARK} is there cannot be read ({exc})"
+    try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError) as exc:
         if under_corral(environ) and not _visible(path.parent):
