@@ -1,7 +1,9 @@
 # The loopback for the login service and the console (compose.yml, "loopback").
 # Both refuse plain http except on a loopback host, so inside their shared
 # network namespace Mattermost and Keycloak answer on localhost — the same
-# addresses the host uses, so Keycloak's issuer is one URL for every caller.
+# addresses the host uses, so Keycloak's issuer is one URL for every caller. Its port
+# follows the stack's offset (DEV_PORT_KC, seed.sh); Mattermost's stays 8065 here, as only
+# the login service reads it.
 {
 	auto_https off
 	admin off
@@ -11,6 +13,6 @@ http://:8065 {
 	reverse_proxy mattermost:8065
 }
 
-http://:8081 {
+http://:{$DEV_PORT_KC:8081} {
 	reverse_proxy keycloak:8080
 }

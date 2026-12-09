@@ -46,6 +46,33 @@ Ports, all on `127.0.0.1`: Mattermost `8065`, Keycloak `8081` (realm `bus`), NAT
 `4222` and its monitor `8222`, the login service `8090` (`DEV_AUTHD_PORT`) and its
 directory admin API `8443`, the bridge `8095`, the console `8747`, and the HTTPS gateway in
 front of NATS's WebSocket listener `9443` (`gateway.Caddyfile`, `wss://localhost:9443/nats`).
+These are the default stack's; another stack's are moved by its offset (below).
+
+### Several stacks at once
+
+Each checkout can run a stack of its own beside the others, for example two agents' branches
+and the final suite on one machine. Name the stack and move its ports once, when it is seeded:
+
+```bash
+DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up     # project choirbus-dev-b, every port + 100
+./smoke.sh                                         # reads both from .env
+```
+
+- **`DEV_STACK`** names the Compose project `choirbus-dev-<name>` (lower-case letters, digits
+  and hyphens). Without it, it is `choirbus-dev`, the default stack, as before. Containers,
+  volumes and the network are the project's own.
+- **`DEV_PORT_OFFSET`** moves every published port by that number, those of the quick start
+  profile too: with 100, Mattermost is on `8165`, Keycloak's issuer on
+  `http://127.0.0.1:8181/realms/bus`, NATS on `4322`, the console on `8847`. Pick a multiple
+  of 100 that no other stack uses.
+- **Where they live:** `seed.sh` keeps both in `.env` as `DEV_STACK`, `COMPOSE_PROJECT_NAME`,
+  `DEV_PORT_OFFSET` and one `DEV_PORT_*` line per port. `docker compose`, `dir.sh`,
+  `smoke.py` and `opencode-469.sh` read them there, and the loopback proxy listens on the
+  same ports in its namespace (`{$DEV_PORT_KC}` in the Caddyfiles). A port line edited by
+  hand stays until the offset changes.
+- **A seeded stack keeps its name and ports**, since its volumes, its issuer (the anchors
+  follow it) and its console client are made for them. `seed.sh` refuses another name or
+  offset until `./seed.sh --down`.
 
 People: Mattermost's `admin` (system admin), `alice` and `bob`; Keycloak's `alice` and
 `mallory`, from the test realm (`mcp/tests/keycloak/realm.json`) with this stack's

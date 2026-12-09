@@ -2,6 +2,8 @@
 # (COMPOSE_FILE in .env), so the stack can play the quick start's step 1, "your operator
 # runs the bus", and smoke row 13 can walk the join path of 0.114.0 (RT-6.51) on it.
 #
+# The ports below are the defaults; DEV_PORT_OFFSET moves them as compose.yml's (seed.sh).
+#
 # What it changes against the plain stack:
 # - The loopback proxy (quickstart.Caddyfile) also ends TLS, with the stack CA's certificate
 #   for localhost (secrets/gateway.pem): the console on https://localhost:9747, Keycloak on
@@ -23,7 +25,7 @@
 services:
   keycloak:
     environment:
-      KC_HOSTNAME: "https://localhost:9081"
+      KC_HOSTNAME: "https://localhost:${DEV_PORT_QS_KC:-9081}"
       # Every endpoint on the https address, also for a call through the loopback proxy's TLS
       # (which reaches Keycloak in plain http): `authd dir` refuses a token endpoint that is not
       # on the issuer's scheme and host. The login service's key fetch names its own address.
@@ -31,35 +33,41 @@ services:
 
   mattermost:
     environment:
-      MM_SERVICESETTINGS_SITEURL: "https://localhost:9065"
+      MM_SERVICESETTINGS_SITEURL: "https://localhost:${DEV_PORT_QS_MM:-9065}"
 
   loopback:
+    environment:
+      # Each TLS address's port, the same in this namespace as on the machine
+      # (quickstart.Caddyfile), with the issuer's plain one of compose.yml.
+      DEV_PORT_QS_CONSOLE: ${DEV_PORT_QS_CONSOLE:-9747}
+      DEV_PORT_QS_KC: ${DEV_PORT_QS_KC:-9081}
+      DEV_PORT_QS_MM: ${DEV_PORT_QS_MM:-9065}
     volumes:
       - ./quickstart.Caddyfile:/etc/caddy/Caddyfile:ro
       - ./secrets/gateway.pem:/run/secrets/front.pem:ro
       - ./secrets/gateway-key.pem:/run/secrets/front-key.pem:ro
     ports:
-      - "127.0.0.1:9747:9747"   # the console over TLS
-      - "127.0.0.1:9081:9081"   # Keycloak over TLS, the issuer's address
-      - "127.0.0.1:9065:9065"   # Mattermost over TLS, the chat address
+      - "127.0.0.1:${DEV_PORT_QS_CONSOLE:-9747}:${DEV_PORT_QS_CONSOLE:-9747}"   # the console over TLS
+      - "127.0.0.1:${DEV_PORT_QS_KC:-9081}:${DEV_PORT_QS_KC:-9081}"   # Keycloak over TLS, the issuer's address
+      - "127.0.0.1:${DEV_PORT_QS_MM:-9065}:${DEV_PORT_QS_MM:-9065}"   # Mattermost over TLS, the chat address
 
   authd:
     environment:
-      CB_AUTH_KEYCLOAK_ISSUER: "https://localhost:9081/realms/bus"
+      CB_AUTH_KEYCLOAK_ISSUER: "https://localhost:${DEV_PORT_QS_KC:-9081}/realms/bus"
       # Its calls to the issuer go through the loopback proxy's TLS: the stack's CA.
       SSL_CERT_FILE: /run/secrets/ca.pem
 
   console:
     environment:
-      CB_CONSOLE_PUBLIC_URL: "https://localhost:9747"
-      CB_CONSOLE_ISSUER: "https://localhost:9081/realms/bus"
+      CB_CONSOLE_PUBLIC_URL: "https://localhost:${DEV_PORT_QS_CONSOLE:-9747}"
+      CB_CONSOLE_ISSUER: "https://localhost:${DEV_PORT_QS_KC:-9081}/realms/bus"
       SSL_CERT_FILE: /run/secrets/ca.pem
       # The settings a host fetches from https://localhost:9747/settings/v1 (RT-6.48). The
       # records address and the record signers stay unset: the stack has no registrar.
-      CB_CONSOLE_SERVE_LOGIN_ISSUER: "https://localhost:9081/realms/bus"
+      CB_CONSOLE_SERVE_LOGIN_ISSUER: "https://localhost:${DEV_PORT_QS_KC:-9081}/realms/bus"
       CB_CONSOLE_SERVE_LOGIN_CLIENT_ID: agent-bus
-      CB_CONSOLE_SERVE_NATS_URL: "tls://localhost:4222"
-      CB_CONSOLE_SERVE_MM_CHAT_URL: "https://localhost:9065"
+      CB_CONSOLE_SERVE_NATS_URL: "tls://localhost:${DEV_PORT_NATS:-4222}"
+      CB_CONSOLE_SERVE_MM_CHAT_URL: "https://localhost:${DEV_PORT_QS_MM:-9065}"
       CB_CONSOLE_SERVE_MM_TEAM: agents
       CB_CONSOLE_SERVE_MM_CHANNEL: agents
       CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL: web-app
@@ -83,6 +91,7 @@ services:
         condition: service_started
     environment:
       SSL_CERT_FILE: /run/secrets/ca.pem
+      WALK_NATS_PORT: ${DEV_PORT_NATS:-4222}   # the served NATS address's port (walk.py)
     volumes:
       - ./walk.py:/walk/walk.py:ro
       - ./secrets/ca.pem:/run/secrets/ca.pem:ro

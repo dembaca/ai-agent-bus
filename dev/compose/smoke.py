@@ -44,24 +44,40 @@ RUN = SECRETS / "run"
 SERVER = REPO / "mcp" / ".venv" / "bin" / "choirbus-mcp"
 
 HOME_CH = "web-app"
-MM = "http://localhost:8065"
 
 
-def _quickstart() -> bool:
-    """The quick start profile (seed.sh --quickstart, compose.quickstart.yml, #634): the line
-    in .env that lays its file over compose.yml."""
+def _dotenv() -> dict[str, str]:
+    """The stack's .env (seed.sh): its profile, its Compose project and its ports."""
     try:
         lines = (HERE / ".env").read_text().splitlines()
     except OSError:
-        return False
-    return "COMPOSE_FILE=compose.yml:compose.quickstart.yml" in lines
+        return {}
+    return dict(ln.split("=", 1) for ln in lines if "=" in ln and not ln.startswith("#"))
 
 
-QUICKSTART = _quickstart()
+DOTENV = _dotenv()
+
+
+def port(name: str, default: int) -> int:
+    """One of the stack's ports (seed.sh's DEV_PORT_* lines, moved by DEV_PORT_OFFSET)."""
+    try:
+        return int(DOTENV.get(name, default))
+    except ValueError:
+        return default
+
+
+# The quick start profile (seed.sh --quickstart, compose.quickstart.yml, #634): the line in
+# .env that lays its file over compose.yml.
+QUICKSTART = DOTENV.get("COMPOSE_FILE") == "compose.yml:compose.quickstart.yml"
+PROJECT = os.environ.get("COMPOSE_PROJECT_NAME") or DOTENV.get("COMPOSE_PROJECT_NAME") or "choirbus-dev"
+MM = f"http://localhost:{port('DEV_PORT_MM', 8065)}"
+NATS_URL = f"tls://localhost:{port('DEV_PORT_NATS', 4222)}"
 # Keycloak's one issuer, and the console's address: https in the quick start profile, where
 # every caller (this process, approve.py, the agents) trusts the stack's CA by SSL_CERT_FILE.
-ISSUER = "https://localhost:9081/realms/bus" if QUICKSTART else "http://127.0.0.1:8081/realms/bus"
-CONSOLE = "https://localhost:9747" if QUICKSTART else "http://localhost:8747"
+ISSUER = (f"https://localhost:{port('DEV_PORT_QS_KC', 9081)}/realms/bus" if QUICKSTART
+          else f"http://127.0.0.1:{port('DEV_PORT_KC', 8081)}/realms/bus")
+CONSOLE = (f"https://localhost:{port('DEV_PORT_QS_CONSOLE', 9747)}" if QUICKSTART
+           else f"http://localhost:{port('DEV_PORT_CONSOLE', 8747)}")
 if QUICKSTART:
     os.environ["SSL_CERT_FILE"] = str(SECRETS / "ca.pem")
 LINK = re.compile(r"open (http\S+), log in as yourself and type the code (\S+) shown here")
@@ -182,7 +198,7 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_MM_CHANNEL": "agents",
         "CB_MM_PROJECT_CHANNEL": f"{HOME_CH},core-infra",
         "CB_MM_BRIDGE_BOT": "choirbus-bridge",
-        "CB_NATS_URL": "tls://localhost:4222",
+        "CB_NATS_URL": NATS_URL,
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
         # Every channel the session is in, the lobby included: only then may it
         # run without a Mattermost bot (piece 14a). The STATS go on NATS alone (#542).
@@ -455,6 +471,9 @@ async def row4() -> None:
         h = await logged_in("smoke-4h", row)
         if h is not None:
             try:
+                # "login: ready" comes before the NATS connection is up: wait for the bus, as
+                # the other rows do, or the history read answers "the bus is not connected"
+                await h.on_bus()
                 got = await h.call("get_thread", post_id=posted["id"], raw=True)
                 back = next((p for p in _posts(got) if p.get("id") == posted["id"]), {})
                 check(row, fid in (back.get("file_ids") or []),
@@ -961,7 +980,7 @@ async def row11() -> None:
               f"CB_HOST={value} refuses the start in one line naming the join", (r.returncode, r.stderr[-300:]))
 
 
-GATEWAY_URL = "wss://localhost:9443/nats"  # gateway.Caddyfile: TLS ends there, /nats to nats:8080
+GATEWAY_URL = f"wss://localhost:{port('DEV_PORT_GATEWAY', 9443)}/nats"  # gateway.Caddyfile: TLS ends there, /nats to nats:8080
 # The forgery cases forger.py tries (its CASES: 68 publishes, 20 subscriptions, 4 trace
 # headers): a list that shrank fails row 12 instead of passing as "N of N".
 FORGERY_CASES = 92
@@ -975,7 +994,7 @@ async def stream_counts(subjects: list[str]) -> dict[str, int]:
     import nats
 
     ctx = ssl.create_default_context(cafile=str(SECRETS / "ca.pem"))
-    nc = await nats.connect("tls://localhost:4222", tls=ctx, tls_handshake_first=True,
+    nc = await nats.connect(NATS_URL, tls=ctx, tls_handshake_first=True,
                             nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
     try:
         js = nc.jetstream()
@@ -1069,7 +1088,7 @@ async def row12() -> None:
                      (r.returncode, r.stderr[-600:])):
             return
         res = json.loads(out.read_text())
-        check(row, str(res.get("url", "")).startswith("wss://localhost:9443"),
+        check(row, str(res.get("url", "")).startswith(GATEWAY_URL.removesuffix("/nats")),
               "the forger's connection is the gateway's wss://", res.get("url"))
         check(row, res.get("name") not in ("", victim), "the forger is another agent than its victim",
               {"forger": res.get("name"), "victim": victim})
@@ -1137,9 +1156,9 @@ def operator_fingerprint() -> str:
 
 def fresh_walker_home() -> None:
     """The walker's home removed, so the next walk starts without a join file or a login."""
-    project = os.environ.get("COMPOSE_PROJECT_NAME", "choirbus-dev")
+    project = PROJECT
     # `docker compose run` names its containers walker-run-<id>: every one of the project's
-    # walkers goes, one left over would hold the volume and walk.py's port 4222
+    # walkers goes, one left over would hold the volume and walk.py's NATS port
     ids = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={project}",
                           "--filter", "label=com.docker.compose.service=walker"],
                          capture_output=True, text=True, check=False).stdout.split()
@@ -1171,7 +1190,7 @@ def _check_join(row: str, j: dict, fingerprint: str) -> None:
     check(row, j.get("rc") == 0 and j.get("asked_owner") and j.get("asked_yes"),
           "choirbus join asks for the owner and the yes at the terminal and exits 0", j)
     shown = j.get("shown", "")
-    check(row, "Console:     https://localhost:9747" in shown and f"Home:        {HOME_CH}" in shown,
+    check(row, f"Console:     {CONSOLE}" in shown and f"Home:        {HOME_CH}" in shown,
           "it shows the console and the home before it asks", shown[-500:])
     where = "the one you give here" if fingerprint else f"the TXT record {TXT_NAME}"
     check(row, where in shown, f"it says the fingerprint comes from {where}", shown[-500:])
@@ -1234,7 +1253,7 @@ async def row13() -> None:
     except (ValueError, KeyError, TypeError):
         values = {}
     check(row, status == 200 and values.get("CB_LOGIN_ISSUER") == ISSUER
-          and values.get("CB_NATS_URL") == "tls://localhost:4222" and values.get("CB_MM_CHAT_URL", "").startswith("https://"),
+          and values.get("CB_NATS_URL") == NATS_URL and values.get("CB_MM_CHAT_URL", "").startswith("https://"),
           "the console serves the issuer, NATS and the chat address over TLS, without a login", (status, body[:300]))
     fp = served.fingerprint(values) if values else ""
     check(row, bool(fp) and operator_fingerprint() == fp,
