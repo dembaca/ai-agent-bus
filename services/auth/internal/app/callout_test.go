@@ -67,6 +67,24 @@ func TestTheCalloutLimitsSettings(t *testing.T) {
 	}
 }
 
+// The realm's read right (ADR-023 point 5): both names, one or none.
+func TestRealmSettings(t *testing.T) {
+	s, _, err := LoadSettings(env(nil))
+	if err != nil || s.RealmClientID != "" || s.RealmSecretFile != "" {
+		t.Fatalf("none: %+v, %v", s, err)
+	}
+	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_REALM_CLIENT_ID": "x", "CB_AUTH_REALM_SECRET_FILE": "/f"}))
+	if err != nil || s.RealmClientID != "x" || s.RealmSecretFile != "/f" {
+		t.Fatalf("both: %+v, %v", s, err)
+	}
+	for _, over := range []map[string]string{{"CB_AUTH_REALM_CLIENT_ID": "x"}, {"CB_AUTH_REALM_SECRET_FILE": "/f"}} {
+		_, _, err := LoadSettings(env(over))
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "CB_AUTH_REALM_CLIENT_ID") || !strings.Contains(err.Error(), "CB_AUTH_REALM_SECRET_FILE") {
+			t.Errorf("%v: %v", over, err)
+		}
+	}
+}
+
 // A person's own homes (ADR-023): the defaults, the values read, and a bad
 // value refusing the start with its variable's name.
 func TestHomesSettings(t *testing.T) {
