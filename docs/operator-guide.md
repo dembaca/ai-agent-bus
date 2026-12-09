@@ -662,12 +662,13 @@ From 0.110.0 the console serves the values of the table above that hold no secre
 at `GET /settings/v1`, without a login ([the console serves a person's settings
 (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
 The MCP server of a person's host fetches them at every start and uses them only when
-the fingerprint the person was given matches; a value the person sets by hand wins.
+the fingerprint matches: the one the person set by hand, else, from 0.114.0, the one
+in the TXT record you publish (step 5); a value the person sets by hand wins.
 On a mismatch, with no fingerprint, or when the console does not answer and no cache
 holds its settings, the session stays off the bus and `bus_info` says why (steps 8 to
-14 of that scenario). This section is the hand-out: the person gets the console's
-address and the fingerprint from you, and nothing else of the table above but what
-the console leaves out.
+14 and 18 of that scenario). This section is the hand-out: the person gets the
+console's address from you, the fingerprint from your record or from you, and nothing
+else of the table above but what the console leaves out.
 
 1. **Set what the console serves.** One setting per value, never the console's own
    issuer, client or NATS address; leave out any you would rather hand over yourself:
@@ -705,7 +706,7 @@ the console leaves out.
 
    It prints the six values under the fingerprint (the issuer, the client id, the NATS
    address, the records address, the chat's address and the bridge's keys), the
-   fingerprint, 64 hex characters, and the pin. For a console whose certificate comes
+   fingerprint, 64 hex characters, the TXT record that carries it (step 5) and the pin. For a console whose certificate comes
    from a private CA the command needs `SSL_CERT_FILE` set to a bundle of the system's
    CAs plus that CA (on macOS the system bundle is `/etc/ssl/cert.pem`, on Debian and
    Ubuntu `/etc/ssl/certs/ca-certificates.crt`; append the private CA's PEM to a copy);
@@ -717,8 +718,37 @@ the console leaves out.
    the public key `bridge-keygen` printed (chapter 6), the Mattermost address. The
    values came from the console and prove nothing alone: a console changed before
    your first hand-out would otherwise be vouched for by you.
-5. **Hand out the console's address and the fingerprint by another way than the
-   console**: this guide's hand-out, a chat message to the person. Never copy the
+5. **Publish the fingerprint in DNS** (from 0.114.0, ADR-028 point 2): the TXT record
+   the command printed, at `_choirbus.<the console's host name>`, for this guide's example
+
+   ```text
+   _choirbus.console.example.test. 300 IN TXT "v=cb1 fp=<the 64 hex characters>"
+   ```
+
+   A host of 0.114.0 or newer reads the fingerprint there when its person sets none by
+   hand ([the fingerprint's source (RT-6.48 step 18)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+   The name is the console's host name alone: a port or a path prefix is not part of
+   it, so two consoles on one host name share one record. A console at an IP address
+   has no record; hand its fingerprint out as in step 6. Two rules for the zone:
+   - **The console's host holds no credential that writes the zone**, or only one
+     delegated to the `_acme-challenge` name of its own certificate. A console with a
+     DNS-challenge token for the whole zone reaches the record, and the anchor is the
+     console again.
+   - **The zone's accounts are what you guard now** (the registrar and the DNS
+     provider): whoever controls the zone can point the console's name at a server
+     of their own, get a public certificate for it by DNS validation and publish
+     that server's fingerprint. A CAA record narrows who may issue for the name, and
+     watching Certificate Transparency for it shows a misissue; neither helps where
+     the console's certificate comes from a private CA. Where a host's resolver
+     validates DNSSEC, so much the better; no host requires it.
+
+   Hosts look the record up with the resolvers in their `/etc/resolv.conf`, over UDP
+   and TCP port 53; under corral that needs no grant. On macOS a VPN's scoped
+   resolvers are not read: a console name that only such a resolver knows needs the
+   fingerprint by hand on those hosts.
+6. **Hand out the console's address, and the fingerprint where you publish no
+   record, by another way than the console**: this guide's hand-out, a chat message
+   to the person. Never copy the
    fingerprint from a page the console shows; it shows none. The person sets them as
    `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` (under corral both as grants, with
    `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` (the
@@ -727,16 +757,50 @@ the console leaves out.
    it computed beside the one it was given: that value is what the console serves, so
    a person must never copy it into `CB_SETTINGS_FINGERPRINT`; when it differs, they
    come back to you.
-6. **At a change of one of the six** (a key rotation, a moved login service), every
-   host needs the new fingerprint: compute it on the changed console, compare again,
-   and announce it with the change. A host accepts the current and the next one for
-   the time of the change (decided point 1 of the install decision): the person sets
-   `CB_SETTINGS_FINGERPRINT` to both, comma-separated, before the change and to the
-   new one alone after it. A host whose console does not answer at a start uses its
-   cache only while the given fingerprint still matches it, so a rotation never leaves
-   a host on the old values from its cache. Under corral that cache holds only the
-   six values under the fingerprint; the five others (team, lobby, default home, the
-   homes over NATS, the bridge bot) then come only from a fresh answer or by hand.
+7. **At a change of one of the six** (a key rotation, a moved login service), every
+   host needs the new fingerprint: compute it on the changed console, compare again.
+   A host accepts the current and the next one for the time of the change (decided
+   point 1 of the install decision):
+   - **by DNS:** publish the next record beside the current one, change the service,
+     then remove the old record. No person changes a setting. At most two `v=cb1`
+     records at a time: a third keeps every host that reads the record off the bus;
+   - **by hand,** for the hosts that set `CB_SETTINGS_FINGERPRINT`: announce it with
+     the change; the person sets it to both, comma-separated, before the change and
+     to the new one alone after it. A fingerprint set by hand wins over the record, so
+     such a host follows only its person's value.
+
+   A host whose console does not answer at a start uses its cache only while the
+   fingerprint read at that start still matches it, so a rotation never leaves a host
+   on the old values from its cache; under corral only with a fingerprint set by hand,
+   never one from the record, so there a session whose console does not answer stays
+   off the bus. Under corral that cache holds only the six
+   values under the fingerprint; the five others (team, lobby, default home, the homes
+   over NATS, the bridge bot) then come only from a fresh answer or by hand.
+8. **From a fingerprint by hand to the record** (the migration, from 0.114.0). Publish
+   the record (step 5) with the fingerprint your people hold. Each host that still
+   sets `CB_SETTINGS_FINGERPRINT` says at its start that a record exists and the
+   hand-set value wins; once the record is published, the person first makes sure the
+   mark "fingerprint required" lies on the host (`choirbus join` writes it; by hand:
+   `mkdir -p ~/.config/choirbus && touch ~/.config/choirbus/join.fingerprint-required`,
+   granted read-only under corral), then removes the setting and restarts, and
+   `bus_info.settings.fingerprint_source` says `dns`. Without the mark a host that
+   reads its fingerprint from DNS follows a forged `v=cb1 tls-only` (step 9); a
+   fingerprint set by hand has no such exposure. Until then a rotation still needs their
+   new value by hand.
+9. **TLS only, as your explicit choice.** An installation may follow its console
+   without a fingerprint: publish `v=cb1 tls-only` as the only `v=cb1` record (beside
+   an `fp` record it keeps every host off the bus), or a person sets
+   `CB_SETTINGS_FINGERPRINT=tls-only` on one host. The host then follows what the
+   console serves with no comparison, reads no cache, so it stays off the bus while
+   the console does not answer, and says so at every start. **The accepted risk:** a
+   console breach then reaches every such host, with a new bridge record key (which
+   decides whose records a host believes) and a new login. A host joined with a
+   fingerprint required refuses a `tls-only` from DNS; its person sets it by hand if
+   you chose it. Only a host with the mark has that guard: one that ran `choirbus join`
+   (0.114.0) or whose person created the mark (step 8). Under corral a host follows a `tls-only` record only where
+   `~/.config/choirbus` exists on the host and is granted read-only into the sandbox
+   without the mark in it; elsewhere its person sets `tls-only` by hand. Never set
+   `tls-only` on an agent's word.
 
 ## 11. Checking it works
 

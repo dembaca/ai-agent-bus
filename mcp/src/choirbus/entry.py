@@ -40,8 +40,11 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(fail(str(exc)))
     # The console's served settings, once per start and before the server module reads any
     # setting (RT-6.48 step 8): a closed gate keeps the session off the bus, never silent.
-    if why := hostsettings.start().reason:
-        print(f"choirbus: settings: {why}", file=sys.stderr, flush=True)
+    settings = hostsettings.start()
+    if settings.reason:
+        print(f"choirbus: settings: {settings.reason}", file=sys.stderr, flush=True)
+    for line in settings.notices:  # tls-only, a hand-set fingerprint beside a record (ADR-028)
+        print(f"choirbus: settings: {line}", file=sys.stderr, flush=True)
     # Then CB_HOST fills the bus's addresses still unset: hand, console, host (RT-6.49 step 2).
     bushost.fill(console=hostsettings.console_source(), served=hostsettings.served_source())
     serve()
