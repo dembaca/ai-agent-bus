@@ -447,6 +447,8 @@ def test_the_command_prints_the_six_values_the_fingerprint_and_what_they_prove(
     assert t.seen == ["https://console.example.org/settings/v1"]  # type: ignore[attr-defined]
     want = host_served.fingerprint(json.loads(body)["settings"])
     assert f"fingerprint: {want}" in out
+    # ADR-028 point 2: the record hosts read it from, for the host name without port or path
+    assert f'TXT record:  _choirbus.console.example.org. TXT "v=cb1 fp={want}"' in out
     for host_name in host_served.FINGERPRINTED:
         assert f"  {host_name}=" in out
     assert "CB_MM_TEAM" not in out
@@ -454,6 +456,14 @@ def test_the_command_prints_the_six_values_the_fingerprint_and_what_they_prove(
     assert "Compare each of the six with the services' own configuration" in out
     assert "by another way than the console" in out
     assert "pin: v0.110.0" in out
+
+
+def test_the_command_names_no_record_for_an_ip_literal() -> None:
+    """ADR-028 point 2: an IP literal has no name for a TXT record; its hosts need the
+    fingerprint by hand."""
+    answer = fingerprint.served.Answer({}, "", "", "no pin")
+    out = fingerprint.report("https://[2001:db8::1]:8443/settings/v1", answer)
+    assert "TXT record:  none (an IP literal has no name for one): hand the fingerprint out" in out
 
 
 def test_the_commands_help_says_the_same(capsys: pytest.CaptureFixture[str]) -> None:

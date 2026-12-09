@@ -20,14 +20,14 @@ from collections.abc import Mapping, Sequence
 
 import httpx
 
-from choirbus import served
+from choirbus import dnsfp, served
 
 WARNING = ("These values were fetched from the console and prove nothing alone. "
            "Compare each of the six with the services' own configuration "
            "(Keycloak's realm and client, the NATS server, the bridge's records "
-           "address and signing keys, the Mattermost server) before you hand the "
-           "fingerprint out, and hand it out by another way than the console "
-           "(the operator guide's hand-out, a chat message).")
+           "address and signing keys, the Mattermost server) before you publish the "
+           "TXT record or hand the fingerprint out, and hand it out by another way "
+           "than the console (the operator guide's hand-out, a chat message).")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -54,7 +54,14 @@ def report(url: str, answer: served.Answer) -> str:
         if name == served.KEYS:
             value = served.canonical_keys(value)
         lines.append(f"  {name}={shown(value)}" if name in values else f"  {name}= (not served: counts as empty)")
-    lines += ["", f"fingerprint: {served.fingerprint(values)}", ""]
+    fp = served.fingerprint(values)
+    lines += ["", f"fingerprint: {fp}"]
+    # The record hosts read it from (ADR-028 point 2), after the same comparison.
+    try:
+        lines.append(f'TXT record:  {dnsfp.record_name(url)}. TXT "v=cb1 fp={fp}"')
+    except served.Refused as exc:
+        lines.append(f"TXT record:  none ({exc} has no name for one): hand the fingerprint out")
+    lines.append("")
     if answer.pin_tag:
         lines.append(f"pin: {answer.pin_tag} {answer.pin_commit} (verified by the console)")
     else:
