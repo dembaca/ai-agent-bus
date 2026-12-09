@@ -13,6 +13,7 @@ package homes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -51,7 +52,7 @@ func State(c directory.Channel) (state, by, why string, at int64) {
 		return "active", "", "", 0
 	}
 	state, by, at = closed.Words()
-	return state, by, closed.Why, at
+	return state, by, closed.ClampedWhy(), at
 }
 
 // RecordOf is the channel's home record at now.
@@ -194,7 +195,7 @@ func (w *Watcher) Apply(ctx context.Context, c directory.Channel) {
 	}
 	octx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
-	body, err := json.Marshal(RecordOf(c, now()))
+	body, err := encodeRecord(RecordOf(c, now()))
 	if err == nil {
 		err = w.Pub.Publish(octx, w.Subject(c.Name), body)
 	}
@@ -212,6 +213,27 @@ func (w *Watcher) Apply(ctx context.Context, c directory.Channel) {
 	if err != nil {
 		w.Log.Warn("homes", "event", "bridge consumer not kept", "channel", c.Name, "reason", err.Error())
 	}
+}
+
+// MaxRecord is the PRESENCE stream's largest message: the stream drops a
+// larger one without a word to a plain publish.
+const MaxRecord = 4096
+
+// errTooLarge: the record does not fit PRESENCE even without its reason.
+var errTooLarge = errors.New("the home record is larger than PRESENCE's 4096 bytes")
+
+// encodeRecord is the record's body within MaxRecord: the reason goes first;
+// one still too large (bindings past the directory's own limits) is an error.
+func encodeRecord(r Record) ([]byte, error) {
+	body, err := json.Marshal(r)
+	if err != nil || len(body) <= MaxRecord {
+		return body, err
+	}
+	r.Why = ""
+	if body, err = json.Marshal(r); err != nil || len(body) <= MaxRecord {
+		return body, err
+	}
+	return nil, errTooLarge
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

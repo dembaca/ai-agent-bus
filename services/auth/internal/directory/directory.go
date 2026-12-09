@@ -35,6 +35,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -475,6 +476,19 @@ func (c Channel) Closed() (ClosedHome, bool) {
 		return ClosedHome{Channel: c.Name, Admin: c.Halt.Admin, Why: c.Halt.Why, At: c.Halt.At}, true
 	}
 	return ClosedHome{}, false
+}
+
+// MaxWhy is the longest halt reason the records carry, in characters: the
+// admin API's limit, which a host's strict reader holds them to.
+const MaxWhy = 200
+
+// ClampedWhy is the halt's reason cut to MaxWhy characters, so a longer one
+// written past the admin API never makes a host drop the whole record.
+func (h ClosedHome) ClampedWhy() string {
+	if utf8.RuneCountInString(h.Why) <= MaxWhy {
+		return h.Why
+	}
+	return string([]rune(h.Why)[:MaxWhy])
 }
 
 // Words are the closed home as the records name it (the agent's home state

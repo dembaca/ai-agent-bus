@@ -6,9 +6,11 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -269,5 +271,23 @@ func TestTheBridgesRequestsAreAnswered(t *testing.T) {
 	ask("bridge.chatid.mattermost.dev", `{"v":1,"id":"zyxwvutsrqponmlkjihgfedcba"}`, &a)
 	if a.Error != "already set" {
 		t.Fatalf("set: %+v", a)
+	}
+}
+
+// The reason is cut to the 200 characters a host's strict reader takes, and the
+// record never exceeds PRESENCE's 4096 bytes: the reason goes first, and a
+// record still too large is not published.
+func TestTheHomeRecordFitsItsReaders(t *testing.T) {
+	long := strings.Repeat("ü", 300)
+	r := RecordOf(directory.Channel{Name: "dev", Halt: &directory.Halt{By: "sub-a", Why: long}}, at)
+	if utf8.RuneCountInString(r.Why) != directory.MaxWhy {
+		t.Fatalf("why of %d characters", utf8.RuneCountInString(r.Why))
+	}
+	body, err := encodeRecord(Record{V: 1, Channel: "dev", Why: strings.Repeat("x", 5000), Bindings: map[string]string{}})
+	if err != nil || len(body) > MaxRecord || strings.Contains(string(body), "xxx") {
+		t.Fatalf("%d bytes, %v", len(body), err)
+	}
+	if _, err := encodeRecord(Record{V: 1, Channel: "dev", Bindings: map[string]string{"mattermost": strings.Repeat("b", 5000)}}); !errors.Is(err, errTooLarge) {
+		t.Fatalf("an oversized record: %v", err)
 	}
 }

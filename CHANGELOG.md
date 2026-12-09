@@ -67,7 +67,8 @@ and `Needs: roles scope on the console client in keycloak, for the homes page.`
   - publishes each channel's home record `presence.home.<channel>.v1` (state, bindings, chat
     ids) at every write and hourly;
   - makes the bridge's consumer `bridge_<home>` of every open home bound to Mattermost, again
-    after a lift, and removes it when the binding goes;
+    after a lift, takes on one an operator made (its missing filters added), and removes one it
+    made or took on when the binding goes;
   - answers the bridge's requests for a home's people (`bridge.members.mattermost.<home>`, as
     anchors) and for recording the chat id of a channel it made
     (`bridge.chatid.mattermost.<home>`, once).

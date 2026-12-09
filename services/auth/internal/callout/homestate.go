@@ -75,7 +75,7 @@ func (s *Service) homeStateRecord(ctx context.Context, a Attester, agent, sub st
 	}
 	rec := HomeStateRecord{V: 1, Agent: agent, Homes: make([]HomeState, 0, len(closed)), IAT: iat, Exp: exp}
 	for _, c := range closed {
-		h := HomeState{Channel: c.Channel, Why: c.Why}
+		h := HomeState{Channel: c.Channel, Why: c.ClampedWhy()}
 		h.State, h.By, h.At = c.Words()
 		rec.Homes = append(rec.Homes, h)
 	}

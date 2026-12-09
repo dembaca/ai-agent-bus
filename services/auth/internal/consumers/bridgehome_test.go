@@ -42,17 +42,20 @@ func TestTheBridgeConsumerOfAHome(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An operator's consumer from before the console's answers: completed in place.
+	// An operator's consumer from before the console's answers, with a filter of its own:
+	// taken on in place, the missing filter added beside its own, and marked.
 	if _, err := m.js.AddConsumer(BusStream, &nats.ConsumerConfig{Durable: "bridge_ops", DeliverSubject: "deliver.bridge.ops",
 		AckPolicy: nats.AckExplicitPolicy, AckWait: BridgeAckWait, DeliverPolicy: nats.DeliverNewPolicy,
-		FilterSubjects: []string{"bus.ch.ops.*", "bus.hu.ops.*"}}); err != nil {
+		FilterSubjects: []string{"bus.ch.ops.*", "bus.hu.ops.*", "bus.ch.extra.*"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.EnsureBridgeHome(ctx, "ops"); err != nil {
 		t.Fatal(err)
 	}
-	if ci, err := m.js.ConsumerInfo(BusStream, "bridge_ops"); err != nil || !slices.Contains(filtersOf(ci.Config), "bus.ans.ops.*") {
-		t.Fatalf("not completed: %v %v", ci, err)
+	ci, err = m.js.ConsumerInfo(BusStream, "bridge_ops")
+	if err != nil || !slices.Equal(filtersOf(ci.Config), []string{"bus.ans.ops.*", "bus.ch.extra.*", "bus.ch.ops.*", "bus.hu.ops.*"}) ||
+		ci.Config.Metadata[metaService] != bridgeMark {
+		t.Fatalf("not taken on: %+v %v", ci, err)
 	}
 
 	// One with another delivery: an error, left as it is.
@@ -83,15 +86,28 @@ func TestTheBridgeConsumerOfAHome(t *testing.T) {
 	if err := m.DropBridgeHome(ctx, "dev"); err != nil { // none there: nothing to do
 		t.Fatal(err)
 	}
-	if err := m.DropBridgeHome(ctx, "odd"); err != nil {
-		t.Fatal(err) // its filter names that home alone: removed
-	}
-	// A consumer of that name whose filters name more is not removed.
-	if _, err := m.js.AddConsumer(BusStream, &nats.ConsumerConfig{Durable: "bridge_wide", DeliverSubject: "deliver.bridge.wide",
-		AckPolicy: nats.AckExplicitPolicy, FilterSubjects: []string{"bus.ch.wide.*", "bus.ch.dev.*"}}); err != nil {
+	if err := m.DropBridgeHome(ctx, "ops"); err != nil { // taken on: removed on unbind
 		t.Fatal(err)
 	}
-	if err := m.DropBridgeHome(ctx, "wide"); err == nil {
-		t.Fatal("a consumer naming another home was removed")
+	if _, err := m.js.ConsumerInfo(BusStream, "bridge_ops"); err == nil {
+		t.Fatal("a consumer taken on was not removed")
+	}
+	// One the service never made or took on (an operator's for a home the directory does
+	// not bind, which a bridge pinning its homes may read) is never removed.
+	if err := m.DropBridgeHome(ctx, "odd"); err == nil {
+		t.Fatal("an operator's consumer was removed")
+	}
+	if _, err := m.js.AddConsumer(BusStream, &nats.ConsumerConfig{Durable: "bridge_pinned", DeliverSubject: "deliver.bridge.pinned",
+		AckPolicy: nats.AckExplicitPolicy, AckWait: BridgeAckWait, DeliverPolicy: nats.DeliverNewPolicy,
+		FilterSubjects: []string{"bus.ch.pinned.*", "bus.hu.pinned.*", "bus.ans.pinned.*"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DropBridgeHome(ctx, "pinned"); err == nil {
+		t.Fatal("an operator's consumer was removed")
+	}
+	for _, n := range []string{"bridge_odd", "bridge_pinned"} {
+		if _, err := m.js.ConsumerInfo(BusStream, n); err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
 	}
 }

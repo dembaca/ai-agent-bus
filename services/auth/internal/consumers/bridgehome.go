@@ -45,10 +45,11 @@ func (m *Manager) bridgeHomeConfig(home string) *nats.ConsumerConfig {
 }
 
 // EnsureBridgeHome makes the home's bridge consumer when there is none. One
-// that is there is kept as it is when it delivers there, acks explicitly and
-// starts with new messages, its filters completed when they lack one of the
-// three (an operator's from before bus.ans); one that differs otherwise is the
-// operator's to settle: an error, never deleted.
+// that is there and delivers there, acks explicitly and starts with new
+// messages is taken on: the filters it lacks of the three are added to its own
+// (an operator's from before bus.ans), and it gets the service's mark, so an
+// unbind later removes it. One that differs otherwise is the operator's to
+// settle: an error, never changed or deleted.
 func (m *Manager) EnsureBridgeHome(ctx context.Context, home string) error {
 	if !channelRE.MatchString(home) {
 		return fmt.Errorf("consumers: channel %q is not valid", home)
@@ -73,27 +74,43 @@ func (m *Manager) EnsureBridgeHome(ctx context.Context, home string) error {
 		have.DeliverPolicy != want.DeliverPolicy || have.DeliverGroup != "" {
 		return fmt.Errorf("consumer %s is there with another delivery: left as it is", want.Durable)
 	}
-	missing := false
+	return m.takeOn(ctx, home, want, have)
+}
+
+// takeOn completes an existing bridge consumer of the right delivery: the
+// filters it lacks added to its own (an operator's extra ones kept), and the
+// service's mark, so a later unbind removes it; a consumer never taken on is
+// never removed (DropBridgeHome). One already complete and marked is left.
+func (m *Manager) takeOn(ctx context.Context, home string, want *nats.ConsumerConfig, have nats.ConsumerConfig) error {
+	filters := filtersOf(have)
 	for _, f := range want.FilterSubjects {
-		if !slices.Contains(filtersOf(have), f) {
-			missing = true
+		if !slices.Contains(filters, f) {
+			filters = append(filters, f)
 		}
 	}
-	if !missing {
+	if len(filters) == len(filtersOf(have)) && have.Metadata[metaService] == bridgeMark {
 		return nil
 	}
 	upd := have
-	upd.FilterSubject, upd.FilterSubjects = "", want.FilterSubjects
-	if _, err := m.js.UpdateConsumer(BusStream, &upd, nats.Context(ctx)); err != nil {
-		return fmt.Errorf("consumer %s: filters not completed: %w", want.Durable, err)
+	upd.FilterSubject, upd.FilterSubjects = "", filters
+	upd.Metadata = make(map[string]string, len(have.Metadata)+1)
+	for k, v := range have.Metadata {
+		upd.Metadata[k] = v
 	}
-	m.log.Info("consumers", "event", "bridge consumer's filters completed", "channel", home, "consumer", want.Durable)
+	upd.Metadata[metaService] = bridgeMark
+	if _, err := m.js.UpdateConsumer(BusStream, &upd, nats.Context(ctx)); err != nil {
+		return fmt.Errorf("consumer %s: not taken on: %w", want.Durable, err)
+	}
+	m.log.Info("consumers", "event", "bridge consumer taken on", "channel", home, "consumer", want.Durable,
+		"filters", filters)
 	return nil
 }
 
-// DropBridgeHome removes the home's bridge consumer, if there is one whose
-// filters name this home alone (any maker's: the home is no longer the
-// bridge's to carry).
+// DropBridgeHome removes the home's bridge consumer when the service made it or
+// took it on (EnsureBridgeHome's mark): the home is no longer the bridge's to
+// carry. One without the mark, an operator's made by hand for a home the
+// directory never bound, is left as it is, with an error the caller logs, since
+// a bridge that pins its homes (CB_BRIDGE_HOMES) may still read it.
 func (m *Manager) DropBridgeHome(ctx context.Context, home string) error {
 	if !channelRE.MatchString(home) {
 		return fmt.Errorf("consumers: channel %q is not valid", home)
@@ -103,11 +120,8 @@ func (m *Manager) DropBridgeHome(ctx context.Context, home string) error {
 	if err != nil || ci == nil {
 		return err
 	}
-	own := m.bridgeHomeConfig(home).FilterSubjects
-	for _, f := range filtersOf(ci.Config) {
-		if !slices.Contains(own, f) {
-			return fmt.Errorf("consumer %s names other subjects (%s): left as it is", name, f)
-		}
+	if ci.Config.Metadata[metaService] != bridgeMark {
+		return fmt.Errorf("consumer %s was not made by the login service: left as it is", name)
 	}
 	if err := m.delete(ctx, BusStream, name); err != nil {
 		return err
