@@ -82,8 +82,13 @@ var renamed = map[string][]string{
 	"CB_AUTH_CALLOUT_GATEWAYS": nil,
 	// New with the ask cards (#667): no old spelling.
 	"CB_AUTH_ASKCARDS_PREFIX": nil,
-	"CB_AUTHD_DIR_API":        {"AUTHD_DIR_API"},
-	"CB_AUTHD_DIR_CA_FILE":    {"AUTHD_DIR_CA_FILE"},
+	// New with a person's own homes (ADR-023): no old spelling.
+	"CB_AUTH_HOMES_PER_PERSON":   nil,
+	"CB_AUTH_HOMES_RETIRED_TERM": nil,
+	"CB_AUTH_HOMES_PLANB":        nil,
+	"CB_AUTH_HOMES_BRIDGES":      nil,
+	"CB_AUTHD_DIR_API":           {"AUTHD_DIR_API"},
+	"CB_AUTHD_DIR_CA_FILE":       {"AUTHD_DIR_CA_FILE"},
 	// The stats channel the STATS import reads (RT-6.45): the MCP server's
 	// setting, read here by the same rule.
 	"CB_MM_STATS_CHANNEL": {"MM_STATS_CHANNEL"},

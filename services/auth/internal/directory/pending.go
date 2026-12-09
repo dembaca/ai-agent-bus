@@ -256,7 +256,7 @@ func (s *Store) addMember(ctx context.Context, channel, sub string) error {
 		if err != nil {
 			return err
 		}
-		if !ok || slices.Contains(c.Members, sub) {
+		if !ok || c.Retired != nil || slices.Contains(c.Members, sub) { // a retired home takes no writes
 			return nil
 		}
 		if len(c.Members) >= MaxMembers {
