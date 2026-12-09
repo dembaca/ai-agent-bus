@@ -1,0 +1,88 @@
+# The quick start profile (#634): `./seed.sh --quickstart` lays this file over compose.yml
+# (COMPOSE_FILE in .env), so the stack can play the quick start's step 1, "your operator
+# runs the bus", and smoke row 13 can walk the join path of 0.114.0 (RT-6.51) on it.
+#
+# What it changes against the plain stack:
+# - The loopback proxy (quickstart.Caddyfile) also ends TLS, with the stack CA's certificate
+#   for localhost (secrets/gateway.pem): the console on https://localhost:9747, Keycloak on
+#   https://localhost:9081 and Mattermost on https://localhost:9065. A host takes only an
+#   https console, and the console serves the issuer and the chat address only when they are
+#   https (RT-6.48).
+# - Keycloak's one issuer is https://localhost:9081/realms/bus, for every caller: the login
+#   service, the console and the hosts. The login service still fetches the keys over the
+#   plain backchannel (KC_HOSTNAME_BACKCHANNEL_DYNAMIC).
+# - The console serves the settings (CB_CONSOLE_SERVE_*) and the join page at its https
+#   address; seed.sh raises the realm's device grants to 600 s, so a person can approve from
+#   a chat message.
+# - `walker`, a throwaway host in a container (smoke row 13, walk.py): `choirbus join` writes
+#   its join file there, in the container's own home, never in the home of the machine that
+#   runs the row.
+#
+# Back to the plain stack: `./seed.sh --up` (it drops the COMPOSE_FILE line).
+
+services:
+  keycloak:
+    environment:
+      KC_HOSTNAME: "https://localhost:9081"
+
+  mattermost:
+    environment:
+      MM_SERVICESETTINGS_SITEURL: "https://localhost:9065"
+
+  loopback:
+    volumes:
+      - ./quickstart.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./secrets/gateway.pem:/run/secrets/front.pem:ro
+      - ./secrets/gateway-key.pem:/run/secrets/front-key.pem:ro
+    ports:
+      - "127.0.0.1:9747:9747"   # the console over TLS
+      - "127.0.0.1:9081:9081"   # Keycloak over TLS, the issuer's address
+      - "127.0.0.1:9065:9065"   # Mattermost over TLS, the chat address
+
+  authd:
+    environment:
+      CB_AUTH_KEYCLOAK_ISSUER: "https://localhost:9081/realms/bus"
+      # Its calls to the issuer go through the loopback proxy's TLS: the stack's CA.
+      SSL_CERT_FILE: /run/secrets/ca.pem
+
+  console:
+    environment:
+      CB_CONSOLE_PUBLIC_URL: "https://localhost:9747"
+      CB_CONSOLE_ISSUER: "https://localhost:9081/realms/bus"
+      SSL_CERT_FILE: /run/secrets/ca.pem
+      # The settings a host fetches from https://localhost:9747/settings/v1 (RT-6.48). The
+      # records address and the record signers stay unset: the stack has no registrar.
+      CB_CONSOLE_SERVE_LOGIN_ISSUER: "https://localhost:9081/realms/bus"
+      CB_CONSOLE_SERVE_LOGIN_CLIENT_ID: agent-bus
+      CB_CONSOLE_SERVE_NATS_URL: "tls://localhost:4222"
+      CB_CONSOLE_SERVE_MM_CHAT_URL: "https://localhost:9065"
+      CB_CONSOLE_SERVE_MM_TEAM: agents
+      CB_CONSOLE_SERVE_MM_CHANNEL: agents
+      CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL: web-app
+      # Every channel a session is in, the lobby too: only then does it run without a bot.
+      CB_CONSOLE_SERVE_NATS_HOMES: "web-app,core-infra,agents"
+      CB_CONSOLE_SERVE_MM_BRIDGE_BOT: choirbus-bridge
+
+  # A throwaway host (smoke row 13): the console's image, which holds the choirbus package,
+  # run as its nonroot user with walk.py. In the loopback namespace, localhost names what it
+  # names on the machine: the console, Keycloak and Mattermost over TLS, and NATS through
+  # walk.py's forwarder. Its home is the volume walk-home, which the row removes before
+  # each walk, so every walk starts without a join file.
+  walker:
+    image: ${COMPOSE_PROJECT_NAME:-choirbus-dev}-console
+    pull_policy: never
+    profiles: ["walk"]
+    network_mode: "service:loopback"
+    depends_on:
+      console:
+        condition: service_started
+    entrypoint: ["python3", "/walk/walk.py"]
+    environment:
+      SSL_CERT_FILE: /run/secrets/ca.pem
+    volumes:
+      - ./walk.py:/walk/walk.py:ro
+      - ./secrets/ca.pem:/run/secrets/ca.pem:ro
+      - walk-home:/home/nonroot
+
+volumes:
+  walk-home:

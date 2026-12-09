@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import html
 import json
 import os
 import re
@@ -44,7 +45,25 @@ SERVER = REPO / "mcp" / ".venv" / "bin" / "choirbus-mcp"
 
 HOME_CH = "web-app"
 MM = "http://localhost:8065"
-ISSUER = "http://127.0.0.1:8081/realms/bus"
+
+
+def _quickstart() -> bool:
+    """The quick start profile (seed.sh --quickstart, compose.quickstart.yml, #634): the line
+    in .env that lays its file over compose.yml."""
+    try:
+        lines = (HERE / ".env").read_text().splitlines()
+    except OSError:
+        return False
+    return "COMPOSE_FILE=compose.yml:compose.quickstart.yml" in lines
+
+
+QUICKSTART = _quickstart()
+# Keycloak's one issuer, and the console's address: https in the quick start profile, where
+# every caller (this process, approve.py, the agents) trusts the stack's CA by SSL_CERT_FILE.
+ISSUER = "https://localhost:9081/realms/bus" if QUICKSTART else "http://127.0.0.1:8081/realms/bus"
+CONSOLE = "https://localhost:9747" if QUICKSTART else "http://localhost:8747"
+if QUICKSTART:
+    os.environ["SSL_CERT_FILE"] = str(SECRETS / "ca.pem")
 LINK = re.compile(r"open (http\S+), log in as yourself and type the code (\S+) shown here")
 
 results: list[tuple[str, str, str]] = []
@@ -172,6 +191,8 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_LOGIN_CLIENT_ID": "agent-bus",
         "CB_TRUSTED_HUMANS": "alice",
     }
+    if QUICKSTART:
+        env["SSL_CERT_FILE"] = str(SECRETS / "ca.pem")  # the issuer over TLS
     env.update(extra)
     return env
 
@@ -179,9 +200,13 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
 class Agent:
     """One MCP server in a session of its own; `call` returns the tool's JSON."""
 
-    def __init__(self, name: str, approver: str | None = "alice", **env: str) -> None:
+    def __init__(self, name: str, approver: str | None = "alice", command: list[str] | None = None,
+                 **env: str) -> None:
         self.name = name
         self.approver = approver
+        # Another command than this checkout's server on the machine: row 13's walker, whose
+        # environment is the container's own (compose.quickstart.yml), not agent_env's.
+        self.command = command
         self.home = RUN / name
         self.env_extra = env
         self.session: ClientSession | None = None
@@ -197,8 +222,12 @@ class Agent:
         # endpoint file is keyed on it).
         (self.home / "work").mkdir()
         self._log = self.log_path.open("w")
-        params = StdioServerParameters(command=str(SERVER), args=[], env=agent_env(self.home, **self.env_extra),
-                                       cwd=str(self.home / "work"))
+        if self.command:
+            params = StdioServerParameters(command=self.command[0], args=self.command[1:], env=dict(os.environ),
+                                           cwd=str(HERE))
+        else:
+            params = StdioServerParameters(command=str(SERVER), args=[],
+                                           env=agent_env(self.home, **self.env_extra), cwd=str(self.home / "work"))
         read, write = await self._stack.enter_async_context(stdio_client(params, errlog=self._log))
         self.session = await self._stack.enter_async_context(ClientSession(read, write))
         await self.session.initialize()
@@ -761,7 +790,7 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
     browser would (Keycloak's form), polled until a goal shows (the goal `want`, when named) or the time ends;
     (status, JSON or text)."""
     browser = approve._Browser()  # noqa: SLF001 - the stack's own helper, as the device login uses it
-    status, url, page = browser.go("GET", "http://localhost:8747/login")
+    status, url, page = browser.go("GET", f"{CONSOLE}/login")
     for _ in range(4):
         parser = approve._Form()  # noqa: SLF001
         parser.feed(page)
@@ -778,7 +807,7 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
     end = time.monotonic() + timeout
     status, body = 0, None
     while time.monotonic() < end:
-        status, _url, text = browser.go("GET", "http://localhost:8747/v1/goals?by=home&scope=everyone")
+        status, _url, text = browser.go("GET", f"{CONSOLE}/v1/goals?by=home&scope=everyone")
         try:
             body = json.loads(text)
         except ValueError:
@@ -1081,9 +1110,198 @@ async def row12() -> None:
         await a.__aexit__()
 
 
+# --- row 13: the join path (RT-6.51), on the quick start profile ---------------
+
+JOIN_URL = f"{CONSOLE}/join/{HOME_CH}?owner=alice"
+TXT_NAME = "_choirbus.localhost"
+WALK_HOME = "walk-home"  # compose.quickstart.yml's volume: the walker's home, made anew per walk
+
+
+def https_get(url: str) -> tuple[int, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=20) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
+def operator_fingerprint() -> str:
+    """The operator's command (console-settings-fingerprint, RT-6.48 step 7), run where an
+    operator runs it: beside the console, against its https address."""
+    r = subprocess.run(["docker", "compose", "exec", "-T", "console", "python3", "-c",
+                        "import sys; from console_server.fingerprint import main; sys.exit(main(sys.argv[1:]))",
+                        CONSOLE], cwd=HERE, capture_output=True, text=True, timeout=60, check=False)
+    m = re.search(r"^fingerprint: ([0-9a-f]{64})$", r.stdout, re.M)
+    return m.group(1) if m else ""
+
+
+def fresh_walker_home() -> None:
+    """The walker's home removed, so the next walk starts without a join file or a login."""
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "choirbus-dev")
+    # `docker compose run` names its containers walker-run-<id>: every one of the project's
+    # walkers goes, one left over would hold the volume and walk.py's port 4222
+    ids = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={project}",
+                          "--filter", "label=com.docker.compose.service=walker"],
+                         capture_output=True, text=True, check=False).stdout.split()
+    if ids:
+        subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, check=False)
+    subprocess.run(["docker", "volume", "rm", "-f", f"{project}_{WALK_HOME}"], capture_output=True, check=False)
+
+
+def walk_join(*args: str) -> dict:
+    """`choirbus join` in the walker (walk.py join): its one JSON line."""
+    r = subprocess.run(["docker", "compose", "run", "--rm", "-T", "walker", "join", *args], cwd=HERE,
+                       capture_output=True, text=True, timeout=180, check=False)
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
+    try:
+        return json.loads(lines[-1])
+    except (IndexError, ValueError):
+        return {"rc": None, "error": (r.stdout + r.stderr)[-600:]}
+
+
+def walker(name: str, txt: str = "") -> Agent:
+    """The MCP server in the walker, over stdio, as a host's harness starts it; its device
+    login answered as alice from this machine, through Keycloak's https address."""
+    extra = ["-e", f"WALK_TXT={txt}"] if txt else []
+    return Agent(name, command=["docker", "compose", "run", "--rm", "-T", *extra, "walker", "serve"])
+
+
+def _check_join(row: str, j: dict, fingerprint: str) -> None:
+    f = j.get("file") or {}
+    check(row, j.get("rc") == 0 and j.get("asked_owner") and j.get("asked_yes"),
+          "choirbus join asks for the owner and the yes at the terminal and exits 0", j)
+    shown = j.get("shown", "")
+    check(row, "Console:     https://localhost:9747" in shown and f"Home:        {HOME_CH}" in shown,
+          "it shows the console and the home before it asks", shown[-500:])
+    where = "the one you give here" if fingerprint else f"the TXT record {TXT_NAME}"
+    check(row, where in shown, f"it says the fingerprint comes from {where}", shown[-500:])
+    check(row, f.get("url") == JOIN_URL and f.get("owner") == "alice" and f.get("form") == 1,
+          "join.json holds the URL and alice, confirmed from ?owner=", f)
+    check(row, f.get("fingerprint", "") == fingerprint,
+          "join.json holds the fingerprint given, and none without --fingerprint", f.get("fingerprint"))
+    check(row, j.get("file_mode") == "0o600" and j.get("dir_mode") == "0o700" and j.get("mark") is True,
+          "join.json is 0600 in a 0700 directory, with the mark beside it", j)
+
+
+async def _joined_on_bus(row: str, a: Agent, source: str, fingerprint: str) -> None:
+    if not check(row, await a.approve(), f"{a.name}: the login link is on stderr and alice approves it",
+                 a.log()[-600:]):
+        return
+    info = await a.on_bus()
+    s = info.get("settings") or {}
+    join = s.get("join") or {}
+    check(row, info.get("on_bus") is True, f"{a.name}: on the bus", {k: info.get(k) for k in ("on_bus", "warning")})
+    check(row, info.get("home") == HOME_CH, f"{a.name}: the home is the URL's, {HOME_CH}", info.get("home"))
+    check(row, info.get("bot") in (None, ""), f"{a.name}: no bot (every channel over NATS, as served)", info.get("bot"))
+    check(row, s.get("source") == "console" and s.get("console") == CONSOLE,
+          f"{a.name}: the settings come from the join URL's console", s)
+    check(row, s.get("fingerprint_source") == source and s.get("computed") == fingerprint
+          and fingerprint in (s.get("given") or []),
+          f"{a.name}: the fingerprint comes from {source} and matches the served settings", s)
+    check(row, join.get("source") == "file" and join.get("owner") == "alice" and join.get("home") == HOME_CH
+          and join.get("home_used") is True,
+          f"{a.name}: settings.join: the file, alice the owner, its home used", join)
+    token = f"smoke-join-{a.name}-{int(time.time())}"
+    since = int(time.time() * 1000) - 2000
+    sent = await a.call("post_message", message=f"{token} joined with one URL")
+    check(row, isinstance(sent, dict) and "id" in sent, f"{a.name}: post_message", sent)
+    copy = None
+    for _ in range(30):
+        copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
+        if copy:
+            break
+        await asyncio.sleep(1)
+    check(row, copy is not None, f"{a.name}: its post reaches Mattermost through the bridge")
+
+
+async def row13() -> None:
+    """The join path of 0.114.0 end to end (RT-6.51, ADR-028; #634): the console serves its
+    settings and the join page over TLS, `choirbus join` at a terminal writes the join file in
+    a host's own home (the walker container), and a session started there takes the console,
+    the home and the owner from it and gets on the bus: with the fingerprint from the TXT record
+    `_choirbus.localhost`, with one set by hand, and kept off without either."""
+    row = "13"
+    say("\n== 13. the join path end to end (RT-6.51), on the quick start profile")
+    if not QUICKSTART:
+        skip(row, "needs the quick start profile: ./seed.sh --quickstart (compose.quickstart.yml)")
+        return
+    from choirbus import served
+
+    # The console: its settings over TLS, and the join page beside them, public.
+    status, body = https_get(f"{CONSOLE}/settings/v1")
+    try:
+        values = json.loads(body)["settings"]
+    except (ValueError, KeyError, TypeError):
+        values = {}
+    check(row, status == 200 and values.get("CB_LOGIN_ISSUER") == ISSUER
+          and values.get("CB_NATS_URL") == "tls://localhost:4222" and values.get("CB_MM_CHAT_URL", "").startswith("https://"),
+          "the console serves the issuer, NATS and the chat address over TLS, without a login", (status, body[:300]))
+    fp = served.fingerprint(values) if values else ""
+    check(row, bool(fp) and operator_fingerprint() == fp,
+          "console-settings-fingerprint beside the console prints the fingerprint the host computes", fp)
+    status, page = https_get(JOIN_URL)
+    check(row, status == 200 and "choirbus join" in page and JOIN_URL in html.unescape(page)
+          and TXT_NAME in page, "the join page shows the URL, the command and the TXT record's name", (status, page[:300]))
+    check(row, not fp or fp not in page, "the join page shows no fingerprint")
+    status, _ = https_get(f"{CONSOLE}/join/Web_App")
+    check(row, status == 400, "a home the host's parser refuses answers 400", status)
+
+    # With the TXT record: the operator publishes `v=cb1 fp=<fingerprint>` (the walker's DNS stub).
+    fresh_walker_home()
+    j = walk_join(JOIN_URL)
+    _check_join(row, j, "")
+    if j.get("rc") == 0 and fp:
+        a = walker("smoke-join-dns", txt=f"v=cb1 fp={fp}")
+        await a.__aenter__()
+        try:
+            await _joined_on_bus(row, a, "dns", fp)
+        finally:
+            await a.__aexit__()
+
+    # The fingerprint set by hand at the terminal (`--fingerprint`); no TXT record is published.
+    fresh_walker_home()
+    j = walk_join(JOIN_URL, "--fingerprint", fp)
+    _check_join(row, j, fp)
+    if j.get("rc") == 0 and fp:
+        a = walker("smoke-join-hand")
+        await a.__aenter__()
+        try:
+            await _joined_on_bus(row, a, "hand", fp)
+        finally:
+            await a.__aexit__()
+
+    # Neither: no record and none given keeps the session off, naming the record (a failed or
+    # empty lookup is no fingerprint, RT-6.48 step 18).
+    fresh_walker_home()
+    j = walk_join(JOIN_URL)
+    if j.get("rc") == 0:
+        a = walker("smoke-join-none", approver=None)
+        await a.__aenter__()
+        try:
+            info = await a.call("bus_info")
+            for _ in range(20):
+                if isinstance(info, dict) and (info.get("settings") or {}).get("reason"):
+                    break
+                await asyncio.sleep(1)
+                info = await a.call("bus_info")
+            s = (info.get("settings") or {}) if isinstance(info, dict) else {}
+            check(row, isinstance(info, dict) and not info.get("on_bus") and TXT_NAME in str(s.get("reason", "")),
+                  "without a record or a fingerprint the session stays off, naming the record", s)
+            check(row, not LINK.search(a.log()), "and starts no login")
+        finally:
+            await a.__aexit__()
+
+    # The same URL answered "no" at the terminal writes nothing.
+    fresh_walker_home()
+    j = walk_join(JOIN_URL, "--confirm", "no")
+    check(row, j.get("rc") == 1 and not j.get("file") and j.get("mark") is False,
+          "a join not confirmed with yes writes nothing", j)
+    fresh_walker_home()
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12}
+    "10": row10, "11": row11, "12": row12, "13": row13}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go
