@@ -59,6 +59,28 @@ and `Needs: roles scope on the console client in keycloak, for the homes page.`
   effect from the next credential, and covers members and public homes, a person's answer
   right and the console's lists. Its consumers are deleted at once. The bridges' side, which
   stops carrying and ends a mandate, comes with #318.
+- **The login service names a closed home to the agent and tells the bridge its homes**
+  (RT-6.50 steps 8 and 12, #318). A credential whose hello asked for a halted or retired home
+  the person reads writes the agent's home state record, `presence.homestate.<agent>.v1`: which
+  home, halted or retired, by its owner or an administrator, and why. For the bridge, which
+  holds no right on the directory, the service:
+  - publishes each channel's home record `presence.home.<channel>.v1` (state, bindings, chat
+    ids) at every write and hourly;
+  - makes the bridge's consumer `bridge_<home>` of every open home bound to Mattermost, again
+    after a lift, takes on one an operator made (its missing filters added), and removes one it
+    made or took on when the binding goes;
+  - answers the bridge's requests for a home's people (`bridge.members.mattermost.<home>`, as
+    anchors) and for recording the chat id of a channel it made
+    (`bridge.chatid.mattermost.<home>`, once).
+
+  The NATS server gives the login service's JetStream user and the bridge's user the new rights
+  of `services/auth/nats-server.example.conf`; without them the logins go on, with no record and
+  no answer.
+- **A session whose home is halted or retired says so** (RT-6.50 step 8). `bus_info.closed_homes`
+  names each closed home with its state, who closed it, why and since when, and its warning says
+  when the session's own home is closed. A send into a closed home is refused with that reason
+  instead of the server's bare permission refusal, and plan B's reason for a bot names the halt
+  instead of a missing membership. A host before 0.114.0 drops the record unread.
 - **Joining with one URL: `choirbus join`** (ADR-028 points 1, 3 and 4, RT-6.51). The console's
   join URL, `https://<console>/join[/<home>][?owner=<username>]`, names the console and
   optionally the home; it carries no secret and grants nothing. The person runs `choirbus join
