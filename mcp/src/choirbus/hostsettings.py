@@ -327,13 +327,11 @@ def _hand_text(env_text: str, recorded: str) -> str:
     --fingerprint` recorded in the join file (ADR-028 point 2). Both set and different
     refuses; each is read in CB_SETTINGS_FINGERPRINT's form."""
     if not recorded.strip():
-        if hand_tls_only(env_text) and joinfile.mark_present():
+        if hand_tls_only(env_text) and (why := joinfile.fingerprint_required()):
             # the environment can come from a file an agent writes (a project's
             # .claude/settings.json): on a host joined with a fingerprint required only the
             # terminal turns the comparison off (the build's cross-review, RT-6.51)
-            raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here: the mark "
-                                 f"{joinfile.MARK} says this host was joined with a fingerprint "
-                                 "required, and the "
+            raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here: {why}, and the "
                                  "environment may come from a file an agent writes. If your "
                                  "operator chose TLS only, run choirbus join <url> --fingerprint "
                                  "tls-only at your terminal")

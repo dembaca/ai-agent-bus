@@ -27,6 +27,7 @@ import json
 import os
 import pwd
 import re
+import secrets
 import stat
 import time
 from collections.abc import Mapping
@@ -108,15 +109,6 @@ def fingerprint_required(environ: Mapping[str, str] | None = None) -> str:
     except OSError as exc:
         return f"whether the mark {MARK} is there cannot be read ({_errname(exc)})"
     return f"the mark {path} says this host was joined with a fingerprint required"
-
-
-def mark_present() -> bool:
-    """The mark is surely there (fingerprint_required, by contrast, also counts a mark that
-    cannot be ruled out)."""
-    try:
-        return _exists(mark_path())
-    except OSError:
-        return False
 
 
 def _exists(path: Path) -> bool:
@@ -324,20 +316,31 @@ def write(content: dict[str, Any], *, mark: bool) -> Path:
     if os.stat(folder).st_uid == os.getuid():
         os.chmod(folder, 0o700)
     _check_dir(folder)
-    # The mark first: a write that fails after it leaves a host that refuses more, never less.
+    # The mark before the file, and under tls-only the file before the mark goes: a write that
+    # fails halfway leaves a host that refuses more, never less.
     if mark:
-        fd = os.open(folder / MARK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            os.write(fd, b"a fingerprint is required: a tls-only from DNS is refused (ADR-028)\n")
-        finally:
-            os.close(fd)
-    else:  # tls-only, the person's choice at the terminal: an older mark no longer applies
+        _write_mark(folder)
+    _write_file(folder, (json.dumps(content, indent=2) + "\n").encode())
+    if not mark:  # tls-only, the person's choice at the terminal: an older mark no longer applies
         try:
             os.unlink(folder / MARK)
         except FileNotFoundError:
             pass
-    body = (json.dumps(content, indent=2) + "\n").encode()
-    tmp = folder / f".{FILE}.{os.getpid()}"
+    return folder / FILE
+
+
+def _write_mark(folder: Path) -> None:
+    fd = os.open(folder / MARK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, b"a fingerprint is required: a tls-only from DNS is refused (ADR-028)\n")
+    finally:
+        os.close(fd)
+
+
+def _write_file(folder: Path, body: bytes) -> None:
+    """The join file through a temporary file of its own and one rename, the directory
+    synced after it; the temporary file never stays behind."""
+    tmp = folder / f".{FILE}.{os.getpid()}.{secrets.token_hex(4)}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         try:
@@ -352,4 +355,8 @@ def write(content: dict[str, Any], *, mark: bool) -> Path:
         except OSError:
             pass
         raise
-    return folder / FILE
+    dfd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)

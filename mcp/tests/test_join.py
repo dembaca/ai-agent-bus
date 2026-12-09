@@ -467,3 +467,52 @@ def test_a_host_without_a_home_says_the_join_file_cannot_be_read(tmp_path, monke
     monkeypatch.setattr(joinfile, "_home", no_home)
     boot({}, tmp_path)
     assert "the user database names no home" in hostjoin.info()["unreadable"]
+
+
+# --- the cross-review of #734 -----------------------------------------------------------------
+
+def test_under_corral_a_mark_that_cannot_be_ruled_out_refuses_an_environment_tls_only(tmp_path, monkeypatch):
+    """Without the read-only grant the mark cannot be read; a tls-only from a file an agent
+    writes must not pass then."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    state = boot({"CB_SETTINGS_URL": "https://console.example.org", "CB_SETTINGS_FINGERPRINT": "tls-only",
+                  "CORRAL_SANDBOX": "1"}, tmp_path, resolve=zone())
+    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: whether the mark")
+
+
+def test_under_corral_a_join_directory_the_sandbox_can_write_is_refused(tmp_path, monkeypatch):
+    joined()
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    state = boot({"CORRAL_SANDBOX": "1"}, tmp_path)  # the test's directory is writable
+    assert "is writable from this sandbox, so an agent here could change the join" in state.reason
+    assert hostsettings.gate()
+    monkeypatch.setattr(os, "access", lambda path, mode: False)  # granted read-only
+    assert boot({"CORRAL_SANDBOX": "1"}, tmp_path).reason == ""
+
+
+def test_a_hand_set_owner_list_alone_stays_trusted_beside_the_joined_owner(tmp_path):
+    joined()
+    env = {"CB_OWNER": "alice,bob"}
+    boot(env, tmp_path)
+    assert env["CB_TRUSTED_HUMANS"] == "alice,bob"  # read as owners.py reads it, nobody lost
+
+
+def test_a_tls_only_join_writes_the_file_before_the_mark_goes(monkeypatch):
+    joined()
+    assert joinfile.mark_path().exists()
+    real_replace = os.replace
+
+    def failing(src, dst):  # noqa: ANN001
+        if str(dst).endswith("join.json"):
+            raise OSError(28, "No space left on device")
+        return real_replace(src, dst)
+    monkeypatch.setattr(os, "replace", failing)
+    with pytest.raises(OSError):
+        joined(fingerprint="tls-only")
+    assert joinfile.mark_path().exists()  # the old join keeps its mark
+    assert [p.name for p in joinfile.directory().iterdir() if p.name.startswith(".")] == []
+
+
+def test_the_command_says_what_the_yes_means():
+    _, shown, _ = command(["join", URL], "\nyes\n")
+    assert "take their login, NATS address and record keys from this console" in shown

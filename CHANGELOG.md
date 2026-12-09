@@ -55,8 +55,10 @@ before 0.5.0 are described in the git history.
   by hand, ahead of the console's default. The join URL's console comes before
   `CB_SETTINGS_URL`. A recorded fingerprint counts as set by hand. `bus_info.settings.join`
   says where it all came from, and without a join URL the start line says where to get one.
-  Where the mark lies, `CB_SETTINGS_FINGERPRINT=tls-only` from the environment is refused, since a
-  file an agent writes can set it. The package gets the script `choirbus`.
+  Where the mark lies or cannot be ruled out, `CB_SETTINGS_FINGERPRINT=tls-only` from the
+  environment is refused, since a file an agent writes can set it; other hand-set values still beat
+  served ones (RT-6.51 step 7 names that limit). Under corral, a join directory the sandbox can
+  write keeps the session off the bus. The package gets the script `choirbus`.
 - **The settings' fingerprint from DNS, and TLS only as the operator's choice** (ADR-028 point 2,
   RT-6.48 steps 18 and 19). Where the person sets no `CB_SETTINGS_FINGERPRINT`, the host reads it
   from the TXT record `_choirbus.<the console's host>` (`v=cb1 fp=<fingerprint>`, up to two during
