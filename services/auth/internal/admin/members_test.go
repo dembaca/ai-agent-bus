@@ -29,8 +29,11 @@ func byName(t *testing.T, cfg Config, names ...string) *env {
 	for _, n := range names {
 		person(t, e, "sub-"+n, n)
 	}
-	code, body, _ := e.do(t, "PUT", homePath, e.admin, `{"owner":"sub-carol"}`, "If-None-Match", "*")
-	want(t, "create home", code, 201, body)
+	// Written straight into the store: an administrator no longer creates a
+	// home for another person (that is an offer, ADR-023 point 5).
+	if _, err := e.store.PutChannel(ctx(t), directory.Channel{Name: "home", Owner: "sub-carol"}, 0); err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 

@@ -32,6 +32,19 @@ type Verifier interface {
 	Verify(ctx context.Context, raw string) (token.Identity, error)
 }
 
+// PersonVerifier checks a token of the console's client (token.Verifier's
+// VerifyRealm).
+type PersonVerifier interface {
+	VerifyRealm(ctx context.Context, raw string) (token.Identity, error)
+}
+
+// Persons asks the realm about people (ADR-023 point 5): Self proves the
+// read right works at all, so that "gone" is never read from a broken check.
+type Persons interface {
+	Exists(ctx context.Context, sub string) (exists bool, err error)
+	Self(ctx context.Context) error
+}
+
 // Config configures the handler.
 type Config struct {
 	AdminGroup  string // the token group that makes an admin; required
@@ -49,6 +62,19 @@ type Config struct {
 	Now               func() time.Time
 	// Stats is the STATS import (RT-6.45); nil: POST /v1/stats/import answers 404.
 	Stats *StatsImport
+	// Person and PersonClient take the console's token (its client id as azp)
+	// on the person routes; both empty: only the bus client's token counts.
+	Person       PersonVerifier
+	PersonClient string
+	// Realm answers the orphan check; nil: its routes answer 501.
+	Realm Persons
+	// A person's own homes (ADR-023): how many one person owns (0: creating
+	// is off), how long a retired home still counts, the plan B pieces a new
+	// home starts with and the chat products a person may bind.
+	HomesPerPerson   int
+	HomesRetiredTerm time.Duration
+	HomesPlanB       []int
+	HomesBridges     []string
 }
 
 const maxLimiters = 10000
@@ -59,6 +85,8 @@ type handler struct {
 	store    *directory.Store
 	source   Source
 	mux      *http.ServeMux
+
+	homesMu sync.Mutex // one home create or accept at a time: the limit is a count
 
 	statsMu sync.Mutex // one STATS import at a time
 	// statsDone: the create_at of the newest post a complete STATS import of
@@ -104,23 +132,27 @@ func New(cfg Config, verifier Verifier, store *directory.Store, source Source) (
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if (cfg.PersonClient == "") != (cfg.Person == nil) {
+		return nil, errors.New("admin: the person client and its verifier go together")
+	}
 	if verifier == nil || store == nil || source == nil {
 		return nil, errors.New("admin: verifier, store and source are required")
 	}
 	h := &handler{cfg: cfg, verifier: verifier, store: store, source: source, byAddr: map[string]*rate.Limiter{}, bySub: map[string]*rate.Limiter{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/directory/channels", h.auth(false, h.listChannels))
-	mux.HandleFunc("GET /v1/directory/channels/{name}", h.auth(false, h.getChannel))
-	mux.HandleFunc("PUT /v1/directory/channels/{name}", h.auth(true, h.putChannel))
-	mux.HandleFunc("PATCH /v1/directory/channels/{name}/members", h.auth(false, h.patchMembers))
-	mux.HandleFunc("POST /v1/directory/import", h.auth(true, h.runImport))
-	mux.HandleFunc("POST /v1/stats/import", h.auth(true, h.runStatsImport))
-	mux.HandleFunc("GET /v1/directory/pending", h.auth(true, h.listPending))
-	mux.HandleFunc("POST /v1/directory/pending/{name}/confirm", h.auth(true, h.confirmPending))
-	mux.HandleFunc("DELETE /v1/directory/pending/{name}", h.auth(true, h.dropPending))
-	mux.HandleFunc("GET /v1/directory/accounts/mattermost/{name}", h.auth(true, h.getAccount))
-	mux.HandleFunc("PUT /v1/directory/accounts/mattermost/{name}", h.auth(true, h.putAccount))
-	mux.HandleFunc("DELETE /v1/directory/accounts/mattermost/{name}", h.auth(true, h.dropAccount))
+	mux.HandleFunc("GET /v1/directory/channels", h.auth(anyPerson, h.listChannels))
+	mux.HandleFunc("GET /v1/directory/channels/{name}", h.auth(anyPerson, h.getChannel))
+	mux.HandleFunc("PUT /v1/directory/channels/{name}", h.auth(adminOnly, h.putChannel))
+	mux.HandleFunc("PATCH /v1/directory/channels/{name}/members", h.auth(anyPerson, h.patchMembers))
+	mux.HandleFunc("POST /v1/directory/import", h.auth(adminOnly, h.runImport))
+	mux.HandleFunc("POST /v1/stats/import", h.auth(adminOnly, h.runStatsImport))
+	mux.HandleFunc("GET /v1/directory/pending", h.auth(adminOnly, h.listPending))
+	mux.HandleFunc("POST /v1/directory/pending/{name}/confirm", h.auth(adminOnly, h.confirmPending))
+	mux.HandleFunc("DELETE /v1/directory/pending/{name}", h.auth(adminOnly, h.dropPending))
+	mux.HandleFunc("GET /v1/directory/accounts/mattermost/{name}", h.auth(adminOnly, h.getAccount))
+	mux.HandleFunc("PUT /v1/directory/accounts/mattermost/{name}", h.auth(adminOnly, h.putAccount))
+	mux.HandleFunc("DELETE /v1/directory/accounts/mattermost/{name}", h.auth(adminOnly, h.dropAccount))
+	h.homeRoutes(mux)
 	h.mux = mux
 	return h, nil
 }
@@ -179,8 +211,19 @@ func reply(w http.ResponseWriter, code int, v any) {
 
 type authed func(w http.ResponseWriter, r *http.Request, id token.Identity)
 
-// auth checks the bearer token, and the admin group when admin is set.
-func (h *handler) auth(admin bool, next authed) http.HandlerFunc {
+// routeKind says whose token a route takes.
+type routeKind int
+
+const (
+	// adminOnly: the bus client's token and the admin group; the console's
+	// token never, even of an administrator.
+	adminOnly routeKind = iota
+	// anyPerson: either client's token, any authenticated identity.
+	anyPerson
+)
+
+// auth checks the bearer token by the route's kind.
+func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		raw = strings.TrimSpace(raw)
@@ -188,25 +231,50 @@ func (h *handler) auth(admin bool, next authed) http.HandlerFunc {
 			h.refuse(w, r, http.StatusUnauthorized, "a bearer token is required", "no bearer token", nil)
 			return
 		}
-		id, err := h.verifier.Verify(r.Context(), raw)
-		switch {
-		case errors.Is(err, token.ErrDirectory):
-			fail(w, http.StatusServiceUnavailable, "the chat could not be asked; try again later")
-			return
-		case err != nil:
-			h.refuse(w, r, http.StatusUnauthorized, "token refused: "+err.Error(), "token refused: "+err.Error(), nil)
+		id, ok := h.verify(w, r, kind, raw)
+		if !ok {
 			return
 		}
 		if !h.allow(h.bySub, id.Subject, h.cfg.RatePerSec, h.cfg.Burst) {
 			h.refuse(w, r, http.StatusTooManyRequests, "too many requests", "rate limit per identity", &id)
 			return
 		}
-		if admin && !h.isAdmin(id) {
+		if kind == adminOnly && !h.isAdmin(id) {
 			h.refuse(w, r, http.StatusForbidden, "admin group required", "not in the admin group", &id)
 			return
 		}
 		next(w, r, id)
 	}
+}
+
+// verify checks the token with the verifier of its client. An identity that
+// came through the console's verifier loses its groups, so that nothing
+// downstream (isAdmin, sees) can take it for an administrator.
+func (h *handler) verify(w http.ResponseWriter, r *http.Request, kind routeKind, raw string) (token.Identity, bool) {
+	var id token.Identity
+	var err error
+	viaPerson := h.cfg.PersonClient != "" && token.Client(raw) == h.cfg.PersonClient
+	if viaPerson {
+		if kind != anyPerson {
+			h.refuse(w, r, http.StatusForbidden, "this route takes the bus client's token", "console token on a route for the bus client", nil)
+			return id, false
+		}
+		id, err = h.cfg.Person.VerifyRealm(r.Context(), raw)
+	} else {
+		id, err = h.verifier.Verify(r.Context(), raw)
+	}
+	switch {
+	case errors.Is(err, token.ErrDirectory):
+		fail(w, http.StatusServiceUnavailable, "the chat could not be asked; try again later")
+		return id, false
+	case err != nil:
+		h.refuse(w, r, http.StatusUnauthorized, "token refused: "+err.Error(), "token refused: "+err.Error(), nil)
+		return id, false
+	}
+	if viaPerson {
+		id.Groups = nil
+	}
+	return id, true
 }
 
 func (h *handler) isAdmin(id token.Identity) bool {
@@ -270,7 +338,8 @@ func (h *handler) storeError(w http.ResponseWriter, err error) {
 // channels they own or are a member of (ADR-016 point 4: no one reads the
 // member list of a private channel they are not in).
 func (h *handler) sees(id token.Identity, c directory.Channel) bool {
-	return h.isAdmin(id) || c.Public || c.Owner == id.Subject || slices.Contains(c.Members, id.Subject)
+	return h.isAdmin(id) || c.Public || c.Owner == id.Subject || slices.Contains(c.Members, id.Subject) ||
+		(c.Offer != nil && c.Offer.To == id.Subject) // the receiver of a handover reads the record
 }
 
 func (h *handler) listChannels(w http.ResponseWriter, r *http.Request, id token.Identity) {
@@ -325,33 +394,16 @@ func (h *handler) putChannel(w http.ResponseWriter, r *http.Request, id token.Id
 		return
 	}
 	c := directory.Channel{Name: name, Owner: b.Owner, Public: b.Public, Bindings: b.Bindings, ChatIDs: b.ChatIDs, PlanB: pieces}
+	if create && b.Owner != "" && b.Owner != id.Subject { // no one becomes an owner without their own step (ADR-023 point 5)
+		fail(w, http.StatusConflict, "a home for another person is an offer: POST /v1/admin/homes/{name}/offer")
+		return
+	}
 	var rev uint64
 	if !create {
-		want, ok := parseRev(ifMatch)
-		if !ok {
-			fail(w, http.StatusBadRequest, "If-Match must be a revision")
+		var ok bool
+		if rev, ok = h.overCurrent(w, r, b, &c, ifMatch); !ok {
 			return
 		}
-		cur, have, found, err := h.store.Channel(ctx, name)
-		switch {
-		case err != nil:
-			h.storeError(w, err)
-			return
-		case !found:
-			fail(w, http.StatusNotFound, "no such channel")
-			return
-		case have != want:
-			fail(w, http.StatusConflict, "stale revision; read again")
-			return
-		}
-		c.Members = cur.Members
-		if b.PlanB == nil { // a client that knows no switches changes none
-			c.PlanB = cur.PlanB
-		}
-		if b.ChatIDs == nil { // nor does one that sends no chat ids
-			c.ChatIDs = cur.ChatIDs
-		}
-		rev = want
 	}
 	n, err := h.store.PutChannel(ctx, c, rev)
 	if err != nil {
@@ -365,6 +417,46 @@ func (h *handler) putChannel(w http.ResponseWriter, r *http.Request, id token.Id
 	h.logWrite(id, event, name, map[string]any{"owner": c.Owner, "public": c.Public, "bindings": c.Bindings, "chat_ids": c.ChatIDs, "planb": c.PlanB})
 	w.Header().Set("ETag", etag(n))
 	reply(w, code, c)
+}
+
+// overCurrent is putChannel's update: the revision read must be If-Match's,
+// the owner stays (it changes only by a handover or the orphan offer), and
+// what the body does not carry is kept: members, the halt, the retirement and
+// the offer always, the plan B pieces and chat ids when the body leaves them
+// out. It answers and returns false on a refusal.
+func (h *handler) overCurrent(w http.ResponseWriter, r *http.Request, b putBody, c *directory.Channel, ifMatch string) (uint64, bool) {
+	want, ok := parseRev(ifMatch)
+	if !ok {
+		fail(w, http.StatusBadRequest, "If-Match must be a revision")
+		return 0, false
+	}
+	cur, have, found, err := h.store.Channel(r.Context(), c.Name)
+	switch {
+	case err != nil:
+		h.storeError(w, err)
+		return 0, false
+	case !found:
+		fail(w, http.StatusNotFound, "no such channel")
+		return 0, false
+	case have != want:
+		fail(w, http.StatusConflict, "stale revision; read again")
+		return 0, false
+	case cur.Retired != nil:
+		fail(w, http.StatusConflict, "retired")
+		return 0, false
+	case b.Owner != cur.Owner:
+		fail(w, http.StatusConflict, "the owner changes only by a handover or the orphan offer")
+		return 0, false
+	}
+	c.Members = cur.Members
+	c.Halt, c.Retired, c.Offer = cur.Halt, cur.Retired, cur.Offer // not the body's to change
+	if b.PlanB == nil {                                           // a client that knows no switches changes none
+		c.PlanB = cur.PlanB
+	}
+	if b.ChatIDs == nil { // nor does one that sends no chat ids
+		c.ChatIDs = cur.ChatIDs
+	}
+	return want, true
 }
 
 func (h *handler) runImport(w http.ResponseWriter, r *http.Request, id token.Identity) {

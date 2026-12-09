@@ -434,7 +434,7 @@ directory, not from Mattermost
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
-the administration commands (channels, `owner`, `public`, `planb`, the import, the
+the administration commands (channels, `offer`, `public`, `planb`, the import, the
 claims, the account index and the stats import) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
@@ -471,7 +471,31 @@ administrators' group to let them keep members. Point it at the admin listener w
    ([people's posts onto NATS (RT-6.42)](arc42/06-runtime-view.md#642-peoples-posts-onto-nats));
    the development stack switches it on too. Piece 14 has no switch. `authd dir show
    <channel>` names what is on.
-3. **Password accounts.** A person whose Mattermost account logs in with a password
+3. **A person's own homes.** After the import every person may make homes of their own
+   ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
+   in the console or over the admin API with their own token, and keep their members,
+   halt, retire and hand them over; no administrator is needed. Set the limits on the
+   login service:
+
+   | Setting | Default | What it is |
+   |---|---|---|
+   | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off, accepting an offer stays |
+   | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner |
+   | `CB_AUTH_HOMES_PLANB` | none | the plan B pieces a new home starts with: give the same list as step 2, or a person's home needs a bot |
+   | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
+
+   With `CB_AUTH_CONSOLE_CLIENT_ID` set the admin API takes the console's token on a
+   person's routes and never on an administrator's. An administrator no longer sets a
+   home's owner: `authd dir owner` is gone. A home without an owner (the import leaves
+   some), and a new one made for a person, is offered instead, and becomes theirs when
+   they accept it:
+
+   ```bash
+   authd dir offer payments-dev alice     # an administrator
+   authd dir accept payments-dev          # alice, logged in as herself, or in the console
+   ```
+
+4. **Password accounts.** A person whose Mattermost account logs in with a password
    proves nothing by their name alone: their first login leaves a claim, which a
    directory administrator confirms (`authd dir pending`, `authd dir confirm <name>`).
 
@@ -510,7 +534,7 @@ The settings it serves to a person's host and the version pin are in chapter 10
 2. **A Mattermost account of exactly the same username**, active, neither a bot nor a
    guest. Best, the account logs in to Mattermost through the same Keycloak (OpenID
    Connect), which proves it is theirs; a password account needs the confirmation of
-   chapter 7, step 3.
+   chapter 7, step 4.
 3. **Membership** of their home and of the lobby in the channel directory, for a
    private channel: a public one admits every identity of the realm (`authd dir
    public <channel> on|off`; the import makes an open Mattermost channel public).
@@ -520,10 +544,11 @@ The settings it serves to a person's host and the version pin are in chapter 10
    also finds it with `authd dir account show <name>` once they have logged in). Where
    `authd dir show <channel>` names no owner (the import sets one only when the
    channel's creator is still a member with an OpenID login), a directory
-   administrator sets one first:
+   administrator offers it to a person, who accepts it in the console or with
+   `authd dir accept <channel>` (chapter 7, step 3):
 
    ```bash
-   authd dir owner payments-dev <owner's sub>      # an administrator, once
+   authd dir offer payments-dev carol              # an administrator, once
    authd dir members add payments-dev alice        # the owner, by username
    authd dir members add payments-dev --sub <sub>  # or by Keycloak id
    ```

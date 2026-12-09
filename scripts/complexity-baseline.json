@@ -177,7 +177,7 @@
   "services/auth/internal/consumers/streams.go::checkStream": [27],
   "services/auth/internal/dircli/dircli.go::check": [27],
   "services/auth/internal/dircli/dircli.go::checkAccount": [16],
-  "services/auth/internal/dircli/dircli.go::command": [46],
+  "services/auth/internal/dircli/dircli.go::command": [45],
   "services/auth/internal/dircli/dircli.go::login": [27],
   "services/auth/internal/directory/directory.go::ClaimAccount": [16],
   "services/auth/internal/directory/directory.go::PutAccount": [16],

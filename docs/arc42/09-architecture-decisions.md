@@ -33,7 +33,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Proposed 2026-12-08; the rule itself decided as binding by the owner on 2026-12-06; nothing built | no-remote-control |
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Proposed 2026-12-08; nothing built | no-remote-control |
-| ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Proposed 2026-12-08; nothing built | no-remote-control, #318 |
+| ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; the login service's routes for a person's own homes built for 0.114.0 (RT-6.50) | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner pins their own passkey at each host with a one-time code; the agent's owner signs an invitation, the person accepts with their own key and proves a code passed outside the bus without sending it, and the owner confirms at the host; on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
@@ -9725,7 +9725,12 @@ the host is Design 4b's.
 
 **Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 4a of the goal *no-remote-control*
 (ADR-020, its consequences), in the order the owner confirmed (bus ask
-n1:ai-agent-bus-dev:12105). Nothing built. It starts from ADR-020 point 4,
+n1:ai-agent-bus-dev:12105). Built for 0.114.0 so far: the login service's
+routes of points 2, 3 and 5 and `putChannel` narrowed (RT-6.50); the receiver
+accepts under their own login, in the console or with `authd dir accept`, a
+step of their own on either path; the effects
+of a halt and a retirement, the orphan check's Keycloak right and the bridges'
+side follow. It starts from ADR-020 point 4,
 which allows administering rooms only under two conditions, from the input
 record's section 7.4 ("Was ein Administrator danach darf", "Was für einen
 Administrator noch fehlt"), its question 4 in section 7.8 and its build task 15
@@ -9913,6 +9918,20 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
      home has no owner and no members, and counts against no one, until that
      person accepts it in the console. Then it is theirs, with point 3's
      rights. So no one becomes a home's owner without their own step.
+   - **A home that has no owner at all** is offered the same way (added with
+     the build on 2026-12-09, from the cross-review n1:ai-agent-bus-dev:12600).
+     The import leaves such homes where a channel's creator was no longer a
+     member, and `authd dir owner`, which set one by hand, ends with this
+     design. Such a home is orphaned from the start, with no owner to ask, so
+     the Keycloak check is not needed. It keeps its members, and they are told
+     as for an orphan's new owner. The receiver gets point 3's rights over a
+     room that already has members: halting, retiring, bridges and handing
+     over. An administrator could already do all of that, so no trust is
+     widened.
+   - **The receiver of an offer reads the home's record before accepting**,
+     its members included: a deliberate exception to ADR-016 point 4, since
+     the offer comes from the owner's or an administrator's own act and the
+     receiver has to see what they take over (RT-6.50 step 4).
    - **What stays the administrator's as today:** switching `public`, binding a
      bridge to a chat channel by its id, the one-time import, and reading every
      home (RT-6.40 steps 3, 4 and 6).

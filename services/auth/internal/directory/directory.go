@@ -99,6 +99,34 @@ type Channel struct {
 	// by it (ADR-014 phase 5 piece 1, RT-6.39 step 6): the session takes the id
 	// from here, from its credential's channel record, instead of asking the chat.
 	ChatIDs map[string]string `json:"chat_ids,omitempty"`
+	// Halt, Retired and Offer are a person's own home's state (ADR-023); all
+	// nil on a record that is none of that, as every older record is.
+	Halt    *Halt    `json:"halt,omitempty"`
+	Retired *Retired `json:"retired,omitempty"`
+	Offer   *Offer   `json:"offer,omitempty"`
+}
+
+// Halt stops a home's traffic: By is the `sub` that did it, Admin whether as
+// an administrator (then only an administrator lifts it).
+type Halt struct {
+	By    string    `json:"by"`
+	Admin bool      `json:"admin"`
+	At    time.Time `json:"at"`
+	Why   string    `json:"why,omitempty"`
+}
+
+// Retired closes a home for writes; the name stays taken.
+type Retired struct {
+	By    string    `json:"by"`
+	Admin bool      `json:"admin"`
+	At    time.Time `json:"at"`
+}
+
+// Offer hands a home over: To (a `sub`) may accept it, By offered it.
+type Offer struct {
+	To string    `json:"to"`
+	By string    `json:"by"`
+	At time.Time `json:"at"`
 }
 
 // Identity is a human on the bus: a Keycloak identity.
@@ -176,6 +204,9 @@ func checkKey(s string) error {
 	}
 	return nil
 }
+
+// ValidChannel reports whether s is a channel name the directory accepts.
+func ValidChannel(s string) bool { return channelRE.MatchString(s) }
 
 func checkChannel(s string) error {
 	if !channelRE.MatchString(s) {
@@ -343,6 +374,21 @@ var chatIDRe = regexp.MustCompile(`^[a-z0-9]{26}$`)
 // ValidChatID reports whether id is a Mattermost id (26 characters, a-z0-9).
 func ValidChatID(id string) bool { return chatIDRe.MatchString(id) }
 
+// stateKeys are the `sub`s the home's state names, to check as keys.
+func (c Channel) stateKeys() []string {
+	var out []string
+	if c.Halt != nil {
+		out = append(out, c.Halt.By)
+	}
+	if c.Retired != nil {
+		out = append(out, c.Retired.By)
+	}
+	if c.Offer != nil {
+		out = append(out, c.Offer.To, c.Offer.By)
+	}
+	return out
+}
+
 // PutChannel writes a channel over revision rev (0: a new one).
 func (s *Store) PutChannel(ctx context.Context, c Channel, rev uint64) (uint64, error) {
 	if err := checkChannel(c.Name); err != nil {
@@ -350,6 +396,11 @@ func (s *Store) PutChannel(ctx context.Context, c Channel, rev uint64) (uint64, 
 	}
 	if c.Owner != "" {
 		if err := checkKey(c.Owner); err != nil {
+			return 0, err
+		}
+	}
+	for _, k := range c.stateKeys() {
+		if err := checkKey(k); err != nil {
 			return 0, err
 		}
 	}

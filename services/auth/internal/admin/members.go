@@ -57,6 +57,10 @@ func (h *handler) patchMembers(w http.ResponseWriter, r *http.Request, id token.
 	if !ok {
 		return
 	}
+	if cur.Retired != nil {
+		fail(w, http.StatusConflict, "retired")
+		return
+	}
 	var b membersBody
 	if !h.membersRequest(w, r, have, &b) {
 		return

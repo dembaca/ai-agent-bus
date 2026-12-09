@@ -280,6 +280,9 @@ func importAt(ctx context.Context, store *directory.Store, source Source, bindin
 // may have set it): the backfill of channels made before `chat_ids` existed.
 func unionMembers(ctx context.Context, store *directory.Store, cur directory.Channel, rev uint64, members []string, chatID string) (int, error) {
 	for range 5 {
+		if cur.Retired != nil { // a retired home takes no writes
+			return 0, nil
+		}
 		var add []string
 		for _, m := range members {
 			if !slices.Contains(cur.Members, m) {
