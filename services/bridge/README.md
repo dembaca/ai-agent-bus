@@ -72,7 +72,7 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | Setting | What it is |
 |---|---|
 | `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` | the token of a dedicated admin account (a user with `system_admin`, not a bot); unset: every agent posts as the bridge bot |
-| `CB_BRIDGE_MM_BOT_PREFIX` | the bots' username prefix, at least two characters; required with the admin token |
+| `CB_BRIDGE_MM_BOT_PREFIX` | the bots' username prefix, at least two characters; required with the admin token; `cb-` suggested (#736), a running deployment keeps its own |
 | `CB_BRIDGE_MM_HIDE_BOT_DM` | hide the welcome message each new bot sends the admin account; default true |
 | `CB_BRIDGE_MM_BOT_KEEP` | how long an idle agent's bot stays enabled, default `24h`, at least `1h` |
 

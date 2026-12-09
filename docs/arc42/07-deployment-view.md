@@ -108,7 +108,9 @@ configuration (`services/auth/nats-server.example.conf`) and the steps in
 
 **Bot username prefix.** The registrar's bots and the prefix the bus learns from it
 (`MM_AGENT_PREFIX`) are on [the legacy page](../legacy-bot-setup.md#the-bot-name-prefix);
-the bridge's bots carry `CB_BRIDGE_MM_BOT_PREFIX`.
+the bridge's bots carry `CB_BRIDGE_MM_BOT_PREFIX`, for which `cb-` is suggested: chat-neutral
+and apart from the registrar's default `agent-` (#736). A running deployment keeps its prefix,
+since a new one makes new bots for every agent (the lab's is `nats-`).
 
 **Props prefix (RT-6.16 step 8, since 0.74.0).** `CB_PROPS_PREFIX` names the keys an agent
 may add to its posts' props and the bus's own system key (`<prefix>system`): lower-case
