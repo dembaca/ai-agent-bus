@@ -469,6 +469,39 @@ def test_a_host_without_a_home_says_the_join_file_cannot_be_read(tmp_path, monke
     assert "the user database names no home" in hostjoin.info()["unreadable"]
 
 
+# --- the single host name, removed (RT-6.49; ADR-028 point 1) --------------------------------
+
+@pytest.mark.parametrize("value", ["bus.example.org", "", "https://bus.example.org"])
+def test_cb_host_set_refuses_the_start_in_one_line_naming_the_join(monkeypatch, capsys, value):
+    """RT-6.49: CB_HOST is removed in 0.114.0; set, also empty, it refuses the start, as other
+    removed names are refused, and names what replaces it. Never its value."""
+    monkeypatch.setenv("CB_HOST", value)
+    monkeypatch.setattr(entry, "serve", lambda: pytest.fail("served"))
+    with pytest.raises(SystemExit) as stop:
+        entry.main([])
+    err = capsys.readouterr().err
+    assert stop.value.code == 1 and err.count("\n") == 1
+    assert "CB_HOST is removed since 0.114.0" in err and "choirbus join" in err and "CB_JOIN_URL" in err
+    assert (value or "bus.example.org") not in err.replace("CB_HOST", "")
+
+
+def test_cb_host_is_still_known_so_it_is_refused_not_warned_as_a_typo(monkeypatch):
+    monkeypatch.setenv("CB_HOST", "bus.example.org")
+    assert config.known("CB_HOST") and config.unknown_names() == []
+    with pytest.raises(config.EnvRefused, match="CB_HOST is removed"):
+        config.check()
+
+
+def test_cb_settings_url_alone_is_read_one_more_release_with_a_notice(tmp_path):
+    seen: list[str] = []
+    state = boot({"CB_SETTINGS_URL": "https://console.example.org"}, tmp_path, transport=answering(seen))
+    assert state.reason == "" and seen == ["https://console.example.org/settings/v1"]
+    line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: join with "
+            "`choirbus join <the console>/join` in your own shell, or set CB_JOIN_URL (ADR-028)")
+    assert line in hookapi.start_notes()
+    assert not [n for n in hookapi.start_notes() if "no join URL" in n]
+
+
 # --- the cross-review of #734 -----------------------------------------------------------------
 
 def test_under_corral_a_mark_that_cannot_be_ruled_out_refuses_an_environment_tls_only(tmp_path, monkeypatch):

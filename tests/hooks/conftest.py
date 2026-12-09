@@ -41,6 +41,13 @@ sys.path.insert(0, str(ROOT / "mcp" / "src"))
 for _name in ("CORRAL_SANDBOX", "MM_BUS_MCP_ENDPOINT", "MM_BUS_ENDPOINT", "MM_BUS_KEY",
               "CB_BUS_MCP_ENDPOINT", "CB_BUS_ENDPOINT", "CB_BUS_KEY"):
     os.environ.pop(_name, None)
+# An old name a developer's environment still sets refuses every script that sources
+# cli/choirbus-lib.sh (MM_REGISTRAR_KEYS since 0.114.0, #671): no old name reaches a test.
+from choirbus import config as _config  # noqa: E402
+
+for _olds in _config.RENAMED.values():
+    for _name in _olds:
+        os.environ.pop(_name, None)
 
 from choirbus import compose, gate, hookapi, release, server  # noqa: E402,F401
 

@@ -14,9 +14,10 @@ as set; an unexpanded placeholder counts as unset. A value the bus writes for
 itself (INTERNAL) is still read under its old name, without a word: no person
 set it. A file the bus wrote is read by ``value``: the last line of either
 spelling wins, never a refusal. ``RENAMED`` stays as the list of the refused
-old names. A setting renamed later (GRACE: ``MM_REGISTRAR_KEYS`` became
-``CB_RECORD_SIGNERS`` in 0.113.0, #671) is still read under its old name for
-one release, with a notice, and refused from GRACE_UNTIL on. The registrar's
+old names. A setting renamed later may get a grace release (GRACE: its old name
+still read for one release, with a notice, refused from GRACE_UNTIL on); GRACE is empty
+now: ``MM_REGISTRAR_KEYS`` became ``CB_RECORD_SIGNERS`` in 0.113.0 (#671) and is refused
+since 0.114.0 (REMOVED_SINCE) like every other old name. The registrar's
 other names (``MM_REG_*``, ``MM_REGISTER_URL``, ``MM_AGENT_PREFIX``,
 ``MM_BOT_ATTESTATION``) are not renamed and read as they are.
 """
@@ -94,8 +95,8 @@ RENAMED: dict[str, tuple[str, ...]] = {
     # 2026-12-03; RT-6.48 steps 8 onward): new, no old spelling. Unset: as before.
     "CB_SETTINGS_URL": (),
     "CB_SETTINGS_FINGERPRINT": (),
-    # Release 0.112.0, the host's addresses from one name (RT-6.49, #653): new, no old
-    # spelling. Unset: as before.
+    # Release 0.112.0, the host's addresses from one name (#653); removed in 0.114.0
+    # (ADR-028): still known, so set it refuses the start (REMOVED), never a typo warning.
     "CB_HOST": (),
     # Release 0.114.0, joining with one URL (ADR-028, RT-6.51): new, no old spelling. Read
     # only where the person's join file is missing; set by the person, never by an agent.
@@ -123,7 +124,7 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_KEPT_WORKDIR": ("MM_KEPT_WORKDIR",),
     "CB_SERVER_ENDED": ("MM_SERVER_ENDED",),
     "CB_SESSION_PID": ("MM_SESSION_PID",),
-    # Renamed later, its old name still read for one release (GRACE, #671).
+    # Renamed later (0.113.0, #671); its old name refused since 0.114.0 (REMOVED_SINCE).
     "CB_RECORD_SIGNERS": ("MM_REGISTRAR_KEYS",),
 }
 # Old name -> new name.
@@ -136,9 +137,13 @@ NEW_NAME: dict[str, str] = {old: new for new, olds in RENAMED.items() for old in
 # Settings renamed after 0.106.0 (docs/env-names.md, "Renamed with a grace release"): the
 # old name set alone is still read, with a notice once per process that names the release
 # that refuses it (GRACE_UNTIL); names that differ refuse as for every renamed setting.
-# CB_ENV_GRACE in cli/choirbus-lib.sh is the same set; a test holds both to it.
-GRACE = frozenset({"CB_RECORD_SIGNERS"})
+# Empty since 0.114.0: the one grace release (#671) is over. CB_ENV_GRACE in
+# cli/choirbus-lib.sh is the same set; a test holds both to it.
+GRACE: frozenset[str] = frozenset()
 GRACE_UNTIL = "0.114.0"
+# New name -> the release from which its old name is refused, where that is not REMOVED_IN
+# (the end of a grace release). cb_env_removed_since in cli/choirbus-lib.sh is the same map.
+REMOVED_SINCE: dict[str, str] = {"CB_RECORD_SIGNERS": "0.114.0"}
 
 # Values the bus sets for itself (docs/env-names.md, "Values the bus writes for
 # itself"): an older writer of the bus may still hand them over under the old
@@ -205,6 +210,15 @@ def unknown_names(environ: Mapping[str, str] | None = None) -> list[str]:
 # The release that stopped reading the old names (docs/env-names.md).
 REMOVED_IN = "0.106.0"
 
+# Settings removed without a new name of their own (docs/env-names.md, "After the fallbacks
+# go: refuse, never ignore"): set, they refuse the start with this line, which names what
+# replaces them. Names only, never a value.
+REMOVED: dict[str, str] = {
+    "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): join with `choirbus join <url>` "
+                "or set CB_JOIN_URL, and the NATS address comes from the console or by hand "
+                "(ADR-028)"),
+}
+
 # Old names whose "can go" warning this process has logged (once each).
 _warned: set[str] = set()
 
@@ -218,7 +232,8 @@ class EnvConflict(RuntimeError):
 
 
 class EnvRefused(EnvConflict):
-    """An old name is set without its new name: no longer read since 0.106.0.
+    """An old name is set without its new name (no longer read since 0.106.0, or since the
+    release config.REMOVED_SINCE names), or a removed setting is set (config.REMOVED).
 
     Ignoring it would drop the setting without a word, for some a protection
     (the release signers, the trusted humans, the pinned CA), so the start is
@@ -273,8 +288,9 @@ UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
     """The reason an old name set alone refuses the start (names only)."""
-    why = (f"{old} is no longer read since {REMOVED_IN}, and nothing on a host replaces it: remove it" if new in UNREAD
-           else f"{old} is no longer read since {REMOVED_IN}; set {new} instead")
+    since = REMOVED_SINCE.get(new, REMOVED_IN)
+    why = (f"{old} is no longer read since {since}, and nothing on a host replaces it: remove it" if new in UNREAD
+           else f"{old} is no longer read since {since}; set {new} instead")
     if old in HOOK_WRITTEN and keyless_sandbox(environ):
         why += (" (an old corral host hook wrote it here, from a release before 0.103.0: remove"
                 " the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)")
@@ -309,7 +325,8 @@ def lookup(name: str, environ: Mapping[str, str] | None = None, *, quiet: bool =
     for old, _ in found[1:]:
         _warn_once(old, (f"{old} is read only until {GRACE_UNTIL} and holds the same value as {new}: remove {old}"
                          if new in GRACE else
-                         f"{old} is no longer read since {REMOVED_IN} and holds the same value as {new}: remove {old}"))
+                         f"{old} is no longer read since {REMOVED_SINCE.get(new, REMOVED_IN)}"
+                         f" and holds the same value as {new}: remove {old}"))
     return value
 
 
@@ -383,13 +400,16 @@ def drop(name: str, environ: MutableMapping[str, str] | None = None) -> None:
 
 def check(environ: Mapping[str, str] | None = None) -> None:
     """Refuse the start on any renamed setting whose names disagree or whose
-    old name is set without its new one (since 0.106.0).
+    old name is set without its new one (since 0.106.0, or REMOVED_SINCE's release), and
+    on any removed setting that is set (REMOVED: CB_HOST since 0.114.0).
 
     Raises EnvConflict (EnvRefused when every reason is an old name set alone)
     naming each such setting's names (no values); logs once for each old name
     that is set beside an equal new one that it can go.
     """
     errors: list[EnvConflict] = []
+    env = os.environ if environ is None else environ
+    errors += [EnvRefused(why) for name, why in REMOVED.items() if _given(env, name) is not None]
     for new in RENAMED:
         try:
             lookup(new, environ)

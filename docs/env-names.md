@@ -178,16 +178,24 @@ is read, with one notice per process that names the release that refuses it;
 both names set with different values refuse the start, as in rule 3; equal
 values pass with a notice that the old name can go. Never a value in a notice.
 
-    <OLD> is read only until 0.114.0, which refuses it: set <NEW> instead
+    <OLD> is read only until <x.y.z>, which refuses it: set <NEW> instead
 
 The set is `config.GRACE` (and `GRACE_UNTIL`) in the MCP server, the same as
-`CB_ENV_GRACE` and `CB_ENV_GRACE_UNTIL` in `cli/choirbus-lib.sh`, and
-`GRACE` in the console's `config.py`; tests hold them to one another. Today it
-holds one setting: `MM_REGISTRAR_KEYS` became `CB_RECORD_SIGNERS` in 0.113.0,
-the console's `CB_CONSOLE_SERVE_REGISTRAR_KEYS` became
-`CB_CONSOLE_SERVE_RECORD_SIGNERS`. The console still serves the keys under the
-form's label `MM_REGISTRAR_KEYS` (RT-6.48), which the host applies as
-`CB_RECORD_SIGNERS`, so no settings fingerprint changed with the rename.
+`CB_ENV_GRACE` and `CB_ENV_GRACE_UNTIL` in `cli/choirbus-lib.sh`; tests hold
+them to one another. **It is empty since 0.114.0:** its one setting's grace
+release, 0.113.0, is over. `MM_REGISTRAR_KEYS` (now `CB_RECORD_SIGNERS`) and the
+console's `CB_CONSOLE_SERVE_REGISTRAR_KEYS` (now
+`CB_CONSOLE_SERVE_RECORD_SIGNERS`) are refused like every old name, with the
+release that stopped reading them:
+
+    MM_REGISTRAR_KEYS is no longer read since 0.114.0; set CB_RECORD_SIGNERS instead
+
+That release comes from `config.REMOVED_SINCE` in the MCP server (0.106.0 where
+it names none), `cb_env_removed_since` in `cli/choirbus-lib.sh` and the console's
+`RENAMED_LATER`; tests hold the first two to one another. The console still
+serves the keys under the form's label `MM_REGISTRAR_KEYS` (RT-6.48), which the
+host applies as `CB_RECORD_SIGNERS`: a label, no setting, so no settings
+fingerprint changed with the rename.
 
 Where each component shows it (built in 0.106.0):
 
@@ -443,7 +451,7 @@ each component's pull request renames its own reads.
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh` | |
 | `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `client.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | |
 | `MM_STALL_SEC` | `CB_STALL_SEC` | no | `stall.py` | |
-| `MM_REGISTRAR_KEYS` | `CB_RECORD_SIGNERS` | no | `askroute.py`, `attest.py`, `client.py`, `config.py`, `debug.py`, `hostsettings.py`, `mandate.py`, `owners.py`, `release.py`, `served.py`; `cli/choirbus-lib.sh` | renamed in 0.113.0 (#671), the old name read until 0.114.0 with a notice ([Renamed with a grace release](#renamed-with-a-grace-release)); the pinned public keys of the bridge's signed records. The console serves it under the label `MM_REGISTRAR_KEYS` (RT-6.48) |
+| `MM_REGISTRAR_KEYS` | `CB_RECORD_SIGNERS` | no | `askroute.py`, `attest.py`, `client.py`, `config.py`, `debug.py`, `hostsettings.py`, `mandate.py`, `owners.py`, `release.py`, `served.py`; `cli/choirbus-lib.sh` | renamed in 0.113.0 (#671), the old name read in 0.113.0 with a notice and refused since 0.114.0 ([Renamed with a grace release](#renamed-with-a-grace-release)); the pinned public keys of the bridge's signed records. The console serves it under the label `MM_REGISTRAR_KEYS` (RT-6.48) |
 | `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `cli/choirbus-lib.sh`; `services/auth` (`internal/app/callout.go`) | the switch: `off` (also `none`, `0`, `false` or empty) counts nothing; the parts go on NATS under the login service's stats prefix. Since 0.110.0 no host posts to or reads the channel it names (#542): the name is only the channel the login service's STATS import reads (RT-6.45) |
 | `MM_TEAM` | `CB_MM_TEAM` | yes | `client.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `client.py`, `owners.py`, `permission.py`; | Mattermost user ids |
@@ -455,8 +463,8 @@ each component's pull request renames its own reads.
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |
 | `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: the registrar's as before; set but refused: none read). The attestations stay the registrar's |
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `planb.py` | new with #244: no old spelling; plan B pieces switched on for tests, read only while pytest runs a test |
-| `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py`, `lease.py` (the header's console link, RT-6.6 step 7) | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before |
-| `CB_HOST` | `CB_HOST` | no | `bushost.py`, `hostsettings.py`, `entry.py` | new with release 0.112.0 (RT-6.49, #653): no old spelling; one host name, optionally with a port, in place of `CB_NATS_URL` (`tls://<name>:4222`), `CB_RECORDS_URL` and `CB_SETTINGS_URL` (`https://<name>[:<port>]`); fills only what is unset by hand and by the console, the console's address fetched only with `CB_SETTINGS_FINGERPRINT`; anything but a bare name refuses the start. Unset: as before |
+| `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py`, `lease.py` (the header's console link, RT-6.6 step 7) | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before; 0.114.0 reads it for the last time, with a notice at every start that names the join (ADR-028 point 1), and a join URL beside it wins; 0.115.0 removes it |
+| `CB_HOST` | `CB_HOST` | no | `config.py` (`REMOVED`) | new with release 0.112.0 (#653), removed in 0.114.0 (ADR-028, RT-6.49): set, also empty, it refuses the start in one line that names `CB_JOIN_URL` and `choirbus join`, never its value; still a known name, so it is never reported as unknown |
 | `CB_JOIN_URL` | `CB_JOIN_URL` | no | `hostjoin.py`, `joinfile.py` | new with release 0.114.0 (ADR-028, RT-6.51): no old spelling; the join URL `https://<console>/join[/<home>][?owner=<username>]`, read only where the person's join file (`~/.config/choirbus/join.json`, written by `choirbus join` at the host's terminal) is missing, and only with the responsible human set by hand beside it. From the person's shell profile or corral's environment grant, never from a file the agent can write; no fragment |
 | `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; from 0.114.0 also `tls-only` alone, the person's choice to follow the console without a fingerprint (RT-6.48 step 19); anything else refuses. Set, it comes before the operator's TXT record at `_choirbus.<host>` (RT-6.48 step 18, ADR-028); unset, the record gives the fingerprint. Never the computed value `bus_info` shows |
 | `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `pins.py`, `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`; a checkout's entry sets it empty. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13), and the start check (`pins.check`) refuses a server whose installed commit is another and treats a server without an install record as a package |
@@ -719,7 +727,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | no | same | served as `CB_LOGIN_CLIENT_ID` |
 | `CB_CONSOLE_SERVE_NATS_URL` | `CB_CONSOLE_SERVE_NATS_URL` | no | same | served as `CB_NATS_URL`; one or more `tls://` URLs, comma-separated, no empty item |
 | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_CONSOLE_SERVE_RECORDS_URL` | no | same | served as `CB_RECORDS_URL`; `https://`, as the issuer |
-| `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | no | same | served as the label `MM_REGISTRAR_KEYS`, which hosts apply as `CB_RECORD_SIGNERS`; every entry a key, parsed as the hosts parse `CB_RECORD_SIGNERS`; renamed in 0.113.0 (#671), the old name read until 0.114.0 with a notice |
+| `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | no | same | served as the label `MM_REGISTRAR_KEYS`, which hosts apply as `CB_RECORD_SIGNERS`; every entry a key, parsed as the hosts parse `CB_RECORD_SIGNERS`; renamed in 0.113.0 (#671), the old name read in 0.113.0 with a notice and refused since 0.114.0 |
 | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_CONSOLE_SERVE_MM_CHAT_URL` | yes | same | served as `CB_MM_CHAT_URL`; `https://`, as the issuer |
 | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_CONSOLE_SERVE_MM_TEAM` | yes | same | served as `CB_MM_TEAM` |
 | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_CONSOLE_SERVE_MM_CHANNEL` | yes | same | served as `CB_MM_CHANNEL` |
@@ -804,8 +812,8 @@ with it. They need no fallback, no refusal and no new spelling in the
 `MM_REGISTRAR_KEYS`, the pinned keys, used to be here. It pins more than the
 registrar's bots: it checks every signed record the bridge serves (the release
 record, ask mode, mandate, debug, the crown record). So it did not go with the
-registrar but became `CB_RECORD_SIGNERS` in 0.113.0 (#671), its old name read
-until 0.114.0 (see [Renamed with a grace release](#renamed-with-a-grace-release)).
+registrar but became `CB_RECORD_SIGNERS` in 0.113.0 (#671), its old name refused
+since 0.114.0 (see [Renamed with a grace release](#renamed-with-a-grace-release)).
 
 `MM_REGISTER_URL` likewise names more than the registrar: it is also where
 hosts read the signed records and the release record. The hosts' setting for

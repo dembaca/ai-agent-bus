@@ -277,7 +277,7 @@ def test_the_registrar_names_are_not_renamed():
         assert name not in config.NEW_NAME
 
 
-# --- #671: MM_REGISTRAR_KEYS became CB_RECORD_SIGNERS, its old name read for one release --
+# --- #671: MM_REGISTRAR_KEYS became CB_RECORD_SIGNERS, its old name refused since 0.114.0 --
 
 KEYS_A, KEYS_B = "kid1.AAAA", "kid2.BBBB"
 
@@ -285,7 +285,7 @@ KEYS_A, KEYS_B = "kid1.AAAA", "kid2.BBBB"
 def test_record_signers_is_the_new_name_of_the_registrar_keys():
     assert config.spellings("CB_RECORD_SIGNERS") == ("CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS")
     assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
-    assert config.GRACE == {"CB_RECORD_SIGNERS"} and config.GRACE_UNTIL == "0.114.0"
+    assert config.GRACE == frozenset() and config.REMOVED_SINCE == {"CB_RECORD_SIGNERS": "0.114.0"}
 
 
 def test_the_new_name_alone_is_read_without_a_word(monkeypatch, caplog):
@@ -295,16 +295,19 @@ def test_the_new_name_alone_is_read_without_a_word(monkeypatch, caplog):
     assert not caplog.records
 
 
-def test_the_old_name_alone_is_read_with_one_notice_naming_the_refusing_release(monkeypatch, caplog):
-    """#671: read for one release, never refused yet; the notice says which release refuses
-    it, once per process, and never holds the value."""
-    monkeypatch.setenv("MM_REGISTRAR_KEYS", KEYS_A)
+@pytest.mark.parametrize("given", [KEYS_A, ""])
+def test_the_old_name_alone_is_refused_since_0_114_0(monkeypatch, given):
+    """#671: the grace release is over; the old name set alone (also empty) refuses the start,
+    naming both names and no value; an unexpanded placeholder counts as unset."""
+    monkeypatch.setenv("MM_REGISTRAR_KEYS", given)
     monkeypatch.setattr(config, "_warned", set())
-    config.check()  # the start is not refused
-    assert config.env("CB_RECORD_SIGNERS") == KEYS_A
-    assert config.env("CB_RECORD_SIGNERS") == KEYS_A
-    notes = [r.getMessage() for r in caplog.records]
-    assert notes == ["MM_REGISTRAR_KEYS is read only until 0.114.0, which refuses it: set CB_RECORD_SIGNERS instead"]
+    for call in (config.check, lambda: config.env("CB_RECORD_SIGNERS")):
+        with pytest.raises(config.EnvRefused) as exc:
+            call()
+        assert str(exc.value) == "MM_REGISTRAR_KEYS is no longer read since 0.114.0; set CB_RECORD_SIGNERS instead"
+    monkeypatch.setenv("MM_REGISTRAR_KEYS", "${MM_REGISTRAR_KEYS}")
+    config.check()
+    assert config.env("CB_RECORD_SIGNERS") == ""
 
 
 def test_both_names_equal_say_the_old_one_can_go(monkeypatch, caplog):
@@ -312,8 +315,9 @@ def test_both_names_equal_say_the_old_one_can_go(monkeypatch, caplog):
     monkeypatch.setenv("MM_REGISTRAR_KEYS", KEYS_A)
     monkeypatch.setattr(config, "_warned", set())
     assert config.env("CB_RECORD_SIGNERS") == KEYS_A
+    assert config.env("CB_RECORD_SIGNERS") == KEYS_A
     assert [r.getMessage() for r in caplog.records] == [
-        "MM_REGISTRAR_KEYS is read only until 0.114.0 and holds the same value as CB_RECORD_SIGNERS:"
+        "MM_REGISTRAR_KEYS is no longer read since 0.114.0 and holds the same value as CB_RECORD_SIGNERS:"
         " remove MM_REGISTRAR_KEYS"]
 
 

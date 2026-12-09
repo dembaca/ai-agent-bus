@@ -38,7 +38,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
-| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51) | manage-page |
+| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51), `CB_HOST` refused (RT-6.49) | manage-page |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -11742,9 +11742,11 @@ also steer the agent, which runs as the person and could set the fingerprint
 itself; and the join URL, the join file and `choirbus join` with the owner it
 records (points 1, 3 and 4; RT-6.51), with a second tightening from that build's
 cross-review: where the mark lies, a `tls-only` from the environment is refused
-too, since the environment can come from a file an agent writes; the removals of
-point 1 (`CB_HOST`, the notice on `CB_SETTINGS_URL`) come with the next build
-step; the rest is not built yet. It
+too, since the environment can come from a file an agent writes; and the removals
+of point 1: `CB_HOST` refused (RT-6.49), `CB_SETTINGS_URL` read for the last time
+with a notice; the console's manage page (point 6), the login's link and code
+outside the model (point 5) and `console-settings-fingerprint`'s part beyond the
+record's line are not built yet. It
 writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator
@@ -11898,7 +11900,7 @@ build tasks are named.
    - **No DNSSEC validation** is asked of a host. Where its resolver
      validates, so much the better; the decision does not rest on it.
    - **The login's issuer and client never come from DNS**, as they are never
-     derived from a name today (RT-6.49 step 5): a name would then pick the
+     derived from a name today (RT-6.49): a name would then pick the
      identity provider. DNS carries the fingerprint only; the values come from
      the console.
    - **Why not TLS alone** (the owner asked; the reasoning, recorded). TLS
@@ -12189,7 +12191,7 @@ build tasks are named.
   leaves room for it: its own tag, `v=cb2 key=…`, which a `v=cb1` reader
   skips (point 2).
 - **The login's issuer and client from DNS.** Rejected: a name would pick the
-  identity provider (RT-6.49 step 5).
+  identity provider (RT-6.49).
 - **A fingerprint in the join URL** (its fragment). Rejected: a taken-over
   console's manage page would hand out URLs with its own fingerprint (point
   2).

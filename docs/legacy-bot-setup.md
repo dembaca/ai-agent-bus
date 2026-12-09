@@ -64,7 +64,7 @@ export CB_MM_PROJECT_CHANNEL=proj-foo  # optional, must already exist
 
 The bus's own variables carry the `CB_` prefix since 0.103.0; the registrar's
 (`MM_REG_SECRET`, `MM_REGISTER_URL`, …) keep theirs; the pinned keys are `CB_RECORD_SIGNERS`
-since 0.113.0 (`MM_REGISTRAR_KEYS` still read until 0.114.0, #671). An old name
+since 0.113.0 (`MM_REGISTRAR_KEYS` refused since 0.114.0, #671). An old name
 ([docs/env-names.md](env-names.md) maps them) is no longer read since 0.106.0: set
 without its new name it refuses the MCP server's start, and the plugin's SessionStart
 hook says the bus is off in this session and why

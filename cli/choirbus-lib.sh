@@ -39,9 +39,20 @@ CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 # to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
 CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # Settings renamed after 0.106.0 whose old name is still read until CB_ENV_GRACE_UNTIL, with a
-# notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it, #671).
-CB_ENV_GRACE=" CB_RECORD_SIGNERS "
+# notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Empty since 0.114.0:
+# the one grace release (#671) is over.
+CB_ENV_GRACE=" "
 CB_ENV_GRACE_UNTIL=0.114.0
+# NEW=VERSION: the release from which the old name of NEW is refused, where that is not 0.106.0
+# (config.REMOVED_SINCE, the same; a test holds both to it).
+cb_env_removed_since=" CB_RECORD_SIGNERS=0.114.0 "
+# cb_env_since NEW: the release that stopped reading the old names of NEW.
+cb_env_since() {
+  local m
+  m="${cb_env_removed_since#* "$1"=}"
+  [[ "$m" != "$cb_env_removed_since" ]] || { printf '%s' 0.106.0; return 0; }
+  printf '%s' "${m%% *}"
+}
 # The state folder under ${XDG_STATE_HOME:-~/.local/state} (#356, session_file.STATE_DIR_NAMES
 # and STATE_DIR_NAME, the same name): `choirbus` alone since 0.113.0; `mm-agent-bus`, written
 # before 0.111.0, was read until 0.112.0.
@@ -107,7 +118,7 @@ cb_env() {
       if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
         cb_env_warn "${n} is read only until ${CB_ENV_GRACE_UNTIL} and holds the same value as ${new}: remove ${n}"
       else
-        cb_env_warn "${n} is no longer read since 0.106.0 and holds the same value as ${new}: remove ${n}"
+        cb_env_warn "${n} is no longer read since $(cb_env_since "$new") and holds the same value as ${new}: remove ${n}"
       fi
     done
     return 0
@@ -120,9 +131,9 @@ cb_env() {
     fi
   elif [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
     if [[ "$CB_ENV_UNREAD" == *" $new "* ]]; then
-      CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0, and nothing on a host replaces it: remove it"
+      CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since $(cb_env_since "$new"), and nothing on a host replaces it: remove it"
     else
-      CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0; set ${new} instead"
+      CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since $(cb_env_since "$new"); set ${new} instead"
     fi
     if [[ "$CB_ENV_HOOK_WRITTEN" == *" $from "* ]] && cb_env_keyless; then
       CB_ENV_ERR+=" (an old corral host hook wrote it here, from a release before 0.103.0: remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)"
