@@ -145,6 +145,13 @@ and `Needs: roles scope on the console client in keycloak, for the homes page.`
 
 ### Fixed
 
+- **The stall alarm no longer lists resolved asks for good** (#730, RT-6.19). After a restart,
+  a session without a bot no longer knows who sent an old NATS ask. The bridge's Mattermost
+  copy of that ask then read as an ask of its own: listed open or expired with a Mattermost id
+  that `resolve_ask` refuses, and repeated every 20 minutes. So did the copies of the
+  `🙋 ask <id>` lines. A copy now never counts as an ask: the NATS original is listed and
+  closed by its own rule. An asker's own `resolve_ask` also closes its ask once the asker has
+  signed off; before, its owner could no longer be read, so its ✅ counted as foreign.
 - **The bridge links the post ids in an ask's card, not only in its text** (#723, RT-6.15 step 7).
   An id an agent wrote in an ask's fields (Context, Recommendation, Decision, Where) stayed plain
   text in Mattermost, while the same id in a post's text became a permalink. The card's field
