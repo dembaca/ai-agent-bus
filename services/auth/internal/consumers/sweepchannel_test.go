@@ -30,6 +30,10 @@ func TestSweepChannelRemovesOnlyThatChannelsConsumers(t *testing.T) {
 	if err := m.Reconcile(ctx, "agent-b", "bob", "bob", []string{"devops"}, "devops", nil); err != nil {
 		t.Fatal(err)
 	}
+	// A home whose name ends like dev's consumers: its consumers end in _ch_dev.
+	if err := m.Reconcile(ctx, "agent-c", "carol", "carol", []string{"a_ch_dev"}, "a_ch_dev", nil); err != nil {
+		t.Fatal(err)
+	}
 	login := "u" + strings.Repeat("a", 55)
 	id := Identity{Anchor: "ann.k", Sub: "sub-ann"}
 	if _, err := m.EnsurePersonGoals(ctx, "person-ann", id, login, []string{"dev", "devops"}); err != nil {
@@ -62,6 +66,8 @@ func TestSweepChannelRemovesOnlyThatChannelsConsumers(t *testing.T) {
 		{GoalsStream, "person-ann_" + login + "_goals", false}, // names dev among others
 		{BusStream, "agent-b_ch_devops", true}, {BusStream, "agent-b_hu_devops", true},
 		{GoalsStream, "agent-b_goals", true},
+		{BusStream, "agent-c_ch_a_ch_dev", true}, {BusStream, "agent-c_hu_a_ch_dev", true}, // another home
+		{GoalsStream, "agent-c_goals", true},
 		{GoalsStream, "person-bob_" + login + "_goals", true},
 	} {
 		if got := exists(c.stream, c.name); got != c.want {

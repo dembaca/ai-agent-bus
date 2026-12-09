@@ -1191,10 +1191,11 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 		m.cfg.Goals + "." + channel + ".v1":     true,
 		m.cfg.AskCards + "." + channel + ".*.*": true,
 	}
+	// By filter only, never by name: a channel name may hold `_`, so the
+	// consumer of home `a_ch_dev` also ends in `_ch_dev` (review
+	// n1:ai-agent-bus-dev:12607). Every `_ch_` and `_hu_` consumer carries its
+	// channel's exact filter, which `named` holds.
 	return m.sweepInfo(ctx, m.sweptStreams(), func(ci *nats.ConsumerInfo) string {
-		if strings.HasSuffix(ci.Name, "_ch_"+channel) || strings.HasSuffix(ci.Name, "_hu_"+channel) {
-			return "name"
-		}
 		for _, f := range append([]string{ci.Config.FilterSubject}, ci.Config.FilterSubjects...) {
 			if named[f] {
 				return "filter"
