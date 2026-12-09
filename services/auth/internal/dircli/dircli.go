@@ -49,6 +49,10 @@ commands:
                                       a new one, one without an owner, or one
                                       whose owner Keycloak no longer knows; they
                                       accept it in the console (ADR-023)
+  halt <channel> [--why <text>]       stop a home: no one reads or writes, its consumers go (an administrator's)
+  lift <channel>                      lift a halt
+  retire <channel> --yes              retire a home for good; it cannot be undone
+  orphaned                            list the homes whose owner Keycloak no longer knows
   accept <channel>                    take over a home offered to you (as yourself; RT-6.50 step 6)
   decline <channel>                   turn down a home offered to you
   public <channel> on|off             make a channel public or private
@@ -111,6 +115,8 @@ type settings struct {
 	owner                         string
 	ownerSet                      bool
 	revText                       string
+	why                           string
+	yes                           bool
 	revSet                        bool
 }
 
@@ -181,8 +187,8 @@ func parseArgs(args []string, env func(string) string) (s settings, pos []string
 	s = settings{api: env("CB_AUTHD_DIR_API"), issuer: env("CB_AUTH_KEYCLOAK_ISSUER"),
 		clientID: env("CB_AUTH_KEYCLOAK_CLIENT_ID"), caFile: env("CB_AUTHD_DIR_CA_FILE")}
 	strs := map[string]*string{"api": &s.api, "issuer": &s.issuer, "client-id": &s.clientID,
-		"ca-file": &s.caFile, "owner": &s.owner, "rev": &s.revText}
-	bools := map[string]*bool{"json": &s.json, "public": &s.public, "all": &s.all}
+		"ca-file": &s.caFile, "owner": &s.owner, "rev": &s.revText, "why": &s.why}
+	bools := map[string]*bool{"json": &s.json, "public": &s.public, "all": &s.all, "yes": &s.yes}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -232,18 +238,8 @@ func (c *cli) check(pos []string) error {
 	if len(pos) == 0 {
 		return usageError("no command")
 	}
-	if (c.s.ownerSet || c.s.public) && pos[0] != "create" {
-		return usageError("--owner and --public belong to create")
-	}
-	isAccount := pos[0] == "account" && len(pos) > 1 && (pos[1] == "set" || pos[1] == "rm")
-	if c.s.revSet && !isAccount {
-		return usageError("--rev belongs to account set and account rm")
-	}
-	if c.s.all && pos[0] != "stats-import" {
-		return usageError("--all belongs to stats-import")
-	}
-	if pos[0] != "members" && slices.Contains(pos, "--sub") {
-		return usageError("--sub belongs to members add and members rm")
+	if err := c.checkFlags(pos); err != nil {
+		return err
 	}
 	need := func(n int, exact bool) error {
 		if len(pos)-1 < n || (exact && len(pos)-1 != n) {
@@ -258,6 +254,8 @@ func (c *cli) check(pos []string) error {
 		return need(1, true)
 	case "offer":
 		return checkOffer(pos, need)
+	case "halt", "lift", "retire", "orphaned":
+		return c.checkHomeAdmin(pos, need)
 	case "chat-id":
 		return need(3, true)
 	case "public":
@@ -284,6 +282,50 @@ func (c *cli) check(pos []string) error {
 	return nil
 }
 
+// checkFlags: each flag belongs to its commands only.
+func (c *cli) checkFlags(pos []string) error {
+	if (c.s.ownerSet || c.s.public) && pos[0] != "create" {
+		return usageError("--owner and --public belong to create")
+	}
+	isAccount := pos[0] == "account" && len(pos) > 1 && (pos[1] == "set" || pos[1] == "rm")
+	if c.s.revSet && !isAccount {
+		return usageError("--rev belongs to account set and account rm")
+	}
+	if c.s.all && pos[0] != "stats-import" {
+		return usageError("--all belongs to stats-import")
+	}
+	if pos[0] != "members" && slices.Contains(pos, "--sub") {
+		return usageError("--sub belongs to members add and members rm")
+	}
+	return c.checkHomeFlags(pos)
+}
+
+// checkHomeFlags: --why belongs to halt, --yes to retire.
+func (c *cli) checkHomeFlags(pos []string) error {
+	if c.s.why != "" && pos[0] != "halt" {
+		return usageError("--why belongs to halt")
+	}
+	if c.s.yes && pos[0] != "retire" {
+		return usageError("--yes belongs to retire")
+	}
+	return nil
+}
+
+// checkHomeAdmin: halt, lift and retire take a channel, orphaned nothing;
+// retire cannot be undone and wants --yes.
+func (c *cli) checkHomeAdmin(pos []string, need func(int, bool) error) error {
+	if pos[0] == "orphaned" {
+		return need(0, true)
+	}
+	if err := need(1, true); err != nil {
+		return err
+	}
+	if pos[0] == "retire" && !c.s.yes {
+		return usageError("retire cannot be undone: add --yes")
+	}
+	return nil
+}
+
 // checkOffer: offer <channel> <name>, the name a chat username.
 func checkOffer(pos []string, need func(int, bool) error) error {
 	if err := need(2, true); err != nil {
@@ -295,21 +337,57 @@ func checkOffer(pos []string, need func(int, bool) error) error {
 	return nil
 }
 
-// homeCall is offer (an administrator's), or accept and decline (a person's own
+// homeCall is halt, lift, retire and orphaned (an administrator's too), offer (an administrator's), or accept and decline (a person's own
 // step over a home offered to them); each answers with the channel.
 func (c *cli) homeCall(pos []string) error {
-	method, path, body := "POST", "/v1/homes/"+esc(pos[1])+"/accept", any(nil)
+	method, path, body := "POST", "", any(nil)
+	if len(pos) > 1 {
+		path = "/v1/homes/" + esc(pos[1]) + "/accept"
+	}
 	switch pos[0] {
 	case "offer":
 		path, body = "/v1/admin/homes/"+esc(pos[1])+"/offer", map[string]string{"to": pos[2]}
 	case "decline":
 		method, path = "DELETE", "/v1/homes/"+esc(pos[1])+"/offer"
 	}
+	switch pos[0] {
+	case "halt":
+		method, path = "POST", "/v1/admin/homes/"+esc(pos[1])+"/halt"
+		if c.s.why != "" {
+			body = map[string]string{"why": c.s.why}
+		}
+	case "lift":
+		method, path = "DELETE", "/v1/admin/homes/"+esc(pos[1])+"/halt"
+	case "retire":
+		path = "/v1/admin/homes/" + esc(pos[1]) + "/retire"
+	case "orphaned":
+		method, path = "GET", "/v1/admin/homes/orphaned"
+	}
 	r, err := c.call(method, path, nil, body)
 	if err != nil {
 		return err
 	}
+	if pos[0] == "orphaned" {
+		return c.printOrphaned(r)
+	}
 	return c.printChannel(r)
+}
+
+// printOrphaned prints one line per home: name, owner, member count.
+func (c *cli) printOrphaned(r reply) error {
+	if c.s.json {
+		return c.raw(r.body)
+	}
+	var out struct {
+		Orphaned []channel `json:"orphaned"`
+	}
+	if err := json.Unmarshal(r.body, &out); err != nil {
+		return errors.New("the API's answer is not a list of homes")
+	}
+	for _, ch := range out.Orphaned {
+		fmt.Fprintf(c.out, "%s\t%s\t%d members\n", clean(ch.Name), ownerText(ch.Owner), len(ch.Members))
+	}
+	return nil
 }
 
 // accountNameRE is a bus username, as the API wants it.
@@ -794,7 +872,7 @@ func (c *cli) command(pos []string) error {
 			return err
 		}
 		return c.printChannel(r)
-	case "offer", "accept", "decline":
+	case "offer", "accept", "decline", "halt", "lift", "retire", "orphaned":
 		return c.homeCall(pos)
 	case "public", "chat-id":
 		path := "/v1/directory/channels/" + esc(pos[1])

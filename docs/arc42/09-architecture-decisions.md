@@ -9730,8 +9730,9 @@ routes of points 2, 3 and 5 and `putChannel` narrowed (RT-6.50); the receiver
 accepts under their own login, in the console or with `authd dir accept`, a
 step of their own on either path; the effects
 of a halt and a retirement in the login service, no grant and the consumers
-swept (RT-6.50 step 8); the host's notice of the reason, the orphan check's
-Keycloak right and the bridges' side follow. It starts from ADR-020 point 4,
+swept (RT-6.50 step 8); the administrator's acts on the command line and the
+orphan check with its read-only Keycloak client (RT-6.50 step 7); the host's
+notice of the reason and the bridges' side follow. It starts from ADR-020 point 4,
 which allows administering rooms only under two conditions, from the input
 record's section 7.4 ("Was ein Administrator danach darf", "Was für einen
 Administrator noch fehlt"), its question 4 in section 7.8 and its build task 15

@@ -205,6 +205,9 @@ func checkKey(s string) error {
 	return nil
 }
 
+// ValidKey reports whether s is a safe key token for a `sub`.
+func ValidKey(s string) bool { return keyRE.MatchString(s) }
+
 // ValidChannel reports whether s is a channel name the directory accepts.
 func ValidChannel(s string) bool { return channelRE.MatchString(s) }
 
