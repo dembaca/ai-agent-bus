@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
 	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
@@ -757,51 +758,76 @@ func (m *Adapter) do(ctx context.Context, method, path string, body any, token s
 
 // HomeChannel is the team's channel of that name (public or private, an
 // archived one too: its name stays taken); found false when there is none.
-func (m *Adapter) HomeChannel(ctx context.Context, name string) (id string, found bool, err error) {
+func (m *Adapter) HomeChannel(ctx context.Context, name string) (homes.ChannelFacts, bool, error) {
 	t, err := m.team(ctx)
 	if err != nil {
-		return "", false, err
+		return homes.ChannelFacts{}, false, err
 	}
-	var ch channel
+	var ch struct {
+		ID       string `json:"id"`
+		Purpose  string `json:"purpose"`
+		DeleteAt int64  `json:"delete_at"`
+	}
 	err = m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/channels/name/"+url.PathEscape(name)+
 		"?include_deleted=true", nil, m.Cfg.Token, &ch)
 	if isNotFound(err) {
-		return "", false, nil
+		return homes.ChannelFacts{}, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return homes.ChannelFacts{}, false, err
 	}
-	return ch.ID, true, nil
+	return homes.ChannelFacts{ID: ch.ID, Purpose: ch.Purpose, DeleteAt: ch.DeleteAt}, true, nil
 }
 
 // CreatePrivateChannel makes a private channel in the team for a new home
-// (#318, ADR-023 point 4) and answers its id.
-func (m *Adapter) CreatePrivateChannel(ctx context.Context, name, display string) (string, error) {
+// (#318, ADR-023 point 4) and answers its id; its purpose names the bridge's
+// intent, so the bridge knows it again.
+func (m *Adapter) CreatePrivateChannel(ctx context.Context, name, display, purpose string) (string, error) {
 	t, err := m.team(ctx)
 	if err != nil {
 		return "", err
 	}
 	var ch channel
 	if err := m.do(ctx, http.MethodPost, "/api/v4/channels", map[string]string{
-		"team_id": t.ID, "name": name, "display_name": display, "type": "P",
+		"team_id": t.ID, "name": name, "display_name": display, "type": "P", "purpose": purpose,
 	}, m.Cfg.Token, &ch); err != nil {
 		return "", fmt.Errorf("create channel %q: %w", name, err)
 	}
 	return ch.ID, nil
 }
 
-// AddMember adds a user to the team and then to the channel; already a
-// member is no error.
-func (m *Adapter) AddMember(ctx context.Context, channelID, userID string) error {
+// Person reads an account for the home's people (#318): how it logs in (only
+// a system admin sees it), whether it is deactivated or a bot, and whether
+// it is in the team.
+func (m *Adapter) Person(ctx context.Context, userID string) (homes.PersonFacts, error) {
+	var u struct {
+		AuthService string `json:"auth_service"`
+		AuthData    string `json:"auth_data"`
+		DeleteAt    int64  `json:"delete_at"`
+		IsBot       bool   `json:"is_bot"`
+	}
+	if err := m.do(ctx, http.MethodGet, "/api/v4/users/"+url.PathEscape(userID), nil, m.Cfg.Token, &u); err != nil {
+		return homes.PersonFacts{}, err
+	}
 	t, err := m.team(ctx)
 	if err != nil {
-		return err
+		return homes.PersonFacts{}, err
 	}
-	if err := m.do(ctx, http.MethodPost, "/api/v4/teams/"+t.ID+"/members", map[string]string{
-		"team_id": t.ID, "user_id": userID,
-	}, m.Cfg.Token, nil); err != nil && teamFull(err) {
-		return m.fullError(ctx)
+	var member struct {
+		DeleteAt int64 `json:"delete_at"`
 	}
+	err = m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/members/"+url.PathEscape(userID), nil, m.Cfg.Token, &member)
+	if err != nil && !isNotFound(err) {
+		return homes.PersonFacts{}, err
+	}
+	return homes.PersonFacts{AuthService: u.AuthService, AuthData: u.AuthData, Deleted: u.DeleteAt != 0,
+		Bot: u.IsBot, InTeam: err == nil && member.DeleteAt == 0}, nil
+}
+
+// AddMember adds a user who is in the team to the channel; already a member
+// is no error. It adds nobody to the team: a person outside it is not the
+// bridge's to bring in.
+func (m *Adapter) AddMember(ctx context.Context, channelID, userID string) error {
 	if err := m.do(ctx, http.MethodPost, "/api/v4/channels/"+url.PathEscape(channelID)+"/members",
 		map[string]string{"user_id": userID}, m.Cfg.Token, nil); err != nil {
 		return fmt.Errorf("add %s to the channel: %w", userID, err)

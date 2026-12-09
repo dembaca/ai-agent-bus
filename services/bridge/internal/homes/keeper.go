@@ -2,9 +2,12 @@ package homes
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -12,27 +15,46 @@ import (
 // The Mattermost side of the directory's homes (#318, ADR-023 points 4 and
 // 6), carried out by the Keeper:
 //
-//   - A new home bound to mattermost without a chat id: the bridge makes a
-//     private channel of the binding's name with the admin token, joins its
-//     own bot, adds the home's people who have a chat account (asked of the
-//     login service, mapped by the account records) and reports the id to the
-//     login service, which writes chat_ids once. A channel of that name the
-//     bridge did not make is never taken over: the home waits, and the log
-//     names the clash once.
+//   - A new home bound to mattermost without a chat id (RT-6.50 step 2): the
+//     bridge notes an intent, makes a private channel of the binding's name
+//     with the admin token (its purpose names the intent, so a crash between
+//     the create and the note finds it again), joins its own bot, adds the
+//     home's people (below) and reports the id to the login service, which
+//     writes chat_ids once. A channel of that name the bridge did not make is
+//     never taken over: the home waits, and the log names the clash once.
+//   - The people of a carried home are added again every PeopleEvery, never
+//     removed (ADR-016 decision 5): the owner and members the login service
+//     names, each by the account its record binds with the binding's proof
+//     (as a person's post is bound, #266), in the team, active and no bot.
 //   - A halt: one line in the channel saying who halted it and why; the home's
 //     mandate ends. Nothing is carried until the lift, which gets a line too.
 //   - A retirement: the mandate ends, a line, and the channel is archived.
-//   - A binding dropped: the mandate ends.
+//   - A binding dropped: the mandate ends. The last channel id known is kept
+//     in the note, since a dropped binding takes the chat id with it.
 //
 // What it did is noted per home in the bridge's bucket (Note), so
 // a restart repeats nothing.
 
+// ChannelFacts are what the keeper reads of a channel.
+type ChannelFacts struct {
+	ID       string
+	Purpose  string
+	DeleteAt int64
+}
+
+// PersonFacts are what the keeper reads of an account with the admin token.
+type PersonFacts struct {
+	AuthService, AuthData string
+	Deleted, Bot, InTeam  bool
+}
+
 // Admin is what the admin token does in Mattermost.
 type Admin interface {
-	HomeChannel(ctx context.Context, name string) (id string, found bool, err error)
-	CreatePrivateChannel(ctx context.Context, name, display string) (string, error)
+	HomeChannel(ctx context.Context, name string) (ChannelFacts, bool, error)
+	CreatePrivateChannel(ctx context.Context, name, display, purpose string) (string, error)
 	AddMember(ctx context.Context, channelID, userID string) error
 	ArchiveChannel(ctx context.Context, channelID string) error
+	Person(ctx context.Context, userID string) (PersonFacts, error)
 }
 
 // Poster writes a line in a channel as the bridge bot.
@@ -46,21 +68,27 @@ type LoginService interface {
 	People(ctx context.Context, home string) ([]string, error) // the owner and the members, as anchors
 }
 
-// Accounts maps an anchor to the Mattermost user id its account record binds
-// ("" when none or more than one, inbound.Accounts.Owner).
+// Accounts are the login service's account records (inbound.Accounts): the
+// Mattermost user an anchor's record names, and the anchor an account is
+// bound to while it logs in as its proof says.
 type Accounts interface {
 	Owner(anchor string) string
+	Bound(userID, authService, authData string) string
 	CaughtUp() bool
 }
 
 // Note is what the bridge did for a home: the Mattermost channel it made for
-// it (never one it did not make), and the state whose effects it carried out
-// last, with the act's time, so a restart posts no line twice and archives
-// nothing twice.
+// it (never one it did not make) and the intent noted before the create, the
+// last channel id known, and the state whose effects it carried out last
+// (with the act's time and who), so a restart posts no line twice and
+// archives nothing twice.
 type Note struct {
 	Made     string `json:"made,omitempty"`
+	Intent   string `json:"intent,omitempty"`
+	Channel  string `json:"channel,omitempty"`
 	State    string `json:"state,omitempty"`
 	At       int64  `json:"at,omitempty"`
+	By       string `json:"by,omitempty"`
 	Archived bool   `json:"archived,omitempty"` // a retired home's channel is archived
 }
 
@@ -76,10 +104,14 @@ type Mandates interface {
 	EndMandate(channelID string) error
 }
 
-// Keeper carries out the directory's homes in Mattermost.
+// PeopleEvery is how often a carried home's people are added again.
+const PeopleEvery = 15 * time.Minute
+
+// Keeper carries out the directory's homes in Mattermost (RT-6.50 steps 2 and
+// 8). One replica runs, as for the bridge's other records.
 type Keeper struct {
 	Set      *Set
-	Admin    Admin // nil without the admin token: no channel is made, nothing archived
+	Admin    Admin // nil without the admin token: no channel is made, nothing archived, nobody added
 	Bot      Poster
 	BotID    string // the bridge bot's user id, joined to a channel it makes
 	Dir      LoginService
@@ -87,10 +119,12 @@ type Keeper struct {
 	Notes    Notes
 	Mandates Mandates
 	Log      *slog.Logger
-	Every    time.Duration // the retry of what failed; default a minute
+	Every    time.Duration    // the retry of what failed; default a minute
+	Now      func() time.Time // the clock of PeopleEvery; default time.Now
 
-	mu     sync.Mutex
-	warned map[string]string // home -> the last warning, logged once
+	mu      sync.Mutex
+	warned  map[string]string    // home -> the last warning, logged once
+	aligned map[string]time.Time // home -> when its people were last added
 }
 
 // Run follows the records until ctx ends: at each change and every Every.
@@ -124,6 +158,8 @@ func (k *Keeper) Once(ctx context.Context) {
 		}
 		if err := k.one(ctx, home, rec); err != nil {
 			k.warn(home, err.Error())
+		} else {
+			k.cleared(home)
 		}
 	}
 }
@@ -140,6 +176,21 @@ func (k *Keeper) warn(home, msg string) {
 	}
 	k.warned[home] = msg
 	k.Log.Warn("homes: "+msg, "home", home)
+}
+
+// cleared forgets a home's warning once a pass went through, so the same
+// trouble later is logged again.
+func (k *Keeper) cleared(home string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.warned, home)
+}
+
+func (k *Keeper) now() time.Time {
+	if k.Now != nil {
+		return k.Now()
+	}
+	return time.Now()
 }
 
 // unbound is the keeper's own state of a home whose binding to mattermost
@@ -161,51 +212,134 @@ func (k *Keeper) one(ctx context.Context, home string, rec Record) error {
 	if state == Active && !rec.Bound() {
 		state = unbound
 	}
-	if state == note.State && rec.At == note.At {
-		return k.pending(ctx, home, rec, &note)
+	cid, err := k.channel(ctx, home, note)
+	if err != nil {
+		return err // never noted as done while its channel is unknown
 	}
-	if err := k.effects(ctx, home, state, rec, note); err != nil {
+	if state == note.State && rec.At == note.At && rec.By == note.By {
+		return k.again(ctx, home, rec, note, cid)
+	}
+	if cid != "" {
+		note.Channel = cid
+	}
+	if err := k.effects(ctx, home, state, rec, note, cid); err != nil {
 		return err
 	}
-	note.State, note.At, note.Archived = state, rec.At, false
+	note.State, note.At, note.By, note.Archived = state, rec.At, rec.By, false
 	if err := k.Notes.SetHomeNote(ctx, home, note); err != nil {
 		return fmt.Errorf("the note cannot be written: %w", err)
 	}
-	return k.pending(ctx, home, rec, &note)
+	return k.pending(ctx, home, rec, &note, cid)
 }
 
-// pending is what a home's state still needs once its lines are out: a new
-// bound home its channel, a retired one the archiving.
-func (k *Keeper) pending(ctx context.Context, home string, rec Record, note *Note) error {
+// again is a pass over a state already carried out: the channel id noted
+// when it is new, then what the state still needs.
+func (k *Keeper) again(ctx context.Context, home string, rec Record, note Note, cid string) error {
+	if cid != "" && cid != note.Channel {
+		note.Channel = cid
+		if err := k.Notes.SetHomeNote(ctx, home, note); err != nil {
+			return fmt.Errorf("the note cannot be written: %w", err)
+		}
+	}
+	return k.pending(ctx, home, rec, &note, cid)
+}
+
+// channel is the home's Mattermost channel: the directory's, the one found by
+// name in pinned mode, the last one known or the one the bridge made; "" when
+// none was ever known. A lookup that fails is an error, retried.
+func (k *Keeper) channel(ctx context.Context, home string, note Note) (string, error) {
+	id, err := k.Set.KnownChannel(ctx, home)
 	switch {
-	case note.State == Active && rec.ChatID() == "" && !k.Set.IsPinned():
-		// pinned homes keep their channels found by name, as before
-		return k.provision(ctx, home, rec, note)
-	case note.State == Retired && !note.Archived:
-		cid := k.channel(ctx, home, *note)
-		if cid == "" || k.Admin == nil {
-			return nil
+	case err != nil:
+		return "", fmt.Errorf("the home's channel is not found: %w", err)
+	case id != "":
+		return id, nil
+	case note.Channel != "":
+		return note.Channel, nil
+	}
+	return note.Made, nil
+}
+
+// effects carries out a new state once: the mandate's end first (a failure
+// retries before any line), then its line.
+func (k *Keeper) effects(ctx context.Context, home, state string, rec Record, note Note, cid string) error {
+	switch state {
+	case Active:
+		if note.State == Halted && cid != "" {
+			k.line(ctx, home, cid, "The halt is lifted: this home is carried between NATS and Mattermost again.")
 		}
-		if err := k.Admin.ArchiveChannel(ctx, cid); err != nil {
-			return fmt.Errorf("the retired home's channel is not archived: %w", err)
+	case Halted, Retired, unbound:
+		if err := k.endMandate(cid); err != nil {
+			return err
 		}
-		note.Archived = true
-		k.Log.Info("homes: a retired home's channel archived", "home", home, "channel", cid)
-		return k.Notes.SetHomeNote(ctx, home, *note)
+		switch state {
+		case Halted:
+			k.line(ctx, home, cid, haltLine(rec))
+		case Retired:
+			k.line(ctx, home, cid, k.retireLine(rec))
+		}
 	}
 	return nil
 }
 
-// channel is the home's Mattermost channel: the directory's, the one found by
-// name in pinned mode, or the one the bridge made; "" when none is known.
-func (k *Keeper) channel(ctx context.Context, home string, note Note) string {
-	if id := k.Set.KnownChannel(ctx, home); id != "" {
-		return id
+// pending is what a home's state still needs once its lines are out: a new
+// bound home its channel, a carried one its people, a retired one the
+// archiving.
+func (k *Keeper) pending(ctx context.Context, home string, rec Record, note *Note, cid string) error {
+	switch {
+	case note.State == Active && rec.ChatID() == "" && !k.Set.IsPinned():
+		// pinned homes keep their channels found by name, as before
+		return k.provision(ctx, home, rec, note)
+	case note.State == Active && cid != "" && k.Admin != nil && k.due(home):
+		if _, err := k.join(ctx, home, cid); err != nil {
+			return err
+		}
+		k.mark(home)
+	case note.State == Retired && !note.Archived && cid != "" && k.Admin != nil:
+		return k.archive(ctx, home, rec, note, cid)
 	}
-	return note.Made
+	return nil
 }
 
-// provision makes a new home's channel (ADR-023 point 4).
+func (k *Keeper) due(home string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	at, ok := k.aligned[home]
+	return !ok || k.now().Sub(at) >= PeopleEvery
+}
+
+func (k *Keeper) mark(home string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.aligned == nil {
+		k.aligned = map[string]time.Time{}
+	}
+	k.aligned[home] = k.now()
+}
+
+// archive archives a retired home's channel once it is the team's channel of
+// the binding's name (an id the directory holds is never trusted alone), and
+// counts one archived already (by hand) as done.
+func (k *Keeper) archive(ctx context.Context, home string, rec Record, note *Note, cid string) error {
+	facts, found, err := k.Admin.HomeChannel(ctx, k.Set.ChatName(home))
+	if err != nil {
+		return fmt.Errorf("the retired home's channel is not read: %w", err)
+	}
+	if !found || facts.ID != cid {
+		return fmt.Errorf("the retired home's channel %s is not the team's channel %q: not archived", cid,
+			k.Set.ChatName(home))
+	}
+	if facts.DeleteAt == 0 {
+		if err := k.Admin.ArchiveChannel(ctx, cid); err != nil {
+			return fmt.Errorf("the retired home's channel is not archived: %w", err)
+		}
+		k.Log.Info("homes: a retired home's channel archived", "home", home, "channel", cid)
+	}
+	note.Archived = true
+	return k.Notes.SetHomeNote(ctx, home, *note)
+}
+
+// provision makes a new home's channel (ADR-023 point 4, RT-6.50 step 2).
 func (k *Keeper) provision(ctx context.Context, home string, rec Record, note *Note) error {
 	if k.Admin == nil {
 		return errors.New("bound to mattermost without a chat id, and the bridge has no admin token " +
@@ -216,38 +350,71 @@ func (k *Keeper) provision(ctx context.Context, home string, rec Record, note *N
 	}
 	id := note.Made
 	if id == "" {
-		other, found, err := k.Admin.HomeChannel(ctx, rec.ChatName())
-		if err != nil {
+		var err error
+		if id, err = k.make(ctx, home, rec, note); err != nil {
 			return err
 		}
-		if found {
-			return fmt.Errorf("a Mattermost channel %q (%s) exists that the bridge did not make; the home "+
-				"waits until an administrator sets its id (authd dir chat-id) or that channel is renamed",
-				rec.ChatName(), other)
-		}
-		if id, err = k.Admin.CreatePrivateChannel(ctx, rec.ChatName(), home); err != nil {
-			return err
-		}
-		note.Made = id
-		if err := k.Notes.SetHomeNote(ctx, home, *note); err != nil {
-			return fmt.Errorf("the note of the channel made (%s) cannot be written: %w", id, err)
-		}
-		k.Log.Info("homes: a private channel made for a new home", "home", home, "channel", id)
 	}
 	added, err := k.join(ctx, home, id)
 	if err != nil {
 		return err
 	}
+	if !k.Accounts.CaughtUp() {
+		return nil // the records went away mid-pass: report once the people are added
+	}
 	if err := k.Dir.ReportChatID(ctx, home, id); err != nil {
 		return fmt.Errorf("the channel's id is not reported: %w", err)
 	}
+	k.mark(home)
 	k.Log.Info("homes: the channel's id reported to the login service", "home", home, "channel", id,
 		"people", added)
 	return nil
 }
 
-// join adds the bridge bot and the home's people who have a chat account;
-// it only adds, never removes (ADR-016 decision 5).
+// make creates the channel, or finds the one an earlier pass made before its
+// note was written (its purpose names this note's intent).
+func (k *Keeper) make(ctx context.Context, home string, rec Record, note *Note) (string, error) {
+	facts, found, err := k.Admin.HomeChannel(ctx, rec.ChatName())
+	if err != nil {
+		return "", err
+	}
+	var id string
+	switch {
+	case found && note.Intent != "" && facts.DeleteAt == 0 && strings.Contains(facts.Purpose, note.Intent):
+		id = facts.ID
+	case found:
+		return "", fmt.Errorf("a Mattermost channel %q (%s) exists that the bridge did not make; the home "+
+			"waits until an administrator sets its id (authd dir chat-id) or that channel is renamed",
+			rec.ChatName(), facts.ID)
+	default:
+		if note.Intent == "" {
+			note.Intent = intent()
+			if err := k.Notes.SetHomeNote(ctx, home, *note); err != nil {
+				return "", fmt.Errorf("the intent cannot be noted: %w", err)
+			}
+		}
+		purpose := "The choirbus home " + home + " (" + note.Intent + ")"
+		if id, err = k.Admin.CreatePrivateChannel(ctx, rec.ChatName(), home, purpose); err != nil {
+			return "", err
+		}
+	}
+	note.Made, note.Channel = id, id
+	if err := k.Notes.SetHomeNote(ctx, home, *note); err != nil {
+		return "", fmt.Errorf("the note of the channel made (%s) cannot be written: %w", id, err)
+	}
+	k.Log.Info("homes: a private channel made for a new home", "home", home, "channel", id)
+	return id, nil
+}
+
+func intent() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return "bridge-" + hex.EncodeToString(b)
+}
+
+// join adds the bridge bot and the home's people; it only adds, never
+// removes (ADR-016 decision 5). A person who cannot be added is logged and
+// skipped: one account must not keep the home from its channel.
 func (k *Keeper) join(ctx context.Context, home, channelID string) (int, error) {
 	if err := k.Admin.AddMember(ctx, channelID, k.BotID); err != nil {
 		return 0, fmt.Errorf("the bridge bot is not joined: %w", err)
@@ -258,16 +425,31 @@ func (k *Keeper) join(ctx context.Context, home, channelID string) (int, error) 
 	}
 	added := 0
 	for _, anchor := range people {
-		uid := k.Accounts.Owner(anchor)
+		uid := k.person(ctx, anchor)
 		if uid == "" {
 			continue
 		}
 		if err := k.Admin.AddMember(ctx, channelID, uid); err != nil {
-			return added, err
+			k.Log.Warn("homes: a person is not added to the home's channel", "home", home, "user", uid, "error", err)
+			continue
 		}
 		added++
 	}
 	return added, nil
+}
+
+// person is the Mattermost account of an anchor that may be added: its record
+// binds it with the binding's proof, in the team, active, no bot; "" else.
+func (k *Keeper) person(ctx context.Context, anchor string) string {
+	uid := k.Accounts.Owner(anchor)
+	if uid == "" {
+		return ""
+	}
+	p, err := k.Admin.Person(ctx, uid)
+	if err != nil || p.Deleted || p.Bot || !p.InTeam || k.Accounts.Bound(uid, p.AuthService, p.AuthData) != anchor {
+		return ""
+	}
+	return uid
 }
 
 // line posts as the bridge bot; a line that fails is logged, never retried:
@@ -298,37 +480,27 @@ func byWhom(by string) string {
 	return "its owner"
 }
 
+// plain is a person's reason as the line shows it: one line, in inline code,
+// so no mention notifies, no link or image renders and no sender line is
+// imitated.
+func plain(why string) string {
+	why = strings.Join(strings.Fields(why), " ")
+	why = strings.NewReplacer("`", "'", "@", "@\u200b", "\u258d", "\u258f").Replace(why)
+	return "`" + why + "`"
+}
+
 func haltLine(rec Record) string {
 	text := "This home is halted by " + byWhom(rec.By)
 	if rec.Why != "" {
-		text += ": " + rec.Why
+		text += ": " + plain(rec.Why)
 	}
 	return text + ". Nothing is carried between NATS and Mattermost until the halt is lifted."
 }
 
-// effects carries out a new state once: its line, the mandate's end.
-func (k *Keeper) effects(ctx context.Context, home, state string, rec Record, note Note) error {
-	cid := k.channel(ctx, home, note)
-	switch state {
-	case Active:
-		if note.State == Halted && cid != "" {
-			k.line(ctx, home, cid, "The halt is lifted: this home is carried between NATS and Mattermost again.")
-		}
-	case Halted:
-		k.line(ctx, home, cid, haltLine(rec))
-		if err := k.endMandate(cid); err != nil {
-			return err
-		}
-	case Retired:
-		if err := k.endMandate(cid); err != nil {
-			return err
-		}
-		k.line(ctx, home, cid, "This home is retired by "+byWhom(rec.By)+
-			". Its channel is archived; its posts stay readable.")
-	case unbound:
-		if err := k.endMandate(cid); err != nil {
-			return err
-		}
+func (k *Keeper) retireLine(rec Record) string {
+	text := "This home is retired by " + byWhom(rec.By) + "."
+	if k.Admin != nil {
+		return text + " Its channel is archived; its posts stay readable."
 	}
-	return nil
+	return text + " Nothing is carried between NATS and Mattermost any more."
 }

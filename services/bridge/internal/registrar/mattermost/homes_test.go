@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 )
 
 type seenReq struct {
@@ -55,20 +58,21 @@ func TestHomeChannel(t *testing.T) {
 	m, rig := homesServer(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
 		w.WriteHeader(status)
 		if status == http.StatusOK {
-			_, _ = w.Write([]byte(`{"id":"chan1"}`))
+			_, _ = w.Write([]byte(`{"id":"chan1","purpose":"The choirbus home web-app (bridge-1)","delete_at":1700000000}`))
 		}
 	})
-	id, found, err := m.HomeChannel(context.Background(), "web-app")
-	if err != nil || !found || id != "chan1" {
-		t.Fatalf("%q %v %v", id, found, err)
+	facts, found, err := m.HomeChannel(context.Background(), "web-app")
+	if err != nil || !found || facts.ID != "chan1" || facts.Purpose != "The choirbus home web-app (bridge-1)" ||
+		facts.DeleteAt != 1700000000 {
+		t.Fatalf("%+v %v %v", facts, found, err)
 	}
 	r := rig.all()[0]
 	if r.method != "GET" || r.path != "/api/v4/teams/team-id/channels/name/web-app" || r.query != "include_deleted=true" {
 		t.Fatalf("request %+v", r)
 	}
 	status = http.StatusNotFound
-	if id, found, err := m.HomeChannel(context.Background(), "web-app"); err != nil || found || id != "" {
-		t.Fatalf("404: %q %v %v", id, found, err)
+	if facts, found, err := m.HomeChannel(context.Background(), "web-app"); err != nil || found || facts != (homes.ChannelFacts{}) {
+		t.Fatalf("404: %+v %v %v", facts, found, err)
 	}
 	status = http.StatusInternalServerError
 	if _, _, err := m.HomeChannel(context.Background(), "web-app"); err == nil {
@@ -80,7 +84,7 @@ func TestCreatePrivateChannel(t *testing.T) {
 	m, rig := homesServer(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
 		_, _ = w.Write([]byte(`{"id":"newchan"}`))
 	})
-	id, err := m.CreatePrivateChannel(context.Background(), "web-app", "Web App")
+	id, err := m.CreatePrivateChannel(context.Background(), "web-app", "Web App", "The choirbus home (bridge-abc)")
 	if err != nil || id != "newchan" {
 		t.Fatalf("%q %v", id, err)
 	}
@@ -88,57 +92,79 @@ func TestCreatePrivateChannel(t *testing.T) {
 	if r.method != "POST" || r.path != "/api/v4/channels" {
 		t.Fatalf("request %+v", r)
 	}
-	for k, v := range map[string]string{"type": "P", "team_id": "team-id", "name": "web-app", "display_name": "Web App"} {
+	for k, v := range map[string]string{"type": "P", "team_id": "team-id", "name": "web-app", "display_name": "Web App",
+		"purpose": "The choirbus home (bridge-abc)"} {
 		if r.body[k] != v {
 			t.Errorf("body[%s] = %q, want %q", k, r.body[k], v)
 		}
 	}
 }
 
-func TestAddMemberAddsToTeamThenChannel(t *testing.T) {
+func TestAddMemberOnlyPostsTheChannelMember(t *testing.T) {
 	m, rig := homesServer(t, nil)
 	if err := m.AddMember(context.Background(), "chan1", "u1"); err != nil {
 		t.Fatal(err)
 	}
 	rs := rig.all()
-	if len(rs) != 2 || rs[0].path != "/api/v4/teams/team-id/members" || rs[0].body["user_id"] != "u1" ||
-		rs[1].path != "/api/v4/channels/chan1/members" || rs[1].body["user_id"] != "u1" {
+	if len(rs) != 1 || rs[0].method != "POST" || rs[0].path != "/api/v4/channels/chan1/members" ||
+		rs[0].body["user_id"] != "u1" {
 		t.Fatalf("requests %+v", rs)
+	}
+	for _, r := range rs {
+		if strings.Contains(r.path, "/teams/") {
+			t.Fatalf("a team call: %+v", r)
+		}
 	}
 }
 
-func TestAddMemberGoesOnWhenTheTeamAddFailsOtherwise(t *testing.T) {
+func TestPerson(t *testing.T) {
+	teamStatus, teamBody := http.StatusOK, `{"delete_at":0}`
+	userBody := `{"auth_service":"oidc","auth_data":"sub-1","delete_at":0,"is_bot":false}`
 	m, rig := homesServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
-		if r.URL.Path == "/api/v4/teams/team-id/members" {
-			http.Error(w, `{"id":"app.team.join_user_to_team.already"}`, http.StatusBadRequest)
-			return
+		switch r.URL.Path {
+		case "/api/v4/users/u1":
+			_, _ = w.Write([]byte(userBody))
+		case "/api/v4/teams/team-id/members/u1":
+			w.WriteHeader(teamStatus)
+			if teamStatus == http.StatusOK {
+				_, _ = w.Write([]byte(teamBody))
+			}
+		default:
+			http.NotFound(w, r)
 		}
-		_, _ = w.Write([]byte(`{}`))
 	})
-	if err := m.AddMember(context.Background(), "chan1", "u1"); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	p, err := m.Person(ctx, "u1")
+	if err != nil || p != (homes.PersonFacts{AuthService: "oidc", AuthData: "sub-1", InTeam: true}) {
+		t.Fatalf("%+v %v", p, err)
 	}
-	if rs := rig.all(); len(rs) != 2 || rs[1].path != "/api/v4/channels/chan1/members" {
+	rs := rig.all()
+	if len(rs) != 2 || rs[0].method != "GET" || rs[0].path != "/api/v4/users/u1" ||
+		rs[1].method != "GET" || rs[1].path != "/api/v4/teams/team-id/members/u1" {
 		t.Fatalf("requests %+v", rs)
 	}
-}
 
-func TestAddMemberTeamFullStops(t *testing.T) {
-	m, rig := homesServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
-		if r.URL.Path == "/api/v4/teams/team-id/members" {
-			http.Error(w, `{"id":"app.team.join_user_to_team.save_member.max_accounts.app_error"}`, http.StatusBadRequest)
-			return
-		}
-		_, _ = w.Write([]byte(`{}`))
-	})
-	err := m.AddMember(context.Background(), "chan1", "u1")
-	if err == nil {
-		t.Fatal("team full: no error")
+	userBody = `{"auth_service":"oidc","auth_data":"sub-1","delete_at":5,"is_bot":true}`
+	if p, err = m.Person(ctx, "u1"); err != nil || !p.Deleted || !p.Bot || !p.InTeam {
+		t.Fatalf("deleted bot: %+v %v", p, err)
 	}
-	for _, r := range rig.all() {
-		if r.path == "/api/v4/channels/chan1/members" {
-			t.Fatal("channel add after team full")
-		}
+
+	teamBody = `{"delete_at":9}`
+	if p, err = m.Person(ctx, "u1"); err != nil || p.InTeam {
+		t.Fatalf("left the team: %+v %v", p, err)
+	}
+
+	teamStatus = http.StatusNotFound
+	if p, err = m.Person(ctx, "u1"); err != nil || p.InTeam || p.AuthData != "sub-1" {
+		t.Fatalf("404 on the team member: %+v %v", p, err)
+	}
+
+	teamStatus = http.StatusInternalServerError
+	if _, err = m.Person(ctx, "u1"); err == nil {
+		t.Fatal("500 on the team member: no error")
+	}
+	if _, err = m.Person(ctx, "nobody"); err == nil {
+		t.Fatal("unknown user: no error")
 	}
 }
 

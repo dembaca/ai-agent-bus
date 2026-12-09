@@ -348,24 +348,21 @@ func (s *Set) verifyID(ctx context.Context, name string, rec Record) (string, er
 // KnownChannel is the home's Mattermost channel id whether it is carried or
 // not (a halted or retired home's, for its line and its archiving): the
 // directory's, or in pinned mode the one found by name; "" when none is known.
-func (s *Set) KnownChannel(ctx context.Context, name string) string {
+// A lookup that fails is the error, so the caller tries again.
+func (s *Set) KnownChannel(ctx context.Context, name string) (string, error) {
 	if s == nil {
-		return ""
+		return "", nil
 	}
 	s.mu.RLock()
 	rec, found := s.recs[name], s.found[name]
 	s.mu.RUnlock()
 	switch {
 	case rec.ChatID() != "":
-		return rec.ChatID()
-	case found != "" || s.lookup == nil:
-		return found
+		return rec.ChatID(), nil
+	case found != "" || s.lookup == nil || s.pinned == nil:
+		return found, nil
 	}
-	id, err := s.lookup(ctx, name)
-	if err != nil {
-		return ""
-	}
-	return id
+	return s.lookup(ctx, name)
 }
 
 // Watch is signalled after every change of the records (capacity one: a
