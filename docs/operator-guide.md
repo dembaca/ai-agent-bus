@@ -611,13 +611,11 @@ everything the session starts, so uv fetching packages reads it too, and with on
 the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
 console's certificate comes from a private CA, the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
-the installation's default. From 0.112.0, where one name serves NATS on port 4222 and
-the console with the records route on HTTPS (chapter 1's endpoints), hand out that name as
-`CB_HOST` instead of the console's address: it gives `CB_NATS_URL`, `CB_RECORDS_URL` and
-`CB_SETTINGS_URL`, and the console's address is fetched only beside the fingerprint
-([a host's addresses from one name (RT-6.49)](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
-Without a console, twelve values, by hand, out of band (with `CB_HOST`, ten: it
-replaces `CB_NATS_URL` and `CB_RECORDS_URL`):
+the installation's default. `CB_HOST`, which 0.112.0 and 0.113.0 took in place of the
+addresses, refuses the start since 0.114.0: a person who set it removes it and joins
+([RT-6.49](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
+`CB_SETTINGS_URL` is read in 0.114.0 for the last time, with a notice at every start;
+0.115.0 removes it. Without a console, twelve values, by hand, out of band:
 
 | Setting | Value in this guide's example |
 |---|---|
@@ -638,9 +636,10 @@ Plus `CB_NATS_CA_FILE`, the CA file, when your NATS certificate needs one. The k
 `CB_RECORD_SIGNERS` decide which records a host believes: hand them over by a way you
 trust, never from the same place a stranger could change.
 
-Until 0.113.0 that setting was `MM_REGISTRAR_KEYS` (#671). A host that still sets the old
-name keeps working until 0.114.0, with a notice at each start; rename it, and where corral
-passes it into the sandbox by name, rename its grant too. Both names set to different values
+Until 0.113.0 that setting was `MM_REGISTRAR_KEYS` (#671). From 0.114.0 a host that still
+sets the old name alone is refused at its start; rename it, and where corral passes it into
+the sandbox by name, rename its grant too. The console's `CB_CONSOLE_SERVE_REGISTRAR_KEYS`
+is refused alike: rename it `CB_CONSOLE_SERVE_RECORD_SIGNERS`. Both names set to different values
 refuse the start. A host that takes the keys from the console's served settings needs no
 change: the console serves them under the same label, so its fingerprint stays.
 

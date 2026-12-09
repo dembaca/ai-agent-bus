@@ -12,7 +12,7 @@ caller's claim) and ``iat`` / ``exp`` in unix seconds. The ``kid`` is the first
 16 characters of base64url(sha256(raw public key)).
 
 The keys are pinned in ``CB_RECORD_SIGNERS`` (``MM_REGISTRAR_KEYS`` before 0.113.0,
-still read until 0.114.0, #671; base64url raw public keys,
+refused since 0.114.0, #671; base64url raw public keys,
 comma-separated), never fetched at runtime: the operator reads the registrar's
 at ``…/register/v1/keys`` by hand and compares them out of band. Without a
 pinned key nothing here changes what the bus does.
@@ -88,7 +88,7 @@ RELEASE_KEY = re.compile(r"(ssh-ed25519|sk-ssh-ed25519@openssh\.com)[ \t]+([A-Za
 _RELEASE_VERSION = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
 ENV = "MM_BOT_ATTESTATION"
 KEYS_ENV = "CB_RECORD_SIGNERS"
-# #671: the old name, still read until config.GRACE_UNTIL with a notice (config.GRACE).
+# #671: the old name, no longer read since 0.114.0 (config.REMOVED_SINCE): set alone it refuses the start.
 OLD_KEYS_ENV = "MM_REGISTRAR_KEYS"
 # What keys_setting gives when the two names hold different values: no key, so every signed
 # record path fails closed (configured, nothing pinned), never "unset", which would loosen them.
@@ -173,10 +173,10 @@ def _parse(value: str) -> tuple[Mapping[str, Ed25519PublicKey], int]:
 
 
 def keys_setting(environ: Mapping[str, str] | None = None) -> str:
-    """The pinned keys as set (#671): CB_RECORD_SIGNERS, else MM_REGISTRAR_KEYS until
-    config.GRACE_UNTIL (with a notice); names that differ give a value that pins no key and
-    counts as configured, so nothing is verified and no signed path loosens (the start is
-    refused for them anyway, config.check)."""
+    """The pinned keys as set (#671): CB_RECORD_SIGNERS only; MM_REGISTRAR_KEYS is no
+    longer read since 0.114.0 (config.REMOVED_SINCE). The old name set alone, or names that
+    differ, give a value that pins no key and counts as configured, so nothing is verified
+    and no signed path loosens (the start is refused for them anyway, config.check)."""
     try:
         return config.lookup(KEYS_ENV, environ) or ""
     except config.EnvConflict:

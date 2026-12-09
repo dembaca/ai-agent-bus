@@ -917,47 +917,19 @@ async def row10() -> None:
 
 
 async def row11() -> None:
-    """CB_HOST in place of the bus's addresses (RT-6.49, #653): the NATS address from the name,
-    the derived console address not fetched without a fingerprint, and a bad name refused."""
+    """CB_HOST removed in 0.114.0 (RT-6.49, ADR-028): set, also to a plain name, it refuses
+    the server's start in one line that names the join, never its value."""
     row = "11"
-    say("\n== 11. one host name for the bus's addresses (CB_HOST, RT-6.49)")
-    # Empty counts as unset (config.env): CB_HOST alone gives the NATS address.
-    a = await logged_in("smoke-host", row, CB_NATS_URL="", CB_HOST="localhost")
-    if a is not None:
-        try:
-            info = await a.on_bus()
-            check(row, info.get("on_bus") is True, "on the bus with CB_HOST=localhost and no CB_NATS_URL", info)
-            settings = info.get("settings") or {}
-            host = settings.get("host") or {}
-            check(row, host.get("name") == "localhost" and host.get("CB_NATS_URL") == "host",
-                  "settings.host: the NATS address came from the name", host)
-            # The records address is derived too (https://localhost, where the stack serves no
-            # records route): this row proves the start and the source, not a records read.
-            check(row, host.get("CB_RECORDS_URL") == "host", "settings.host: the records address came from the name",
-                  host)
-            check(row, host.get("CB_SETTINGS_URL") == "host, not used" and settings.get("source") == "hand"
-                  and not settings.get("reason"),
-                  "no fingerprint: the derived console address is not fetched and the gate stays open", settings)
-            token = f"smoke-11-{int(time.time())}"
-            since = int(time.time() * 1000) - 1000
-            sent = await a.call("post_message", message=f"row 11 {token}")
-            check(row, isinstance(sent, dict) and "_error" not in sent, "post_message in the home", sent)
-            copy = None
-            for _ in range(30):
-                copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
-                if copy:
-                    break
-                await asyncio.sleep(1)
-            check(row, copy is not None, "the bridge copied the post into Mattermost's home channel")
-        finally:
-            await a.__aexit__()
-    home = RUN / "smoke-host-bad"
-    shutil.rmtree(home, ignore_errors=True)
-    (home / "tmp").mkdir(parents=True)
-    r = subprocess.run([str(SERVER)], env=agent_env(home, CB_HOST="https://localhost"), cwd=home,
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
-    check(row, r.returncode == 1 and "CB_HOST is a bare host name" in r.stderr and r.stderr.count("\n") == 1,
-          "CB_HOST=https://localhost refuses the start in one line", (r.returncode, r.stderr[-300:]))
+    say("\n== 11. CB_HOST refuses the start (RT-6.49, removed in 0.114.0)")
+    for value in ("localhost", "https://localhost"):
+        home = RUN / "smoke-host-removed"
+        shutil.rmtree(home, ignore_errors=True)
+        (home / "tmp").mkdir(parents=True)
+        r = subprocess.run([str(SERVER)], env=agent_env(home, CB_HOST=value), cwd=home,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
+        check(row, r.returncode == 1 and "CB_HOST is removed since 0.114.0" in r.stderr
+              and "CB_JOIN_URL" in r.stderr and r.stderr.count("\n") == 1,
+              f"CB_HOST={value} refuses the start in one line naming the join", (r.returncode, r.stderr[-300:]))
 
 
 GATEWAY_URL = "wss://localhost:9443/nats"  # gateway.Caddyfile: TLS ends there, /nats to nats:8080

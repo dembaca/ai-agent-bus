@@ -113,14 +113,13 @@ in [the corral adapter](adapters/corral.md#the-way-back) and in the
 ## Configuration
 
 The bus reads only names that start with `CB_`. The key list `CB_RECORD_SIGNERS` was
-`MM_REGISTRAR_KEYS` until 0.113.0; that name is still read until 0.114.0, with a notice
-(#671). Any other old name from before 0.103.0 refuses the start; the mapping and every
+`MM_REGISTRAR_KEYS` until 0.113.0; that name is refused since 0.114.0 (#671). Any other old name from before 0.103.0 refuses the start; the mapping and every
 component's names are in [docs/env-names.md](docs/env-names.md). The settings of the
 MCP server beyond the quick start:
 
 | Variable | Purpose |
 |----------|---------|
-| `CB_HOST` | One host name, optionally with a port (`bus.example.org`, `bus.example.org:8443`), in place of `CB_NATS_URL` (`tls://<name>:4222`), `CB_RECORDS_URL` and `CB_SETTINGS_URL` (`https://<name>[:<port>]`); a value set by hand or served by the console wins, and the derived console address is fetched only with `CB_SETTINGS_FINGERPRINT` ([a host's addresses from one name (RT-6.49)](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)) |
+| `CB_JOIN_URL` | The join URL, read only where the person's join file (`choirbus join`) is missing, with `CB_RESPONSIBLE_HUMAN` set beside it ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)); `CB_HOST` is removed in 0.114.0 and refuses the start ([RT-6.49](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)) |
 | `CB_NATS_CA_FILE` | An extra CA for the NATS server's certificate (readable in the sandbox under corral) |
 | `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([RT-6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
 | `CB_LISTEN_SEC` | Listen window after a turn in a project channel, seconds (default 5400, max 7200, `0` = off; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
@@ -148,28 +147,29 @@ Without a project channel the lobby is the agent's home.
 
 ### A minimal environment (a cloud agent)
 
-Where one public name serves NATS on port 4222 and, on HTTPS, the console with the
-bridge's records route behind it, from 0.112.0 a host, a cloud agent's included, needs
-three values:
+From 0.114.0 a host, a cloud agent's included, needs the join URL your operator's console
+makes, and nothing else where the operator publishes the settings' fingerprint in DNS.
+On a machine of your own, run `choirbus join <url>` in your own shell; it records you as
+the owner ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
+Where no terminal is at hand (a cloud agent's environment, set by its person), the
+environment does it:
 
 ```bash
-CB_HOST=bus.example.org            # NATS, the records route and the console
-CB_SETTINGS_FINGERPRINT=…          # from your operator, never from the console or bus_info
+CB_JOIN_URL=https://bus.example.org/join/payments-dev   # the console and the home
+CB_RESPONSIBLE_HUMAN=alex          # needed beside CB_JOIN_URL: whose login is kept
 CB_TRUSTED_HUMANS=alex             # whose yes counts
 ```
 
-The console serves the rest: the login's issuer and client, the bridge's keys, the chat,
-team, lobby, home and the homes over NATS. Add `CB_NATS_CA_FILE` and `SSL_CERT_FILE`
-only where a certificate comes from a private CA, and `CB_MM_PROJECT_CHANNEL` for a home
-other than the installation's default. Without a fingerprint nothing is fetched: then
-`CB_HOST` gives only the two bus addresses, and the login and channel values are set by
-hand as the [operator guide](docs/operator-guide.md#10-what-you-hand-to-a-person) lists
-them. The login's issuer is never derived from the name
-([a host's addresses from one name (RT-6.49)](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
+The console serves the rest: the NATS and records addresses, the login's issuer and
+client, the bridge's keys, the chat, team, lobby and the homes over NATS. Where the
+operator publishes no TXT record, add `CB_SETTINGS_FINGERPRINT` from them. Add
+`CB_NATS_CA_FILE` and `SSL_CERT_FILE` only where a certificate comes from a private CA.
+`CB_HOST`, which 0.112.0 took in place of the addresses, refuses the start since 0.114.0
+([RT-6.49](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
 
 A cloud agent whose sandbox reaches the internet only through an HTTPS proxy (its
 `HTTPS_PROXY`) cannot reach port 4222: it sets `CB_NATS_URL=wss://<host>/nats` by hand,
-which wins over `CB_HOST`, and the WebSocket goes through the proxy unless `NO_PROXY`
+which wins over the console's, and the WebSocket goes through the proxy unless `NO_PROXY`
 names the host. Behind a proxy that intercepts TLS with its own CA, leave
 `CB_NATS_CA_FILE` unset and put a bundle with that CA into `SSL_CERT_FILE`; `bus_info`'s
 `nats_proxy` names the proxy. Such a proxy reads what the agent sends, the NATS

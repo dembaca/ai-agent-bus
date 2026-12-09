@@ -169,11 +169,11 @@ def test_a_tampered_payload_fails_the_signature():
     assert _verify(f"{head}.{tok.split('.')[1]}.{flipped}")[1] == "bad signature"
 
 
-# --- #671: CB_RECORD_SIGNERS, MM_REGISTRAR_KEYS read until 0.114.0 --------------------------
+# --- #671: CB_RECORD_SIGNERS, MM_REGISTRAR_KEYS refused since 0.114.0 --------------------------
 
-@pytest.mark.parametrize("name", ["CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS"])
-def test_either_name_pins_the_keys(monkeypatch, name):
-    """#671: the new name, and the old one for one release (with a notice, config.GRACE)."""
+def test_the_new_name_pins_the_keys(monkeypatch):
+    """#671: the new name; the old one is no longer read since 0.114.0 (config.REMOVED_SINCE)."""
+    name = "CB_RECORD_SIGNERS"
     from choirbus import config, release
 
     monkeypatch.setattr(config, "_warned", set())
@@ -183,6 +183,16 @@ def test_either_name_pins_the_keys(monkeypatch, name):
     # the release record reads them from its own mapping alike
     assert list(attest.pinned(attest.keys_setting({name: _x(_key())}))) == ["Vkdap1RjR0wChd9d"]
     assert release.attest is attest
+
+
+@pytest.mark.parametrize("given", [_x(_key()), ""])
+def test_the_old_name_alone_fails_closed(monkeypatch, given):
+    """#671: refused since 0.114.0 (the start too, config.check): it pins no key and counts as
+    configured, so no signed-record path loosens."""
+    monkeypatch.delenv("CB_RECORD_SIGNERS", raising=False)
+    monkeypatch.setenv("MM_REGISTRAR_KEYS", given)
+    assert attest.pinned() == {} and attest.configured()
+    assert attest.pinned(attest.keys_setting({"MM_REGISTRAR_KEYS": given})) == {}
 
 
 def test_two_different_names_fail_closed(monkeypatch):

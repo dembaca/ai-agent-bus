@@ -7,12 +7,26 @@ before 0.5.0 are described in the git history.
 
 ### Breaking
 
+For the release entry (`Needs:` lines go there, not here):
+`Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.`
+and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.`
+
 - **`authd dir owner` is gone; a home's owner changes only by a handover or an offer** (ADR-023
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
   create that names someone else as owner: no one becomes a home's owner without their own step.
   An administrator offers a home that has no owner, or a new one, with `authd dir offer <home>
   <name>`. The person accepts it with `authd dir accept <home>`, or in the console once its page
   comes. The operator guide's chapter 7 says how.
+- **`CB_HOST` refuses the start** (ADR-028 point 1, RT-6.49). The single host name of 0.112.0
+  derived the NATS address outside the settings' fingerprint, and no agent used it. A host that
+  sets it, also empty, stops at the start in one line that names `choirbus join` and
+  `CB_JOIN_URL`. The NATS and records addresses come from the console under the fingerprint, or
+  by hand. Smoke row 11 checks the refusal.
+- **`MM_REGISTRAR_KEYS` and `CB_CONSOLE_SERVE_REGISTRAR_KEYS` are refused** (#671, as 0.113.0
+  announced). Set alone, each stops its start: `MM_REGISTRAR_KEYS is no longer read since
+  0.114.0; set CB_RECORD_SIGNERS instead`, and alike on the console. Set beside an equal new
+  name, they log once that they can go. The console still serves the keys under the form's
+  label `MM_REGISTRAR_KEYS`, so no fingerprint moves.
 
 ### Added
 
@@ -74,6 +88,10 @@ before 0.5.0 are described in the git history.
   and the TLS only choice with its risk.
 
 ### Changed
+
+- **`CB_SETTINGS_URL` is read for the last time** (ADR-028 point 1). Set alone, it still names
+  the console, with a notice at every start that names `choirbus join` and `CB_JOIN_URL`; a join
+  URL beside it wins. 0.115.0 removes it.
 
 - **The console shows the state `bus` as "on the bus", not "working"** (ADR-015 point 5, RT-6.43
   step 11). An MCP server that renews its presence while its session is in no turn states `bus`,

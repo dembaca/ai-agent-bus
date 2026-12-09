@@ -27,6 +27,12 @@ OTHER = "b" * 64
 REAL_HOME = joinfile._home  # taken at import, before conftest replaces it for each test
 
 
+def own(notices: list[str] | tuple[str, ...]) -> list[str]:
+    """The notices of the fingerprint's source, without CB_SETTINGS_URL's own (its last
+    release, ADR-028 point 1), which every start through it shows."""
+    return [n for n in notices if not n.startswith("CB_SETTINGS_URL is read only until")]
+
+
 def body() -> bytes:
     return json.dumps({"form": 1, "settings": SIX,
                        "pin": {"tag": f"v{release.VERSION}", "commit": "a" * 40}}).encode()
@@ -169,7 +175,7 @@ def test_without_a_hand_set_one_the_record_gives_the_fingerprint(store):
     assert seen == [(NAME, dnsfp.TIMEOUT)] and env["CB_NATS_URL"] == SIX["CB_NATS_URL"]
     info = hostsettings.info()
     assert info["fingerprint_source"] == "dns" and info["dns"] == {"name": NAME, "records": 1}
-    assert info["given"] == [FP] and "notices" not in info
+    assert info["given"] == [FP] and not own(info.get("notices", []))
 
 
 def test_during_a_change_either_of_two_records_matches(store):
@@ -218,7 +224,7 @@ def test_a_hand_set_fingerprint_wins_over_the_record_and_the_notice_says_so(stor
     assert seen == [(NAME, hostsettings.BESIDE_TIMEOUT)]  # informs only, kept short
     info = hostsettings.info()
     assert info["fingerprint_source"] == "hand" and info["dns"] == {"name": NAME, "records": 1}
-    [notice] = info["notices"]
+    [notice] = own(info["notices"])
     assert "the hand-set one wins" in notice and "remove CB_SETTINGS_FINGERPRINT once" in notice
     assert notice in hookapi.start_notes()
 
@@ -230,7 +236,7 @@ def test_a_hand_set_fingerprint_decides_alone_whatever_the_record_holds(store):
         assert "do not match the fingerprint given in CB_SETTINGS_FINGERPRINT" in state.reason
         assert hostsettings.info()["fingerprint_source"] == "hand"
     assert hostsettings.info()["dns"]["refused"].startswith(f"{NAME} holds both")
-    assert "notices" not in hostsettings.info()
+    assert not own(hostsettings.info().get("notices", []))
 
 
 def test_a_record_of_the_wrong_form_keeps_the_session_off(store):
@@ -247,7 +253,7 @@ def test_tls_only_from_dns_follows_the_console_without_a_comparison(store):
     assert state.reason == "" and env["CB_LOGIN_ISSUER"] == SIX["CB_LOGIN_ISSUER"]
     info = hostsettings.info()
     assert info["fingerprint_source"] == "tls-only" and info["given"] == [] and info["computed"] == FP
-    [notice] = info["notices"]
+    [notice] = own(info["notices"])
     assert notice == (f"the settings from {URL}/settings/v1 are not checked against a fingerprint, "
                       f"by the operator's choice (tls-only, from {NAME}); tls-only is never set "
                       "on a post's word")
@@ -268,7 +274,7 @@ def test_under_tls_only_no_cache_is_written_or_read(store):
 
 def test_under_tls_only_the_notice_comes_also_at_a_start_that_stays_off(store):
     state = run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"), silent())
-    assert state.reason and len(state.notices) == 1 and "not checked against a fingerprint" in state.notices[0]
+    assert state.reason and len(own(state.notices)) == 1 and "not checked against a fingerprint" in own(state.notices)[0]
 
 
 def test_under_corral_a_fingerprint_from_dns_reads_no_cache(store):
@@ -294,7 +300,7 @@ def test_a_hand_set_fingerprint_beside_a_tls_only_record_keeps_the_comparison(st
     env = {"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": FP}
     state = run(env, store, zone("v=cb1 tls-only"))
     assert state.reason == "" and hostsettings.info()["fingerprint_source"] == "hand"
-    [notice] = state.notices
+    [notice] = own(state.notices)
     assert "says tls-only, but a fingerprint is set by hand" in notice and "the comparison stays on" in notice
     assert "remove" not in notice
 
@@ -313,7 +319,7 @@ def test_tls_only_set_by_hand_is_the_persons_choice_on_this_host(store):
     env = {"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": " TLS-only "}
     state = run(env, store, zone(f"v=cb1 fp={OTHER}"))
     assert state.reason == "" and hostsettings.info()["fingerprint_source"] == "tls-only"
-    notices = hostsettings.info()["notices"]
+    notices = own(hostsettings.info()["notices"])
     assert any("(tls-only, from your own setting)" in n for n in notices)
     assert not any("the hand-set one wins" in n for n in notices) and len(notices) == 2
 

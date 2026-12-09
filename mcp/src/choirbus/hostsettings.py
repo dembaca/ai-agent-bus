@@ -35,7 +35,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import bushost, config, dnsfp, hostjoin, joinfile, keystore, release, served
+from . import config, dnsfp, hostjoin, joinfile, keystore, release, served
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +56,9 @@ HOW = ("ask your operator for the TXT record at _choirbus.<the console's host>, 
        f"fingerprint they handed out, by another way than the console, into {FINGERPRINT_ENV} "
        "(two, comma-separated, during a rotation) and restart; never the computed value. An "
        "agent proposes no such change: it tells its human")
+# CB_SETTINGS_URL's notice at every start, its last release (ADR-028 point 1)
+OLD_URL_NOTE = (f"{URL_ENV} is read only until 0.115.0, which removes it: join with `choirbus join "
+                "<the console>/join` in your own shell, or set CB_JOIN_URL (ADR-028)")
 # the start notice under tls-only, at every start (ADR-028 point 2)
 TLS_ONLY_NOTE = ("the settings from {console} are not checked against a fingerprint, by the "
                  "operator's choice (tls-only, from {where}); tls-only is never set on a post's word")
@@ -75,8 +78,6 @@ class State:
     cached_at: int = 0
     unanswered: str = ""          # why the console did not answer (the cache was read)
     reason: str = ""              # not empty: the gate is closed
-    derived: str = ""             # the console's address CB_HOST gave (RT-6.49), when no hand set one
-    derived_used: bool = False    # it was fetched: a CB_SETTINGS_FINGERPRINT was given
     fingerprint_source: str = ""  # hand, dns, tls-only, none (ADR-028 point 2); '' without a console
     tls_from: str = ""            # under tls-only: hand or dns
     dns: dict[str, Any] | None = None  # the lookup at _choirbus.<host>, when one was made
@@ -434,30 +435,19 @@ def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
     joined = hostjoin.state()
     if joined.reason:  # the join keeps the session off the bus (RT-6.51)
         return State(source="none", reason=joined.reason)
-    raw = joined.url.console if joined.url is not None else config.env(URL_ENV, environ=env)
-    ignored: tuple[str, ...] = ()
-    if joined.url is not None and config.env(URL_ENV, environ=env):
-        ignored = (f"{URL_ENV} is ignored: the join URL names the console",)
-    derived = ""
-    if not raw:
-        try:
-            host = bushost.derived(env)
-        except bushost.Refused as exc:  # entry.main refuses the start before this
-            return State(source="none", reason=str(exc))
-        if host is None:
-            return State()
-        # RT-6.49 step 3: a derived address is fetched only with a fingerprint given, so a
-        # host without one (a cloud agent that reaches no console) runs on its own values.
-        if not config.env(FINGERPRINT_ENV, environ=env).strip():
-            return State(derived=host.console_url)
-        raw = derived = host.console_url
-        config.put(URL_ENV, raw, env)
+    old = config.env(URL_ENV, environ=env)
+    if joined.url is not None:
+        raw = joined.url.console
+        notes = (f"{URL_ENV} is ignored: the join URL names the console",) if old else ()
+    elif old:
+        raw, notes = old, (OLD_URL_NOTE,)
+    else:
+        return State()
     try:
         url = served.settings_url(raw)
     except served.Refused as exc:
-        return State(source="none", reason=f"{URL_ENV}: {exc}", derived=derived, derived_used=bool(derived))
-    state = State(source="none", console=url, derived=derived, derived_used=bool(derived),
-                  notices=ignored)
+        return State(source="none", reason=f"{URL_ENV}: {exc}", notices=notes)
+    state = State(source="none", console=url, notices=notes)
     return _follow(state, env, store, transport, resolve)
 
 
@@ -502,20 +492,14 @@ def info() -> dict[str, Any]:
     the computed and given fingerprints, which of the six differ from the confirmed set,
     which of the five others changed since the last start, the pin, and the reason."""
     s = _state
-    host = bushost.info()
     join = {"join": hostjoin.info()}  # RT-6.51
     if s.source == "hand":
-        out: dict[str, Any] = {"source": "hand", "fingerprint_source": "none"}
-        if s.derived:
-            out |= {"console_derived": served.shown(s.derived),
-                    "note": (f"the console's address was derived from {bushost.ENV} but not used: "
-                             f"no {FINGERPRINT_ENV} is given (RT-6.49)")}
-        return out | ({"host": host} if host else {}) | join
-    out = {"source": s.source, "console": served.shown(s.console),
-           "fingerprint_source": s.fingerprint_source or "none",
-           "computed": s.computed or None, "given": list(s.given),
-           "differs": None if s.differs is None else list(s.differs),
-           "changed": list(s.changed), "pin": s.pin or None}
+        return {"source": "hand", "fingerprint_source": "none"} | join
+    out: dict[str, Any] = {"source": s.source, "console": served.shown(s.console),
+                           "fingerprint_source": s.fingerprint_source or "none",
+                           "computed": s.computed or None, "given": list(s.given),
+                           "differs": None if s.differs is None else list(s.differs),
+                           "changed": list(s.changed), "pin": s.pin or None}
     if s.dns is not None:
         out["dns"] = s.dns
     if s.notices:
@@ -524,7 +508,7 @@ def info() -> dict[str, Any]:
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:
         out["reason"] = s.reason
-    return out | ({"host": host} if host else {}) | join
+    return out | join
 
 
 def console_address(environ: Mapping[str, str] | None = None) -> str:
@@ -535,20 +519,6 @@ def console_address(environ: Mapping[str, str] | None = None) -> str:
     if joined is not None:
         return joined.console
     return config.env(URL_ENV, environ=os.environ if environ is None else environ).strip()
-
-
-def console_source() -> str:
-    """How CB_HOST's console address was used at this start, for bushost.fill: `host`
-    (fetched), `host, not used` (no fingerprint given) or '' (none derived)."""
-    if not _state.derived:
-        return ""
-    return "host" if _state.derived_used else "host, not used"
-
-
-def served_source() -> str:
-    """Where this start's served values came from, for bushost.fill: `cache` when the
-    console did not answer and the cache was read, else `console`."""
-    return "cache" if _state.source == "cache" else "console"
 
 
 def note() -> str:

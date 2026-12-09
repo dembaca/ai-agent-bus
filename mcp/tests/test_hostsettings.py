@@ -467,10 +467,9 @@ def test_the_served_keys_fill_the_new_host_name_and_the_fingerprint_stays(tmp_pa
     assert env["CB_RECORD_SIGNERS"] == KEY and "MM_REGISTRAR_KEYS" not in env
 
 
-@pytest.mark.parametrize("by_hand", ["CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS"])
-def test_keys_set_by_hand_under_either_name_win(monkeypatch, caplog, by_hand):
-    """#671: a value the person set wins over the served one, under the new name or the old
-    one (read until 0.114.0)."""
+@pytest.mark.parametrize("by_hand", ["CB_RECORD_SIGNERS"])
+def test_keys_set_by_hand_win(monkeypatch, caplog, by_hand):
+    """#671: a value the person set wins over the served one (the old name is refused since 0.114.0)."""
     from choirbus import config
 
     monkeypatch.setattr(config, "_warned", set())
