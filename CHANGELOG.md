@@ -35,8 +35,11 @@ before 0.5.0 are described in the git history.
   holds no administrator's act.
 - **An administrator halts, retires and offers a home over the API**
   (`/v1/admin/homes/<name>/…`, RT-6.50 step 7). An administrator's halt is lifted only by an
-  administrator. Offering a home whose owner exists waits for the orphan check's Keycloak right
-  and answers 501 until then.
+  administrator: `authd dir halt`, `lift`, `retire --yes` and `orphaned`.
+- **The orphan check reads Keycloak's users** (ADR-023 point 5, RT-6.50 step 7). It needs a
+  confidential client with only `view-users`, set in `CB_AUTH_REALM_CLIENT_ID` and
+  `CB_AUTH_REALM_SECRET_FILE`. A home counts as orphaned only when the service can read its own
+  user and Keycloak answers 404 for the owner. Without the client the check answers 501.
 - **A halted or retired home is granted to no one** (ADR-023 point 5, RT-6.50 step 8). This takes
   effect from the next credential, and covers members and public homes, a person's answer
   right and the console's lists. Its consumers are deleted at once. The bridges' side, which
