@@ -10,6 +10,7 @@ before 0.5.0 are described in the git history.
 For the release entry (`Needs:` lines go there, not here):
 `Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.`
 and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.`
+and `Needs: roles scope on the console client in keycloak, for the homes page.`
 
 - **`authd dir owner` is gone; a home's owner changes only by a handover or an offer** (ADR-023
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
@@ -101,8 +102,11 @@ and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTR
   step 1). The agents' live check of the chat account holds there too, so a deactivated or
   guest account, or one bound to another identity, is out. So is a person the directory does
   not know, or whose chat name no account record binds to their `sub` (an unconfirmed claim, a
-  name moving between identities), and everyone before the import. Each gets 403 `not under
-  the bus's login rule: <why>` on every route that takes a console token. `GET /v1/homes` names the
+  name moving between identities), and everyone before the import. A token without the realm
+  role `offline_access` in `realm_access.roles` is refused too, as the agents' device flow needs
+  it: the console's Keycloak client needs Keycloak's `roles` client scope, or nobody reaches
+  the Homes page. Each gets 403 `not under the bus's login rule: <why>` on every route that
+  takes a console token. `GET /v1/homes` names the
   people of the homes it lists (`names`), so the console shows usernames, never a `sub`.
 - **The settings' fingerprint from DNS, and TLS only as the operator's choice** (ADR-028 point 2,
   RT-6.48 steps 18 and 19). Where the person sets no `CB_SETTINGS_FINGERPRINT`, the host reads it

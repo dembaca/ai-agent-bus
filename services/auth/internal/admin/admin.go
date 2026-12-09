@@ -332,6 +332,11 @@ func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, e
 		}
 		return "your chat account: " + id.ChatErr.Error(), nil
 	}
+	if !id.OfflineAccess {
+		// the agents' device flow needs the realm role (RT-6.34); the console's
+		// token carries realm_access only through its client's `roles` scope
+		return "the realm role offline_access is missing from your token (the console's client needs Keycloak's roles scope)", nil
+	}
 	if imported, err := h.store.Imported(ctx); err != nil {
 		return "", err
 	} else if !imported {
