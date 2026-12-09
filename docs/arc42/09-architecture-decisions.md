@@ -9918,6 +9918,20 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
      home has no owner and no members, and counts against no one, until that
      person accepts it in the console. Then it is theirs, with point 3's
      rights. So no one becomes a home's owner without their own step.
+   - **A home that has no owner at all** is offered the same way (added with
+     the build on 2026-12-09, from the cross-review n1:ai-agent-bus-dev:12600).
+     The import leaves such homes where a channel's creator was no longer a
+     member, and `authd dir owner`, which set one by hand, ends with this
+     design. Such a home is orphaned from the start, with no owner to ask, so
+     the Keycloak check is not needed. It keeps its members, and they are told
+     as for an orphan's new owner. The receiver gets point 3's rights over a
+     room that already has members: halting, retiring, bridges and handing
+     over. An administrator could already do all of that, so no trust is
+     widened.
+   - **The receiver of an offer reads the home's record before accepting**,
+     its members included: a deliberate exception to ADR-016 point 4, since
+     the offer comes from the owner's or an administrator's own act and the
+     receiver has to see what they take over (RT-6.50 step 4).
    - **What stays the administrator's as today:** switching `public`, binding a
      bridge to a chat channel by its id, the one-time import, and reading every
      home (RT-6.40 steps 3, 4 and 6).
