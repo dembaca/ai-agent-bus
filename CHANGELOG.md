@@ -145,6 +145,13 @@ and `Needs: roles scope on the console client in keycloak, for the homes page.`
 
 ### Fixed
 
+- **The stall alarm no longer lists resolved asks for good** (#730, RT-6.19). After a restart,
+  a session without a bot no longer knows who sent an old NATS ask. The bridge's Mattermost
+  copy of that ask then read as an ask of its own: listed open or expired with a Mattermost id
+  that `resolve_ask` refuses, and repeated every 20 minutes. So did the copies of the
+  `🙋 ask <id>` lines. A copy now never counts as an ask: the NATS original is listed and
+  closed by its own rule. An asker's own `resolve_ask` also closes its ask once the asker has
+  signed off; before, its owner could no longer be read, so its ✅ counted as foreign.
 - **A 👑 without the signed ask mode leaves the channel header alone** (#728, RT-6.6 step 7,
   RT-6.25 step 8). With the record keys pinned, a holder whose read of the signed record failed,
   was refused or found it set by someone it does not trust wrote its own default `direct` into

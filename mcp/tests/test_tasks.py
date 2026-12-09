@@ -803,6 +803,40 @@ def test_a_foreign_agents_check_mark_keeps_the_ask_open():
     assert tasks.open_asks(posts, NAMES, foreign=set()) == []
 
 
+def test_the_askers_own_check_mark_closes_its_ask_even_when_it_counts_as_foreign():
+    """#730, RT-6.19: an agent that signed off counts as foreign once its owner can no longer
+    be read (owners.foreign), and its own resolve_ask kept its ask open in the stall check
+    for good. The asker's own ✅ closes its ask; another foreign agent's still does not."""
+    posts = [P("q1", A, "\U0001F64B @dembaca — **Merge #731?**", at=0,
+               metadata={"reactions": [{"emoji_name": "white_check_mark", "user_id": A}]}),
+             P("q2", A, "\U0001F64B @dembaca — **Merge #732?**", at=1,
+               metadata={"reactions": [{"emoji_name": "white_check_mark", "user_id": B}]})]
+    assert [a["ask"] for a in tasks.open_asks(posts, NAMES, foreign={A, B})] == ["q2"]
+
+
+@pytest.mark.parametrize("prefix", ["", "bgl_"])
+def test_the_bridges_copy_of_a_nats_ask_is_no_ask(monkeypatch, prefix):
+    """#730, RT-6.19: the bridge's Mattermost copy of a NATS ask (or of its `🙋 ask <id>` line)
+    names the NATS post it mirrors; after a restart the session no longer knows its sender, so
+    the read keeps it. It is never an ask of its own: the NATS original is judged by its own
+    answer and close, and a copy that only looks like a 🙋 post is skipped as well."""
+    if prefix:
+        monkeypatch.setenv("CB_PROPS_PREFIX", prefix)
+    else:
+        monkeypatch.delenv("CB_PROPS_PREFIX", raising=False)
+    key = (prefix or "x_") + "nats_id"
+    posts = [P("c" * 26, A, "\U0001F64B @dembaca — **Merge #731?**", at=0,
+               props={key: "n1:web-app:12666"}),
+             P("d" * 26, A, "\U0001F64B Merge #731?", at=1, root="t" * 26,
+               props={key: "n1:web-app:12667"}),
+             P("e" * 26, A, "\U0001F64B @dembaca — **Rename it?**", at=2,
+               props={key: "not a NATS id"})]
+    assert [a["ask"] for a in tasks.open_asks(posts, NAMES)] == ["e" * 26]
+    native = P("n1:web-app:12666", A, "\U0001F64B @dembaca — **Merge #731?**", at=3,
+               props={key: "n1:web-app:1"})
+    assert [a["ask"] for a in tasks.open_asks([native], NAMES)] == ["n1:web-app:12666"]
+
+
 @pytest.mark.asyncio
 async def test_every_tool_refuses_an_unknown_argument_and_names_the_valid_ones():
     """RT-6.11, IF-04: no bus tool drops an argument it does not have: the schema
