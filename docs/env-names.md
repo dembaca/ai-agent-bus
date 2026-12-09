@@ -36,7 +36,7 @@ The renames, in 0.103.0:
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/choirbus/pull/188)),
   `console/server/src/console_server/config.py`; the names of
-  [its table](#the-console-39).
+  [its table](#the-console-42).
 
 The removal, in 0.106.0, by component (what each one shows:
 [After the fallbacks go](#after-the-fallbacks-go-refuse-never-ignore)):
@@ -700,7 +700,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (40)
+### The console (42)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -741,6 +741,8 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | no | same | new with 0.110.0: the release keys in authorized_keys form, no options; unset: the pin is `unknown signer` |
 | `CB_CONSOLE_MARKETPLACE_REPO` | `CB_CONSOLE_MARKETPLACE_REPO` | no | same, `config.py`, `marketplace.py` | new with 0.111.0: the repository Claude Code's marketplace at `/marketplace.json` names, `owner/repo`, only an entry of `REPOSITORIES` in `scripts/package-start.py` (today `dembaca/ai-agent-bus`), compared as written; another value stops the start; unset: no marketplace (404) |
 | `CB_CONSOLE_MARKETPLACE_NAME` | `CB_CONSOLE_MARKETPLACE_NAME` | no | same, `config.py` | new with 0.111.0: the marketplace's name, default `choirbus`; Claude Code's rule for a marketplace's name, none of its own names; another value stops the start |
+| `CB_CONSOLE_DIRECTORY_API` | `CB_CONSOLE_DIRECTORY_API` | no | same, `config.py`, `homes.py` | new with 0.114.0 (RT-6.50 step 10): the login service's admin API, `https://` or `http://` on loopback, no path; the Homes page's calls go there as the person; unset: the page is off (501) |
+| `CB_CONSOLE_DIRECTORY_CA_FILE` | `CB_CONSOLE_DIRECTORY_CA_FILE` | no | same | new with 0.114.0: the admin listener's CA; only beside `CB_CONSOLE_DIRECTORY_API` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |
 ### The OpenCode plugin (7)

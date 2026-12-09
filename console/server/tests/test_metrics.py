@@ -124,7 +124,7 @@ async def test_a_missing_operator_may_not_scrape() -> None:
     needs — a scraper without a session answers 401, not the numbers."""
     answer = await Console(LOGIN_ON).handle("/metrics", {}, {})
     assert answer.status == 401              # type: ignore[attr-defined]
-    assert answer.body == b'{"error": "operator login required"}'  # type: ignore[attr-defined]
+    assert answer.body == b'{"error": "login required"}'  # type: ignore[attr-defined]
 
 
 async def test_the_page_is_the_exposition_format(console: Console) -> None:

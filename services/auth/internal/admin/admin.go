@@ -282,8 +282,78 @@ func (h *handler) verify(w http.ResponseWriter, r *http.Request, kind routeKind,
 	}
 	if viaPerson {
 		id.Groups = nil
+		return id, h.underRule(w, r, id)
 	}
 	return id, true
+}
+
+// underRule answers and returns false when a console token's person is
+// outside the bus's own login rule (outsideRule): 403 with why, 503 when the
+// chat could not be asked.
+func (h *handler) underRule(w http.ResponseWriter, r *http.Request, id token.Identity) bool {
+	why, err := h.outsideRule(r.Context(), id)
+	switch {
+	case errors.Is(err, token.ErrDirectory):
+		fail(w, http.StatusServiceUnavailable, "the chat could not be asked; try again later")
+	case err != nil:
+		h.storeError(w, err)
+	case why != "":
+		h.refuse(w, r, http.StatusForbidden, "not under the bus's login rule: "+why, "console token outside the login rule: "+why, &id)
+	default:
+		return true
+	}
+	return false
+}
+
+// outsideRule says why a console token's person is outside the bus's own
+// login rule (the owner's decision, ask n1:ai-agent-bus-dev:12489; RT-6.50
+// step 1), "" when they are inside it. The console admits every token of
+// its client; the person routes take only someone the agents' path would
+// take: the chat account passes the agents' live check now (token.Identity's
+// ChatErr: active, human, no guest, its id the token's, the name binding),
+// the directory is imported, and it knows them as the agents' path leaves
+// them after its login (RT-6.34, RT-6.39 step 2):
+// an identity of this `sub` (the import's, or an agent's login's, which
+// passed the agents' check of the chat account), and its chat name held by
+// that `sub` by the account index's strict rule, so an unconfirmed claim of
+// a password account and a name moving between identities stay out
+// (directory.ResolveName, RT-6.40 step 7).
+func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, error) {
+	if id.Owner == "" {
+		return "the token names no username", nil
+	}
+	// the agents' live check of the chat account, as Verify makes it: a
+	// deactivated or guest account, or one now bound to another identity, is
+	// out even where the directory still holds its name (the review of the
+	// build); a chat that cannot be asked is a 503 (ErrDirectory)
+	if id.ChatErr != nil {
+		if errors.Is(id.ChatErr, token.ErrDirectory) {
+			return "", id.ChatErr
+		}
+		return "your chat account: " + id.ChatErr.Error(), nil
+	}
+	if imported, err := h.store.Imported(ctx); err != nil {
+		return "", err
+	} else if !imported {
+		return "the directory is not imported yet", nil
+	}
+	if _, _, known, err := h.store.Identity(ctx, id.Subject); err != nil {
+		return "", err
+	} else if !known {
+		return "the directory does not know you yet: log an agent in once", nil
+	}
+	sub, state, err := h.store.ResolveName(ctx, "mattermost", id.Owner)
+	switch {
+	case err != nil:
+		return "", err
+	case state == directory.NamePending:
+		return "your chat account's claim waits for an administrator's confirmation", nil
+	case state == directory.NameMoving:
+		return "your chat account's name is moving between identities", nil
+	case state != directory.NameHeld || sub != id.Subject:
+		return "your chat account is not bound to this login", nil
+	}
+	return "", nil
 }
 
 func (h *handler) isAdmin(id token.Identity) bool {

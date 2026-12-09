@@ -249,7 +249,8 @@ never reads the file.
 |---|---|
 | `CB_CONSOLE_PUBLIC_URL` | where the browser reaches the console (redirect URI); https off loopback |
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | Keycloak: the issuer and the console's own client |
-| `CB_CONSOLE_OPERATOR_GROUP` | the realm group whose members may log in (required: without it the console refuses to start) |
+| `CB_CONSOLE_OPERATOR_GROUP` | the realm group whose members see the views of the bus and get a NATS reader (required: without it the console refuses to start); every other person of the realm logs in for the Homes page alone (RT-6.43 step 1) |
+| `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`https://`, or `http://` on loopback; no path) and its CA: the Homes page's calls go there as the person (RT-6.50 step 10); unset, the page is off |
 | `CB_CONSOLE_ADDR` | listen, default `127.0.0.1:8747`; in a container set `0.0.0.0:8747` (a kubelet cannot probe a loopback listener) — outside one it stays loopback |
 | `CB_CONSOLE_TOKEN_ALGS` | the access token's allowed algs, default `RS256` (asymmetric only, never `HS*`/`none`) |
 | `CB_CONSOLE_NATS_URL` | `tls://` anywhere, `nats://` loopback only (as `natsbus`) |
@@ -301,7 +302,10 @@ steps 15 to 17; [the operator guide](../../docs/operator-guide.md#serving-claude
   in `aud` — Keycloak sets it only with one;
 - a **group mapper** onto the `groups` claim: the match is exact — name
   the group `operators` and set the mapper's full path off, or name it
-  `/operators` and set the full path on.
+  `/operators` and set the full path on. The group marks the operators;
+  it keeps nobody out (the owner's decision, ask n1:ai-agent-bus-dev:12489):
+  to close the console to some people of the realm, close this client to
+  them in Keycloak.
 
 ## The build version
 

@@ -9,7 +9,7 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, HomesAnswer, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -586,7 +586,7 @@ export function mockApi(): ConsoleApi {
     me(): Promise<Operator> {
       // The mock's stand-in operator; the server answers from its session.
       return Promise.resolve({
-        username: "dion", displayName: "dion", groups: ["operators"],
+        username: "dion", displayName: "dion", groups: ["operators"], operator: true, homes: true,
         // no image build behind the mock: the footer says n/a
         build: { version: null, revision: null },
         // a login of just now: the answer buttons show for 10 minutes, then "Log in again"
@@ -688,6 +688,18 @@ export function mockApi(): ConsoleApi {
     async thread(rootId: string, _next?: string | null): Promise<ThreadPage> {
       // One page; the server pages with a cursor, the mock has all of it.
       return { rootId, posts: threads[rootId] ?? [], next: null }
+    },
+    homes(): Promise<HomesAnswer> {
+      return Promise.resolve({
+        owned: [{ name: "main", owner: "u-dion-0001", public: false, members: ["u-ann-0002"],
+                  bindings: { mattermost: "main" } }],
+        offered: [],
+        names: { "u-dion-0001": "dion", "u-ann-0002": "ann" },
+        join: { main: { url: "https://console.example/join?owner=dion", record: null, commands: [] } },
+      })
+    },
+    homesAct(_body: HomeAct): Promise<void> {
+      return Promise.resolve()
     },
   }
 }

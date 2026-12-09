@@ -183,7 +183,7 @@ and the directory's command line log in with it.
 |---|---|---|
 | Approvers | people whose yes may approve an agent's login and action; with the switch that takes all trust from the login service (plan B piece 4) on, as in every channel since 0.106.0, an agent's trusted humans approve without it | `CB_AUTH_APPROVER_GROUP` |
 | Directory administrators | people who import the channel directory, create channels and switch their functions to NATS (chapter 7) | `CB_AUTH_DIRECTORY_ADMIN_GROUP` |
-| Console operators | people who may log in to the console (chapter 8) | `CB_AUTH_OPERATOR_GROUP` and `CB_CONSOLE_OPERATOR_GROUP`, as a full path such as `/ops` |
+| Console operators | people who see the console's views of the bus; every person of the realm logs in for their own homes (chapter 8) | `CB_AUTH_OPERATOR_GROUP` and `CB_CONSOLE_OPERATOR_GROUP`, as a full path such as `/ops` |
 
 How a group's name has to be written, with or without the leading `/`, depends on the
 mapper's *full group path* switch; the rules are under `CB_AUTH_CONSOLE_CLIENT_ID` in
@@ -473,9 +473,11 @@ administrators' group to let them keep members. Point it at the admin listener w
    <channel>` names what is on.
 3. **A person's own homes.** After the import every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
-   in the console or over the admin API with their own token, and keep their members,
-   halt, retire and hand them over; no administrator is needed. Set the limits on the
-   login service:
+   on the console's Homes page (chapter 8) or over the admin API with their own token,
+   and keep their members, halt, retire and hand them over; no administrator is needed.
+   A console token counts only for a person under the bus's own login rule: one the
+   directory knows, whose chat name it binds to them. Set the limits on the login
+   service:
 
    | Setting | Default | What it is |
    |---|---|---|
@@ -520,24 +522,33 @@ administrators' group to let them keep members. Point it at the admin listener w
 
 ## 8. The console (optional)
 
-A read-only view for the operators, logged in through the console's own Keycloak
-client; every operator reads NATS with a credential of their own from the login
-service ([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
+The console, logged in through its own Keycloak client. **Every person** of the realm
+logs in and gets the Homes page for their own homes, with "Add agents" for the join
+URL ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
+steps 10 and 11). The login service decides each of their acts and takes them only
+from a person under the bus's own login rule. **The operators group** keeps the views of
+the bus (Agents, Asks, Progress, Stats): every operator reads NATS with a credential
+of their own from the login service
+([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
 [the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console)).
+To keep some people of the realm out of the console entirely, close its Keycloak client
+to them (a client role or an authentication flow that requires one); the console itself
+no longer refuses a login outside the group.
 
 | Setting | What it is |
 |---|---|
 | `CB_CONSOLE_ADDR` | where it listens |
 | `CB_CONSOLE_PUBLIC_URL` | `https://console.example.test`, required; the client's redirect address follows from it |
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | the realm and the console's client |
-| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: nobody else logs in |
+| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus |
 | `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE` | the NATS server and your CA |
+| `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Homes page's calls go there as the person; unset, the page is off |
 
 The login service needs `CB_AUTH_CONSOLE_CLIENT_ID` and `CB_AUTH_OPERATOR_GROUP` for
 it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
 refuses its start. The unattended metrics page is extra: the metrics user of chapter 2
 and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
-`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-39)).
+`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-42)).
 A home's channel header links to the console's Agents page,
 `<console>/?group=home&open=<home>`: the list grouped by home with that home unfolded.
 The bridge builds the link from `CB_BRIDGE_CONSOLE_URL` (chapter 6, step 6), a session
@@ -549,7 +560,8 @@ The settings it serves to a person's host and the version pin are in chapter 10
 ## 9. Adding a person
 
 1. **A Keycloak account** in the realm, in the approvers' group if they approve, in
-   the operators' group if they use the console.
+   the operators' group if they use the console's views of the bus (their own homes need
+   no group).
 2. **A Mattermost account of exactly the same username**, active, neither a bot nor a
    guest. Best, the account logs in to Mattermost through the same Keycloak (OpenID
    Connect), which proves it is theirs; a password account needs the confirmation of
@@ -618,7 +630,9 @@ authd dir members rm payments-dev --sub <sub>         # someone who left, by id
 Where a console serves the settings (the next section), from 0.114.0 one join URL,
 `https://console.example.test/join/payments-dev?owner=<their username>`: the console's
 address, the person's home and, to pre-fill it, their username. It is no secret and holds
-no token. The person runs `choirbus join <url>` in their own shell on the host, never
+no token. A person who logs in to the console gets it themselves, for each of their own
+homes and the default home, under "Add agents" on the Homes page (chapter 8), and a
+browser that opens it gets a page that says how to use it. The person runs `choirbus join <url>` in their own shell on the host, never
 through an agent, confirms there that they are the owner, and grants `~/.config/choirbus`
 read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your TXT record (the next section, step 5); where you publish

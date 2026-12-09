@@ -1,0 +1,49 @@
+/* The Homes page: the same cards as Progress and Stats (surface, shadow, muted notes). */
+
+.homes { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.homes-section { display: flex; flex-direction: column; gap: 10px; }
+.homes-section h2 {
+  margin: 0; font-size: 13px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .05em; color: var(--muted);
+}
+.homes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.homes-note { margin: 0; color: var(--muted); font-size: 12px; }
+
+.home {
+  background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius);
+  padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
+}
+.home__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.home__name { font-size: 16px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.home__owner { color: var(--muted); }
+.home__state { font-weight: 600; font-size: 12px; margin-left: auto; }
+.home__state--active { color: var(--done); }
+.home__state--halted { color: var(--ask-text); }
+.home__state--retired { color: var(--muted); }
+.home__meta { display: flex; flex-wrap: wrap; gap: 2px 18px; color: var(--muted); font-size: 12px; }
+
+.homes-actions { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.homes-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.homes-field input[type="text"], .homes-create input[type="text"] {
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); min-width: 0; width: 180px;
+}
+.homes button {
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); cursor: pointer;
+}
+.homes button:disabled { opacity: .5; cursor: default; }
+.homes button:focus-visible, .homes input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.homes .homes-danger { color: var(--danger); border-color: var(--danger); }
+.homes-create { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+.homes-add {
+  background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius);
+  padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.homes-add__title { margin: 0; font-size: 14px; font-weight: 600; }
+.homes-add__row { display: flex; align-items: flex-start; gap: 8px; }
+.homes-code {
+  margin: 0; padding: 6px 10px; flex: 1; min-width: 0; overflow-x: auto;
+  background: var(--surface-2); border-radius: var(--radius); font-size: 12px;
+}

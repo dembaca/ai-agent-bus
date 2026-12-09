@@ -271,7 +271,49 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 			offered = append(offered, c)
 		}
 	}
-	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered})
+	names, err := h.namesOf(r.Context(), slices.Concat(owned, offered))
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered, "names": names})
+}
+
+// namesOf maps every `sub` the records name (owner, members, the halt's,
+// the retirement's and the offer's people) to the name its identity last
+// logged in with, so a page shows people, not subs (ADR-023 point 2: the
+// owner beside the home's name). The caller may read these records' members
+// already (RT-6.40 step 3, the receiver of an offer by ADR-023's exception);
+// a `sub` the directory does not know is left out.
+func (h *handler) namesOf(ctx context.Context, chs []directory.Channel) (map[string]string, error) {
+	out := map[string]string{}
+	for _, c := range chs {
+		subs := slices.Concat([]string{c.Owner}, c.Members)
+		if c.Halt != nil {
+			subs = append(subs, c.Halt.By)
+		}
+		if c.Retired != nil {
+			subs = append(subs, c.Retired.By)
+		}
+		if c.Offer != nil {
+			subs = append(subs, c.Offer.To, c.Offer.By)
+		}
+		for _, sub := range subs {
+			if _, done := out[sub]; done || sub == "" {
+				continue
+			}
+			p, _, ok, err := h.store.Identity(ctx, sub)
+			if errors.Is(err, directory.ErrBadKey) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			if ok && p.Display != "" {
+				out[sub] = p.Display
+			}
+		}
+	}
+	return out, nil
 }
 
 type bridgesBody struct {

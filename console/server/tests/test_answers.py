@@ -408,7 +408,7 @@ async def test_the_route_refuses_before_it_publishes(console, monkeypatch, caplo
     status, doc = await post(console, {**body_of(), "card": "0" * 64})
     assert status == 409 and doc == {"state": "card"}
 
-    stale = auth.Operator(username="dion", display="Dion", groups=(), sub="s-1",
+    stale = auth.Operator(operator=True, username="dion", display="Dion", groups=(), sub="s-1",
                           auth_time=time.time() - 601)
     monkeypatch.setattr(console, "_operator", lambda headers: stale)
     status, doc = await post(console, body_of())
@@ -556,7 +556,7 @@ async def test_a_login_without_auth_time_is_named_in_the_log(console, monkeypatc
     answer 403 `login_stale`; the login's own log line says why, so nobody loops through the
     password prompt without a cause named."""
     async def no_auth_time(*_a: Any, **_k: Any) -> auth.Operator:
-        return auth.Operator(username="dion", display="Dion", groups=(), sub="s-1", auth_time=0.0)
+        return auth.Operator(operator=True, username="dion", display="Dion", groups=(), sub="s-1", auth_time=0.0)
     caplog.set_level(logging.WARNING, logger="console")
     monkeypatch.setattr(auth, "verify", no_auth_time)
     monkeypatch.setattr(auth, "exchange", lambda *a, **k: _tokens())
