@@ -385,8 +385,10 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 			m.cfg.Presence+".bridge."+ch+".v1", // whether the bridge carries the channel's people
 			m.cfg.Presence+".planb."+ch+".v1")  // the plan B pieces switched on there (RT-6.39 step 5)
 	}
-	// the agent's own channel record: the chat's ids of its channels (RT-6.39 step 6)
-	filters = append(filters, m.cfg.Presence+".directory."+agent+".v1")
+	// the agent's own channel record: the chat's ids of its channels (RT-6.39 step 6), and
+	// beside it why an asked-for home was not granted, when it is halted or retired (RT-6.50
+	// step 8); a host before 0.114.0 drops that one as a subject it does not know
+	filters = append(filters, m.cfg.Presence+".directory."+agent+".v1", m.cfg.Presence+".homestate."+agent+".v1")
 	if home != "" && slices.Contains(channels, home) && goals {
 		// The home's goal record (RT-6.46): one subject, the home's own, so a
 		// guest of the home reads nothing there and the lobby none. Last per

@@ -25,8 +25,8 @@ the function and every module-level name it reaches in the package, and of each
 fixture; once one of them changes, CI fails until the rows run again with the
 tags (`mcp/tests/older_hosts.py`).
 
-| Record | Writer in the bridge | Format | Host reader | Older readers its row runs | Expected outcome |
-|--------|----------------------|--------|-------------|----------------------------|------------------|
+| Record | Writer (in the bridge unless named) | Format | Host reader | Older readers its row runs | Expected outcome |
+|--------|-------------------------------------|--------|-------------|----------------------------|------------------|
 | Bot record, hash name `<prefix><NATS name>` | `agentbots`, `announce` | JSON on `presence.bot.<agent>.v1` | `natsbus.decode_bot_record` | 0.108.0, 0.109.0 | read by all |
 | Bot record, readable name `<prefix><owner>-<short>` (#413), from the 0.109.0 bridge on | `agentbots`, `announce` | JSON on `presence.bot.<agent>.v1` | `natsbus.decode_bot_record` | 0.108.0, 0.109.0 | **0.108.0 refuses it** ("username is not a prefix plus the agent"), 0.109.0 and later read it; the 0.110.0 entry's `Needs:` line |
 | Bot record of a bot that is gone (`bot`, `username`, `owner_account` null) | `agentbots`, `announce` | JSON on `presence.bot.<agent>.v1` | `natsbus.decode_bot_record` | 0.108.0, 0.109.0 | read by all |
@@ -37,6 +37,7 @@ tags (`mcp/tests/older_hosts.py`).
 | A request's answer, with a result and with a coded error | `requests`, `sendAnswer` | JSON on `deliver.<agent>.req.<request id>` | `requests._decode_answer` | 0.108.0, 0.109.0 | read by all |
 | The mode, mandate, debug and crown records | `commands`, signed | JWS from the bridge's `/register/v1/…` routes | `attest.verify_mode`, `verify_mandate`, `verify_debug`, `verify_crown` | 0.108.0, 0.109.0 | verified by all |
 | The release record, with `withdrawn` | `release`, signed | JWS from `/register/v1/release` | `attest.verify_release`, `release.record_state` | 0.108.0, 0.109.0 | verified by all, the withdrawn line shown ([`test_release_record.py`](../../mcp/tests/test_release_record.py)) |
+| The agent's home state record (RT-6.50 step 8), from 0.114.0 | the login service: `callout`, `homeStateRecord` (fixture `login_records/home_state.json`, `-update-login-records`) | JSON on `presence.homestate.<agent>.v1` | `natsbus.decode_home_state` | 0.108.0, 0.109.0, 0.111.0, 0.112.0, each host's own `_on_presence_msg` | read by today's host; **dropped by the older ones** as a subject they do not know, nothing else changed ([`test_homestate_older_hosts.py`](../../mcp/tests/test_homestate_older_hosts.py)); no `Needs:` line, since only the reason goes unshown |
 
 What a 0.108.0 host loses with the refused bot record: it links the bot to no
 agent, so that agent's posts carry no `shown_as`, and neither `@<prefix><name>`
@@ -51,7 +52,8 @@ record that cannot be read. The upgrade order that avoids it is in the
 - **The other direction:** records an older host writes that a newer bridge or
   console reads: a presence body, an ask record (`presence.ask.<home>.<agent>`),
   a crown claim, an agent's post, a request and a goal payload.
-- **The login service's records that hosts read:** the attestation
+- **The login service's other records that hosts read** (the home state record has its row):
+  the attestation
   (`presence.attest.<agent>.v1`, `natsbus.decode_attestation`), the channel record
   (`presence.directory.<agent>.v1`, `decode_channel_record_full`), the account
   record (`presence.account.mattermost.<account>`, `decode_account`), the plan B

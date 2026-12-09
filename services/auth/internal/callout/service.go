@@ -601,7 +601,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 				fmt.Errorf("%w: account index: %v", token.ErrDirectory, err)
 		}
 	}
-	channels, err := s.grant(ctx, id.Owner, id.Subject, hello)
+	channels, refused, err := s.grant(ctx, id.Owner, id.Subject, hello)
 	if err != nil {
 		return "", who, err
 	}
@@ -655,6 +655,9 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		if err := s.channelRecord(ctx, at, agent, channels, now.Unix(), uc.Expires); err != nil {
 			return "", who, fmt.Errorf("%w: channel record: %v", token.ErrDirectory, err)
 		}
+		// Beside it, after it: why an asked-for home was not granted, when it is
+		// halted or retired (RT-6.50 step 8).
+		s.homeStateRecord(ctx, at, agent, id.Subject, refused, now.Unix(), uc.Expires)
 		// The trust index an operator's credential reads (RT-6.43 step 3).
 		if ix := s.trustIndexHook(); ix != nil {
 			if err := s.indexTrust(ctx, ix, att, channels); err != nil {
@@ -689,8 +692,9 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 // lookup, the same rule as a home or a guest (a channel the directory does not
 // hold is no membership). A refused wish is logged with its reason and the
 // others are granted; a lookup that fails refuses the whole request, since a
-// partial credential would look whole.
-func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) ([]string, error) {
+// partial credential would look whole. refused are the well-formed channels
+// the lookup said no to, for the home state record (RT-6.50 step 8).
+func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) (granted, refused []string, err error) {
 	refuse := func(ch, why string) {
 		s.log.Info("auth callout", "event", "channel refused", "owner", owner,
 			"channel", fmt.Sprintf("%.64q", ch), "reason", why)
@@ -730,27 +734,26 @@ func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) ([]stri
 		}
 		ask = append(ask, ch)
 	}
-	var granted []string
 	if len(ask) > 0 {
 		var member map[string]bool
-		var err error
 		if ic, ok := s.channels.(IdentityChannels); ok {
 			member, err = ic.MembershipsFor(ctx, owner, sub, ask)
 		} else {
 			member, err = s.channels.Memberships(ctx, owner, ask)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%w: membership: %v", token.ErrDirectory, err)
+			return nil, nil, fmt.Errorf("%w: membership: %v", token.ErrDirectory, err)
 		}
 		for _, ch := range ask {
 			if member[ch] {
 				granted = append(granted, ch)
 			} else {
 				refuse(ch, "not a member")
+				refused = append(refused, ch)
 			}
 		}
 	}
-	return granted, nil
+	return granted, refused, nil
 }
 
 // hostKey checks that the host holds the user nkey it names: its signature
