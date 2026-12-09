@@ -75,6 +75,15 @@ type Config struct {
 	HomesRetiredTerm time.Duration
 	HomesPlanB       []int
 	HomesBridges     []string
+	// Rooms removes a halted or retired home's consumers at once (ADR-023
+	// point 5); nil: nothing is swept, the consumers end by their inactive
+	// threshold.
+	Rooms RoomSweeper
+}
+
+// RoomSweeper is the consumers manager's part in a halt or retirement.
+type RoomSweeper interface {
+	SweepChannel(ctx context.Context, channel string) error
 }
 
 const maxLimiters = 10000

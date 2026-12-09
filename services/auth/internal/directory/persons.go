@@ -49,6 +49,10 @@ func (p Persons) Visible(ctx context.Context, sub string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	opened, err = p.open(ctx, opened)
+	if err != nil {
+		return nil, err
+	}
 	out = append(out, opened...)
 	slices.Sort(out)
 	return slices.Compact(out), nil
@@ -69,7 +73,7 @@ func (p Persons) Readable(ctx context.Context, sub string) ([]string, error) {
 	}
 	var out []string
 	for _, c := range all {
-		if checkChannel(c.Name) == nil && (c.Public || slices.Contains(c.Members, sub)) {
+		if checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil && (c.Public || slices.Contains(c.Members, sub)) {
 			out = append(out, c.Name)
 		}
 	}
@@ -87,7 +91,32 @@ func (p Persons) Answerable(ctx context.Context, sub string) ([]string, error) {
 	if err := checkKey(sub); err != nil {
 		return nil, err
 	}
-	return p.trust(ctx, sub, p.Store.TrustHomes)
+	homes, err := p.trust(ctx, sub, p.Store.TrustHomes)
+	if err != nil {
+		return nil, err
+	}
+	return p.open(ctx, homes)
+}
+
+// open drops, from names the trust index gave, the channels that are halted
+// or retired (ADR-023 point 5, RT-6.50 step 8); a channel the directory has no
+// record of stays, as before the import. A read that fails is an error.
+func (p Persons) open(ctx context.Context, names []string) ([]string, error) {
+	var out []string
+	for _, name := range names {
+		if checkChannel(name) != nil {
+			out = append(out, name)
+			continue
+		}
+		c, _, ok, err := p.Store.Channel(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || (c.Halt == nil && c.Retired == nil) {
+			out = append(out, name)
+		}
+	}
+	return out, nil
 }
 
 // trust reads one view of the trust index for the anchor of `sub`; none

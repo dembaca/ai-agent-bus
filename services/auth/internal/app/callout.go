@@ -607,7 +607,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		}
 		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, NameBinding: binding, Log: log,
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
-			HomesPlanB: s.HomesPlanB, HomesBridges: s.HomesBridges}
+			HomesPlanB: s.HomesPlanB, HomesBridges: s.HomesBridges,
+			Rooms: mgr} // mgr is never nil here, so no typed nil in the interface
 		withPerson(&acfg, pv, s.Callout.Console.ClientID)
 		if s.StatsChannel != "" { // the STATS import (RT-6.45)
 			acfg.Stats = &admin.StatsImport{Channel: s.StatsChannel, Source: mm, Store: stats}
