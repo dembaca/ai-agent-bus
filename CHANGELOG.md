@@ -36,8 +36,11 @@ before 0.5.0 are described in the git history.
 - **An administrator halts, retires and offers a home over the API**
   (`/v1/admin/homes/<name>/…`, RT-6.50 step 7). An administrator's halt is lifted only by an
   administrator. Offering a home whose owner exists waits for the orphan check's Keycloak right
-  and answers 501 until then. So far a halt and a retirement change only the record: the
-  consumers, the credentials, the bridges and a mandate follow in this release.
+  and answers 501 until then.
+- **A halted or retired home is granted to no one** (ADR-023 point 5, RT-6.50 step 8). This takes
+  effect from the next credential, and covers members and public homes, a person's answer
+  right and the console's lists. Its consumers are deleted at once. The bridges' side, which
+  stops carrying and ends a mandate, comes with #318.
 
 ### Changed
 

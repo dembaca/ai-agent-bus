@@ -39,10 +39,10 @@ func (h *handler) adminHalt(w http.ResponseWriter, r *http.Request, id token.Ide
 	if !ok {
 		return
 	}
-	h.writeHome(w, r, id, r.PathValue("name"), "home halted by an administrator", map[string]any{"why": why}, adminStep(func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
+	h.writeHomeSweeping(w, r, id, r.PathValue("name"), "home halted by an administrator", map[string]any{"why": why}, adminStep(func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
 		c.Halt = &directory.Halt{By: id.Subject, Admin: true, At: h.cfg.Now(), Why: why} // replaces the owner's
 		return nil, nil
-	}))
+	}), true)
 }
 
 func (h *handler) adminLift(w http.ResponseWriter, r *http.Request, id token.Identity) {
@@ -56,11 +56,11 @@ func (h *handler) adminLift(w http.ResponseWriter, r *http.Request, id token.Ide
 }
 
 func (h *handler) adminRetire(w http.ResponseWriter, r *http.Request, id token.Identity) {
-	h.writeHome(w, r, id, r.PathValue("name"), "home retired by an administrator", nil, adminStep(func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
+	h.writeHomeSweeping(w, r, id, r.PathValue("name"), "home retired by an administrator", nil, adminStep(func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
 		c.Retired = &directory.Retired{By: id.Subject, Admin: true, At: h.cfg.Now()}
 		c.Offer = nil
 		return nil, nil
-	}))
+	}), true)
 }
 
 const noRealm = "the orphan check needs a Keycloak read right (not configured)"
