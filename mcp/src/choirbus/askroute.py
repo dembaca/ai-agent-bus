@@ -359,6 +359,9 @@ async def observe(client: ChatPort, post: Post, uid: str) -> bool:
 
 _fetched: dict[str, float] = {}  # home -> when this process last asked the registrar
 _noted: set[tuple[str, ...]] = set()  # refused or ignored records, logged once
+# home -> why the last read gave no record to go by: not read, refused, or set by someone who
+# is not a trusted human here; '' after a read that answered (a record, or none set) (#728)
+_unread: dict[str, str] = {}
 
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
@@ -376,23 +379,28 @@ async def refresh(client: ChatPort, uid: str, home: str, now: float | None = Non
     _fetched[home] = time.time() if now is None else now
     # Where this read goes (plan B gate 6), kept with what it gives: FROM=bridge.
     origin = "bridge" if release.records_configured() else ""
+    signer = release.records_signer()
     try:
         token = await client.ask_mode_record(home)
     except Exception as exc:  # noqa: BLE001 — the kept one holds
-        log.info("ask mode: %s's record not read: %s", release.records_signer(), exc)
+        log.info("ask mode: %s's record not read: %s", signer, exc)
+        _unread[home] = f"{signer}'s record not read: {type(exc).__name__}: {str(exc)[:120]}"
         return False
+    _unread[home] = ""
     if token is None:
         return False  # none set there: the kept one holds (`direct` is the reset)
     try:
         record, why = attest.verify_mode(token, attest.pinned(), channel_id=home)
         if record is None:
-            _note((home, why), "ask mode: %s's record for %s refused: %s", release.records_signer(), home,
-                  why)
+            _note((home, why), "ask mode: %s's record for %s refused: %s", signer, home, why)
+            _unread[home] = f"{signer}'s record refused: {why}"
             return False
         if record.set_by_id not in await client.trusted_humans():
             _note((home, record.set_by_id, str(record.set_at_ms)),
                   "ask mode %s by %s ignored: not a trusted human of this session", record.mode,
                   record.set_by)
+            _unread[home] = (f"{signer}'s record ({record.mode}) was set by {record.set_by}, "
+                             "not a trusted human of this session")
             return False
         old = stored(uid, home, source=REGISTRAR)
         if old is not None and int(old["AT"]) >= record.set_at_ms:
@@ -406,7 +414,8 @@ async def refresh(client: ChatPort, uid: str, home: str, now: float | None = Non
             await _confirm(client, uid, home)
         return True
     except Exception as exc:  # noqa: BLE001 — the kept one holds
-        log.info("ask mode: %s's record not kept: %s", release.records_signer(), exc)
+        log.info("ask mode: %s's record not kept: %s", signer, exc)
+        _unread[home] = f"{signer}'s record not kept: {type(exc).__name__}"
         return False
 
 
@@ -454,6 +463,17 @@ async def _mode(client: ChatPort, uid: str, *, reread: bool = False) -> tuple[st
     return (got["MODE"], got.get("POST") or ENV_SOURCE, "") if got else (env_mode(), ENV_SOURCE, "")
 
 
+def known(uid: str, home: str) -> bool:
+    """Whether this session knows the home's mode as the signed records say it (#728): always
+    without pinned keys; with them, when it keeps a signed record, or its last read answered
+    that none is set (`direct`, the reset). Not before the first read, nor after one that was
+    not read, was refused or was set by someone not trusted here: then its mode is only this
+    host's default, and as 👑 it writes no ask mode into the header (RT-6.6 step 7)."""
+    if not signed() or stored(uid, home, source=REGISTRAR) is not None:
+        return True
+    return home in _fetched and not _unread.get(home)
+
+
 async def mode(client: ChatPort, uid: str, *, reread: bool = False) -> tuple[str, str]:
     """The home's ask mode and its source: "registrar" (keys pinned, step 8),
     the switching post's id, or "env". Keys pinned: the registrar's record
@@ -471,14 +491,21 @@ async def info(client: ChatPort, uid: str) -> dict[str, object]:
     from CB_RECORDS_URL (plan B gate 6; `source` stays "registrar")."""
     found, source, who = await _mode(client, uid)
     kept = None
-    if source == REGISTRAR:
-        try:
-            kept = stored(uid, await client.work_channel_id(), source=REGISTRAR)
-        except Exception:  # noqa: BLE001 — no home now: no `from`
-            kept = None
+    home = ""
+    try:
+        home = await client.work_channel_id()
+    except Exception:  # noqa: BLE001 — no home now: no `from`, no `unread`
+        home = ""
+    if source == REGISTRAR and home:
+        kept = stored(uid, home, source=REGISTRAR)
     bridge = kept is not None and kept.get("FROM") == "bridge"
+    # #728: keys pinned and no signed record to go by: say why, and that the mode shown is only
+    # this host's default, which a 👑 does not write into the header.
+    why = _unread.get(home, "") if signed() and source != REGISTRAR and home else ""
     return {"mode": found, "source": source, **({"set_by": who} if who else {}),
-            "signed": source == REGISTRAR, **({"from": "bridge"} if bridge else {})}
+            "signed": source == REGISTRAR, **({"from": "bridge"} if bridge else {}),
+            **({"unread": why, "warning": "the signed ask mode record was not taken; this is the "
+                                          "host's default, not the home's mode"} if why else {})}
 
 
 async def _peer_holder(client: ChatPort, holder: str) -> bool:

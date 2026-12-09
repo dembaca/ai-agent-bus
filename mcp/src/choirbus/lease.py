@@ -2800,13 +2800,17 @@ def console_link(home: str) -> str:
     return served.console_link(origin, home)
 
 
-async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str:
+async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str | None:
     """bus_line for the home as this server knows it now: the kept ask mode
     and the mandate, from what askroute and mandate read anyway (RT-6.25 step
     8, RT-6.26 step 1); an expired mandate is none. Over the bridge (piece 9) the
-    custom mark and no link: the bridge sets both from its own settings."""
+    custom mark and no link: the bridge sets both from its own settings. None while
+    the keys are pinned and this server has no signed ask mode to go by (#728): its
+    own default would overwrite the home's mode in the header."""
     from . import askroute, mandate  # both import this module
     found, _ = await askroute.mode(client, uid)
+    if not askroute.known(uid, await client.work_channel_id()):
+        return None
     m, _ = await mandate.current(client, now)
     facts = (found == askroute.COORDINATOR, (m.home, m.until_ms) if m else None)
     if _over_bridge(client):
@@ -2880,6 +2884,8 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
     global _header_logged
     try:
         line = line if line is not None else await _bus_line(client, uid, now)
+        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
+            return
         if _over_bridge(client):
             # Plan B piece 9: the bridge writes the line with this agent's bridge bot, only
             # while the claims say it holds the crown, and keeps the rest of the header; no
@@ -2927,6 +2933,8 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     try:
         cid = await client.work_channel_id()
         line = await _bus_line(client, uid, now)
+        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
+            return None
         at = time.time() if now is None else now
         resend = cid in _bridge_took and at - _bridge_took[cid] >= BRIDGE_RESEND_SEC
         if _header_line.get(cid) != line or resend:
