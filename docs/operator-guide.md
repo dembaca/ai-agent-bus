@@ -322,7 +322,7 @@ What it does, every setting and its NATS rights:
    last 10 minutes (RT-6.42 step 1), so posts made in Mattermost in the last minutes of
    a halt reach the agents then. A new home's Mattermost channel is made by the bridge
    with the admin token (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`): a private channel of the
-   home's name, its people added. If a channel of that name already exists that the bridge did not make, the
+   binding's name (the home's own unless an administrator bound another), its people added. If a channel of that name already exists that the bridge did not make, the
    home waits and the bridge's log names it once: set its id with `authd dir chat-id`
    if it is the home's, or rename it.
 

@@ -573,7 +573,7 @@ func pinnedSet(lookup func(context.Context, string) (string, error), recs ...Rec
 func TestKeeperPinnedHaltWaitsForAFailedLookup(t *testing.T) {
 	f := newFakes()
 	const found = "foundbyname0123456789abcde"
-	var failing bool
+	failing := true // the channel found by name is kept once found, so it fails from the start
 	set := pinnedSet(func(context.Context, string) (string, error) {
 		if failing {
 			return "", errors.New("mm unreachable")
@@ -584,14 +584,13 @@ func TestKeeperPinnedHaltWaitsForAFailedLookup(t *testing.T) {
 	k := f.keeper(set, &buf)
 	ctx := context.Background()
 	k.Once(ctx)
-	if f.notes["pinned"].State != Active {
-		t.Fatalf("note %+v", f.notes["pinned"])
+	if _, ok := f.notes["pinned"]; ok {
+		t.Fatalf("noted while its channel is unknown: %+v", f.notes["pinned"])
 	}
-	failing = true
 	set.Observe(Record{V: 1, Channel: "pinned", State: Halted, By: "owner", At: 7,
 		Bindings: map[string]string{Product: "pinned"}, ChatIDs: map[string]string{}})
 	k.Once(ctx)
-	if len(f.lines) != 0 || len(f.ended) != 0 || f.notes["pinned"].State != Active {
+	if len(f.lines) != 0 || len(f.ended) != 0 || f.notes["pinned"].State != "" {
 		t.Fatalf("lines %v ended %v note %+v", f.lines, f.ended, f.notes["pinned"])
 	}
 	if !strings.Contains(buf.String(), "mm unreachable") {
@@ -867,5 +866,32 @@ func TestKeeperLogsTheSameTroubleAgainOnceItWasCleared(t *testing.T) {
 	k.Once(ctx)
 	if n := strings.Count(buf.String(), "login down"); n != 2 {
 		t.Fatalf("logged %d times: %s", n, buf.String())
+	}
+}
+
+func TestKeeperChecksTheDirectorysIDBeforeActingOnIt(t *testing.T) {
+	f := newFakes()
+	const mistyped = "mistyped01234567890abcdefg"
+	set := Directory(func(context.Context, string) (string, error) { return "therealone0123456789abcdef", nil })
+	set.Begin()
+	set.Observe(bound("web-app", Halted, mistyped))
+	set.Commit()
+	var buf bytes.Buffer
+	k := f.keeper(set, &buf)
+	k.Once(context.Background())
+	if len(f.lines)+len(f.ended)+len(f.added) != 0 {
+		t.Fatalf("acted on an id that is not the team's channel: lines %v ended %v added %v", f.lines, f.ended, f.added)
+	}
+	if !strings.Contains(buf.String(), "is not the team's channel") {
+		t.Fatalf("no warning: %s", buf.String())
+	}
+}
+
+func TestKeeperLeavesAReservedNameAlone(t *testing.T) {
+	f := newFakes()
+	k := f.keeper(caught(bound("presence", Active, "")), nil)
+	k.Once(context.Background())
+	if len(f.created)+len(f.reported)+len(f.notes) != 0 {
+		t.Fatalf("looked after a home named presence: created %v reported %v", f.created, f.reported)
 	}
 }

@@ -205,12 +205,9 @@ func (k *Keeper) one(ctx context.Context, home string, rec Record) error {
 	if err != nil {
 		return fmt.Errorf("the note cannot be read: %w", err)
 	}
-	if !had && !rec.Bound() {
-		return nil // a home that lives on NATS alone, never the bridge's
-	}
-	state := rec.State
-	if state == Active && !rec.Bound() {
-		state = unbound
+	state, skip := stateOf(rec, note, had)
+	if skip {
+		return nil
 	}
 	cid, err := k.channel(ctx, home, note)
 	if err != nil {
@@ -242,6 +239,20 @@ func (k *Keeper) again(ctx context.Context, home string, rec Record, note Note, 
 		}
 	}
 	return k.pending(ctx, home, rec, &note, cid)
+}
+
+// stateOf is the keeper's state of a record, and whether there is nothing to
+// do: a home that lives on NATS alone, never the bridge's, or a retired one
+// whose channel is archived already (found by name no more).
+func stateOf(rec Record, note Note, had bool) (state string, skip bool) {
+	if !had && !rec.Bound() {
+		return "", true
+	}
+	state = rec.State
+	if state == Active && !rec.Bound() {
+		state = unbound
+	}
+	return state, state == Retired && note.State == Retired && note.Archived
 }
 
 // channel is the home's Mattermost channel: the directory's, the one found by
@@ -491,7 +502,7 @@ func plain(why string) string {
 
 func haltLine(rec Record) string {
 	text := "This home is halted by " + byWhom(rec.By)
-	if rec.Why != "" {
+	if strings.TrimSpace(rec.Why) != "" {
 		text += ": " + plain(rec.Why)
 	}
 	return text + ". Nothing is carried between NATS and Mattermost until the halt is lifted."
