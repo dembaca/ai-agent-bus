@@ -6,7 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -500,5 +503,123 @@ func TestADR020HomeOwnerCannotChangeAnythingOutsideTheRoom(t *testing.T) {
 	}
 	if b := e.home(t, "bobs"); b.Owner != "sub-bob" || len(b.Members) != 1 || b.Halt != nil || b.Retired != nil {
 		t.Fatalf("bob's channel changed: %+v", b)
+	}
+}
+
+// halted puts a halt and an offer on the record, as the store holds them.
+func (e *homesEnv) halted(t *testing.T, name, to string) {
+	t.Helper()
+	c := e.home(t, name)
+	c.Halt = &directory.Halt{By: "sub-alice", Admin: true, At: time.Now(), Why: "why"}
+	c.Offer = &directory.Offer{To: to, By: "sub-carol", At: time.Now()}
+	if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *homesEnv) wantKept(t *testing.T, step, name string) {
+	t.Helper()
+	c := e.home(t, name)
+	if c.Halt == nil || !c.Halt.Admin || c.Halt.Why != "why" || c.Offer == nil || c.Offer.To != "sub-dave" {
+		t.Fatalf("%s lost the halt or the offer: %+v", step, c)
+	}
+}
+
+func TestHomeHaltAndOfferSurviveOtherWrites(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.halted(t, "mine", "sub-dave")
+	etag := func() string {
+		_, _, h := e.do(t, "GET", "/v1/directory/channels/mine", e.admin, "")
+		return h.Get("ETag")
+	}
+	code, out, _ := e.do(t, "PUT", "/v1/directory/channels/mine", e.admin, `{"owner":"sub-carol","public":true}`, "If-Match", etag())
+	want(t, "admin PUT", code, 200, out)
+	e.wantKept(t, "the admin PUT", "mine")
+	code, out, _ = e.do(t, "PATCH", "/v1/directory/channels/mine/members", e.carol, `{"add":["sub-bob"]}`, "If-Match", etag())
+	want(t, "members PATCH", code, 200, out)
+	e.wantKept(t, "the members PATCH", "mine")
+	e.send(t, "PUT", "/v1/homes/mine/bridges", e.carol, `{"bridges":[]}`, 200)
+	e.wantKept(t, "the bridges", "mine")
+}
+
+func TestHomeAcceptWithMakingSwitchedOff(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 0, HomesRetiredTerm: time.Hour})
+	if _, err := e.store.PutChannel(ctx(t), directory.Channel{Name: "given", Owner: "sub-carol", Members: []string{"sub-carol"},
+		Offer: &directory.Offer{To: "sub-bob", By: "sub-carol", At: time.Now()}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.send(t, "POST", "/v1/homes/given/accept", e.bob, "", 200)
+	if c := e.home(t, "given"); c.Owner != "sub-bob" || c.Offer != nil {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestAnAdministratorsOfferOnARetiredHomeIsRefused(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "POST", "/v1/homes/mine/retire", e.carol, "", 200)
+	out := e.send(t, "POST", "/v1/admin/homes/mine/offer", e.admin, `{"to":"dave"}`, 409)
+	if !strings.Contains(out, "retired") {
+		t.Fatal(out)
+	}
+}
+
+func TestAnAdminPutOnARetiredHomeIsRefused(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "POST", "/v1/homes/mine/retire", e.carol, "", 200)
+	_, _, h := e.do(t, "GET", "/v1/directory/channels/mine", e.admin, "")
+	code, out, _ := e.do(t, "PUT", "/v1/directory/channels/mine", e.admin, `{"owner":"sub-carol","public":true}`, "If-Match", h.Get("ETag"))
+	want(t, "PUT over a retired home", code, 409, out)
+	if !strings.Contains(out, "retired") || e.home(t, "mine").Public {
+		t.Fatal(out)
+	}
+}
+
+func TestHandoverToAPendingClaimIsRefused(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	if err := e.store.AddPending(ctx(t), "eve", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"eve"}`, 409)
+	if e.home(t, "mine").Offer != nil {
+		t.Fatal("offer written")
+	}
+}
+
+func TestHomeConsoleTokenPatchesMembersAsOwner(t *testing.T) {
+	e := setupHomes(t, Config{})
+	tok := e.console("carol", false)
+	e.send(t, "POST", "/v1/homes", tok, `{"name":"mine"}`, 201)
+	_, _, h := e.do(t, "GET", "/v1/directory/channels/mine", tok, "")
+	code, out, _ := e.do(t, "PATCH", "/v1/directory/channels/mine/members", tok, `{"add":["sub-bob"]}`, "If-Match", h.Get("ETag"))
+	want(t, "console PATCH", code, 200, out)
+	if !slices.Contains(e.home(t, "mine").Members, "sub-bob") {
+		t.Fatal("bob not added")
+	}
+}
+
+func TestDecodeWhyTakesAnEmptyBodyOfUnknownLengthAsNoReason(t *testing.T) {
+	h := &handler{cfg: Config{BodyMax: 1 << 10}}
+	for _, body := range []string{"", "  \n"} {
+		r := httptest.NewRequest("POST", "/", io.NopCloser(strings.NewReader(body)))
+		r.ContentLength = -1
+		w := httptest.NewRecorder()
+		if why, ok := h.decodeWhy(w, r); !ok || why != "" {
+			t.Fatalf("%q: %q %v %d", body, why, ok, w.Code)
+		}
+	}
+	r := httptest.NewRequest("POST", "/", io.NopCloser(strings.NewReader(`{"why":"x"}`)))
+	r.ContentLength = -1
+	if why, ok := h.decodeWhy(httptest.NewRecorder(), r); !ok || why != "x" {
+		t.Fatalf("%q %v", why, ok)
+	}
+	r = httptest.NewRequest("POST", "/", io.NopCloser(strings.NewReader(`{"nope":1}`)))
+	r.ContentLength = -1
+	w := httptest.NewRecorder()
+	if _, ok := h.decodeWhy(w, r); ok || w.Code != http.StatusBadRequest {
+		t.Fatalf("%v %d", ok, w.Code)
 	}
 }

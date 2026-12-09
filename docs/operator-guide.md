@@ -479,7 +479,7 @@ administrators' group to let them keep members. Point it at the admin listener w
 
    | Setting | Default | What it is |
    |---|---|---|
-   | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off |
+   | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off, accepting an offer stays |
    | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner |
    | `CB_AUTH_HOMES_PLANB` | none | the plan B pieces a new home starts with: give the same list as step 2, or a person's home needs a bot |
    | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
@@ -491,7 +491,8 @@ administrators' group to let them keep members. Point it at the admin listener w
    they accept it:
 
    ```bash
-   authd dir offer payments-dev alice     # alice accepts it in the console
+   authd dir offer payments-dev alice     # an administrator
+   authd dir accept payments-dev          # alice, logged in as herself, or in the console
    ```
 
 4. **Password accounts.** A person whose Mattermost account logs in with a password
@@ -543,8 +544,8 @@ The settings it serves to a person's host and the version pin are in chapter 10
    also finds it with `authd dir account show <name>` once they have logged in). Where
    `authd dir show <channel>` names no owner (the import sets one only when the
    channel's creator is still a member with an OpenID login), a directory
-   administrator offers it to a person, who accepts it in the console (chapter 7,
-   step 3):
+   administrator offers it to a person, who accepts it in the console or with
+   `authd dir accept <channel>` (chapter 7, step 3):
 
    ```bash
    authd dir offer payments-dev carol              # an administrator, once

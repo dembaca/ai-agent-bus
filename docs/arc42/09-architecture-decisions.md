@@ -9726,7 +9726,9 @@ the host is Design 4b's.
 **Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 4a of the goal *no-remote-control*
 (ADR-020, its consequences), in the order the owner confirmed (bus ask
 n1:ai-agent-bus-dev:12105). Built for 0.114.0 so far: the login service's
-routes of points 2, 3 and 5 and `putChannel` narrowed (RT-6.50); the effects
+routes of points 2, 3 and 5 and `putChannel` narrowed (RT-6.50); the receiver
+accepts under their own login, in the console or with `authd dir accept`, a
+step of their own on either path; the effects
 of a halt and a retirement, the orphan check's Keycloak right and the bridges'
 side follow. It starts from ADR-020 point 4,
 which allows administering rooms only under two conditions, from the input

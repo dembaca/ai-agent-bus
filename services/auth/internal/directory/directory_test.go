@@ -1324,3 +1324,28 @@ func TestAChannelsChatIdsAreChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A retired home takes no writes: the redeem of a confirmed claim skips it
+// (RT-6.50).
+func TestARetiredHomeTakesNoMemberFromAClaim(t *testing.T) {
+	s, _ := open(t)
+	if _, err := s.PutChannel(ctx(t), Channel{Name: "gone", Owner: "sub-o", Members: []string{"sub-o"},
+		Retired: &Retired{By: "sub-o", At: time.Now()}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutChannel(ctx(t), Channel{Name: "live", Owner: "sub-o", Members: []string{"sub-o"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.addMember(ctx(t), "gone", "sub-new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.addMember(ctx(t), "live", "sub-new"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _, _ := s.Channel(ctx(t), "gone"); len(c.Members) != 1 {
+		t.Fatalf("a retired home took a member: %+v", c)
+	}
+	if c, _, _, _ := s.Channel(ctx(t), "live"); len(c.Members) != 2 {
+		t.Fatalf("a live home did not: %+v", c)
+	}
+}

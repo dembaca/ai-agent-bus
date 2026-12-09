@@ -49,6 +49,8 @@ commands:
                                       a new one, one without an owner, or one
                                       whose owner Keycloak no longer knows; they
                                       accept it in the console (ADR-023)
+  accept <channel>                    take over a home offered to you (as yourself; RT-6.50 step 6)
+  decline <channel>                   turn down a home offered to you
   public <channel> on|off             make a channel public or private
   planb <channel> <n,...|->           switch plan B pieces 1 to 15 on, the others off ("-": all off)
   members add <channel> <name>... [--sub <sub>...]
@@ -252,7 +254,7 @@ func (c *cli) check(pos []string) error {
 	switch pos[0] {
 	case "ls", "import", "stats-import", "pending":
 		return need(0, true)
-	case "show", "confirm", "drop", "create":
+	case "show", "confirm", "drop", "create", "accept", "decline":
 		return need(1, true)
 	case "offer":
 		return checkOffer(pos, need)
@@ -291,6 +293,23 @@ func checkOffer(pos []string, need func(int, bool) error) error {
 		return usageError("offer wants a chat username (a-z, 0-9, . _ -)")
 	}
 	return nil
+}
+
+// homeCall is offer (an administrator's), or accept and decline (a person's own
+// step over a home offered to them); each answers with the channel.
+func (c *cli) homeCall(pos []string) error {
+	method, path, body := "POST", "/v1/homes/"+esc(pos[1])+"/accept", any(nil)
+	switch pos[0] {
+	case "offer":
+		path, body = "/v1/admin/homes/"+esc(pos[1])+"/offer", map[string]string{"to": pos[2]}
+	case "decline":
+		method, path = "DELETE", "/v1/homes/"+esc(pos[1])+"/offer"
+	}
+	r, err := c.call(method, path, nil, body)
+	if err != nil {
+		return err
+	}
+	return c.printChannel(r)
 }
 
 // accountNameRE is a bus username, as the API wants it.
@@ -775,12 +794,8 @@ func (c *cli) command(pos []string) error {
 			return err
 		}
 		return c.printChannel(r)
-	case "offer":
-		r, err := c.call("POST", "/v1/admin/homes/"+esc(pos[1])+"/offer", nil, map[string]string{"to": pos[2]})
-		if err != nil {
-			return err
-		}
-		return c.printChannel(r)
+	case "offer", "accept", "decline":
+		return c.homeCall(pos)
 	case "public", "chat-id":
 		path := "/v1/directory/channels/" + esc(pos[1])
 		cur, ch, err := c.read(path)

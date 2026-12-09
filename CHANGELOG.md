@@ -11,20 +11,23 @@ before 0.5.0 are described in the git history.
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
   create that names someone else as owner: no one becomes a home's owner without their own step.
   An administrator offers a home that has no owner, or a new one, with `authd dir offer <home>
-  <name>`, and the person accepts it in the console; the operator guide's chapter 7 says how.
+  <name>`. The person accepts it with `authd dir accept <home>`, or in the console once its page
+  comes. The operator guide's chapter 7 says how.
 
 ### Added
 
 - **A person makes their own homes** (ADR-023 points 2 and 3, RT-6.50). After the import, any
   person may make a home over the login service's admin API with their own token, from the
-  console or the command line. They are its owner from the token, never from the request. The
+  console once its page comes. On the command line a person accepts or declines a home offered
+  to them (`authd dir accept`, `decline`). They are its owner from the token, never from the request. The
   owner can:
   - bind it to a bridge the service offers;
   - halt it and lift their own halt;
   - retire it, which keeps its name for good;
   - hand it over; the receiver accepts.
 
-  A person holds at most `CB_AUTH_HOMES_PER_PERSON` homes (default 3, `0` off), counting a home
+  A person holds at most `CB_AUTH_HOMES_PER_PERSON` homes (default 3; `0` turns making them off,
+  not accepting an offer), counting a home
   retired within `CB_AUTH_HOMES_RETIRED_TERM` (default 720h). A new home starts with the plan B
   pieces of `CB_AUTH_HOMES_PLANB` and may be bound to the products in `CB_AUTH_HOMES_BRIDGES`.
 - **The admin API takes the console's token on a person's routes** (RT-6.40 step 2). Its groups

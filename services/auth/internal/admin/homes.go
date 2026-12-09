@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"unicode/utf8"
@@ -302,8 +304,19 @@ type whyBody struct {
 // decodeWhy reads an optional body {"why": ...}; an empty body is no reason.
 func (h *handler) decodeWhy(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var b whyBody
-	if r.ContentLength != 0 && !h.decode(w, r, &b) {
-		return "", false
+	if r.ContentLength != 0 {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, h.cfg.BodyMax))
+		if err != nil {
+			fail(w, http.StatusRequestEntityTooLarge, "body too large")
+			return "", false
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
+			if !h.decode(w, r, &b) {
+				return "", false
+			}
+		}
 	}
 	if utf8.RuneCountInString(b.Why) > maxWhy {
 		fail(w, http.StatusBadRequest, "why: at most 200 characters")
@@ -404,8 +417,10 @@ func (h *handler) acceptHome(w http.ResponseWriter, r *http.Request, id token.Id
 	h.homesMu.Lock()
 	defer h.homesMu.Unlock()
 	h.writeHome(w, r, id, r.PathValue("name"), "home accepted", nil, h.receiverStep(id, func(ctx context.Context, c *directory.Channel, _ bool) (*deny, error) {
-		if d, err := h.underLimit(ctx, id.Subject); d != nil || err != nil {
-			return d, err
+		if h.cfg.HomesPerPerson != 0 { // 0 turns making homes off, not taking one over
+			if d, err := h.underLimit(ctx, id.Subject); d != nil || err != nil {
+				return d, err
+			}
 		}
 		c.Owner, c.Offer = id.Subject, nil
 		if !slices.Contains(c.Members, id.Subject) {

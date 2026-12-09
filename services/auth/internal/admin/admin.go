@@ -441,6 +441,9 @@ func (h *handler) overCurrent(w http.ResponseWriter, r *http.Request, b putBody,
 	case have != want:
 		fail(w, http.StatusConflict, "stale revision; read again")
 		return 0, false
+	case cur.Retired != nil:
+		fail(w, http.StatusConflict, "retired")
+		return 0, false
 	case b.Owner != cur.Owner:
 		fail(w, http.StatusConflict, "the owner changes only by a handover or the orphan offer")
 		return 0, false

@@ -612,7 +612,8 @@ process's memory: never on disk, never printed, never in the environment.
 |---|---|
 | `ls`, `show <channel>` | the channels one may see, one channel with its revision |
 | `create <channel> [--owner <sub>] [--public]` | a new channel (admins); `--owner` only one's own `sub`: a home for another person is an offer |
-| `offer <channel> <name>` | offer a home to a person by chat username (admins): a new one, one without an owner, or one whose owner Keycloak no longer knows; they accept it in the console (RT-6.50 step 7). The owner of a home whose owner exists changes only by that owner's handover |
+| `offer <channel> <name>` | offer a home to a person by chat username (admins): a new one, one without an owner, or one whose owner Keycloak no longer knows; they accept it in the console or with `accept` (RT-6.50 step 7). The owner of a home whose owner exists changes only by that owner's handover |
+| `accept <channel>`, `decline <channel>` | take over or turn down a home offered to you, as yourself (any person, RT-6.50 step 6) |
 | `public <channel> on` or `off` | visibility (admins), over the revision just read |
 | `planb <channel> <n,…>` or `-` | the plan B pieces switched on in the channel, 1 to 15, the others off, `-` all off (admins, RT-6.39 step 5), over the revision just read; `show` names them |
 | `members add` or `rm <channel> <name>… [--sub <sub>…]` | members (the channel's owner), over the revision just read: by chat username, which the service resolves (all or nothing, each name printed with its `sub`), and after `--sub` by Keycloak id (RT-6.40 step 5) |

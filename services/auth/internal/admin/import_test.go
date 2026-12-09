@@ -799,3 +799,19 @@ func TestTheUnionFillsInAMissingChatIdAndKeepsOne(t *testing.T) {
 		t.Fatalf("an id that is none was written: %+v", got)
 	}
 }
+
+// A retired home takes no writes: the union adds nothing to it (RT-6.50).
+func TestTheUnionAddsNothingToARetiredHome(t *testing.T) {
+	store := newStore(t)
+	if _, err := store.PutChannel(ctx(t), directory.Channel{Name: "gone", Members: []string{"sub-a"},
+		Retired: &directory.Retired{By: "sub-a", At: time.Now()}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	cur, rev, _, _ := store.Channel(ctx(t), "gone")
+	if n, err := unionMembers(ctx(t), store, cur, rev, []string{"sub-a", "sub-b"}, "abcdefghijklmnopqrstuvwxyz"); err != nil || n != 0 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if got, _, _, _ := store.Channel(ctx(t), "gone"); len(got.Members) != 1 || len(got.ChatIDs) != 0 {
+		t.Fatalf("a retired home was written: %+v", got)
+	}
+}

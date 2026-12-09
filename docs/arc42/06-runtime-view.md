@@ -2584,7 +2584,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
 1. **Who** (`admin.auth`, `admin.verify`). The routes under `/v1/homes` take either client's token (RT-6.40 step 2): the bus's client (`authd dir`) or the console's, checked as on the console's path, its groups dropped. The routes under `/v1/admin/homes` take only the bus's client and the directory administrators' group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); a console token gets 403 there. The owner of anything made is the token's `sub`, never a field of a body (an unknown field is 400).
 2. **Make a home** (`POST /v1/homes`, `{"name", "bridges"}`, `admin.createHome`). The name follows the channel rule of the directory (RT-6.39 step 1). The record: owner and only member the caller, `public` false, the plan B pieces of `CB_AUTH_HOMES_PLANB` (none by default; the person does not choose them), no `chat_ids`, and for each bridge named a binding of the home's name; only the products in `CB_AUTH_HOMES_BRIDGES` may be named (none by default, so a home lives on NATS). Before the import (RT-6.40 step 6) no home is made, since membership is still Mattermost's.
-3. **The limit.** A person holds at most `CB_AUTH_HOMES_PER_PERSON` homes (default 3; `0` turns making homes off): those they own, and those they retired within `CB_AUTH_HOMES_RETIRED_TERM` (default 720h), so making and retiring in a loop neither squats names nor grows the directory. An offer counts once accepted. Counting and writing go together under one lock of the service, and every write is made over the revision read (RT-6.39 step 1); a lost race is read again, at most three times.
+3. **The limit.** A person holds at most `CB_AUTH_HOMES_PER_PERSON` homes (default 3; `0` turns making homes off): those they own, and those they retired within `CB_AUTH_HOMES_RETIRED_TERM` (default 720h), so making and retiring in a loop neither squats names nor grows the directory. An offer counts once accepted; with `0` accepting one is not limited, since only making is off. Counting and writing go together under one lock of the service's process (a second replica of the login service would need a lock of its own), and every write is made over the revision read (RT-6.39 step 1); a lost race is read again, at most three times.
 4. **Read** (`GET /v1/homes`): `{"owned": […], "offered": […]}`, the homes the caller owns and those offered to them. The receiver of an offer reads that home's record through RT-6.40 step 3 as well.
 5. **The owner's acts**, each refused with 403 to anyone else who sees the home and with 404 to whoever does not (as RT-6.40 step 3 hides a private channel):
    - `PUT /v1/homes/<name>/bridges` `{"bridges"}`: binds or drops the offered products; a dropped product loses its binding and its chat id, a product the service does not offer (an administrator's binding) stays.
@@ -2592,12 +2592,12 @@ The rule that an operator reads the guest channels of agents that trust them onl
    - `POST /v1/homes/<name>/retire`: the record gets `retired: {by, admin, at}` and keeps its name for good (step 2's 409); an open offer goes.
    - `POST /v1/homes/<name>/handover` `{"to": "<chat username>"}`: the name is resolved as a members change resolves `add_names` (RT-6.40 step 5); the record gets `offer: {to, by, at}`, the receiver's `sub`. `DELETE …/handover` withdraws it.
    - Members as RT-6.40 step 5.
-6. **The receiver** accepts (`POST /v1/homes/<name>/accept`): within their own limit (step 3) they become the owner and a member; the old owner stays a member, and the members are as they were. `DELETE /v1/homes/<name>/offer` declines. Until then nothing changes.
+6. **The receiver** accepts (`POST /v1/homes/<name>/accept`, in the console or with `authd dir accept <name>`, logged in as themselves on either path): within their own limit (step 3) they become the owner and a member; the old owner stays a member, and the members are as they were. `DELETE /v1/homes/<name>/offer` declines (`authd dir decline <name>`). Until then nothing changes.
 7. **An administrator** (`authd dir`, `/v1/admin/homes/<name>/…`):
    - `POST …/halt` and `DELETE …/halt`: a halt marked `admin`, which replaces an owner's halt and which only an administrator lifts.
    - `POST …/retire`, as the owner's, marked `admin`.
    - `POST …/offer` `{"to"}` (`authd dir offer <home> <name>`): only for a home that does not exist yet (made with no owner and no members, step 2's plan B pieces and the offer), one without an owner (the import leaves some), or one whose owner the realm no longer knows. That last one is asked of Keycloak at that moment: the service's own lookup must succeed and the owner's must answer "no such user"; an error, a refusal or a disabled user never counts as gone. `GET /v1/admin/homes/orphaned` lists them. Both need a read right on the realm's users, configured with the command line's halt and retire in a later step; until then they answer 501 for a home with an owner.
-8. **What a halt and a retirement do** today is only the record: the consumers, the credentials, the bridges and a mandate follow them in later steps of the same build (ADR-023 points 4 to 6).
+8. **What a halt and a retirement do** today is only the record, and a retired one takes no more writes: no member is added by a confirmed claim (RT-6.40 step 7) or an import run again, and an administrator's update answers 409. Beyond that the consumers, the credentials, the bridges and a mandate follow them in later steps of the same build (ADR-023 points 4 to 6).
 9. **The log.** Every act is logged as RT-6.40 step 8 logs a change: the event (`home created`, `home halted`, `home halted by an administrator`, …), who, the home and what changed.
 
 ### Error Handling
@@ -2614,7 +2614,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 5 | Not the owner; a home one does not see | 403; 404 as for a missing channel |
 | 5 | Halting a halted home; lifting or withdrawing what is not there | 409 |
 | 5 | The owner lifts an administrator's halt | 403 |
-| 5, 6, 7 | Any write to a retired home | 409 `retired` |
+| 5, 6, 7 | Any write to a retired home, an administrator's update (RT-6.40 step 4) included | 409 `retired` |
 | 5 | `to` holds no account, or is the owner | 404 `no such person`; 400 |
 | 5 | `to` is moving between identities or an unconfirmed claim | 409 with the reason |
 | 6 | Accepting a home not offered to oneself | 403, or 404 when one does not see it |

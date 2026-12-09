@@ -73,7 +73,11 @@ func (h *handler) orphaned(ctx context.Context, c directory.Channel) bool {
 		return false
 	}
 	exists, err := h.cfg.Realm.Exists(ctx, c.Owner)
-	return err == nil && !exists
+	if err != nil {
+		h.cfg.Log.Warn("orphan check: owner lookup failed", "channel", c.Name, "reason", err.Error())
+		return false
+	}
+	return !exists
 }
 
 func (h *handler) listOrphaned(w http.ResponseWriter, r *http.Request, _ token.Identity) {
