@@ -38,6 +38,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
+| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; nothing built | manage-page |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -11704,3 +11705,502 @@ No code is designed here; the build tasks are named.
   - a new review whenever the base moves or 7 days pass.
 - **Nothing changes until an owner asks for it.** Without `requires` and
   `review-host` records, reviews stay posts and rules stay ADR-025's.
+
+---
+
+## ADR-028: Joining with one URL: the console's address in a join URL, its settings' fingerprint in DNS
+
+**Status:** Proposed 2026-12-09; the goal *manage-page*. Nothing built. It
+writes down the owner's decisions of 2026-12-09 on the bus (the thread
+e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
+08:02) and the twelve findings of the independent review the coordinator
+accepted the same day; this record does not reopen them. It changes how a
+host finds the console whose served settings it follows (the console serves
+a person's settings, RT-6.48), removes the single host name (a host's
+addresses from one name, RT-6.49), and uses a person's own homes (ADR-023)
+and trusted people by invitation (ADR-024). No code is designed here; the
+build tasks are named.
+
+**Context:**
+
+- **Today a person needs two values from the operator.** The console's served
+  settings (RT-6.48) take most values off a person's hands, but the host still
+  needs the console's address (`CB_SETTINGS_URL`) and the settings'
+  fingerprint (`CB_SETTINGS_FINGERPRINT`): 64 hex characters, a SHA-256 over
+  the six values a host trusts from then on (the login's issuer and client, the
+  NATS address, the records address, the chat's address and the bridge's
+  record keys). The operator computes it with `console-settings-fingerprint`
+  from a checkout, compares the six with the services themselves and hands
+  both out by another way than the console (the operator guide's section
+  "Served settings and the fingerprint hand-out"). The console never shows
+  the fingerprint, by any route (RT-6.48 step 2). At a rotation every person
+  sets two fingerprints, comma-separated, then the new one alone; a host whose
+  person misses it stays off the bus.
+- **The single host name (RT-6.49)** shortened the addresses (`CB_HOST`), but
+  it derives the NATS address outside the fingerprint, and the console is
+  still fetched only with a fingerprint set by hand. No agent uses it (the
+  owner, 2026-12-09).
+- **The fingerprint is what keeps a console breach local.** The console is the
+  most exposed service: a web application on the internet with a public route
+  that needs no login (RT-6.48 step 3). Whoever changes what it serves would,
+  without the fingerprint, hand every host a new record key
+  (`CB_RECORD_SIGNERS`, which decides whose records a host believes) and a new
+  login issuer. The hand-out's own way to the person is the part the
+  fingerprint does not cover (the console's address and the hand-out as the
+  anchor of a host's settings, RISK-41).
+- **A forwarded login code is refused today.** After every approval the host
+  reads the token's `preferred_username` and compares it, ignoring case, with
+  the responsible human (`CB_RESPONSIBLE_HUMAN`); another person's approval is
+  refused and its refresh token revoked (the host's login to Keycloak,
+  RT-6.34 step 5). Without a responsible human no login is asked for at all
+  (the trusted humans and the responsible human, RT-6.8 step 1). The join must
+  keep that guard.
+- **A person's own homes need a way in.** A home's owner creates a home in the
+  console (ADR-023); adding agents to it should be one URL to give a host, not
+  an operator's hand-out per person.
+- **Two paths an attacker would use.** An agent reads untrusted posts, so a
+  setting it can write can be redirected by one injected post. And a device
+  flow's code passed on to someone else is that flow's classic phishing path;
+  the open issues on the login command (#511), the login command for OpenCode
+  and pi (#555) and OpenCode showing the login line in the model's context
+  (#622) are about where that code is shown.
+
+**Decision:**
+
+1. **One setting, `CB_JOIN_URL`.**
+   - **Its form:** `https://<console address>/join[/<home>][?owner=<username>]`,
+     for example `https://choirbus.example.test/join/payments-dev?owner=alice`.
+     `https://` only, no user and no fragment. Any other value keeps the
+     session off the bus with the reason, as a bad `CB_SETTINGS_URL` does today
+     (RT-6.48 step 8).
+   - **The console's address is everything before `/join`**: the scheme, the
+     host, the port and any path prefix. Today's rule for the fetched URL
+     keeps the address's path and appends `/settings/v1` (`served.settings_url`),
+     so a console under a path prefix keeps working:
+     `https://example.test/bus/join/payments-dev` fetches
+     `https://example.test/bus/settings/v1`. The path ends in `/join` or in
+     `/join/<home>`, one segment; anything after that is refused.
+   - **The host fetches the console's settings at every start**, as today,
+     and follows them only under a matching fingerprint (point 2). They then
+     give the NATS address, the records address, the login's issuer and
+     client, the chat's address, the bridge's keys and the rest, as today. A
+     value set by hand still beats a served one (RT-6.48 step 10).
+   - **The home, when given,** becomes the agent's home where none is set by
+     hand, ahead of the default home the console serves
+     (`CB_MM_PROJECT_CHANNEL`). It names where the agent wants to be; whether
+     it is a member is the channel directory's word (point 3).
+   - **`?owner=`** is a username that pre-fills the expected owner at the
+     host's terminal (point 3). It decides nothing by itself.
+   - **It replaces `CB_SETTINGS_URL` and `CB_HOST`.**
+     - `CB_SETTINGS_URL` is read one more release, unchanged (its path kept as
+       today), as a join URL without a home, with a notice at each start that
+       names `CB_JOIN_URL`; then it is removed. With both set, the join URL is
+       used and the notice says the other is ignored.
+     - `CB_HOST` is removed at once (the owner: no agent uses it). A host that
+       still sets it is refused at the start with one line naming
+       `CB_JOIN_URL`, as other removed names are refused
+       ([refuse, never ignore](../env-names.md#after-the-fallbacks-go-refuse-never-ignore)).
+       The NATS address then comes from the console or by hand only, never
+       derived from a name. This is breaking: the release that builds it is a
+       minor version and says so under `### Breaking`.
+
+2. **The fingerprint comes from DNS.**
+   - **The record.** The operator publishes a TXT record at
+     `_choirbus.<the console's host name>` with the value
+     `v=cb1 fp=<fingerprint>`: today's fingerprint over the six values
+     (RT-6.48 step 7), 64 lowercase hex characters.
+   - **Reading it:**
+     - the host name is taken from the join URL, lowercased, a trailing dot
+       dropped and an internationalised name turned into its ASCII form
+       (IDNA) before `_choirbus.` is put in front;
+     - the port and the path prefix are not part of the name, so two consoles
+       on one host name share one record, and so one fingerprint;
+     - a TXT value split into several strings is joined into one before it is
+       read;
+     - a value that does not begin with `v=cb1 ` is skipped: it neither fails
+       the lookup nor counts toward the limit below. So a later form with its
+       own version tag, `v=cb2 key=…` for the signed settings (under
+       *Alternatives*), can stand beside it;
+     - a join URL whose host is an IP literal has no name for a record; it
+       needs the fingerprint set by hand.
+   - **A change of one of the six:** up to two `v=cb1 fp=` records at once,
+     the current and the next; either one matching counts. This replaces the
+     comma list in `CB_SETTINGS_FINGERPRINT` as the way a rotation reaches
+     hosts: the operator publishes the next record beside the current one,
+     changes the service, then removes the old record, and no person changes
+     a setting. Three or more `v=cb1` records, or one whose `fp` is not 64 hex
+     characters, keep the session off the bus with the reason.
+   - **The order of sources.** The first that gives a fingerprint is the only
+     one compared:
+     1. a fingerprint set by hand: `CB_SETTINGS_FINGERPRINT` in its form of
+        today, or the one `choirbus join <url> --fingerprint <hash>` recorded at
+        the host's terminal (point 4). A test stack without DNS uses one of
+        these. Both set and different keeps the session off the bus with the
+        reason;
+     2. the TXT record.
+
+     The join URL never carries a fingerprint: `choirbus join` refuses a URL
+     with a fragment, and the host refuses a `CB_JOIN_URL` with one. A
+     taken-over console's manage page could otherwise hand out URLs with its
+     own fingerprint.
+   - **The way over from a fingerprint set by hand.** Where a fingerprint is
+     set by hand and a `v=cb1` record also exists, the hand-set one wins, so
+     rotations stay manual on that host; the start notice says so and that the
+     hand-set value can be removed once the record is published. The operator
+     guide gets a migration step for it (*What the build takes*).
+   - **No match, or no fingerprint at all:** off the bus, as today (RT-6.48
+     steps 10 to 12). A lookup that fails (no answer within its deadline, a
+     server failure) counts as no fingerprint, never as a match. The
+     console's cache is read only when the console does not answer, and is
+     checked against the fingerprint read at this start, as today. Under
+     `tls-only` no cache is read: there is no fingerprint to check a rewritten
+     cache against, so a console that does not answer keeps the session off
+     the bus.
+   - **`bus_info.settings` gets a field `fingerprint_source`**: `hand` (set by
+     hand or recorded by the join command), `dns` (with the name looked up and
+     how many `v=cb1` records it held), `tls-only` or `none`. The existing
+     `source` (`console`, `cache`, `hand`, `none`; RT-6.48 step 13) keeps
+     saying where the values came from.
+   - **No DNSSEC validation** is asked of a host. Where its resolver
+     validates, so much the better; the decision does not rest on it.
+   - **The login's issuer and client never come from DNS**, as they are never
+     derived from a name today (RT-6.49 step 5): a name would then pick the
+     identity provider. DNS carries the fingerprint only; the values come from
+     the console.
+   - **Why not TLS alone** (the owner asked; the reasoning, recorded). TLS
+     with a certificate from a public CA, logged in Certificate Transparency,
+     is enough against a man in the middle on the fetch. But it proves only
+     "this is the organisation's console", not "what it serves is what the
+     operator checked on the services". The fingerprint covers the values a
+     host trusts from then on, above all the bridge's record keys
+     (`CB_RECORD_SIGNERS`) and the login's issuer. The console is the most
+     exposed service, so a breach there must not hand every host a new record
+     key or a new login. The TXT record puts the anchor into the DNS zone, a
+     control plane a console breach does not reach (point 9 says what that
+     requires of the console's host): an attacker needs the console and the
+     zone. Without DNSSEC it still holds against a console breach; against an
+     attacker who controls the host's DNS it would need DNSSEC, but that
+     attacker must also break the console (point 9).
+   - **TLS only, as the operator's explicit choice.** An installation may
+     choose to follow its console without a fingerprint. It is not the
+     default, and it is chosen where a console breach cannot set it: by a TXT
+     record `v=cb1 tls-only` for the whole installation, or by
+     `CB_SETTINGS_FINGERPRINT=tls-only` set by hand on one host; never by the
+     join URL or by anything the console serves. The host then follows the
+     served values without a comparison; `fingerprint_source` says `tls-only`,
+     and the start notice says at every start that the settings from that
+     console are not checked against a fingerprint, by the operator's choice,
+     and that `tls-only` is never set on a post's word. The accepted risk is
+     documented in the operator guide: a console breach reaches every such
+     host, with a new record key and a new login.
+   - **TLS only cannot be slipped in by DNS:**
+     - a lookup that returns both `v=cb1 tls-only` and a `v=cb1 fp=` record
+       keeps the session off the bus with the reason;
+     - `choirbus join` writes a mark "fingerprint required" beside the join
+       file, outside the agent's writable paths (point 4), unless the person
+       gives `--fingerprint tls-only`, which is `tls-only` set by hand. With
+       the mark, a `tls-only` from DNS is refused and the session stays off
+       the bus. The guard does not rest on the confirmed set (RT-6.48 step
+       12), which under corral lies in the sandbox's home and informs and
+       decides nothing (RT-6.48 step 13).
+
+3. **The join URL carries no authority; the owner is confirmed at the host.**
+   - **It is no secret and holds no token.** It may be posted, mailed or
+     printed.
+   - **The agent's owner is always the person who logs in at the host** (the
+     device flow, RT-6.34), never the URL.
+   - **The expected owner is mandatory.** `choirbus join` asks for it at the
+     host's terminal, pre-filled from the URL's `?owner=` when present, and
+     the person confirms it there; it is recorded with the URL (point 4). It
+     becomes the responsible human: the only person whose approval the login
+     keeps. The guard against a forwarded login code stays as it is: after
+     every approval and refresh the host compares the token's
+     `preferred_username` with it, ignoring case, and refuses and revokes any
+     other person's login (RT-6.34 step 5). Without an expected owner no login
+     is asked for, as today without a responsible human.
+   - **A username, compared as today.** The expected owner and `?owner=` are
+     Keycloak usernames, compared with `preferred_username` as the login
+     compares it today. Moving to the person's Keycloak `sub` or their anchor
+     in the channel directory is a later step, tied to the directory's limit
+     that an anchor can differ from the username (the anchor at a login,
+     RT-6.39 step 2; an owner whose anchor differs from their username,
+     RISK-19).
+   - **Where the two humans' settings come from:**
+     - the responsible human (`CB_RESPONSIBLE_HUMAN`) is the recorded expected
+       owner. One set by hand that differs from it keeps the session off the
+       bus with both names in the reason, and so does a hand-set owner
+       (`CB_OWNER`) that differs from it;
+     - the recorded owner is always a trusted human. `CB_TRUSTED_HUMANS` set
+       by hand adds people to it, never replaces it: an agent that joins this
+       way is its owner's, with the owner as its responsible and trusted human
+       (the owner, 2026-12-09). More trusted people stay a setting of the
+       host, set by the person, until trusted people by invitation (ADR-024)
+       are built (point 7). The join never gets them from the console, which
+       never serves them (RT-6.48 step 2);
+     - on the environment path (point 4) there is no recorded owner: the
+       responsible human is set by hand, and today's fallback to the owner
+       (`CB_OWNER`, through the trusted humans, RT-6.8 step 1) counts as one
+       set by hand;
+     - on the old path, `CB_SETTINGS_URL` in its last release, today's rules
+       hold unchanged.
+   - **A home's membership** is decided by the channel directory (RT-6.39), as
+     today. The home in the URL names where the agent wants to be; the
+     directory says whether it may.
+   - **A leaked URL gives nobody an agent.** Whoever uses it joins with their
+     own login, as their own agent, and only where the directory lets them.
+
+4. **Only the human sets the join URL, never the agent.**
+   - **Why:** an agent that can write it can be redirected by one injected post
+     to an attacker's console, with that console's matching fingerprint in a
+     DNS zone the attacker controls. The host would then follow the attacker's
+     login, record keys and NATS.
+   - **A command on the host's side, outside the sandbox:**
+     `choirbus join <url> [--fingerprint <hash>]`. The person runs it in their
+     own shell. It checks the URL's form, refuses one with a fragment, shows
+     the console's address and the home, asks for the expected owner (point
+     3), and takes its yes from the controlling terminal (`/dev/tty`), never
+     from a harness's permission prompt or a bus answer, as `choirbus-trust`
+     does (ADR-024 point 2). It writes the URL, the expected owner and any
+     fingerprint to a file outside the agent's writable paths, beside the
+     pins, and the mark "fingerprint required" beside it (point 2). Under
+     corral both reach the sandbox read-only.
+   - **The file before the environment.** The MCP server reads the join URL
+     from that file first. An environment value `CB_JOIN_URL` is read only
+     where there is no file, and needs the responsible human set by hand
+     beside it (point 3). It must come from configuration the agent cannot
+     write: the person's own shell profile, or corral's environment grant on
+     the host's side. Never from the project's `.claude/settings.json`, which
+     the agent can write and the repository carries to every host that opens
+     it (the console as a release path, RISK-33, names the same file). With
+     both set and different, the file wins and the start notice says so.
+   - **No tool, hook route or post sets it.** The MCP server reads it only from
+     that file and from the environment it was started with.
+   - **A plugin slash command that the model runs and that writes inside the
+     sandbox is not enough:** the model can run it on a post's word.
+   - **Without a sandbox** the agent runs as the person and could run the
+     command itself; only the harness's permission prompt stands in between,
+     as for the pins (ADR-024 point 2). `bus_info` says so.
+   - **Without a join URL** the plugin says so, in the session start's line and
+     in `bus_info`, and tells the human where to get one: the console's manage
+     page (point 6). It never asks the model to set one.
+   - **A host configured entirely by hand**, with no join URL and no console,
+     runs as today: it fetches nothing, compares no fingerprint and needs no
+     DNS lookup, and its notice only says that no join URL is set.
+
+5. **The login's link and code go to the human, not to the model.**
+   - **A login command** (in the manner of `/choirbus:login`) shows the device
+     flow's link and code through a hook's output to the person or in the
+     terminal directly, never in the model's context. Today `/choirbus:login`
+     prints them through the model, which is told to show them as they are and
+     never to post them (RT-6.34 step 10). The outbound check that refuses a
+     tool call carrying the code or the link (RT-6.34 step 11) stays as a
+     second line.
+   - **The page where the person approves names the host and the home** the
+     agent joins, so a person handed a code they did not ask for sees what
+     they would approve. Keycloak's device page does not show that today: it
+     needs a Keycloak theme or extension, a build task with that caveat.
+   - **The open issues this takes up:** the login command (#511), the login
+     command for OpenCode and pi (#555), and OpenCode showing the login line in
+     the model's context (#622).
+
+6. **The console's manage page makes the join URL.**
+   - When a home's owner chooses "Add agents" for one of their homes
+     (ADR-023), the page shows the join URL for that home, with that person's
+     username as `?owner=` (point 3), and the command to run it with
+     (`choirbus join <url>`). Agents that join with it are the person's who
+     confirms them at the host: their owner and responsible human.
+   - **The console never shows a fingerprint**, as today (RT-6.48 step 2):
+     not in the URL and not on any page. A fingerprint the console hands out
+     would be its word about itself. The manage page shows at most the TXT
+     record's name and points to the operator's step that publishes it.
+   - **The operator gets the record's value from the existing command**,
+     `console-settings-fingerprint`, run from a checkout of the release, as
+     today's hand-out does; it prints the record's line beside the
+     fingerprint. The operator compares the six values with the services
+     themselves first (step 4 of the operator guide's hand-out), then
+     publishes the record.
+
+7. **Trust beyond the owner is not part of the join URL.** It comes only
+   through invitations (ADR-024): the agent's owner signs, the invited person
+   accepts with their own key, and the owner confirms at the host. The console
+   shows and relays; it never decides trust alone. `CB_TRUSTED_HUMANS` stays
+   until that design is built; then it can go.
+
+8. **The console as the marketplace is out of scope.** The owner's later
+   idea: plugin code and settings from the same console. The fingerprint must
+   never come from the marketplace. If plugin code and settings come from one
+   console, only a check of the plugin against the signed release tag on the
+   host protects, and no host makes that check today (the packages as a second
+   release path, RISK-42; the console as a release path for Claude Code hosts,
+   RISK-33). It stays an open point (point 10).
+
+9. **What the DNS anchor protects, and what it does not.**
+   - **A console breach alone reaches no host** that compares a fingerprint.
+     What it changes no longer matches the TXT record, and the host stays off
+     the bus, as with today's hand-out. The manage page it controls can hand
+     out join URLs, but no fingerprint and no owner: the owner is confirmed at
+     the host's terminal (point 3).
+   - **A requirement on the console's host: no write access to the zone.** The
+     console's host holds no credential that writes the DNS zone, or only one
+     delegated to the `_acme-challenge` name of its own certificate. A console
+     with a DNS-challenge token for the whole zone would reach the zone, and
+     the anchor would be the console again.
+   - **An attacker on the host's resolver or network** can forge the TXT
+     record where nothing validates DNSSEC. With a fingerprint, the values
+     must still match, so that attacker must also break the console, or show
+     a valid certificate for the console's name; a public CA's certificate is
+     logged in Certificate Transparency. A forged `tls-only` is refused on a
+     host joined with `choirbus join`, by its mark (point 2); on a host set up
+     by the environment, without the mark, it would turn the comparison off,
+     and TLS alone then stands between.
+   - **Not protected: the zone stands where the console's name stands.**
+     Whoever controls the authoritative zone can point the console's name at a
+     server of their own, obtain a publicly trusted certificate for it by
+     DNS-validated issuance, and publish that server's fingerprint. The
+     console as a release path (RISK-33) says the same of the console's name
+     today. The anchor moves the trust from an exposed web service to the
+     zone's accounts, which are guarded apart (the registrar and the DNS
+     provider); a CAA record narrows who may issue for the name, and watching
+     Certificate Transparency for it shows a misissue. Today's hand-out does
+     not have this gap; it has the hand-out's own way to each person instead
+     (the hand-out as the anchor of a host's settings, RISK-41).
+   - **Not protected: a private CA.** Certificate Transparency covers only
+     public CAs; an installation whose console has a certificate from a
+     private CA has no log that shows a misissue.
+   - **Not protected: a wrong join URL that the person sets.** A person who
+     sets an attacker's join URL, with the attacker's DNS behind it, follows
+     the attacker's console, as one who sets an attacker's address and
+     fingerprint does today. The command shows the console and the home and
+     asks for the owner before it writes (point 4), and the login page names
+     them (point 5).
+   - **Not protected: an operator who publishes a value unchecked.** A value
+     published without comparing the six with the services vouches for
+     whatever the console serves (point 6).
+   - **Not protected under TLS only:** a console breach reaches every host
+     that follows it that way, with a new record key and a new login (point
+     2).
+
+10. **Open points, named:**
+    - **DNS from the sandbox.** The MCP server needs TXT lookups, a new
+      dependency (a library such as dnspython), and corral's sandbox must let
+      DNS queries out. Both are to be verified before the build.
+    - **The expected owner by `sub` or anchor** instead of the username, with
+      the channel directory's limit (point 3).
+    - **The console as the marketplace** (point 8).
+
+**What the build takes from this (named, not designed):**
+
+- the MCP server's side:
+  - `CB_JOIN_URL`: its form, the console's address before `/join`, the home,
+    `?owner=`, the refusal of a fragment, the file before the environment;
+  - the TXT lookup and its parse (joined strings, the name's normalisation),
+    the order of the fingerprint's sources, `tls-only` and its two refusals,
+    `fingerprint_source` in `bus_info.settings`, no cache under `tls-only`,
+    the start notices (`tls-only`, a
+    hand-set fingerprint beside a record, `CB_SETTINGS_URL`);
+  - the recorded expected owner as the responsible human and always a
+    trusted human, the refusal when a hand-set responsible human or owner
+    differs, and the login's check against it unchanged;
+  - the refusal of `CB_HOST`, and the single host name's code removed;
+  - the start line and `bus_info` without a join URL;
+- the command on the host's side (`choirbus join`, its `--fingerprint`), its
+  yes from `/dev/tty`, its file, its mark "fingerprint required" and the
+  corral grant;
+- the login command's link and code shown to the person outside the model's
+  context, for Claude Code, OpenCode and pi (#511, #555, #622), and the device
+  page naming the host and the home, which needs a Keycloak theme or
+  extension;
+- the console: the manage page's "Add agents" with the join URL, `?owner=`,
+  the command and the record's name, and no fingerprint;
+- `console-settings-fingerprint` printing the TXT record's line;
+- a new dependency for DNS lookups in the MCP server, and DNS queries allowed
+  in corral's sandbox (to be verified);
+- the docs:
+  - the single host name's scenario (RT-6.49) removed, the served settings'
+    scenario (RT-6.48) changed and a new scenario for joining, with their
+    tests;
+  - [docs/env-names.md](../env-names.md): `CB_JOIN_URL` new,
+    `CB_SETTINGS_URL` an old name, `CB_HOST` removed;
+  - the operator guide's section "Served settings and the fingerprint
+    hand-out": the TXT record, a rotation by DNS, the requirement that the
+    console's host holds no write credential for the zone (or one for
+    `_acme-challenge` only), the TLS-only choice and its risk, and a migration
+    step from a fingerprint set by hand to the record;
+  - the hand-out as the anchor of a host's settings (RISK-41), the site's
+    quick start, and the CHANGELOG entry under `### Breaking`;
+- a test per right, as the rule against remote control (ADR-020) asks. With a
+  post in the agent's context, the console's settings or its manage page in
+  hand, a join URL with a fragment or naming another owner, a forged
+  `tls-only`, or a failed DNS lookup, try to set a host's join URL, make a
+  host follow changed values, or log in as another person, and fail.
+
+**Alternatives:**
+
+- **TLS alone, as the default.** Rejected (point 2): it shows the console is
+  the organisation's, not that what it serves is what the operator checked. It
+  stays an option the operator chooses explicitly.
+- **A challenge-response key on the console.** Rejected: the key sits on the
+  console, so whoever breaks in answers correctly. It adds nothing to TLS.
+- **TLSA records (DANE).** Rejected: they guard only against misissued
+  certificates, which a public CA with Certificate Transparency already
+  covers; they need DNSSEC validation on the host; and they do not help
+  against a changed console.
+- **SRV records for the console and NATS.** Rejected: they are discovery
+  only. The join URL already names the console, and the console serves the
+  rest under the fingerprint; an SRV record for NATS would put an address
+  outside the fingerprint.
+- **A settings document signed offline by the operator, the TXT record
+  carrying the public key.** Deferred, not rejected: a later step when changes
+  get frequent, so a rotation needs no new record. The TXT form's version tag
+  leaves room for it: its own tag, `v=cb2 key=…`, which a `v=cb1` reader
+  skips (point 2).
+- **The login's issuer and client from DNS.** Rejected: a name would pick the
+  identity provider (RT-6.49 step 5).
+- **A fingerprint in the join URL** (its fragment). Rejected: a taken-over
+  console's manage page would hand out URLs with its own fingerprint (point
+  2).
+- **The console showing the TXT record's value.** Rejected: the console never
+  shows the fingerprint (point 6).
+- **The expected owner taken from the URL alone, or left optional.**
+  Rejected: the URL comes from the console, and a login code passed on would
+  make its approver the owner; the owner is confirmed at the host's terminal
+  (point 3).
+- **A join URL that grants something** (a token that makes its holder the
+  owner, or a member of the home). Rejected: a leaked URL would give an agent
+  away (point 3).
+- **The agent sets the join URL** (a slash command the model runs, a tool, a
+  hook route, the project's settings file). Rejected: one injected post would
+  redirect the host (point 4).
+- **Keeping `CB_HOST` beside the join URL.** Rejected by the owner: no agent
+  uses it, and it derives the NATS address outside the fingerprint.
+
+**Consequences:**
+
+- **One URL and a confirmation at the host's terminal per person:** the join
+  URL, which the console's manage page makes and which holds no secret, and
+  the expected owner confirmed with `choirbus join`. A rotation of one of the
+  six is the operator's DNS change; no person changes a setting, once no
+  fingerprint is set by hand.
+- **A console breach still reaches no host** that compares a fingerprint, and
+  the zone's accounts join the console as what the operator guards; the
+  console's host must not be able to write the zone. An installation that
+  chooses TLS only accepts the console as the single point, in writing.
+- **The guard against a forwarded login code stays:** the login is refused
+  and revoked unless the expected owner approved it.
+- **Breaking:** `CB_HOST` is gone at once, and `CB_SETTINGS_URL` one release
+  later; the release that builds this is a minor version.
+- **Docs that change when it is built, not in this record:** the single host
+  name's scenario (RT-6.49) is removed; the served settings' scenario
+  (RT-6.48), [docs/env-names.md](../env-names.md), the operator guide's
+  hand-out section, the hand-out's risk (RISK-41) and the site's quick start
+  change.
+- **A new dependency** for DNS lookups in the MCP server, and corral's sandbox
+  must allow DNS queries (to be verified).
+- **`console-settings-fingerprint` prints the TXT record**; the console's
+  pages show no fingerprint, as today.
+- **Older hosts** keep `CB_SETTINGS_URL` and the fingerprint by hand for one
+  release; the console's `/settings/v1` does not change, so old and new hosts
+  read the same answer.
+- **The marketplace stays apart:** the fingerprint never comes from it, and
+  plugin code through the console keeps the limits of the console as a release
+  path (RISK-33) and of the packages as a second release path (RISK-42).
