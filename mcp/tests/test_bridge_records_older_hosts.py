@@ -47,9 +47,9 @@ PROVEN = {
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal":
         "3c3578b4bb408919d42489ec68f8fc64f855937e99e04b695fd87f5ede054090",
     "requests.py _decode_answer":
-        "20161f6d09e7f4c39bbed65cf25183d36ea60302665681294ec76abf2e6c2314",
+        "824d7fad4d8aee774335c12a1649a569498f6dc5eaf2a704c9b96fb8d749cb52",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "4b5642f83a99d12c88998a200a44b8e5329d6c0aae7a79b297fbe3d16c250431",
+        "dff2f967a49d0ae265cc41a6f2830ce7dc197aeceb7db5e8c074676a71da2e1e",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

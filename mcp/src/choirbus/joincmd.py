@@ -97,7 +97,8 @@ def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO) -> int:
     try:
         hint = f" [{url.owner}]" if url.owner else ""
         owner = joinfile.owner_name(_ask(tty, f"Owner, your login's username{hint}: ") or url.owner)
-        answer = _ask(tty, f"Write this to {joinfile.file_path()}? Type {YES}: ")
+        answer = _ask(tty, f"Write this, with {owner} as the owner, to {joinfile.file_path()}? "
+                           f"Type {YES}: ")
     except served.Refused as exc:
         out.write(f"choirbus join: {exc}\n")
         return 2
@@ -108,7 +109,12 @@ def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO) -> int:
         out.write("choirbus join: not confirmed; nothing written\n")
         return 1
     mark = fingerprint != hostsettings.TLS_ONLY
-    path = joinfile.write(joinfile.record(url, owner, fingerprint), mark=mark)
+    try:
+        path = joinfile.write(joinfile.record(url, owner, fingerprint), mark=mark)
+    except OSError as exc:
+        written = " (the mark was written)" if mark and joinfile.mark_path().exists() else ""
+        out.write(f"choirbus join: the join file was not written ({exc.strerror or exc}){written}\n")
+        return 1
     out.write(f"Written: {path}" + (f" and {joinfile.MARK}" if mark else "") + "\n"
               "Under corral, grant the directory read-only in ~/.config/corral/config.yml:\n"
               "  providers:\n    paths:\n      ro:\n        - ~/.config/choirbus\n"

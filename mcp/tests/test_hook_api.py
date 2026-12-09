@@ -942,8 +942,10 @@ async def test_the_last_post_fallback_skips_the_context_line(api):
 async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
     """#198: the approval waiting right now goes to the harness's TUI through the hook
     API — link and code only, an empty object when nothing waits, and once per login."""
+    from choirbus import hostsettings
     from choirbus import login as login_mod
 
+    monkeypatch.setattr(hostsettings, "notices", lambda: [])  # RT-6.51's start notes aside
     _, h = await api(FakeClient())
     assert (await h.get("/v1/login")).json() == {}  # no login: nothing waits, not a 503
 

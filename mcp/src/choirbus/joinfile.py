@@ -33,7 +33,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import SplitResult, parse_qsl, urlsplit
 
 from .served import Refused
 
@@ -49,6 +49,10 @@ HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # or other mark, no leading @ (the trusted list strips one)
 OWNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,254}")
 _SEGMENT = re.compile(r"[A-Za-z0-9._~-]+")
+# the console's host as the person reads it and as it is fetched, the same: ASCII labels of
+# letters, digits and hyphens (an internationalised name in its xn-- form), or an IP literal
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*|\[[0-9A-Fa-f:.]+\]")
 
 
 def _home() -> str:
@@ -106,6 +110,23 @@ def fingerprint_required(environ: Mapping[str, str] | None = None) -> str:
     return f"the mark {path} says this host was joined with a fingerprint required"
 
 
+def mark_present() -> bool:
+    """The mark is surely there (fingerprint_required, by contrast, also counts a mark that
+    cannot be ruled out)."""
+    try:
+        return _exists(mark_path())
+    except OSError:
+        return False
+
+
+def _exists(path: Path) -> bool:
+    try:
+        os.lstat(path)
+    except OSError:
+        return False
+    return True
+
+
 def _visible(folder: Path) -> bool:
     try:
         return os.path.isdir(folder)
@@ -146,41 +167,64 @@ def _path(path: str) -> tuple[str, str]:
                           "hyphen and underscore, at most 64")
     else:
         raise Refused("the path ends in /join or /join/<home>")
-    if not all(_SEGMENT.fullmatch(s) for s in prefix):
+    if not all(_SEGMENT.fullmatch(s) and s not in (".", "..") for s in prefix):
         raise Refused("the console's path before /join holds an empty or odd segment")
     return "".join(f"/{s}" for s in prefix), home
 
 
-def parse_url(raw: str) -> JoinURL:
-    """A join URL, or Refused with why (never its value)."""
+def _text(raw: str) -> str:
+    """The URL's text: trimmed, no fragment, ASCII and printable only."""
     text = raw.strip()
     if "#" in text:
         raise Refused("a join URL carries no fragment: a fingerprint never comes with it")
     if any(c.isspace() or c == "\\" or not c.isprintable() for c in text):
         raise Refused("a join URL holds no blank, backslash or control character")
+    if not text.isascii():
+        # what the person reads must be what is fetched: a look-alike letter or a full-width
+        # dot would show one console and fetch another (the build's cross-review)
+        raise Refused("a join URL is ASCII: an internationalised host name in its xn-- form")
+    return text
+
+
+def _netloc(parts: SplitResult) -> str:
+    """The host and port as fetched: https, a host name or IP literal, no user, no empty port."""
+    if parts.scheme != "https" or not parts.hostname:
+        raise Refused("a join URL is https:// with a host")
+    if "@" in parts.netloc:
+        raise Refused("a join URL takes no user")
+    host = parts.netloc.rsplit(":", 1)[0] if not parts.netloc.endswith("]") else parts.netloc
+    if not _HOST.fullmatch(host) or parts.netloc.endswith(":"):
+        raise Refused("a join URL's host is a name of letters, digits, dots and hyphens, or an "
+                      "IP literal, with no trailing dot and no empty port")
+    return parts.netloc.lower()
+
+
+def _owner_hint(query: str) -> str:
+    """?owner=<username> alone, or nothing."""
+    if not query:
+        return ""
+    try:
+        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        raise Refused("a join URL's query is ?owner=<username> alone") from None
+    if [k for k, _ in pairs] != ["owner"]:
+        raise Refused("a join URL's query is ?owner=<username> alone")
+    return owner_name(pairs[0][1])
+
+
+def parse_url(raw: str) -> JoinURL:
+    """A join URL, or Refused with why (never its value)."""
+    text = _text(raw)
     try:
         parts = urlsplit(text)
         _ = parts.port
     except ValueError:
         raise Refused("a join URL is a URL: https://<console>/join[/<home>]") from None
-    if parts.scheme != "https" or not parts.hostname:
-        raise Refused("a join URL is https:// with a host")
-    if "@" in parts.netloc:
-        raise Refused("a join URL takes no user")
+    netloc = _netloc(parts)
     if "%" in parts.path:
         raise Refused("a join URL's path takes no percent sign")
     prefix, home = _path(parts.path)
-    owner = ""
-    if parts.query:
-        try:
-            pairs = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True)
-        except ValueError:
-            raise Refused("a join URL's query is ?owner=<username> alone") from None
-        if [k for k, _ in pairs] != ["owner"]:
-            raise Refused("a join URL's query is ?owner=<username> alone")
-        owner = owner_name(pairs[0][1])
-    console = f"https://{parts.netloc.lower()}{prefix}"
-    return JoinURL(text, console, home, owner)
+    return JoinURL(text, f"https://{netloc}{prefix}", home, _owner_hint(parts.query))
 
 
 # --- the join file --------------------------------------------------------------------------
@@ -212,14 +256,25 @@ def _check_dir(folder: Path) -> None:
 def read() -> Recorded | None:
     """The join file; None when there is none. Unreadable when its place cannot be looked
     at; Refused for a file that is not this user's alone, a link, or not of its form."""
+    from .keystore import under_corral  # the one corral check
+
     try:
         path = file_path()
+    except OSError as exc:  # no home in the user database: its place is not known
+        raise Unreadable(str(exc)) from None
+    try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except (FileNotFoundError, NotADirectoryError):
+        # under corral a path the sandbox was not granted may read as "no such file"
+        if under_corral() and not _visible(path.parent):
+            raise Unreadable("its directory is not visible") from None
         return None
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise Refused(f"{FILE} is a link: the command writes a plain file") from None
+        if _exists(path):  # the file is there but not this process's to read
+            raise Refused(f"{FILE} cannot be opened ({_errname(exc)}): it is not this user's "
+                          "alone; run choirbus join again") from None
         raise Unreadable(_errname(exc)) from None
     try:
         info = os.fstat(fd)
@@ -269,19 +324,32 @@ def write(content: dict[str, Any], *, mark: bool) -> Path:
     if os.stat(folder).st_uid == os.getuid():
         os.chmod(folder, 0o700)
     _check_dir(folder)
-    body = (json.dumps(content, indent=2) + "\n").encode()
-    tmp = folder / f".{FILE}.{os.getpid()}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    try:
-        os.write(fd, body)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp, folder / FILE)
+    # The mark first: a write that fails after it leaves a host that refuses more, never less.
     if mark:
         fd = os.open(folder / MARK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             os.write(fd, b"a fingerprint is required: a tls-only from DNS is refused (ADR-028)\n")
         finally:
             os.close(fd)
+    else:  # tls-only, the person's choice at the terminal: an older mark no longer applies
+        try:
+            os.unlink(folder / MARK)
+        except FileNotFoundError:
+            pass
+    body = (json.dumps(content, indent=2) + "\n").encode()
+    tmp = folder / f".{FILE}.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            os.write(fd, body)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, folder / FILE)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return folder / FILE

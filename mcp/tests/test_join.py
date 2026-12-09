@@ -94,6 +94,15 @@ def test_the_console_is_everything_before_join(url, console, home, owner):
     ("https://example.org/join?owner=", "a login username"),
     ("https://example.org/join?owner=al%2Cice", "a login username"),
     ("https://example.org/join‮", "no blank, backslash or control"),
+    # what the person reads is what is fetched (the build's cross-review)
+    ("https://\u0441onsole.example.org/join", "ASCII"),           # a Cyrillic letter
+    ("https://console\uff0eexample.org/join", "ASCII"),           # a full-width dot
+    ("https://b\u00fccher.example/join", "ASCII"),                # IDN: give its xn-- form
+    ("https://example.org/../join", "empty or odd segment"),
+    ("https://example.org/./join", "empty or odd segment"),
+    ("https://example.org:/join", "no empty port"),
+    ("https://example.org./join", "no trailing dot"),
+    ("https://exa_mple.org/join", "letters, digits, dots and hyphens"),
 ])
 def test_a_join_url_of_another_form_is_refused(url, match):
     with pytest.raises(served.Refused, match=re.escape(match)):
@@ -184,7 +193,7 @@ def test_the_join_url_comes_before_cb_settings_url_which_is_ignored(tmp_path):
     seen: list[str] = []
     boot({"CB_SETTINGS_URL": "https://old.example.org"}, tmp_path, transport=answering(seen))
     assert seen == ["https://console.example.org/settings/v1"]
-    assert "settings: CB_SETTINGS_URL is ignored: the join URL names the console" in hookapi.start_notes()
+    assert "CB_SETTINGS_URL is ignored: the join URL names the console" in hookapi.start_notes()
 
 
 def test_the_recorded_fingerprint_is_set_by_hand_and_must_agree_with_the_environment(tmp_path):
@@ -211,7 +220,7 @@ def test_a_forged_tls_only_in_dns_is_refused_on_a_joined_host(tmp_path):
 
 def test_a_failed_lookup_on_a_joined_host_is_no_fingerprint(tmp_path):
     joined()
-    state = boot({}, tmp_path, resolve=None)
+    hostjoin.start({})
     state = hostsettings.start({}, store=keystore.HostFile(tmp_path / "s2"), transport=answering())
     assert "the lookup of _choirbus.console.example.org failed (no DNS in tests)" in state.reason
 
@@ -253,13 +262,13 @@ def test_a_join_file_that_cannot_be_looked_at_is_said_and_the_environment_may_se
     finally:
         folder.chmod(0o700)
     assert state.reason == "" and hostjoin.info()["source"] == "env"
-    assert "cannot be read (EACCES): under corral grant ~/.config/choirbus read-only" in hostjoin.info()["unreadable"]
+    assert "cannot be read (EACCES); under corral, grant ~/.config/choirbus read-only" in hostjoin.info()["unreadable"]
 
 
 def test_without_a_join_url_the_start_line_says_where_to_get_one(tmp_path):
     boot({}, tmp_path)
     line = [n for n in hookapi.start_notes() if "no join URL" in n]
-    assert line == [f"settings: no join URL is set: {hostjoin.WHERE}"]
+    assert line == [f"no join URL is set: {hostjoin.WHERE}"]
     assert "manage page" in line[0] and "an agent never sets it" in line[0]
     assert hostsettings.info()["join"]["note"].startswith("no join URL is set")
 
@@ -334,6 +343,20 @@ def test_the_command_records_a_fingerprint_and_tls_only_without_the_mark():
     assert not joinfile.mark_path().exists()
 
 
+def test_the_command_writes_the_mark_before_the_file_and_says_so_when_the_file_fails(monkeypatch):
+    real_replace = os.replace
+
+    def failing(src, dst):  # noqa: ANN001
+        if str(dst).endswith("join.json"):
+            raise OSError(28, "No space left on device")
+        return real_replace(src, dst)
+    monkeypatch.setattr(os, "replace", failing)
+    code, _, out = command(["join", URL], "\nyes\n")
+    assert code == 1 and "the join file was not written (No space left on device) (the mark was written)" in out
+    assert joinfile.mark_path().exists() and not joinfile.file_path().exists()
+    assert [p.name for p in joinfile.directory().iterdir()] == [joinfile.MARK]  # no stray temp file
+
+
 def test_the_command_refuses_inside_the_sandbox(monkeypatch):
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     code, shown, out = command(["join", URL], "\nyes\n")
@@ -386,3 +409,61 @@ def test_the_instructions_tell_the_agent_never_to_set_a_join_url(tmp_path):
 
 def test_the_join_url_is_a_known_setting_without_an_old_spelling():
     assert config.RENAMED["CB_JOIN_URL"] == ()
+
+
+def test_an_xn_host_is_fetched_as_shown():
+    got = joinfile.parse_url("https://xn--bcher-kva.example/join")
+    assert got.console == "https://xn--bcher-kva.example"
+    assert dnsfp.record_name(got.console) == "_choirbus.xn--bcher-kva.example"
+
+
+def test_an_environment_tls_only_is_refused_where_the_mark_lies(tmp_path):
+    """The environment may come from a file an agent writes (a project's .claude/settings.json):
+    on a host joined with a fingerprint required only the terminal turns the comparison off."""
+    joined()
+    state = boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path)
+    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: the mark")
+    assert "--fingerprint tls-only at your terminal" in state.reason
+    joined(fingerprint="tls-only")  # the person's choice at the terminal removes the mark
+    assert not joinfile.mark_path().exists()
+    assert boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path, resolve=zone()).reason == ""
+
+
+def test_without_the_mark_an_environment_tls_only_still_holds(tmp_path):
+    state = boot({"CB_SETTINGS_URL": "https://console.example.org", "CB_SETTINGS_FINGERPRINT": "tls-only"},
+                 tmp_path, resolve=zone())
+    assert state.reason == "" and hostsettings.info()["fingerprint_source"] == "tls-only"
+
+
+def test_a_hand_set_owner_list_is_compared_by_its_first_name(tmp_path):
+    joined()
+    assert boot({"CB_OWNER": "alice,bob"}, tmp_path).reason == ""
+    assert "CB_OWNER is set by hand to bob" in boot({"CB_OWNER": "bob,alice"}, tmp_path).reason
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_a_join_file_that_is_there_but_cannot_be_opened_keeps_the_session_off(tmp_path):
+    path = joined()
+    path.chmod(0)
+    try:
+        state = boot({"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "bob"}, tmp_path)
+    finally:
+        path.chmod(0o600)
+    assert state.reason.startswith("join.json cannot be opened (EACCES)") and hostsettings.gate()
+
+
+def test_under_corral_a_join_directory_that_is_not_visible_is_said(tmp_path, monkeypatch):
+    """A sandbox that hides an ungranted path may answer "no such file"."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    boot({}, tmp_path)
+    assert "its directory is not visible" in hostjoin.info()["unreadable"]
+    assert any("cannot be read (its directory is not visible)" in n for n in hookapi.start_notes())
+
+
+def test_a_host_without_a_home_says_the_join_file_cannot_be_read(tmp_path, monkeypatch):
+    """No home in the user database: the join file's place is not known, said, never "none"."""
+    def no_home() -> str:
+        raise KeyError("uid")
+    monkeypatch.setattr(joinfile, "_home", no_home)
+    boot({}, tmp_path)
+    assert "the user database names no home" in hostjoin.info()["unreadable"]

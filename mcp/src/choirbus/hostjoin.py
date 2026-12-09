@@ -77,7 +77,7 @@ def _apply_owner(owner: str, env: MutableMapping[str, str]) -> None:
         raise served.Refused(f"the join file's owner is {owner}, but {RESPONSIBLE} is set by hand to "
                              f"{hand}: remove {RESPONSIBLE} or run choirbus join again with the right "
                              "owner")
-    hand_owner = config.env(OWNER, environ=env).strip().lstrip("@")
+    hand_owner = next(iter(_names(config.env(OWNER, environ=env))), "")  # its first name
     if hand_owner and not _same(hand_owner, owner):
         raise served.Refused(f"the join file's owner is {owner}, but {OWNER} is set by hand to "
                              f"{hand_owner}: remove {OWNER} or run choirbus join again with the "
@@ -101,7 +101,7 @@ def _from_file(state: State, env: MutableMapping[str, str]) -> bool:
         state.file = str(joinfile.file_path())
         recorded = joinfile.read()
     except joinfile.Unreadable as exc:
-        state.unreadable = (f"the join file {state.file} cannot be read ({exc}): under corral "
+        state.unreadable = (f"the join file {state.file} cannot be read ({exc}); under corral, "
                             "grant ~/.config/choirbus read-only (providers.paths.ro)")
         return False
     except OSError as exc:  # no home for this user
