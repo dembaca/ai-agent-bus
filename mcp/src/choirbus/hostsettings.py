@@ -5,11 +5,17 @@ With ``CB_SETTINGS_URL`` set, the MCP server fetches the console's settings
 once at its start (``entry.main``, before the server module is imported and
 reads any setting), never during a session. It computes the fingerprint over
 the six values as served, before a value set by hand replaces one, and compares
-it with the one or two the person gave (``CB_SETTINGS_FINGERPRINT``). On a
-match the served values fill the names not set by hand; on a mismatch, with
-none given, with an answer refused or with no answer and no cache, none is
-used and the gate stays closed: no bus client, no NATS, no login and no release
-check start (``gate``). Without ``CB_SETTINGS_URL`` nothing here runs.
+it with the one or two from the first source that gives one (ADR-028 point 2):
+set by hand (``CB_SETTINGS_FINGERPRINT``), else the TXT record at
+``_choirbus.<the console's host>`` (``dnsfp``). On a match the served values fill
+the names not set by hand; on a mismatch, with none given, with an answer
+refused or with no answer and no cache, none is used and the gate stays closed:
+no bus client, no NATS, no login and no release check start (``gate``). Under
+``tls-only`` (the operator's explicit choice: the record ``v=cb1 tls-only`` or
+``CB_SETTINGS_FINGERPRINT=tls-only`` by hand) the values are followed without a
+comparison and no cache is read; a ``tls-only`` from DNS on a host with the mark
+"fingerprint required" (``joinfile``) is refused. Without ``CB_SETTINGS_URL``
+nothing here runs.
 
 The cache (``served_answer``) and the confirmed set (``served_confirmed``) lie
 in the login's file store (``keystore.store_directory``), under corral in the
@@ -29,7 +35,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import bushost, config, keystore, release, served
+from . import bushost, config, dnsfp, joinfile, keystore, release, served
 
 log = logging.getLogger(__name__)
 
@@ -39,14 +45,20 @@ ANSWER_ENTRY = "served_answer"
 CONFIRMED_ENTRY = "served_confirmed"
 # the five served values outside the fingerprint: followed at the next start, named in `changed`
 OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED)
+TLS_ONLY = dnsfp.TLS_ONLY
 # where a fingerprint comes from, in every reason that shows one (RT-6.48 step 10)
-WHERE = ("A fingerprint comes only from your operator, by another way than the console (the "
-         "hand-out, a message); the computed value is what this console serves and must never be "
-         f"copied into {FINGERPRINT_ENV}. Until the operator's value matches, this session stays "
-         "off the bus (RT-6.48).")
-HOW = (f"put the fingerprint your operator handed out, by another way than the console, into "
-       f"{FINGERPRINT_ENV} (two, comma-separated, during a rotation) and restart; never the "
-       "computed value. An agent proposes no such change: it tells its human")
+WHERE = ("A fingerprint comes only from your operator: the TXT record they publish at "
+         "_choirbus.<the console's host>, or by another way than the console (the hand-out, a "
+         "message); the computed value is what this console serves and must never be copied "
+         f"into {FINGERPRINT_ENV}. Until the operator's value matches, this session stays off the "
+         "bus (RT-6.48).")
+HOW = ("ask your operator for the TXT record at _choirbus.<the console's host>, or put the "
+       f"fingerprint they handed out, by another way than the console, into {FINGERPRINT_ENV} "
+       "(two, comma-separated, during a rotation) and restart; never the computed value. An "
+       "agent proposes no such change: it tells its human")
+# the start notice under tls-only, at every start (ADR-028 point 2)
+TLS_ONLY_NOTE = ("the settings from {console} are not checked against a fingerprint, by the "
+                 "operator's choice (tls-only, from {where}); tls-only is never set on a post's word")
 
 
 @dataclass
@@ -65,6 +77,10 @@ class State:
     reason: str = ""              # not empty: the gate is closed
     derived: str = ""             # the console's address CB_HOST gave (RT-6.49), when no hand set one
     derived_used: bool = False    # it was fetched: a CB_SETTINGS_FINGERPRINT was given
+    fingerprint_source: str = ""  # hand, dns, tls-only, none (ADR-028 point 2); '' without a console
+    tls_from: str = ""            # under tls-only: hand or dns
+    dns: dict[str, Any] | None = None  # the lookup at _choirbus.<host>, when one was made
+    notices: tuple[str, ...] = ()  # the start's notices (tls-only; a hand-set one beside a record)
 
 
 _state = State()
@@ -95,10 +111,16 @@ class _Got:
     unanswered: str = ""
 
 
+def hand_tls_only(text: str) -> bool:
+    """CB_SETTINGS_FINGERPRINT=tls-only: the person's own choice on this host (ADR-028 point 2)."""
+    return text.strip().lower() == TLS_ONLY
+
+
 def given_fingerprints(text: str) -> tuple[str, ...]:
     """CB_SETTINGS_FINGERPRINT: one fingerprint, or two comma-separated (the current and
-    the next) during a rotation; each as served.given_fingerprint takes it. () when unset."""
-    if not text.strip():
+    the next) during a rotation; each as served.given_fingerprint takes it. () when unset
+    or tls-only (hand_tls_only)."""
+    if not text.strip() or hand_tls_only(text):
         return ()
     items = text.split(",")
     if len(items) > 2:
@@ -107,7 +129,8 @@ def given_fingerprints(text: str) -> tuple[str, ...]:
     try:
         return tuple(served.given_fingerprint(item) for item in items)
     except served.Refused:
-        raise served.Refused(f"{FINGERPRINT_ENV}: a fingerprint is 64 hex characters") from None
+        raise served.Refused(f"{FINGERPRINT_ENV}: a fingerprint is 64 hex characters, or "
+                             f"{TLS_ONLY} alone") from None
 
 
 def _read(body: bytes, what: str) -> served.Answer:
@@ -161,12 +184,16 @@ def _from_cache(url: str, store: keystore.HostFile, corral: bool, why: str) -> _
 
 
 def _obtain(url: str, env: Mapping[str, str], store: keystore.HostFile, corral: bool,
-            transport: Any) -> _Got:
+            transport: Any, cache: str = "") -> _Got:
     """A fresh answer; the cache only when none came (no connection, a timeout, a status
-    not 200, over the size). A malformed answer is an answer: refused, no cache read."""
+    not 200, over the size), and never where `cache` says why not (_cache_read). A
+    malformed answer is an answer: refused, no cache read."""
     try:
         body = served.fetch(url, timeout=served.TIMEOUT, transport=transport, environ=env)
     except served.Refused as exc:
+        if cache:
+            raise served.Refused(f"the console at {served.shown(url)} did not answer "
+                                 f"({served.shown(str(exc))}), and {cache}") from None
         return _from_cache(url, store, corral, served.shown(str(exc)))
     return _Got(_read(body, "the console's answer"), "console", body)
 
@@ -201,14 +228,22 @@ def _pin(answer: served.Answer, env: Mapping[str, str]) -> dict[str, Any]:
             **({"running_commit": commit} if commit else {})}
 
 
-def _mismatch(state: State) -> str:
+def _origin(state: State) -> str:
+    """Where the given fingerprint came from, for a reason."""
+    if state.fingerprint_source == "dns" and state.dns:
+        return f"the TXT record at {state.dns['name']}"
+    return FINGERPRINT_ENV
+
+
+def _mismatch(state: State, why_none: str = "") -> str:
     """The reason on a mismatch or with none given: computed and given side by side."""
     console = served.shown(state.console)
     if state.given:
         head = (f"the settings {console} serves do not match the fingerprint given in "
-                f"{FINGERPRINT_ENV}: computed {state.computed}, given {', '.join(state.given)}")
+                f"{_origin(state)}: computed {state.computed}, given {', '.join(state.given)}")
     else:
-        head = (f"no fingerprint is given ({FINGERPRINT_ENV}), so nothing {console} serves is "
+        none = f"none is set by hand ({FINGERPRINT_ENV})" + (f" and {why_none}" if why_none else "")
+        head = (f"no fingerprint is given: {none}, so nothing {console} serves is "
                 f"used: computed {state.computed}, given none")
     if state.differs:
         head += f"; differs from the last confirmed set: {', '.join(state.differs)}"
@@ -241,10 +276,10 @@ def _changed(values: Mapping[str, str], before: Any, names: tuple[str, ...]) -> 
 
 def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, str],
           corral: bool) -> None:
-    """The confirmed set, and the cache from a fresh answer; a failure is logged, the
-    values were confirmed all the same."""
+    """The confirmed set, and the cache from a fresh answer (none under tls-only, which
+    never reads one); a failure is logged, the values were confirmed all the same."""
     values = got.answer.settings
-    names = _cacheable(corral)
+    names = _cacheable(corral) if state.fingerprint_source != "tls-only" else ()
     try:
         if got.source == "console" and names:
             body = got.body if set(values) <= set(names) else _reduced(got.answer, names)
@@ -267,16 +302,17 @@ def _reduced(answer: served.Answer, names: tuple[str, ...]) -> bytes:
 
 
 def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapping[str, str],
-             corral: bool) -> None:
+             corral: bool, why_none: str = "") -> None:
     """The fingerprint over the six as served, before a hand-set value replaces one;
-    on a match the values go into the environment, else Refused with the reason."""
+    on a match, or under tls-only, the values go into the environment, else Refused with
+    the reason."""
     values = got.answer.settings
     state.computed = served.fingerprint(values)
     state.pin = _pin(got.answer, env)
     confirmed = _load_json(store, CONFIRMED_ENTRY) or {}
     state.differs = _differs(values, confirmed)
-    if state.computed not in state.given:
-        raise served.Refused(_mismatch(state))
+    if state.fingerprint_source != "tls-only" and state.computed not in state.given:
+        raise served.Refused(_mismatch(state, why_none))
     _apply(values, env)
     names = _followed(got, corral)
     before = confirmed.get("others")
@@ -286,8 +322,87 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     _save(store, state, got, others, corral)
 
 
+def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | None) -> str:
+    """The fingerprint's source, in order (ADR-028 point 2): set by hand, else the TXT
+    record. Sets state.given, fingerprint_source, tls_from, dns and the notices; returns why
+    no source gave one ('' when one did). Refused: a hand-set value or a record of the wrong
+    form, or a tls-only from DNS where a fingerprint is required (joinfile's mark)."""
+    text = config.env(FINGERPRINT_ENV, environ=env)
+    state.given = given_fingerprints(text)
+    if state.given or hand_tls_only(text):
+        state.fingerprint_source = "hand" if state.given else "tls-only"
+        state.tls_from = "" if state.given else "hand"
+        _beside(state, resolve)
+        return ""
+    state.fingerprint_source = "none"
+    try:
+        record = dnsfp.lookup(state.console, resolve=resolve)
+    except served.Refused as exc:
+        state.dns = {"name": dnsfp.record_name(state.console), "refused": str(exc)}
+        raise
+    state.dns = record.info()
+    if record.tls_only:
+        if why := joinfile.fingerprint_required(env):
+            raise served.Refused(f"{record.name} says {TLS_ONLY}, but {why}: a {TLS_ONLY} from DNS "
+                                 "is refused there, and the record may be forged. Only if your "
+                                 "operator tells you by another way than the console or the bus "
+                                 f"that they chose TLS only, set {FINGERPRINT_ENV}={TLS_ONLY} by "
+                                 "hand. An agent proposes no such change: it tells its human "
+                                 "(ADR-028)")
+        state.fingerprint_source, state.tls_from = "tls-only", "dns"
+    elif record.fingerprints:
+        state.fingerprint_source, state.given = "dns", record.fingerprints
+    return record.why_none()
+
+
+BESIDE_TIMEOUT = 1.5  # the lookup beside a hand-set fingerprint only informs: kept short
+
+
+def _beside(state: State, resolve: dnsfp.Resolve | None) -> None:
+    """With a fingerprint set by hand the record decides nothing; one that holds a v=cb1
+    record earns the start notice that the hand-set one wins (ADR-028 point 2, the way over)."""
+    try:
+        record = dnsfp.lookup(state.console, timeout=BESIDE_TIMEOUT, resolve=resolve)
+    except served.Refused as exc:
+        state.dns = {"name": dnsfp.record_name(state.console), "refused": str(exc)}
+        return
+    state.dns = record.info()
+    if state.fingerprint_source == "tls-only":
+        if record.fingerprints:
+            state.notices += (f"{TLS_ONLY} is set by hand ({FINGERPRINT_ENV}), but {record.name} "
+                              "publishes a fingerprint: remove the setting and this host compares "
+                              "again (ADR-028)",)
+        return
+    if record.tls_only:
+        state.notices += (f"{record.name} says {TLS_ONLY}, but a fingerprint is set by hand "
+                          f"({FINGERPRINT_ENV}), which decides: the comparison stays on. Keep "
+                          f"{FINGERPRINT_ENV} unless your operator tells you by another way that "
+                          "they chose TLS only (ADR-028)",)
+    elif record.fingerprints:
+        state.notices += (f"a fingerprint is set by hand ({FINGERPRINT_ENV}) and {record.name} "
+                          f"holds {len(record.fingerprints)} fingerprint record(s): the hand-set "
+                          "one wins, so a change of the six needs a new one by hand on this host; "
+                          f"remove {FINGERPRINT_ENV} once the record's fingerprint matches, after "
+                          f"the mark {joinfile.MARK} lies in ~/.config/choirbus (choirbus join "
+                          "writes it), so a forged tls-only from DNS stays refused (ADR-028)",)
+
+
+def _cache_read(state: State, corral: bool) -> str:
+    """Why no cache may be read at this start; '' when it may. Never under tls-only: no
+    fingerprint checks a rewritten cache. Under corral never with a fingerprint from DNS:
+    there a steered agent can rewrite the cache in the sandbox's home, and an attacker on
+    the host's resolver forges a record that matches it, with no console breach and no
+    certificate (the cross-review of ADR-028's build); a fingerprint set by hand, which no
+    agent sets, still checks it."""
+    if state.fingerprint_source == "tls-only":
+        return f"under {TLS_ONLY} no cache is read"
+    if corral and state.fingerprint_source == "dns":
+        return "under corral no cache is read with a fingerprint from DNS"
+    return ""
+
+
 def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
-           transport: Any) -> State:
+           transport: Any, resolve: dnsfp.Resolve | None = None) -> State:
     raw = config.env(URL_ENV, environ=env)
     derived = ""
     if not raw:
@@ -309,27 +424,33 @@ def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
         return State(source="none", reason=f"{URL_ENV}: {exc}", derived=derived, derived_used=bool(derived))
     state = State(source="none", console=url, derived=derived, derived_used=bool(derived))
     try:
-        state.given = given_fingerprints(config.env(FINGERPRINT_ENV, environ=env))
+        why_none = _fingerprint(state, env, resolve)
         store = store if store is not None else keystore.HostFile(keystore.store_directory(env))
         corral = keystore.under_corral(env)
-        got = _obtain(url, env, store, corral, transport)
+        got = _obtain(url, env, store, corral, transport, cache=_cache_read(state, corral))
         state.source, state.cached_at, state.unanswered = got.source, got.at, got.unanswered
-        _compare(state, got, store, env, corral)
+        _compare(state, got, store, env, corral, why_none)
     except served.Refused as exc:
         state.reason = str(exc)
     except Exception as exc:  # noqa: BLE001 — fail closed, never a traceback at the start
         state.reason = f"the console's settings were not read ({type(exc).__name__})"
+    if state.fingerprint_source == "tls-only":  # at every start, also one that stays off
+        where = "your own setting" if state.tls_from == "hand" else (state.dns or {}).get("name", "DNS")
+        state.notices += (TLS_ONLY_NOTE.format(console=served.shown(state.console), where=where),)
     return state
 
 
 def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.HostFile | None = None,
-          transport: Any = None) -> State:
+          transport: Any = None, resolve: dnsfp.Resolve | None = None) -> State:
     """Once per process start, before the server module is imported (entry.main); never
-    during a session. Returns this start's state; its reason, when set, closes the gate."""
+    during a session. Returns this start's state; its reason, when set, closes the gate.
+    `resolve`: the TXT lookup (dnsfp._resolve by default; tests hand in their own)."""
     global _state
-    _state = _start(os.environ if environ is None else environ, store, transport)
+    _state = _start(os.environ if environ is None else environ, store, transport, resolve)
     if _state.reason:
         log.warning("served settings: %s", _state.reason)
+    for line in _state.notices:
+        log.warning("served settings: %s", line)
     return _state
 
 
@@ -340,16 +461,21 @@ def info() -> dict[str, Any]:
     s = _state
     host = bushost.info()
     if s.source == "hand":
-        out: dict[str, Any] = {"source": "hand"}
+        out: dict[str, Any] = {"source": "hand", "fingerprint_source": "none"}
         if s.derived:
             out |= {"console_derived": served.shown(s.derived),
                     "note": (f"the console's address was derived from {bushost.ENV} but not used: "
                              f"no {FINGERPRINT_ENV} is given (RT-6.49)")}
         return out | ({"host": host} if host else {})
     out = {"source": s.source, "console": served.shown(s.console),
+           "fingerprint_source": s.fingerprint_source or "none",
            "computed": s.computed or None, "given": list(s.given),
            "differs": None if s.differs is None else list(s.differs),
            "changed": list(s.changed), "pin": s.pin or None}
+    if s.dns is not None:
+        out["dns"] = s.dns
+    if s.notices:
+        out["notices"] = list(s.notices)
     if s.source == "cache":
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:
@@ -377,3 +503,9 @@ def note() -> str:
         return ""
     return ("Choirbus is off in this session: the console's settings are not confirmed "
             "(bus_info's settings say why); tell your human")
+
+
+def notices() -> list[str]:
+    """The start's notices for the session start's line (hookapi.start_notes): tls-only at
+    every start, a hand-set fingerprint beside a record (ADR-028 point 2)."""
+    return [f"settings: {line}" for line in _state.notices]

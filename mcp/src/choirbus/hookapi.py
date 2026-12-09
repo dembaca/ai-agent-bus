@@ -1541,7 +1541,7 @@ def start_notes() -> list[str]:
     from . import config, hostsettings, lease
 
     return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
-            *([n] if (n := hostsettings.note()) else [])]
+            *([n] if (n := hostsettings.note()) else []), *hostsettings.notices()]
 
 
 async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
