@@ -367,11 +367,29 @@ def test_the_commands_yes_comes_only_from_the_terminal(monkeypatch, capsys):
     """main() opens /dev/tty; without one it writes nothing, whatever stdin holds."""
     def no_tty(*a, **k):
         raise OSError("no tty")
-    monkeypatch.setattr("builtins.open", no_tty)
+    monkeypatch.setattr(joincmd, "terminal", no_tty)
     monkeypatch.setattr("sys.stdin", io.StringIO("\nyes\n"))
     assert joincmd.main(["join", URL]) == 2
     assert "needs your terminal (/dev/tty)" in capsys.readouterr().err
     assert not joinfile.file_path().exists()
+
+
+def test_the_terminal_needs_no_seek():
+    """The terminal is read and written on a real pseudo-terminal: on Linux a terminal cannot
+    seek, and `open("/dev/tty", "r+")` refused there, so the command ran on no Linux host
+    (found by smoke row 13, #634)."""
+    master, slave = os.openpty()
+    try:
+        tty = joincmd.terminal(os.ttyname(slave))
+        with tty:
+            tty.write("Type yes: ")
+            tty.flush()
+            os.write(master, b"yes\n")
+            assert tty.readline() == "yes\n"
+        assert b"Type yes: " in os.read(master, 1024)
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 # --- no right gained (ADR-020): nobody but the person sets the join URL ----------------------

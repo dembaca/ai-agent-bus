@@ -6,8 +6,11 @@
 #   ./seed.sh                 # secrets + configs only
 #   ./seed.sh --up            # then docker compose up -d --build, and the
 #                             # second phase: Mattermost's accounts and tokens
+#   ./seed.sh --quickstart    # as --up, with the quick start profile laid over
+#                             # (compose.quickstart.yml, #634): the console's
+#                             # settings, Keycloak and Mattermost over TLS
 #   ./seed.sh --stack         # the second phase alone, on a running stack
-#   ./seed.sh --down          # the stack thrown away: containers, volumes,
+#   ./seed.sh --down         # the stack thrown away: containers, volumes,
 #                             # secrets/ and nats/nats.conf (.env stays: its
 #                             # passwords are read at an empty volume's start)
 #
@@ -33,6 +36,29 @@ NK_VERSION=v0.4.17
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-choirbus-dev}
 
 say() { printf '%s\n' "$*" >&2; }
+
+# The quick start profile is one line in .env, which docker compose reads wherever it runs
+# here (smoke.py, dir.sh): COMPOSE_FILE with compose.quickstart.yml laid over compose.yml.
+QUICKSTART_LINE="COMPOSE_FILE=compose.yml:compose.quickstart.yml"
+quickstart() { grep -qx "$QUICKSTART_LINE" .env 2>/dev/null; }
+# profile <on|off>: the line written or dropped; the rest of .env is kept as it is. A stack is
+# seeded under one profile for good: a person's anchor in the directory and the account records
+# follows the issuer, which the profile changes (http or https), so on the other profile alice is
+# no member of anything and her sessions get no plan B records. secrets/profile says which.
+profile() {
+    local want=plain
+    if [ "$1" = on ]; then want=quickstart; fi
+    if [ -s "$SECRETS/profile" ] && [ "$(cat "$SECRETS/profile")" != "$want" ]; then
+        say "this stack was seeded with the $(cat "$SECRETS/profile") profile; the anchors follow the issuer,"
+        say "so the $want profile needs a fresh stack: ./seed.sh --down first"
+        return 1
+    fi
+    printf '%s\n' "$want" > "$SECRETS/profile"
+    touch .env
+    grep -v '^COMPOSE_FILE=' .env > .env.new || true
+    if [ "$1" = on ]; then printf '%s\n' "$QUICKSTART_LINE" >> .env.new; fi
+    mv .env.new .env
+}
 
 if [ "${1:-}" = --down ]; then
     docker compose down -v --remove-orphans || say "docker compose down failed; removing the files anyway"
@@ -289,10 +315,10 @@ seed_keycloak() {
   "directAccessGrantsEnabled": false,
   "implicitFlowEnabled": false,
   "serviceAccountsEnabled": false,
-  "redirectUris": ["http://localhost:8747/callback"],
+  "redirectUris": ["http://localhost:8747/callback", "https://localhost:9747/callback"],
   "attributes": {
     "pkce.code.challenge.method": "S256",
-    "post.logout.redirect.uris": "http://localhost:8747/",
+    "post.logout.redirect.uris": "http://localhost:8747/##https://localhost:9747/",
     "oauth2.device.authorization.grant.enabled": "false"
   },
   "defaultClientScopes": ["basic", "roles"],
@@ -308,6 +334,16 @@ seed_keycloak() {
 }
 JSON
     fi
+    # A client made before the quick start profile (#634) gets its https address too.
+    local cid life=30
+    cid=$(kc get clients -r bus -q clientId=choirbus-console --fields id | jq -r '.[0].id')
+    kc update "clients/$cid" -r bus \
+        -s 'redirectUris=["http://localhost:8747/callback","https://localhost:9747/callback"]' \
+        -s 'attributes."post.logout.redirect.uris"=http://localhost:8747/##https://localhost:9747/'
+    # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
+    # where a person approves from a chat message (#634).
+    if quickstart; then life=600; fi
+    kc update realms/bus -s "attributes.oauth2DeviceCodeLifespan=$life"
     local uid gid
     uid=$(kc get users -r bus -q username=alice --fields id | jq -r '.[0].id')
     gid=$(kc get groups -r bus -q search=ops --fields id,name | jq -r '.[] | select(.name == "ops") | .id')
@@ -320,7 +356,7 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$gid" -r bus -n
-    say "Keycloak: client choirbus-console, group ops with alice and bob"
+    say "Keycloak: client choirbus-console, group ops with alice and bob, device grants $life s"
 }
 
 # kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.
@@ -437,7 +473,9 @@ seed_stack() {
 }
 
 case "${1:-}" in
-    --up) docker compose up -d --build && seed_stack ;;
+    --up) profile off && docker compose up -d --build && seed_stack ;;
+    --quickstart) profile on && docker compose up -d --build && docker compose build walker && seed_stack &&
+        say "quick start profile: the console's settings at https://localhost:9747/settings/v1 (CA: $SECRETS/ca.pem)" ;;
     --stack) seed_stack ;;
     "") say "next: docker compose up -d --build && ./seed.sh --stack (or ./seed.sh --up)" ;;
 esac
