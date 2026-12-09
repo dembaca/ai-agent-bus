@@ -52,6 +52,10 @@ env_set() {
     printf '%s=%s\n' "$1" "$2" >> .env.new
     mv .env.new .env
 }
+env_drop() {
+    grep -v "^$1=" .env > .env.new 2>/dev/null || true
+    mv .env.new .env
+}
 stack_settings() {
     touch .env
     local saved_stack saved_off stack off p
@@ -75,7 +79,8 @@ stack_settings() {
         for p in "${PORTS[@]}"; do env_set "${p%%=*}" $(( ${p#*=} + off )); done
         env_set DEV_PORT_OFFSET "$off"
     fi
-    if [ -n "$stack" ]; then env_set DEV_STACK "$stack"; fi
+    # an empty name given (DEV_STACK=) is the default stack again: its line goes
+    if [ -n "$stack" ]; then env_set DEV_STACK "$stack"; else env_drop DEV_STACK; fi
     env_set COMPOSE_PROJECT_NAME "choirbus-dev${stack:+-$stack}"
 }
 stack_settings
