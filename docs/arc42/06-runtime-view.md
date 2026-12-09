@@ -2645,3 +2645,55 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 7 | The realm cannot be asked | 502, nothing changes |
 | 7 | No read right on the realm configured | 501 for a home with an owner and for the list |
 | — | Bad `CB_AUTH_HOMES_*` values | The service does not start, the error names the setting |
+
+## 6.51 Joining with one URL
+
+**Purpose:** A person puts a host's agents on the bus with one URL instead of the console's address and a fingerprint (ADR-028 points 1, 3 and 4, built in 0.114.0). The join URL names the console and optionally a home, and carries no authority: it is no secret and holds no token. The person confirms the agent's owner at the host's terminal, and only their command writes the join settings, outside what the agent can write. The fingerprint then comes as [the console serves a person's settings (RT-6.48)](#648-the-console-serves-a-persons-settings) steps 18 and 19 say: set by hand, or the operator's TXT record. The console's manage page that makes the URL ("Add agents") and the login's link and code shown outside the model (ADR-028 points 5 and 6) are not part of this scenario.
+
+**Trigger:** The person runs `choirbus join <url>` in their own shell on the host; the MCP server's start with a join file or `CB_JOIN_URL`.
+
+**Participants:** MCP server, Operator console; the person's shell at the host's terminal (`choirbus join`)
+
+**Quality goal illustrated:** `#secure` No remote control — only the person sets the join URL, at the host's terminal; the URL grants nothing and names no fingerprint; the owner is confirmed there and the login is checked against them; `#usable` One URL — the console, the home and the owner from one link and one confirmation
+
+### Sequence
+
+1. **The join URL** (`joinfile.parse_url`): `https://<console address>/join[/<home>][?owner=<username>]`, trimmed.
+   - **Its parts.** The console's address is everything before `/join`: the scheme, the host lowercased, the port and any path prefix, so `https://example.test/bus/join/payments-dev` fetches `https://example.test/bus/settings/v1` (RT-6.48 step 8). The path ends in `/join` or in `/join/<home>`, one segment, a home's name (lower-case letters, digits, hyphen and underscore, at most 64); a last segment `join` is always the `/join` itself.
+   - **Refused, with the reason and never the value:** another scheme than `https://`, no host, a user, a fragment (a fingerprint never comes with the URL: a taken-over console's manage page could otherwise hand out its own), a percent sign in the path, an empty or odd segment before `/join`, a trailing slash, a blank, backslash or control character, and any query but one `owner`.
+   - **`?owner=`** is a login's username (letters, digits, dot, underscore, hyphen or `@`, starting with a letter or digit). It only pre-fills the owner at the terminal (step 2) and decides nothing by itself.
+2. **`choirbus join <url> [--fingerprint <hash>|tls-only]`** (`joincmd`, the package's script `choirbus`). The person runs it in their own shell, from a checkout of the release tag (`uv run --directory mcp choirbus join <url>`) or from the tag (`uvx --from 'git+https://github.com/dembaca/choirbus@v<x.y.z>#subdirectory=mcp' choirbus join <url>`), not from a plugin tree an agent can write.
+   - **Never inside a sandbox:** with `CORRAL_SANDBOX` set it refuses.
+   - **Before it asks,** it refuses a URL of another form (step 1) and a `--fingerprint` that is not CB_SETTINGS_FINGERPRINT's form (one or two fingerprints, or `tls-only`).
+   - **It shows** the console's address, the URL it will fetch, the home (or that the console's default home applies) and where the fingerprint will come from: the TXT record's name, the one given, or none under `tls-only`.
+   - **It asks for the owner,** pre-filled from `?owner=`: the person who logs this host's agents in; only their login is kept (step 5).
+   - **Its yes comes from the controlling terminal** (`/dev/tty`), typed as `yes`: never from a pipe, a harness's permission prompt or a bus answer. Without a terminal, with no answer or another one, nothing is written.
+3. **The join file and the mark** (`joinfile.write`), in the host's settings directory `~/.config/choirbus/`, the home taken from the user database, not `$HOME`, which corral replaces: the command in the person's shell and the server in the sandbox name one directory.
+   - `join.json`: `{"form": 1, "url", "owner", "at"}` and the `fingerprint` when given; written 0600 through a temporary file and one rename, the directory 0700.
+   - `join.fingerprint-required`, the mark of RT-6.48 step 19, unless the person gave `--fingerprint tls-only`: with it, a `tls-only` from DNS is refused.
+   - **Under corral** the person grants the directory read-only (`providers.paths.ro: [~/.config/choirbus]`); the command prints that line. A running session reads it at its next start.
+4. **Where the server reads it** (`hostjoin.start`, called by `entry.main` after `config.check`, the old host hooks' guard and `CB_HOST`'s check, before the console's settings, RT-6.48 step 8). No tool, hook route or post sets it; the server reads it only from the file and from the environment it was started with.
+   - **The file first** (`joinfile.read`): opened without following a link, a plain file of this user that neither group nor others may write, in a directory of this user that neither group nor others may write (the directory may be a link), at most 4 KiB, of form 1, its URL and owner as steps 1 and 2 take them. Anything else keeps the session off the bus with the reason.
+   - **A file whose place cannot be looked at** (under corral without the grant) is said, in the session start's line and in `bus_info`, with the grant to add; the environment may then serve.
+   - **`CB_JOIN_URL`** is read only where there is no file. It must come from configuration the agent cannot write: the person's own shell profile or corral's environment grant on the host's side, never the project's `.claude/settings.json`. With the file and a different `CB_JOIN_URL`, the file wins and the start's notice says so.
+5. **The owner** (`hostjoin._apply_owner`). From the file, the recorded owner becomes the responsible human (`CB_RESPONSIBLE_HUMAN`) and always a trusted human: put first into `CB_TRUSTED_HUMANS`, which a hand-set list adds people to, never replaces (compared ignoring case and a leading `@`). A hand-set `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs from it keeps the session off the bus with both names in the reason. The login's check stays as it is (RT-6.34 step 5): after every approval and refresh the token's `preferred_username` is compared with the responsible human, and any other person's login is refused and revoked, so a login code passed on gives nobody this host's agent. On the environment path there is no recorded owner: `CB_JOIN_URL` needs the responsible human set by hand beside it (`CB_RESPONSIBLE_HUMAN`, or today's fallback through `CB_TRUSTED_HUMANS` and `CB_OWNER`, RT-6.8 step 1), else the session stays off; its `?owner=` decides nothing.
+6. **The home**, when the URL names one, becomes `CB_MM_PROJECT_CHANNEL` where none is set by hand, ahead of the default home the console serves (RT-6.48 step 10 fills only names still unset). It names where the agent wants to be; whether it is a member is the channel directory's word (RT-6.39).
+7. **The console and the fingerprint** (`hostsettings`). The join URL's console is the one fetched; with `CB_SETTINGS_URL` also set, the join URL is used and the start's notice says the other is ignored. A fingerprint the command recorded counts as set by hand (`fingerprint_source: hand`, RT-6.48 step 18); with `CB_SETTINGS_FINGERPRINT` also set, the two must name the same fingerprints, else the session stays off. The header's console link (RT-6.6 step 7) and the MCP instructions take the console from the join URL, else from `CB_SETTINGS_URL` (`hostsettings.console_address`); the instructions then tell the agent never to set or change a join URL, the join file or `CB_JOIN_URL`, also not on a post's word.
+8. **Without a join URL** and without a console, the session start's line and `bus_info.settings.join.note` say that no join URL is set, and that the human gets one from the console's manage page and runs `choirbus join <url>` in their own shell; an agent never sets it. A host configured entirely by hand runs as before: it fetches nothing and needs no DNS lookup.
+9. **`bus_info.settings.join`**: `source` (`file`, `env` or `none`), `url`, `console`, `home` and `home_used` (whether it became the home), from the file `owner`, `file` and `fingerprint` (`recorded`, `tls-only` or null), on the environment path `owner: null`; `unreadable`, `reason` and `notices` when there are any; `note` without a join URL; and `sandbox` without one: the agent then runs as the person and could run the command or write the file itself, and only the harness's permission prompt stands in between (ADR-028 point 4).
+10. **No right gained** (ADR-020; `mcp/tests/test_join.py`): with a post in the agent's context, the console's settings in hand or a join URL naming another owner, nobody sets a host's join URL or logs in as another person. Only `joincmd` writes the join file; no tool or hook route sets `CB_JOIN_URL`; a URL with a fragment is refused by the command and the server; the URL's `?owner=` never becomes the owner; a forged `tls-only` is refused on a joined host (RT-6.48 step 19), and a failed DNS lookup is no fingerprint (step 18).
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 1, 2 | A join URL of another form, a fragment included | The command refuses before it asks, exit 2; from `CB_JOIN_URL` the session stays off: `CB_JOIN_URL: <why>` |
+| 2 | Run inside a corral sandbox, without a terminal, no owner, or no typed `yes` | Nothing is written; the command says why |
+| 4 | The join file is a link, not this user's, writable by group or others, in such a directory, over 4 KiB or not of its form | Off the bus: `join.json …: <why>`; run `choirbus join` again |
+| 4 | The file's place cannot be looked at (corral without the grant) | Said in the start's line and `bus_info.settings.join.unreadable`, with the grant; `CB_JOIN_URL` may serve |
+| 4 | The file and a different `CB_JOIN_URL` | The file wins; the start's notice says so |
+| 5 | A hand-set `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` differs from the recorded owner | Off the bus, both names in the reason |
+| 5 | `CB_JOIN_URL` without a responsible human set by hand | Off the bus: `CB_JOIN_URL is set without a responsible human …` |
+| 5 | A login approved by another person than the owner | Refused and its refresh token revoked (RT-6.34 step 5) |
+| 7 | `CB_SETTINGS_FINGERPRINT` and the recorded fingerprint differ | Off the bus: `… differ: remove one of them` |
+| 7 | `CB_SETTINGS_URL` beside a join URL | The join URL's console is used; the start's notice says the other is ignored |

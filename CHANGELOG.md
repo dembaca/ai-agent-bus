@@ -38,6 +38,25 @@ before 0.5.0 are described in the git history.
   administrator. Offering a home whose owner exists waits for the orphan check's Keycloak right
   and answers 501 until then. So far a halt and a retirement change only the record: the
   consumers, the credentials, the bridges and a mandate follow in this release.
+- **Joining with one URL: `choirbus join`** (ADR-028 points 1, 3 and 4, RT-6.51). The console's
+  join URL, `https://<console>/join[/<home>][?owner=<username>]`, names the console and
+  optionally the home; it carries no secret and grants nothing. The person runs `choirbus join
+  <url> [--fingerprint <hash>|tls-only]` in their own shell on the host. It refuses inside a
+  sandbox and refuses a URL with a fragment. It shows the console and the home, asks for the
+  owner (pre-filled from `?owner=`), and takes its `yes` from `/dev/tty` only. It writes
+  `~/.config/choirbus/join.json` and, first, the mark "fingerprint required" (not under
+  `tls-only`, which removes an older mark); the URL is ASCII only, so the console shown is the
+  one fetched;
+  under corral the person grants that directory read-only. At the start the MCP server reads
+  the file first, else `CB_JOIN_URL`, which needs a responsible human set by hand. From the
+  file, the owner becomes the responsible human and always a trusted human; a hand-set
+  `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs keeps the session off the bus. The login
+  still keeps only that person's approval. The URL's home becomes the home where none is set
+  by hand, ahead of the console's default. The join URL's console comes before
+  `CB_SETTINGS_URL`. A recorded fingerprint counts as set by hand. `bus_info.settings.join`
+  says where it all came from, and without a join URL the start line says where to get one.
+  Where the mark lies, `CB_SETTINGS_FINGERPRINT=tls-only` from the environment is refused, since a
+  file an agent writes can set it. The package gets the script `choirbus`.
 - **The settings' fingerprint from DNS, and TLS only as the operator's choice** (ADR-028 point 2,
   RT-6.48 steps 18 and 19). Where the person sets no `CB_SETTINGS_FINGERPRINT`, the host reads it
   from the TXT record `_choirbus.<the console's host>` (`v=cb1 fp=<fingerprint>`, up to two during

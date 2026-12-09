@@ -35,7 +35,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import bushost, config, dnsfp, joinfile, keystore, release, served
+from . import bushost, config, dnsfp, hostjoin, joinfile, keystore, release, served
 
 log = logging.getLogger(__name__)
 
@@ -322,12 +322,30 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     _save(store, state, got, others, corral)
 
 
+def _hand_text(env_text: str, recorded: str) -> str:
+    """The fingerprint set by hand: CB_SETTINGS_FINGERPRINT or the one `choirbus join
+    --fingerprint` recorded in the join file (ADR-028 point 2). Both set and different
+    refuses; each is read in CB_SETTINGS_FINGERPRINT's form."""
+    if not recorded.strip():
+        return env_text
+    try:
+        mine = TLS_ONLY if hand_tls_only(recorded) else ",".join(given_fingerprints(recorded))
+    except served.Refused as exc:
+        raise served.Refused(f"the join file's fingerprint: {exc}") from None
+    if env_text.strip():
+        theirs = TLS_ONLY if hand_tls_only(env_text) else ",".join(given_fingerprints(env_text))
+        if set(theirs.split(",")) != set(mine.split(",")):
+            raise served.Refused(f"{FINGERPRINT_ENV} and the fingerprint the join file records "
+                                 "differ: remove one of them")
+    return mine
+
+
 def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | None) -> str:
     """The fingerprint's source, in order (ADR-028 point 2): set by hand, else the TXT
     record. Sets state.given, fingerprint_source, tls_from, dns and the notices; returns why
     no source gave one ('' when one did). Refused: a hand-set value or a record of the wrong
     form, or a tls-only from DNS where a fingerprint is required (joinfile's mark)."""
-    text = config.env(FINGERPRINT_ENV, environ=env)
+    text = _hand_text(config.env(FINGERPRINT_ENV, environ=env), hostjoin.state().fingerprint)
     state.given = given_fingerprints(text)
     if state.given or hand_tls_only(text):
         state.fingerprint_source = "hand" if state.given else "tls-only"
@@ -403,7 +421,13 @@ def _cache_read(state: State, corral: bool) -> str:
 
 def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
            transport: Any, resolve: dnsfp.Resolve | None = None) -> State:
-    raw = config.env(URL_ENV, environ=env)
+    joined = hostjoin.state()
+    if joined.reason:  # the join keeps the session off the bus (RT-6.51)
+        return State(source="none", reason=joined.reason)
+    raw = joined.url.console if joined.url is not None else config.env(URL_ENV, environ=env)
+    ignored: tuple[str, ...] = ()
+    if joined.url is not None and config.env(URL_ENV, environ=env):
+        ignored = (f"{URL_ENV} is ignored: the join URL names the console",)
     derived = ""
     if not raw:
         try:
@@ -422,7 +446,16 @@ def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
         url = served.settings_url(raw)
     except served.Refused as exc:
         return State(source="none", reason=f"{URL_ENV}: {exc}", derived=derived, derived_used=bool(derived))
-    state = State(source="none", console=url, derived=derived, derived_used=bool(derived))
+    state = State(source="none", console=url, derived=derived, derived_used=bool(derived),
+                  notices=ignored)
+    return _follow(state, env, store, transport, resolve)
+
+
+def _follow(state: State, env: MutableMapping[str, str], store: keystore.HostFile | None,
+            transport: Any, resolve: dnsfp.Resolve | None) -> State:
+    """The fingerprint's source, the fetch (or the cache) and the comparison for the console
+    in `state`; any failure is the state's reason, never a traceback at the start."""
+    url = state.console
     try:
         why_none = _fingerprint(state, env, resolve)
         store = store if store is not None else keystore.HostFile(keystore.store_directory(env))
@@ -460,13 +493,14 @@ def info() -> dict[str, Any]:
     which of the five others changed since the last start, the pin, and the reason."""
     s = _state
     host = bushost.info()
+    join = {"join": hostjoin.info()}  # RT-6.51
     if s.source == "hand":
         out: dict[str, Any] = {"source": "hand", "fingerprint_source": "none"}
         if s.derived:
             out |= {"console_derived": served.shown(s.derived),
                     "note": (f"the console's address was derived from {bushost.ENV} but not used: "
                              f"no {FINGERPRINT_ENV} is given (RT-6.49)")}
-        return out | ({"host": host} if host else {})
+        return out | ({"host": host} if host else {}) | join
     out = {"source": s.source, "console": served.shown(s.console),
            "fingerprint_source": s.fingerprint_source or "none",
            "computed": s.computed or None, "given": list(s.given),
@@ -480,7 +514,17 @@ def info() -> dict[str, Any]:
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:
         out["reason"] = s.reason
-    return out | ({"host": host} if host else {})
+    return out | ({"host": host} if host else {}) | join
+
+
+def console_address(environ: Mapping[str, str] | None = None) -> str:
+    """The console's address this start follows: the join URL's (RT-6.51), else
+    CB_SETTINGS_URL; '' without either. For the header's console link (RT-6.6 step 7) and
+    the MCP instructions."""
+    joined = hostjoin.state().url
+    if joined is not None:
+        return joined.console
+    return config.env(URL_ENV, environ=os.environ if environ is None else environ).strip()
 
 
 def console_source() -> str:
@@ -507,5 +551,12 @@ def note() -> str:
 
 def notices() -> list[str]:
     """The start's notices for the session start's line (hookapi.start_notes): tls-only at
-    every start, a hand-set fingerprint beside a record (ADR-028 point 2)."""
-    return [f"settings: {line}" for line in _state.notices]
+    every start, a hand-set fingerprint beside a record (ADR-028 point 2); the join's
+    (RT-6.51): its own notices, a join file that cannot be read, and, on a host that
+    follows no console, that no join URL is set. Never a value an agent should copy."""
+    joined = hostjoin.state()
+    lines = [*joined.notices, *([joined.unreadable] if joined.unreadable else []),
+             *_state.notices]
+    if joined.source == "none" and _state.source == "hand" and not joined.reason:
+        lines.append(f"no join URL is set: {hostjoin.WHERE}")
+    return [f"settings: {line}" for line in lines]

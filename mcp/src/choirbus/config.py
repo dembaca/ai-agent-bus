@@ -97,6 +97,9 @@ RENAMED: dict[str, tuple[str, ...]] = {
     # Release 0.112.0, the host's addresses from one name (RT-6.49, #653): new, no old
     # spelling. Unset: as before.
     "CB_HOST": (),
+    # Release 0.114.0, joining with one URL (ADR-028, RT-6.51): new, no old spelling. Read
+    # only where the person's join file is missing; set by the person, never by an agent.
+    "CB_JOIN_URL": (),
     # Release 0.110.0, set by an OpenCode or pi package (RT-6.20 and RT-6.27 step 1):
     # the commit it started this server from; informs only. New, no old spelling.
     "CB_RUNNING_COMMIT": (),

@@ -82,7 +82,9 @@ def test_without_the_address_everything_is_as_today(store):
     state = run(env, store, never())
     assert state == hostsettings.State() and hostsettings.gate() == ""
     assert env == {"CB_SETTINGS_FINGERPRINT": FP}
-    assert hostsettings.info() == {"source": "hand", "fingerprint_source": "none"}
+    info = hostsettings.info()
+    assert info["source"] == "hand" and info["fingerprint_source"] == "none"
+    assert info["join"]["source"] == "none" and info["join"]["note"].startswith("no join URL is set")
     assert not store.directory.exists()
 
 
@@ -444,7 +446,7 @@ def test_the_instructions_name_the_rule_only_where_a_console_serves(monkeypatch)
     assert "CB_SETTINGS_FINGERPRINT" not in server._instructions()
     monkeypatch.setenv("CB_SETTINGS_URL", URL)
     text = server._instructions()
-    assert "propose no change to CB_SETTINGS_FINGERPRINT" in text and "tell your human (RT-6.48)" in text
+    assert "propose no change to CB_SETTINGS_FINGERPRINT" in text and "tell your human (RT-6.48, RT-6.51)" in text
 
 
 # --- #671: the label MM_REGISTRAR_KEYS fills the host's CB_RECORD_SIGNERS ----------------
