@@ -384,7 +384,7 @@ async def refresh(client: ChatPort, uid: str, home: str, now: float | None = Non
         token = await client.ask_mode_record(home)
     except Exception as exc:  # noqa: BLE001 — the kept one holds
         log.info("ask mode: %s's record not read: %s", signer, exc)
-        _unread[home] = f"{signer}'s record not read: {type(exc).__name__}: {str(exc)[:120]}"
+        _unread[home] = f"{signer}'s record not read ({type(exc).__name__})"  # no text: the model reads it
         return False
     _unread[home] = ""
     if token is None:
@@ -466,12 +466,24 @@ async def _mode(client: ChatPort, uid: str, *, reread: bool = False) -> tuple[st
 def known(uid: str, home: str) -> bool:
     """Whether this session knows the home's mode as the signed records say it (#728): always
     without pinned keys; with them, when it keeps a signed record, or its last read answered
-    that none is set (`direct`, the reset). Not before the first read, nor after one that was
-    not read, was refused or was set by someone not trusted here: then its mode is only this
-    host's default, and as 👑 it writes no ask mode into the header (RT-6.6 step 7)."""
+    that none is set while this host's CB_ASK_ROUTE is `direct` too (the reset: what the
+    records' silence means). Not before the first read, nor after one that was not read, was
+    refused or was set by someone not trusted here, nor with nothing set and CB_ASK_ROUTE
+    `coordinator` (step 8: that host's own default, not the home's mode): then as 👑 it
+    writes no bus part into the header (RT-6.6 step 7)."""
     if not signed() or stored(uid, home, source=REGISTRAR) is not None:
         return True
-    return home in _fetched and not _unread.get(home)
+    return home in _fetched and not _unread.get(home) and env_mode() == DIRECT
+
+
+def _unknown_why(uid: str, home: str) -> str:
+    """Why known() is False, for bus_info; '' when it is True."""
+    if known(uid, home):
+        return ""
+    if home not in _fetched:
+        return "the signed record is not read yet"
+    return _unread.get(home) or (f"{release.records_signer()} has no mode set for this home; "
+                                 f"{ENV}={env_mode()} is this host's own default")
 
 
 async def mode(client: ChatPort, uid: str, *, reread: bool = False) -> tuple[str, str]:
@@ -501,7 +513,7 @@ async def info(client: ChatPort, uid: str) -> dict[str, object]:
     bridge = kept is not None and kept.get("FROM") == "bridge"
     # #728: keys pinned and no signed record to go by: say why, and that the mode shown is only
     # this host's default, which a 👑 does not write into the header.
-    why = _unread.get(home, "") if signed() and source != REGISTRAR and home else ""
+    why = _unknown_why(uid, home) if signed() and source != REGISTRAR and home else ""
     return {"mode": found, "source": source, **({"set_by": who} if who else {}),
             "signed": source == REGISTRAR, **({"from": "bridge"} if bridge else {}),
             **({"unread": why, "warning": "the signed ask mode record was not taken; this is the "

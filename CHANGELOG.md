@@ -148,8 +148,9 @@ and `Needs: roles scope on the console client in keycloak, for the homes page.`
 - **A 👑 without the signed ask mode leaves the channel header alone** (#728, RT-6.6 step 7,
   RT-6.25 step 8). With the record keys pinned, a holder whose read of the signed record failed,
   was refused or found it set by someone it does not trust wrote its own default `direct` into
-  the header, over the home's mode. It now writes no line until a read answers, and `bus_info`'s
-  `ask_mode` says why (`unread`, with a `warning`). In the lab the cause was elsewhere:
+  the header, over the home's mode. It now writes no line until a read answers (with
+  none set, only where its `CB_ASK_ROUTE` is `direct`, the reset), and `bus_info`'s `ask_mode`
+  says why (`unread`, with a `warning`). In the lab the cause was elsewhere:
   `/agent-ask-mode` still went to the old registrar, while the hosts read the bridge's records,
   which hold no mode for the home. Dropping the slash commands for the console is planned
   separately.

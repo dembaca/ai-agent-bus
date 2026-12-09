@@ -399,7 +399,7 @@ async def test_bus_info_shows_the_signed_source(pinned, monkeypatch):
 # --- a holder without a signed record writes no ask mode into the header (#728) ----------
 
 @pytest.mark.parametrize("answer,unread", [
-    (RuntimeError("bridge down"), "record not read: RuntimeError: bridge down"),
+    (RuntimeError("bridge down at 10.0.0.1"), "record not read (RuntimeError)"),
     ("not.a.jws", "record refused"),
     ("untrusted", "set by visitor, not a trusted human of this session")])
 async def test_a_record_not_taken_leaves_the_mode_unknown_and_says_why(pinned, answer, unread):
@@ -413,6 +413,7 @@ async def test_a_record_not_taken_leaves_the_mode_unknown_and_says_why(pinned, a
     assert askroute.known(BOT, WORK) is False
     got = await askroute.info(c, BOT)
     assert unread in got["unread"] and "default" in got["warning"]
+    assert "10.0.0.1" not in got["unread"]  # the exception's text never reaches the model
     # A read that answers again makes it known: none set is `direct`, the reset.
     del c.mode_records[WORK]
     assert await askroute.refresh(c, BOT, WORK) is False
@@ -421,6 +422,26 @@ async def test_a_record_not_taken_leaves_the_mode_unknown_and_says_why(pinned, a
     c.mode_records[WORK] = record()
     assert await askroute.refresh(c, BOT, WORK) is True
     assert askroute.known(BOT, WORK) is True
+
+
+async def test_none_set_is_known_only_where_this_host_defaults_to_direct(pinned, monkeypatch):
+    """#728 review: the records' silence is `direct`, the reset. A host whose CB_ASK_ROUTE is
+    coordinator holds its own default then (RT-6.25 step 8), which is not the home's mode:
+    its 👑 writes no bus part, and bus_info says so."""
+    c = _Client()
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
+    assert await askroute.mode(c, BOT) == ("coordinator", "env")
+    assert askroute.known(BOT, WORK) is False
+    got = await askroute.info(c, BOT)
+    assert "no mode set" in got["unread"] and "CB_ASK_ROUTE=coordinator" in got["unread"]
+    c.header = "Ask mode: direct"
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    lease._header_line.clear()
+    await lease.header_tick(c, BOT)
+    assert c.header == "Ask mode: direct"
+    monkeypatch.setenv("CB_ASK_ROUTE", "direct")
+    assert askroute.known(BOT, WORK) is True
+    assert "unread" not in await askroute.info(c, BOT)
 
 
 async def test_without_keys_the_mode_is_always_known():
