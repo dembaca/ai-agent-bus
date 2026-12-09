@@ -432,7 +432,7 @@ export function App({ api, initialMe = null }: { api: ConsoleApi; initialMe?: Op
                 </div>
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
-                {readsOn && <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                {!homesOnly && <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
                   selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />}
