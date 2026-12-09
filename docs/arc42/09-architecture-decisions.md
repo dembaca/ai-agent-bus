@@ -11918,10 +11918,14 @@ build tasks are named.
      - the responsible human (`CB_RESPONSIBLE_HUMAN`) is the recorded expected
        owner. One set by hand that differs from it keeps the session off the
        bus with both names in the reason;
-     - the trusted humans (`CB_TRUSTED_HUMANS`) stay a setting of the host,
-       set by the person, until trusted people by invitation (ADR-024) are
-       built (point 7). The join neither sets them nor gets them from the
-       console, which never serves them (RT-6.48 step 2).
+     - the trusted humans (`CB_TRUSTED_HUMANS`) are the recorded owner alone
+       when the host sets none, as today's fallback to the owner (`CB_OWNER`,
+       RT-6.8 step 1) does: an agent that joins this way is its owner's, with
+       the owner as its responsible and trusted human (the owner, 2026-12-09).
+       More trusted people stay a setting of the host, set by the person, until
+       trusted people by invitation (ADR-024) are built (point 7). The join
+       never gets them from the console, which never serves them (RT-6.48
+       step 2).
    - **A home's membership** is decided by the channel directory (RT-6.39), as
      today. The home in the URL names where the agent wants to be; the
      directory says whether it may.
