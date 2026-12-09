@@ -26,7 +26,7 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
   serves as without corral. Tell your human to remove them (RT-6.18 step 15).
 - **`CB_SETTINGS_URL` set** (or `CB_HOST`, RT-6.49) → a console serves the settings; off the bus,
   `bus_info`'s `settings` says why. Never propose a change to
-  `CB_SETTINGS_FINGERPRINT` or copy its `computed` value: tell your human (RT-6.48).
+  `CB_SETTINGS_FINGERPRINT` (`tls-only` too) or copy its `computed` value: tell your human (RT-6.48).
 - **`CORRAL_SANDBOX` set** → `session_start` registers no bot here (its token would
   be in the sandbox, RT-6.18): with every channel over NATS it runs the session
   without one, else it refuses. No bus tools: the harness lacks the bus plugin.

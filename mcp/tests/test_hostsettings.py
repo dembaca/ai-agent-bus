@@ -82,7 +82,7 @@ def test_without_the_address_everything_is_as_today(store):
     state = run(env, store, never())
     assert state == hostsettings.State() and hostsettings.gate() == ""
     assert env == {"CB_SETTINGS_FINGERPRINT": FP}
-    assert hostsettings.info() == {"source": "hand"}
+    assert hostsettings.info() == {"source": "hand", "fingerprint_source": "none"}
     assert not store.directory.exists()
 
 
@@ -303,7 +303,8 @@ def test_the_reason_shows_both_and_says_where_a_fingerprint_comes_from(store):
     other = "b" * 64
     state = run(given(other), store, answering())
     assert f"computed {FP}, given {other}" in state.reason
-    assert "only from your operator, by another way than the console" in state.reason
+    assert "only from your operator: the TXT record they publish at _choirbus." in state.reason
+    assert "or by another way than the console" in state.reason
     assert "must never be copied into CB_SETTINGS_FINGERPRINT" in state.reason
     assert "RT-6.48" in state.reason
     assert "tells its human" in hostsettings.HOW and "never the computed value" in hostsettings.HOW

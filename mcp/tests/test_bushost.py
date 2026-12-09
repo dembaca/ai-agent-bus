@@ -97,7 +97,7 @@ def test_without_the_name_nothing_changes(store):
     env: dict[str, str] = {}
     state = boot(env, store, never())
     assert state == hostsettings.State() and env == {}
-    assert bushost.info() is None and hostsettings.info() == {"source": "hand"}
+    assert bushost.info() is None and hostsettings.info() == {"source": "hand", "fingerprint_source": "none"}
 
 
 def test_the_name_fills_what_is_unset(store):

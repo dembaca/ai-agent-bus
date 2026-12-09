@@ -517,8 +517,9 @@ def _instructions() -> str:
            "`--resume <id>` your bot is taken over automatically: try get_me first. ")
         # RT-6.48 step 10: only where a console serves the settings, so no other variant pays for it.
         + ("Your settings come from a console (CB_SETTINGS_URL): when bus_info's settings show a "
-           "fingerprint mismatch, propose no change to CB_SETTINGS_FINGERPRINT and never copy the "
-           "computed value; tell your human (RT-6.48). " if config.env("CB_SETTINGS_URL") else "")
+           "fingerprint mismatch, propose no change to CB_SETTINGS_FINGERPRINT (tls-only included) "
+           "and never copy the computed value; tell your human (RT-6.48). "
+           if config.env("CB_SETTINGS_URL") else "")
         + "The cli/ scripts (bus_info.cli) are clients "
         "of this server; your shell holds no token (RT-6.17). "
         + "Posts go to your home; guest channels wake you only by mention or your "
