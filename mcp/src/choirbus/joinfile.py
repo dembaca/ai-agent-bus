@@ -47,12 +47,13 @@ def fingerprint_required(environ: Mapping[str, str] | None = None) -> str:
     there, or whether it is there cannot be read (fail closed). Under corral the directory
     itself must be visible: a sandbox that hides a path it was not granted may answer "no
     such file", so only a granted directory without the mark rules it out."""
-    env = os.environ if environ is None else environ
+    from .keystore import under_corral  # the one corral check
+
     try:
         path = mark_path()
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError) as exc:
-        if env.get("CORRAL_SANDBOX", "").strip() and not _visible(path.parent):
+        if under_corral(environ) and not _visible(path.parent):
             return (f"whether the mark {MARK} is there cannot be read under corral without the "
                     f"read-only grant of ~/.config/choirbus ({type(exc).__name__})")
         return ""

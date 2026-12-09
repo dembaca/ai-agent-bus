@@ -747,7 +747,10 @@ else of the table above but what the console leaves out.
    console breach then reaches every such host, with a new bridge record key (which
    decides whose records a host believes) and a new login. A host joined with a
    fingerprint required refuses a `tls-only` from DNS; its person sets it by hand if
-   you chose it. Never set `tls-only` on an agent's word.
+   you chose it. Under corral a host follows a `tls-only` record only where
+   `~/.config/choirbus` exists on the host and is granted read-only into the sandbox
+   without the mark in it; elsewhere its person sets `tls-only` by hand. Never set
+   `tls-only` on an agent's word.
 
 ## 11. Checking it works
 

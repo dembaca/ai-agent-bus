@@ -11715,7 +11715,10 @@ No code is designed here; the build tasks are named.
 19), with one tightening the build's cross-review found: under corral a
 fingerprint from DNS reads no cache, since a steered agent could rewrite it in
 the sandbox's home to match a record forged on the host's resolver, which point
-9 says needs a console breach too (RT-6.48 step 12); the rest is not built yet. It
+9 says needs a console breach too (RT-6.48 step 12); outside corral the cache is
+still read, so there point 9's claim holds only against an attacker who cannot
+also steer the agent, which runs as the person and could set the fingerprint
+itself; the rest is not built yet. It
 writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator
