@@ -502,7 +502,9 @@ administrators' group to let them keep members. Point it at the admin listener w
       `CB_AUTH_REALM_SECRET_FILE=<file>`. Set both or neither.
 
    Without them the check answers 501, and only a home with no owner at all can be
-   offered. A user that is disabled, or a lookup that fails, never counts as gone. An administrator no longer sets a
+   offered. A user that is disabled, or a lookup that fails, never counts as gone. In a
+   realm with user federation (LDAP), some Keycloak versions answer "no such user" for a
+   federated user while its provider is down: check the provider before an orphan offer. An administrator no longer sets a
    home's owner: `authd dir owner` is gone. A home without an owner (the import leaves
    some), and a new one made for a person, is offered instead, and becomes theirs when
    they accept it:
