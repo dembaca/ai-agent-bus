@@ -93,6 +93,7 @@ def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO) -> int:
               f"Settings:    {served.shown(served.settings_url(url.console))}\n"
               f"Home:        {url.home or 'none given: the console default home'}\n"
               f"Fingerprint: {_source(url, fingerprint)}\n\n"
+              "Your agents here take their login, NATS address and record keys from this console.\n"
               "The owner is the person who logs this host's agents in. Only their login is kept.\n")
     try:
         hint = f" [{url.owner}]" if url.owner else ""

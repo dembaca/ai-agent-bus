@@ -83,9 +83,11 @@ def _apply_owner(owner: str, env: MutableMapping[str, str]) -> None:
                              f"{hand_owner}: remove {OWNER} or run choirbus join again with the "
                              "right owner")
     config.put(RESPONSIBLE, owner, env)
-    trusted = _names(config.env(TRUSTED, environ=env))
-    if not any(_same(n, owner) for n in trusted):
-        config.put(TRUSTED, ",".join([owner, *trusted]), env)
+    # read as owners._trusted_names reads it: CB_TRUSTED_HUMANS, else CB_OWNER's list
+    trusted = _names(config.env(TRUSTED, environ=env) or config.env(OWNER, environ=env))
+    names = trusted if any(_same(n, owner) for n in trusted) else [owner, *trusted]
+    if names != _names(config.env(TRUSTED, environ=env)):
+        config.put(TRUSTED, ",".join(names), env)
 
 
 def _hand_responsible(env: Mapping[str, str]) -> str:
@@ -109,6 +111,13 @@ def _from_file(state: State, env: MutableMapping[str, str]) -> bool:
         return False
     if recorded is None:
         return False
+    if sandboxed(env) and (os.access(recorded.path.parent, os.W_OK) or os.access(recorded.path, os.W_OK)):
+        # corral answers access() by its grants: one that lets this sandbox write the join
+        # directory lets an agent here change the console and the owner (the cross-review of #734)
+        raise served.Refused(f"the join directory {recorded.path.parent} is writable from this sandbox, "
+                             "so an agent here could change the join: grant ~/.config/choirbus "
+                             "read-only (providers.paths.ro), never rw, and no rw grant of ~/.config "
+                             "or ~")
     state.source, state.url = "file", recorded.url
     state.owner, state.fingerprint = recorded.owner, recorded.fingerprint
     raw = config.env(joinfile.ENV, environ=env).strip()

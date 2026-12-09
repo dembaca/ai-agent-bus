@@ -133,7 +133,9 @@ Grant by grant:
   its neighbouring sessions in the same home start with (RISK-37). Do not share that
   home beyond the sessions that already share it.
 - **The join file** comes in read-only with its directory (`paths.ro`): the sandbox reads
-  the console, the home and the owner from it and cannot change them. Without the grant
+  the console, the home and the owner from it and cannot change them. Never grant it `rw`,
+  and no `rw` grant of `~/.config` or `~`: a join directory the sandbox can write keeps the
+  session off the bus, since an agent could change the join. Without the grant
   the session says the file cannot be read, and with a `tls-only` record in DNS it stays
   off the bus, since the mark beside the file cannot be ruled out
   ([RT-6.48 step 19](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
