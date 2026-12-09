@@ -35,6 +35,8 @@ import time
 from pathlib import Path
 
 NATS = ("nats", 4222)
+# the served NATS address's port on the machine (DEV_PORT_NATS, compose.quickstart.yml)
+LOCAL_NATS_PORT = int(os.environ.get("WALK_NATS_PORT", "4222"))
 TXT_NAME = "_choirbus.localhost."
 DNS_PORT = 5353
 
@@ -166,7 +168,7 @@ def _ask_stub() -> None:
 
 
 def serve() -> None:
-    nats = socket.create_server(("127.0.0.1", NATS[1]))
+    nats = socket.create_server(("127.0.0.1", LOCAL_NATS_PORT))
     threading.Thread(target=_forward, args=(nats,), daemon=True).start()
     txt = os.environ.pop("WALK_TXT", "")
     if txt:
