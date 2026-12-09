@@ -1,0 +1,341 @@
+// Package homes is the set of homes the bridge carries (#318, ADR-023 point
+// 4): the login service writes a record per home bound to a chat product,
+// <presence>.home.<channel>.v1, from the channel directory, and the bridge
+// reads them through its own consumer bridge_homes. A home is carried while
+// its record binds mattermost, it is neither halted nor retired, and its
+// Mattermost channel's id is known; a new home, a halt, a lift and a
+// retirement reach the bridge as records, with no restart.
+//
+// CB_BRIDGE_HOMES, while set, pins the homes instead (the changeover): those
+// homes are carried, their channels found by name as before, and a record
+// only takes one away (halted, retired, its binding dropped).
+package homes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Product is the chat product this bridge binds.
+const Product = "mattermost"
+
+// The states a record names.
+const (
+	Active  = "active"
+	Halted  = "halted"
+	Retired = "retired"
+)
+
+// Consumer is the bridge's own consumer of the home records, made by the
+// bridge at every start; Filter its filter, which the create right names
+// ($JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1).
+const (
+	Consumer = "bridge_homes"
+	Filter   = "presence.home.*.v1"
+)
+
+// the directory's channel rule (directory.channelRE in the login service)
+var channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// a Mattermost id: 26 lower-case letters and digits
+var chatIDRE = regexp.MustCompile(`^[a-z0-9]{26}$`)
+
+// Record is a home's record as the login service writes it.
+type Record struct {
+	V        int               `json:"v"`
+	Channel  string            `json:"channel"`
+	State    string            `json:"state"`
+	By       string            `json:"by,omitempty"`  // owner | admin: who halted or retired it
+	Why      string            `json:"why,omitempty"` // the halt's reason
+	At       int64             `json:"at,omitempty"`  // Unix seconds of the halt or retirement
+	Public   bool              `json:"public"`
+	Bindings map[string]string `json:"bindings"` // product -> the chat channel's name
+	ChatIDs  map[string]string `json:"chat_ids"` // product -> the chat channel's id
+	IAT      int64             `json:"iat"`
+}
+
+// Bound says the record binds this bridge's product.
+func (r Record) Bound() bool { return r.Bindings[Product] != "" }
+
+// ChatName is the Mattermost channel's name the record binds.
+func (r Record) ChatName() string { return r.Bindings[Product] }
+
+// ChatID is the Mattermost channel's id the directory holds; "" when none.
+func (r Record) ChatID() string { return r.ChatIDs[Product] }
+
+// Subject reads the channel from a record's subject.
+func Subject(subject string) (channel string, ok bool) {
+	parts := strings.Split(subject, ".")
+	if len(parts) != 4 || parts[0] != "presence" || parts[1] != "home" || parts[3] != "v1" ||
+		!channelRE.MatchString(parts[2]) {
+		return "", false
+	}
+	return parts[2], true
+}
+
+// Decode reads a record of this channel: v 1, a known state, a chat id of
+// Mattermost's form where one is set.
+func Decode(data []byte, channel string) (Record, error) {
+	var r Record
+	if err := json.Unmarshal(data, &r); err != nil {
+		return Record{}, errors.New("home record: not a JSON object of the record's form")
+	}
+	switch {
+	case r.V != 1:
+		return Record{}, errors.New("home record: v is not 1")
+	case r.Channel != channel:
+		return Record{}, errors.New("home record: of another channel")
+	case r.State != Active && r.State != Halted && r.State != Retired:
+		return Record{}, fmt.Errorf("home record: unknown state %q", r.State)
+	case r.ChatID() != "" && !chatIDRE.MatchString(r.ChatID()):
+		return Record{}, errors.New("home record: the Mattermost id is not of Mattermost's form")
+	}
+	return r, nil
+}
+
+// Set is the homes the bridge carries; safe for concurrent use. A nil *Set
+// carries none.
+type Set struct {
+	pinned []string
+	lookup func(ctx context.Context, name string) (string, error)
+
+	mu      sync.RWMutex
+	recs    map[string]Record
+	staging map[string]Record
+	caught  bool
+	found   map[string]string // pinned mode: the ids found by name
+	watch   []chan struct{}
+}
+
+// Directory is the set the login service's records decide.
+func Directory() *Set { return &Set{} }
+
+// Pinned is the set of CB_BRIDGE_HOMES: those homes, their channels found by
+// lookup (by name), until a record takes one away.
+func Pinned(homes []string, lookup func(ctx context.Context, name string) (string, error)) *Set {
+	return &Set{pinned: slices.Clone(homes), lookup: lookup}
+}
+
+// Fixed is a pinned set without a lookup, for tests and readers that only ask
+// which homes are carried.
+func Fixed(homes ...string) *Set { return Pinned(homes, nil) }
+
+// IsPinned says CB_BRIDGE_HOMES decides.
+func (s *Set) IsPinned() bool { return s != nil && s.pinned != nil }
+
+func (s *Set) carried(name string) bool {
+	rec, ok := s.recs[name]
+	if s.pinned != nil {
+		return slices.Contains(s.pinned, name) && (!ok || rec.State == Active && rec.Bound())
+	}
+	return ok && rec.State == Active && rec.Bound() && rec.ChatID() != ""
+}
+
+// List is the carried homes, sorted.
+func (s *Set) List() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []string
+	if s.pinned != nil {
+		for _, h := range s.pinned {
+			if s.carried(h) {
+				out = append(out, h)
+			}
+		}
+	} else {
+		for h := range s.recs {
+			if s.carried(h) {
+				out = append(out, h)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Has says the home is carried.
+func (s *Set) Has(name string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.carried(name)
+}
+
+// Record is the home's newest record; ok false when it has none.
+func (s *Set) Record(name string) (Record, bool) {
+	if s == nil {
+		return Record{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, ok := s.recs[name]
+	return rec, ok
+}
+
+// Records are every home's newest record, by channel.
+func (s *Set) Records() map[string]Record {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]Record, len(s.recs))
+	for k, v := range s.recs {
+		out[k] = v
+	}
+	return out
+}
+
+// ChannelID is the carried home's Mattermost channel id: the directory's, or
+// in pinned mode, where the directory holds none, the channel of that name.
+func (s *Set) ChannelID(ctx context.Context, name string) (string, error) {
+	if s == nil {
+		return "", fmt.Errorf("the bridge carries no home %q", name)
+	}
+	s.mu.RLock()
+	rec, carried, found := s.recs[name], s.carried(name), s.found[name]
+	s.mu.RUnlock()
+	switch {
+	case !carried:
+		return "", fmt.Errorf("the bridge carries no home %q", name)
+	case rec.ChatID() != "":
+		return rec.ChatID(), nil
+	case found != "":
+		return found, nil
+	case s.lookup == nil:
+		return "", fmt.Errorf("no Mattermost channel is known for the home %q", name)
+	}
+	id, err := s.lookup(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	if s.found == nil {
+		s.found = map[string]string{}
+	}
+	s.found[name] = id
+	s.mu.Unlock()
+	return id, nil
+}
+
+// Watch is signalled after every change of the records (capacity one: a
+// change while one is pending is folded into it).
+func (s *Set) Watch() <-chan struct{} {
+	c := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.watch = append(s.watch, c)
+	s.mu.Unlock()
+	return c
+}
+
+func (s *Set) changed() {
+	for _, c := range s.watch {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// CaughtUp says the records were read to their end once since the start;
+// before it, the directory's set is empty.
+func (s *Set) CaughtUp() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.caught
+}
+
+// Begin starts a replay by a new consumer: its records go to a map of their
+// own, which replaces the old one at Commit, so the set does not shrink
+// while the replay is read.
+func (s *Set) Begin() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.staging = map[string]Record{}
+}
+
+// Commit ends the replay.
+func (s *Set) Commit() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.staging != nil {
+		s.recs, s.staging = s.staging, nil
+	}
+	s.caught = true
+	s.changed()
+}
+
+// Seed is the server's time at the consumer's creation; the home records go
+// stale never (a login service that is down must not end the homes).
+func (s *Set) Seed(time.Time) {}
+
+// Observe takes a channel's newest record.
+func (s *Set) Observe(rec Record) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.recs
+	if s.staging != nil {
+		m = s.staging
+	}
+	if m == nil {
+		m = map[string]Record{}
+		s.recs = m
+	}
+	m[rec.Channel] = rec
+	if s.staging == nil {
+		s.changed()
+	}
+}
+
+// forget drops a channel's record (one that does not decode).
+func (s *Set) forget(channel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.recs
+	if s.staging != nil {
+		m = s.staging
+	}
+	delete(m, channel)
+	if s.staging == nil {
+		s.changed()
+	}
+}
+
+// Sink takes the records a presence.RecordReader replays into the set.
+type Sink struct {
+	*Set
+	Log *slog.Logger
+}
+
+// Take decodes one record; one that does not decode drops the channel's
+// record, so a home is never carried on a record the bridge cannot read.
+func (k Sink) Take(subject string, data []byte, _ time.Time) {
+	channel, ok := Subject(subject)
+	if !ok {
+		return
+	}
+	rec, err := Decode(data, channel)
+	if err != nil {
+		k.Log.Warn("homes: a record that does not decode; the home is not carried on it",
+			"subject", subject, "error", err)
+		k.forget(channel)
+		return
+	}
+	k.Observe(rec)
+}

@@ -13,10 +13,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/mmws"
 )
@@ -26,7 +28,6 @@ type Mattermost interface {
 	Me(ctx context.Context) (string, error)
 	GetUser(ctx context.Context, userID string) (mm.User, error)
 	PostsSince(ctx context.Context, channelID string, since int64) ([]mm.Post, error)
-	ChannelIDByName(ctx context.Context, team, name string) (string, error)
 	// ServerTime is Mattermost's clock (ms): the watermark is on its clock.
 	ServerTime(ctx context.Context) (int64, error)
 }
@@ -91,7 +92,10 @@ const (
 
 // Bridge is the inbound path of all homes.
 type Bridge struct {
-	Homes     []string
+	// Homes are the homes carried, and their Mattermost channels' ids
+	// (#318): a home that joins is caught up at the next retry, one that
+	// leaves carries nothing more and its signal runs out.
+	Homes     *homes.Set
 	Team      string
 	BusPrefix string // "bus"
 	Log       *slog.Logger
@@ -136,6 +140,7 @@ type Bridge struct {
 	offset int64 // Mattermost's clock minus the bridge's, ms, from the last catch-up
 	homes  []*home
 	byCID  map[string]*home
+	watch  <-chan struct{} // Homes changed
 	users  map[string]cachedUser
 	// proofUsers caches the reads through Users
 	proofUsers map[string]cachedUser
@@ -186,8 +191,46 @@ func (b *Bridge) defaults() {
 	b.proofUsers = map[string]cachedUser{}
 	b.byCID = map[string]*home{}
 	b.homes = b.homes[:0]
-	for _, name := range b.Homes {
+	for _, name := range b.Homes.List() {
 		b.homes = append(b.homes, &home{name: name, stopped: true})
+	}
+	if b.Homes != nil {
+		b.watch = b.Homes.Watch()
+	}
+}
+
+// home is the carried home of that name; nil when none.
+func (b *Bridge) home(name string) *home {
+	for _, h := range b.homes {
+		if h.name == name {
+			return h
+		}
+	}
+	return nil
+}
+
+// sync follows the carried homes: one that left is dropped with its channel
+// (its signal runs out), one that joined waits stopped for the retry's
+// catch-up.
+func (b *Bridge) sync() {
+	want := b.Homes.List()
+	kept := b.homes[:0]
+	for _, h := range b.homes {
+		if slices.Contains(want, h.name) {
+			kept = append(kept, h)
+			continue
+		}
+		if h.cid != "" {
+			delete(b.byCID, h.cid)
+		}
+		b.Log.Info("inbound: a home is no longer carried", "home", h.name)
+	}
+	b.homes = kept
+	for _, name := range want {
+		if b.home(name) == nil {
+			b.homes = append(b.homes, &home{name: name, stopped: true})
+			b.Log.Info("inbound: a home is carried", "home", name)
+		}
 	}
 }
 
@@ -203,20 +246,9 @@ func (b *Bridge) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case ev := <-b.Events:
-			switch ev := ev.(type) {
-			case *mmws.Reconnected:
-				for _, h := range b.homes {
-					b.catchUp(ctx, h, ev.Conn)
-				}
-			case *mmws.Posted:
-				if h := b.byCID[ev.ChannelID]; h != nil && b.carrying(h) && b.records(h) {
-					b.guard(h, b.post(ctx, h, fromLive(ev), false, 0))
-				}
-			case *mmws.Reaction:
-				if h := b.byCID[ev.ChannelID]; h != nil && b.carrying(h) && b.records(h) {
-					b.guard(h, b.reaction(ctx, h, ev.PostID, ev.UserID, ev.EmojiName, ev.CreateAt, ev.Added, false))
-				}
-			}
+			b.event(ctx, ev)
+		case <-b.watch:
+			b.sync()
 		case <-signal.C:
 			for _, h := range b.homes {
 				b.signal(ctx, h)
@@ -229,6 +261,24 @@ func (b *Bridge) Run(ctx context.Context) error {
 					}
 				}
 			}
+		}
+	}
+}
+
+// event carries one event of the WebSocket.
+func (b *Bridge) event(ctx context.Context, ev mmws.Event) {
+	switch ev := ev.(type) {
+	case *mmws.Reconnected:
+		for _, h := range b.homes {
+			b.catchUp(ctx, h, ev.Conn)
+		}
+	case *mmws.Posted:
+		if h := b.byCID[ev.ChannelID]; h != nil && b.carrying(h) && b.records(h) {
+			b.guard(h, b.post(ctx, h, fromLive(ev), false, 0))
+		}
+	case *mmws.Reaction:
+		if h := b.byCID[ev.ChannelID]; h != nil && b.carrying(h) && b.records(h) {
+			b.guard(h, b.reaction(ctx, h, ev.PostID, ev.UserID, ev.EmojiName, ev.CreateAt, ev.Added, false))
 		}
 	}
 }
@@ -376,7 +426,7 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 			b.me = me
 		}
 		if h.cid == "" {
-			cid, err := b.MM.ChannelIDByName(ctx, b.Team, h.name)
+			cid, err := b.Homes.ChannelID(ctx, h.name)
 			if err != nil {
 				return err
 			}

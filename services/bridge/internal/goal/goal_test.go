@@ -12,6 +12,7 @@ import (
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
@@ -46,7 +47,7 @@ func newEnv(t *testing.T) *env {
 	claims.Seed(now)
 	claims.Commit()
 	e.snap.Observed("agent-a", "o", "", presence.Online, now.Add(-5*time.Second))
-	e.w = &Writer{Homes: []string{"home"}, Claims: claims, Presence: e.snap, Publisher: e.pub}
+	e.w = &Writer{Homes: homes.Fixed("home"), Claims: claims, Presence: e.snap, Publisher: e.pub}
 	return e
 }
 

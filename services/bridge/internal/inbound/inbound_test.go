@@ -25,6 +25,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/mmws"
@@ -268,8 +269,11 @@ func newRigWith(t *testing.T, seen Seen, set func(*Bridge)) *rig {
 	if seen == nil {
 		seen = l.seen
 	}
-	r.b = &Bridge{Homes: []string{"home"}, Team: "team", BusPrefix: "bus", Log: quiet(),
-		MM: mm.New(r.mm.srv.URL, "tok"), NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: seen, Anchors: l.acc,
+	client := mm.New(r.mm.srv.URL, "tok")
+	r.b = &Bridge{Homes: homes.Pinned([]string{"home"}, func(ctx context.Context, name string) (string, error) {
+		return client.ChannelIDByName(ctx, "team", name)
+	}), Team: "team", BusPrefix: "bus", Log: quiet(),
+		MM: client, NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: seen, Anchors: l.acc,
 		Events: r.events, Up: r.up.Load, SignalEvery: 50 * time.Millisecond, Retry: 50 * time.Millisecond}
 	if set != nil {
 		set(r.b)
@@ -1002,7 +1006,7 @@ func TestTheWatermarkWaitsForQueuedEvents(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
 	events := make(chan mmws.Event, 1)
-	b := &Bridge{Homes: []string{"home"}, Log: quiet(), NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: l.seen,
+	b := &Bridge{Homes: homes.Fixed("home"), Log: quiet(), NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: l.seen,
 		Anchors: l.acc, Events: events, Up: func() uint64 { return 1 }}
 	b.defaults()
 	h := b.homes[0]

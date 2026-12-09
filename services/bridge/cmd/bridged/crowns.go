@@ -10,6 +10,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/config"
 	"github.com/dembaca/choirbus/services/bridge/internal/goal"
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
@@ -66,9 +67,9 @@ func newClaims(cfg config.Config, snapshot *presence.Snapshot) *presence.Claims 
 
 // goalWriter is the goal record's writer (RT-6.46): the home's crown holder by
 // the claims, a member of the home as the crown records count it (#597).
-func goalWriter(cfg config.Config, claims *presence.Claims, snapshot *presence.Snapshot,
+func goalWriter(set *homes.Set, cfg config.Config, claims *presence.Claims, snapshot *presence.Snapshot,
 	pub goal.Publisher) *goal.Writer {
-	return &goal.Writer{Homes: cfg.Homes, Claims: claims, Presence: snapshot, Member: snapshot.CrownMember,
+	return &goal.Writer{Homes: set, Claims: claims, Presence: snapshot, Member: snapshot.CrownMember,
 		MembersRead: snapshot.MembersRead, Prefix: cfg.GoalsPrefix, Publisher: pub}
 }
 
@@ -76,10 +77,10 @@ func goalWriter(cfg config.Config, claims *presence.Claims, snapshot *presence.S
 // the presences and the memberships the bridge reads, the login service's
 // attestations and the plan B records (#400), and nc's state, so a record
 // answers 503 while the connection is not connected.
-func crownView(homes []string, claims *presence.Claims, snapshot *presence.Snapshot,
+func crownView(set *homes.Set, claims *presence.Claims, snapshot *presence.Snapshot,
 	attests *presence.Attestations, planb *presence.Switches, nc *nats.Conn,
 	log *slog.Logger, channelID func(context.Context, string) (string, error)) *presence.CrownView {
-	return &presence.CrownView{Homes: homes, Claims: claims, Presence: snapshot, Attest: attests,
+	return &presence.CrownView{Homes: set, Claims: claims, Presence: snapshot, Attest: attests,
 		Switches: planb, Log: log, Connected: nc.IsConnected, ChannelID: channelID}
 }
 

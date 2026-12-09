@@ -77,12 +77,7 @@ func (h *Handler) copyDeadline() time.Duration {
 }
 
 func (h *Handler) mirrored(channel string) bool {
-	for _, home := range h.Homes {
-		if home == channel {
-			return true
-		}
-	}
-	return false
+	return h.Homes.Has(channel)
 }
 
 // copyOf answers the copy op: the checks of the other ops first, then the

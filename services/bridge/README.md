@@ -47,7 +47,7 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | `CB_BRIDGE_MM_URL` | Mattermost, `https://` (http only to a loopback host, or with `CB_BRIDGE_MM_ALLOW_HTTP`) |
 | `CB_BRIDGE_MM_TOKEN_FILE` | the bridge bot's token; the bot may hold no role beyond `system_user`, `system_post_all` and `system_post_all_public` |
 | `CB_BRIDGE_MM_TEAM` | the team of the homes |
-| `CB_BRIDGE_HOMES` | the channels it carries, comma-separated, the same names on both sides |
+| `CB_BRIDGE_HOMES` | optional since 0.114.0: pins the channels it carries, comma-separated, the same names on both sides; unset, it carries the homes the channel directory binds to `mattermost` (the login service's home records, #318) |
 
 **NATS and Mattermost, optional**
 

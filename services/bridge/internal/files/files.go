@@ -71,6 +71,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
@@ -193,7 +194,7 @@ type Handler struct {
 	// the homes this bridge mirrors; CopyWait overrides copyWait in tests.
 	Copies    CopyTable
 	Positions Positions
-	Homes     []string
+	Homes     *homes.Set
 	CopyWait  time.Duration
 
 	mu    sync.Mutex

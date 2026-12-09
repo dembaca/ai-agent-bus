@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 )
 
 const (
@@ -20,7 +22,7 @@ const (
 
 func crownView(c *Claims, snap *Snapshot) *CrownView {
 	ids := map[string]string{"home": idHome, "empty": idOther}
-	return &CrownView{Homes: []string{"home", "empty"}, Claims: c, Presence: snap, Connected: up, Attest: noRecords(), Switches: caughtSwitches(),
+	return &CrownView{Homes: homes.Fixed("home", "empty"), Claims: c, Presence: snap, Connected: up, Attest: noRecords(), Switches: caughtSwitches(),
 		ChannelID: func(_ context.Context, home string) (string, error) { return ids[home], nil }}
 }
 
@@ -200,7 +202,7 @@ func TestTheCrownViewOnAFailedLookup(t *testing.T) {
 	now := t0
 	calls := 0
 	fail := true
-	v := &CrownView{Homes: []string{"home", "empty"}, Claims: readClaims(nil), Presence: New(), Connected: up, Attest: noRecords(), Switches: caughtSwitches(),
+	v := &CrownView{Homes: homes.Fixed("home", "empty"), Claims: readClaims(nil), Presence: New(), Connected: up, Attest: noRecords(), Switches: caughtSwitches(),
 		Log: slog.New(slog.NewTextHandler(&buf, nil)), Clock: func() time.Time { return now },
 		ChannelID: func(_ context.Context, home string) (string, error) {
 			if home == "home" {
@@ -243,7 +245,7 @@ func TestTheCrownViewOnAFailedLookup(t *testing.T) {
 // memberships are read, with lookup as its channel id lookup.
 func readyView(buf *bytes.Buffer, now *time.Time,
 	lookup func(ctx context.Context, home string) (string, error)) *CrownView {
-	v := &CrownView{Homes: []string{"home", "empty"}, Claims: readClaims(nil), Presence: New(), Connected: up, Attest: noRecords(), Switches: caughtSwitches(),
+	v := &CrownView{Homes: homes.Fixed("home", "empty"), Claims: readClaims(nil), Presence: New(), Connected: up, Attest: noRecords(), Switches: caughtSwitches(),
 		Log: slog.New(slog.NewTextHandler(buf, nil)), Clock: func() time.Time { return *now },
 		ChannelID: lookup}
 	v.Presence.Clock = func() time.Time { return t0 }

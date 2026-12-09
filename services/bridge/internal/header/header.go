@@ -17,12 +17,12 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
@@ -200,7 +200,7 @@ type Switches interface {
 
 // Writer is the request scaffold's piece for kind "header".
 type Writer struct {
-	Homes     []string // the homes the bridge serves
+	Homes     *homes.Set // the homes the bridge serves
 	ChannelID func(ctx context.Context, home string) (string, error)
 	Claims    *presence.Claims
 	Presence  presence.PresenceOf
@@ -277,7 +277,7 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 	if err := dec.Decode(&p); err != nil || dec.More() {
 		return nil, errors.New(`a header request's payload is {"channel": <home>, "line": <bus line>}`)
 	}
-	if !slices.Contains(w.Homes, p.Channel) {
+	if !w.Homes.Has(p.Channel) {
 		return nil, fmt.Errorf("the bridge serves no home %q", p.Channel)
 	}
 	if !w.Switches.On(Piece, p.Channel) {

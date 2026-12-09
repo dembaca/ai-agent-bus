@@ -304,14 +304,18 @@ setting stops it at the start with a message naming the variable.
 What it does, every setting and its NATS rights:
 [`services/bridge/README.md`](../services/bridge/README.md). The steps:
 
-1. **Its homes.** `CB_BRIDGE_HOMES` names every channel whose traffic people should see
-   in Mattermost: the homes, the guest channels and the lobby. The permission lines of
-   chapter 2, step 5 are repeated for each, among them, since 0.111.0, the right to
-   read its own consumer's info, which the bridge checks for the third filter (step 2):
-
-   ```
-   "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"
-   ```
+1. **Its homes.** Since 0.114.0 the bridge carries every home the channel directory
+   binds to `mattermost` (`authd dir` or the console's Homes page), unless halted or
+   retired, once the directory holds its Mattermost channel's id (`chat_ids`; an
+   existing home needs `authd dir chat-id <home> mattermost <id>` once if it has none).
+   It reads the login service's home records and needs no restart for a new home
+   (#318). `CB_BRIDGE_HOMES`, while set, pins the homes instead, as before: unset it once
+   the login service of 0.114.0 runs. The bridge user's rights in chapter 2, step 5 name
+   no home any more: its per-home lines are wildcards (`bus.hu.*.*`,
+   `presence.bridge.*.v1`, `goals.*.v1`, `$JS.ACK.BUS.*.>`,
+   `$JS.API.CONSUMER.INFO.BUS.*`) until the callout issues them per home (0.115.0),
+   and it needs the new lines `$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1`,
+   `bridge.chatid.mattermost.*` and `bridge.members.mattermost.*`.
 
    The stats channel needs no place there: the statistics go over NATS.
 2. **Its buckets and consumers**, made once by you with the `nats` command line (the

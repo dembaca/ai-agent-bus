@@ -11,6 +11,7 @@ For the release entry (`Needs:` lines go there, not here):
 `Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.`
 and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.`
 and `Needs: roles scope on the console client in keycloak, for the homes page.`
+and `Needs: new bridge rights in the nats config, and the login service at 0.114.0 before the bridge.`
 
 - **`authd dir owner` is gone; a home's owner changes only by a handover or an offer** (ADR-023
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
@@ -31,6 +32,18 @@ and `Needs: roles scope on the console client in keycloak, for the homes page.`
 
 ### Added
 
+- **The bridge carries the homes of the channel directory, with no restart** (#318, ADR-023 point
+  4). It reads the login service's record of each home (`presence.home.<home>.v1`) through its
+  own consumer `bridge_homes`, and carries every home bound to `mattermost` that is neither
+  halted nor retired and whose Mattermost channel id the directory holds. A home that joins
+  starts its reader, inbound path and signal; one that leaves stops them; a reader that fails
+  waits a minute and starts again, and the other homes go on (before, the bridge exited).
+  `CB_BRIDGE_HOMES` is optional: while set, it pins the homes as before. The bridge user's
+  per-home rights are wildcards until the callout issues them per home (0.115.0, the owner's
+  decision of 2026-12-09): `bus.hu.*.*`, `presence.bridge.*.v1`, `goals.*.v1`,
+  `$JS.ACK.BUS.*.>`, `$JS.API.CONSUMER.INFO.BUS.*`; new beside them the create of
+  `bridge_homes` and the requests `bridge.chatid.mattermost.*` and
+  `bridge.members.mattermost.*` (`services/auth/nats-server.example.conf`).
 - **A person makes their own homes** (ADR-023 points 2 and 3, RT-6.50). After the import, any
   person may make a home over the login service's admin API with their own token, from the
   console's Homes page or the command line. On the command line a person accepts or declines a home offered
