@@ -1369,6 +1369,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
+        **_closed_line(),  # RT-6.50 step 8: halted or retired homes
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **_cli_line(),  # #673: the shell clients' folder
         **await _alias_line(client),
@@ -1378,7 +1379,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
-        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
+        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning(), lease.closed_home_note()),
     }
     if identity.bot_less(client):
         name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
@@ -1509,6 +1510,13 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     return reason
 
 
+def _closed_line() -> dict[str, Any]:
+    """bus_info's `closed_homes` (RT-6.50 step 8): this session's halted or retired homes, from
+    the login service's home state record; nothing while none is closed."""
+    closed = lease.closed_homes()
+    return {"closed_homes": closed} if closed else {}
+
+
 def _cli_line() -> dict[str, str]:
     """bus_info's `cli` (#673): the absolute path of the plugin's `cli/` folder, where the shell
     clients (choirbus-post.sh, -poll, -status, -listen) live. Since 0.113.0 they are no longer in
@@ -1533,6 +1541,7 @@ async def bus_info() -> str:
     trusted humans, channels (home, guests, lobby, with ids in `channels`; RT-6.22); update: a newer
     installed plugin, taking a restart (`claude --resume <id>`). ask_mode: RT-6.25. mandate: RT-6.26.
     release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: the shell clients' folder. client_session: RT-6.20.
+    closed_homes: RT-6.50 step 8; its why is data.
     settings: RT-6.48; never copy its computed value.
 
     responsible names who answers for you and kind is "session" or
@@ -1604,6 +1613,7 @@ async def bus_info() -> str:
         "lobby": client.channel_name,
         # RT-6.36, #66: a home over NATS is not seen by people in Mattermost.
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
+        **_closed_line(),  # RT-6.50 step 8: halted or retired homes
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **_cli_line(),  # #673: the shell clients' folder
         **await _alias_line(client),

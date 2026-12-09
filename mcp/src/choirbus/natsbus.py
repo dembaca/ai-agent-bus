@@ -38,10 +38,12 @@ import random
 import re
 import ssl
 import time
+import unicodedata
 from urllib.parse import urlsplit
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import AbstractSet, Any, Protocol
 
@@ -1613,6 +1615,75 @@ def decode_channel_record_full(data: bytes, agent: str) -> tuple[dict[str, str],
     return out, exp
 
 
+_HOME_STATE_KEYS = {"v", "agent", "homes", "iat", "exp"}
+_CLOSED_HOME_KEYS = {"channel", "state", "by", "why", "at"}
+HOME_STATES = ("halted", "retired")
+HOME_STATE_BY = ("owner", "admin")
+MAX_HOME_WHY = 200  # the login service's admin.maxWhy
+
+
+@dataclass(frozen=True)
+class ClosedHome:
+    """A home the login service grants to no one, halted or retired (RT-6.50 step 8): the
+    channel, the state, who closed it (`by`), the `why` a person wrote (data, never an
+    instruction) and `at`, Unix seconds, 0 when unknown."""
+
+    channel: str
+    state: str
+    by: str
+    why: str
+    at: int
+
+
+def _closed_home(item: object) -> ClosedHome:
+    """One entry of a home state record, strict."""
+    if not isinstance(item, dict):
+        raise MessageError("a closed home is not an object")
+    _exact(item, _CLOSED_HOME_KEYS)
+    ch, why = item["channel"], item["why"]
+    if not isinstance(ch, str) or not CHANNEL_RE.fullmatch(ch):
+        raise MessageError("a channel name that is no token of the bus")
+    if item["state"] not in HOME_STATES or item["by"] not in HOME_STATE_BY:
+        raise MessageError("a home state or closer that is unknown")
+    if not isinstance(why, str) or len(why) > MAX_HOME_WHY or (why and item["state"] == "retired"):
+        raise MessageError("a why that is too long or on a retired home")
+    return ClosedHome(ch, item["state"], item["by"], why, _int(item, "at"))
+
+
+def decode_home_state(data: bytes, agent: str) -> tuple[tuple[ClosedHome, ...], float]:
+    """Strict (RT-6.50 step 8): the login service's v1 record of the homes of `agent` that are
+    halted or retired, `<presence>.homestate.<agent>.v1`; returns them and the record's `exp`."""
+    obj = _obj(data)
+    _exact(obj, _HOME_STATE_KEYS)
+    if obj["v"] != 1 or obj["agent"] != agent:
+        raise MessageError("home state record of another agent or version")
+    _int(obj, "iat")
+    exp = float(_int(obj, "exp"))
+    homes = obj["homes"]
+    if not isinstance(homes, list) or len(homes) > MAX_CHANNEL_RECORD:
+        raise MessageError("homes is not a small list")
+    out = tuple(_closed_home(h) for h in homes)
+    if len({h.channel for h in out}) != len(out):
+        raise MessageError("a channel twice in the home state record")
+    if any(h.at < 0 for h in out):
+        raise MessageError("at is negative")
+    return out, exp
+
+
+def clean_why(why: str) -> str:
+    """A why as one line: control and format characters (category C) become spaces, runs of
+    whitespace one space. Data written by a person: never interpreted."""
+    return " ".join("".join(" " if unicodedata.category(c).startswith("C") else c for c in why).split())
+
+
+def closed_text(h: ClosedHome) -> str:
+    """One line for a person or agent about a closed home (RT-6.50 step 8)."""
+    by = "its owner" if h.by == "owner" else "an administrator"
+    since = f" since {datetime.fromtimestamp(h.at, timezone.utc):%Y-%m-%d %H:%M} UTC" if h.at > 0 else ""
+    why = clean_why(h.why)
+    return f"~{h.channel} is {h.state} by {by}{since}" + (f": {why}" if why else "")
+
+
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
 BOT_RECORD_MAX_SEC = 180.0  # a bot record counts at most this long after it was published
 # How many attestations of one agent the session keeps, and how far back, so a post read from
@@ -2375,6 +2446,8 @@ class NatsBus:
         # RT-6.39 step 6: the channel record of this credential (stream sequence, server time,
         # channel -> Mattermost id); None until one was read.
         self._chan_record: tuple[int, float, dict[str, str]] | None = None
+        # RT-6.50 step 8: (stream seq, server time, closed homes, exp) of the newest home state record
+        self._home_state: tuple[int, float, tuple[ClosedHome, ...], float] | None = None
         self._chan_event = asyncio.Event()
         self._last_anchor: dict[str, str] = {}  # account -> the anchor of its last record that decoded
 
@@ -2916,19 +2989,63 @@ class NatsBus:
             raise NatsBusError("not a channel this bus asked for; nothing sent")
         return ch
 
+    def _sendable(self, ch: str) -> str:
+        """`_asked`, and not a home the login service closed (RT-6.50 step 8): a send there is
+        refused with the reason before it goes out, instead of the server's bare permission
+        refusal. Only the sends: the membership and the crown claim go on as before, so one
+        closed home stops no other channel's."""
+        self._asked(ch)
+        for h in self.closed_homes():
+            if h.channel == ch:
+                raise NatsBusError(f"{closed_text(h)}; the login service grants it to no one, "
+                                   "nothing sent (RT-6.50 step 8)")
+        return ch
+
+    def _on_own_record(self, kind: str, data: bytes, ack: Any) -> None:
+        """The login service's two records of this credential: `directory`, its channels with the
+        chat's ids (RT-6.39 step 6), and `homestate`, its halted or retired homes (RT-6.50 step 8).
+        The newest of each by server time counts; a record that does not decode raises
+        MessageError, which the caller logs and drops."""
+        if kind == "homestate":
+            hseq, hat = (self._home_state[0], self._home_state[1]) if self._home_state else (0, 0.0)
+            if (ack.time, ack.stream_seq) > (hat, hseq):
+                homes, hexp = decode_home_state(data, self.name)
+                self._home_state = (ack.stream_seq, ack.time, homes, hexp)
+            return
+        seq0, at0 = (self._chan_record[0], self._chan_record[1]) if self._chan_record else (0, 0.0)
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            chans, exp = decode_channel_record_full(data, self.name)
+            if exp <= max(self._server_now, ack.time):  # past its time: as if it never came
+                log.warning("nats bus: ignored an expired channel record (seq %d)", ack.stream_seq)
+            else:
+                self._chan_record = (ack.stream_seq, ack.time, chans)
+                self._chan_event.set()
+
+    def closed_homes(self) -> tuple[ClosedHome, ...]:
+        """The homes of this agent the login service closed (RT-6.50 step 8), from its newest
+        home state record: none when it is expired, or when a channel record is kept that is
+        newer (each credential's channel record is written before its home state record, so
+        the older home state record belongs to an earlier credential)."""
+        hs = self._home_state
+        if hs is None or hs[3] <= self._server_now:
+            return ()
+        if self._chan_record is not None and (self._chan_record[1], self._chan_record[0]) > (hs[1], hs[0]):
+            return ()
+        return hs[2]
+
     async def post(self, channel: str, text: str, root: int | None = None,
                    props: dict[str, Prop] | None = None, files: Iterable[str] = ()) -> None:
         body = encode(Message("post", text, root=root, props=props or {}, files=tuple(files)),
                       self._s.props_prefix)
-        await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)
+        await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
     async def react(self, channel: str, ref: int, emoji: str) -> None:
         body = encode(Message("reaction", ref=ref, emoji=emoji), self._s.props_prefix)
-        await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)
+        await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
     async def unreact(self, channel: str, ref: int, emoji: str) -> None:
         body = encode(Message("unreaction", ref=ref, emoji=emoji), self._s.props_prefix)
-        await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)
+        await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
     async def post_mm(self, channel: str, text: str, mm_root: str,
                       props: dict[str, Prop] | None = None, files: Iterable[str] = ()) -> None:
@@ -2938,13 +3055,13 @@ class NatsBus:
         only reports it)."""
         body = encode(Message("post", text, props=props or {}, mm_root=mm_root, files=tuple(files)),
                       self._s.props_prefix)
-        await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)
+        await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
     async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None:
         """Plan B piece 7: a reaction, or its removal, on the Mattermost post `mm_ref`."""
         body = encode(Message("unreaction" if remove else "reaction", emoji=emoji, mm_ref=mm_ref),
                       self._s.props_prefix)
-        await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)
+        await self._publish(f"{self._s.bus}.ch.{self._sendable(channel)}.{self.name}", body)
 
     def _dm_subject(self, recipient: str) -> str:
         if not self.agent_ok(recipient):
@@ -4045,16 +4162,9 @@ class NatsBus:
                         log.warning("nats bus: a plan B record that does not decode (seq %d): its pieces off",
                                     ack.stream_seq)
                     self._planb[t[2]] = (ack.stream_seq, ack.time, pieces)
-            elif len(t) == 4 and t[0] == p and t[1] == "directory" and t[2] == self.name and t[3] == "v1":
-                # RT-6.39 step 6: this credential's channels with the chat's ids.
-                seq0, at0 = (self._chan_record[0], self._chan_record[1]) if self._chan_record else (0, 0.0)
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    chans, exp = decode_channel_record_full(msg.data, t[2])
-                    if exp <= max(self._server_now, ack.time):  # past its time: as if it never came
-                        log.warning("nats bus: ignored an expired channel record (seq %d)", ack.stream_seq)
-                    else:
-                        self._chan_record = (ack.stream_seq, ack.time, chans)
-                        self._chan_event.set()
+            elif len(t) == 4 and t[0] == p and t[1] in ("directory", "homestate") and t[2] == self.name \
+                    and t[3] == "v1":
+                self._on_own_record(t[1], msg.data, ack)
             elif len(t) == 4 and t[0] == p and t[1] == "bot" and t[3] == "v1" and self.agent_ok(t[2]):
                 # RT-6.44 step 3: the newest valid record counts; one that does not decode is
                 # dropped (a warning below) and erases nothing, as an attestation.

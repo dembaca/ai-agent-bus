@@ -452,6 +452,78 @@ func (s *Store) Memberships(ctx context.Context, sub string, channels []string) 
 	return out, nil
 }
 
+// ClosedHome is a halted or retired channel (RT-6.50 step 8): what the
+// agent's home state record and the bridge's home record name.
+type ClosedHome struct {
+	Channel string
+	// Retired: the home is retired; else it is halted.
+	Retired bool
+	// Admin: an administrator halted or retired it, not its owner.
+	Admin bool
+	// Why is a halt's reason ("" for none, and for a retirement).
+	Why string
+	At  time.Time
+}
+
+// Closed is the channel's closed state, false while it is open; a
+// retirement wins over a halt.
+func (c Channel) Closed() (ClosedHome, bool) {
+	switch {
+	case c.Retired != nil:
+		return ClosedHome{Channel: c.Name, Retired: true, Admin: c.Retired.Admin, At: c.Retired.At}, true
+	case c.Halt != nil:
+		return ClosedHome{Channel: c.Name, Admin: c.Halt.Admin, Why: c.Halt.Why, At: c.Halt.At}, true
+	}
+	return ClosedHome{}, false
+}
+
+// Words are the closed home as the records name it (the agent's home state
+// record, the bridge's home record): "halted" or "retired", who closed it
+// ("owner" or "admin") and the act's time in Unix seconds, 0 when it holds
+// none.
+func (h ClosedHome) Words() (state, by string, at int64) {
+	state, by = "halted", "owner"
+	if h.Retired {
+		state = "retired"
+	}
+	if h.Admin {
+		by = "admin"
+	}
+	if !h.At.IsZero() && h.At.Unix() > 0 {
+		at = h.At.Unix()
+	}
+	return state, by, at
+}
+
+// ClosedHomes are, of channels, those the identity `sub` would read (a
+// member, or the channel is public) that are halted or retired, in the order
+// asked; a retirement wins over a halt. A channel the directory does not
+// know, or one the identity would not read, is left out, so no reason of a
+// home reaches one who is no member of it. A read that fails is an error.
+func (s *Store) ClosedHomes(ctx context.Context, sub string, channels []string) ([]ClosedHome, error) {
+	if err := checkKey(sub); err != nil {
+		return nil, err
+	}
+	var out []ClosedHome
+	for _, name := range channels {
+		if checkChannel(name) != nil {
+			continue
+		}
+		c, _, ok, err := s.Channel(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || !(c.Public || slices.Contains(c.Members, sub)) {
+			continue
+		}
+		if closed, ok := c.Closed(); ok {
+			closed.Channel = name
+			out = append(out, closed)
+		}
+	}
+	return out, nil
+}
+
 // ChatIDs gives, for the channels named, the chat's own id of each that is in
 // the directory with an id for the product; others are left out. A read that
 // fails is an error, never an empty answer.

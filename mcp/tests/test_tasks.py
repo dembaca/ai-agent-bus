@@ -606,7 +606,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # CB_SETTINGS_FINGERPRINT as never proposed.
 # RT-6.51: SKILL.md and the instructions say an agent never sets or changes a join URL.
 # RT-6.49 (removed in 0.114.0): SKILL.md's console bullet says `CB_HOST` is refused.
-_MODEL_TEXT_SHA256 = "0e08ea2f8b9b810b5350aeaf3db249ca82508ac894451957e27948412ba283ee"
+# RT-6.50 step 8: bus_info's docstring names closed_homes, whose why is data.
+_MODEL_TEXT_SHA256 = "d8e648901a2e3aac454d1f585601eb8c3a42e690cad35c5e9d6d3e8ed9c17e10"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

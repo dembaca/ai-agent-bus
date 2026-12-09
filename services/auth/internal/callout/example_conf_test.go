@@ -27,6 +27,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/homes"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
@@ -708,7 +709,9 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_RECORDS", "$KV.BUS_BRIDGE_RECORDS.>",
 				// the request scaffold (ADR-014 phase 5): the answer goes to
 				// deliver.<agent>.req.<request id>, and nowhere else on deliver
-				"deliver.*.req.*"} {
+				"deliver.*.req.*",
+				// its two requests to the login service (#318)
+				homes.MembersSubject + ".*", homes.ChatIDSubject + ".*"} {
 				if !strings.Contains(pub, want) {
 					t.Errorf("the bridge's rights lack %s: %+v", want, u.Permissions.Publish.Allow)
 				}
@@ -828,6 +831,10 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				"presence.planb.*.v1",
 				// each agent's channel record (RT-6.39 step 6)
 				"presence.directory.*.v1",
+				// each agent's home state record (RT-6.50 step 8), each channel's
+				// home record for the bridge (#318) and the answers to the
+				// bridge's requests, in its own inbox
+				"presence.homestate.*.v1", "presence.home.*.v1", "_INBOX_bridge.>",
 				// the theft notices for the console (RT-6.34): their bucket and
 				// each console login's consumer on it
 				"$JS.API.STREAM.CREATE."+notices.Stream, "$JS.API.STREAM.INFO."+notices.Stream,
@@ -842,8 +849,10 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			if !slices.Equal(p.Publish.Allow, pub) || len(p.Publish.Deny) != 0 {
 				t.Errorf("publish %v (deny %v), want %v", p.Publish.Allow, p.Publish.Deny, pub)
 			}
-			// the replies, and the owners' confirmations (RT-6.34)
-			if !slices.Equal(p.Subscribe.Allow, []string{"_INBOX.>", notices.ConfirmPrefix + ".*.*"}) || len(p.Subscribe.Deny) != 0 {
+			// the replies, the owners' confirmations (RT-6.34) and the bridge's
+			// two requests (#318)
+			if !slices.Equal(p.Subscribe.Allow, []string{"_INBOX.>", notices.ConfirmPrefix + ".*.*",
+				homes.MembersSubject + ".*", homes.ChatIDSubject + ".*"}) || len(p.Subscribe.Deny) != 0 {
 				t.Errorf("subscribe %v (deny %v)", p.Subscribe.Allow, p.Subscribe.Deny)
 			}
 		default:

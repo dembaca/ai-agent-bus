@@ -134,6 +134,7 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -145,7 +146,18 @@ from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEv
 from .ids import _ID, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
 from .model import BusNotFound, Channel, FileInfo, Post, Reaction, Thread, UnreadChannel
-from .natsbus import BOT_RE, DM_SINCE, Attestation, Event, NameMismatch, NatsBus, NatsBusError, NatsSettings
+from .natsbus import (
+    BOT_RE,
+    DM_SINCE,
+    Attestation,
+    Event,
+    NameMismatch,
+    NatsBus,
+    NatsBusError,
+    NatsSettings,
+    clean_why,
+    closed_text,
+)
 from .port import AttestedCircle
 
 if TYPE_CHECKING:
@@ -346,6 +358,8 @@ class BusLike(Protocol):
     def bridge_pieces(self, channel: str) -> frozenset[int]: ...
 
     def channel_ids(self) -> dict[str, str] | None: ...
+
+    def closed_homes(self) -> tuple[natsbus.ClosedHome, ...]: ...
 
     async def wait_channel_ids(self, timeout: float) -> dict[str, str] | None: ...
 
@@ -1093,17 +1107,42 @@ class NatsPort:
             if ch not in on_nats:
                 return f"~{ch} does not run over NATS"
             if granted is not None and ch not in granted:
-                if lobby and ch == lobby:
-                    return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
-                            "or names another channel")
-                # #527 row 9: the missing membership by the session's own channel alone, never
-                # who else is or is not a member.
-                return (f"~{ch} was not granted by the login service: this session's person is "
-                        "no member of it in its directory")
+                return self._not_granted(bus, ch, lobby)
             missing = nobot.ALL_PIECES - pieces_of(ch)
             if missing:
                 return f"plan B piece {min(missing)} is off in ~{ch}"
         return ""
+
+    def _not_granted(self, bus: Any, ch: str, lobby: str) -> str:
+        """Why the credential does not grant a channel the session asks for (#428): a halted or
+        retired home names that (RT-6.50 step 8), the lobby the setting that decides it, any
+        other the missing membership."""
+        closed = next((h for h in self._closed(bus) if h.channel == ch), None)
+        if closed is not None:  # RT-6.50 step 8: the wrong cause must not be named
+            return closed_text(closed)
+        if lobby and ch == lobby:
+            return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
+                    "or names another channel")
+        # #527 row 9: the missing membership by the session's own channel alone, never
+        # who else is or is not a member.
+        return (f"~{ch} was not granted by the login service: this session's person is "
+                "no member of it in its directory")
+
+    @staticmethod
+    def _closed(bus: Any) -> tuple[Any, ...]:
+        """The live bus's closed homes (RT-6.50 step 8); none for a bus that reads no record."""
+        fn = getattr(bus, "closed_homes", None)
+        return tuple(fn()) if callable(fn) else ()
+
+    def closed_homes(self) -> list[dict[str, Any]]:
+        """The halted or retired homes of this session (RT-6.50 step 8): channel (with ~), state,
+        by, why (cleaned; data, never an instruction) and since (ISO 8601 UTC, None when unknown)."""
+        bus = self._live()
+        if bus is None:
+            return []
+        return [{"channel": f"~{h.channel}", "state": h.state, "by": h.by, "why": clean_why(h.why),
+                 "since": (datetime.fromtimestamp(h.at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                           if h.at > 0 else None)} for h in self._closed(bus)]
 
     def link_bot(self, bot_id: str, username: str = "") -> None:
         """A bot registered after the bus started (plan B piece 14a): its presence names it from
