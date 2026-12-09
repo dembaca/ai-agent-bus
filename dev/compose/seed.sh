@@ -33,9 +33,60 @@ SECRETS=secrets
 CONF=nats/nats.conf
 # The version services/auth/go.mod pins, so a run builds the same tool.
 NK_VERSION=v0.4.17
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-choirbus-dev}
-
 say() { printf '%s\n' "$*" >&2; }
+
+# --- the stack's name and ports -----------------------------------------------
+# Several stacks run side by side on one machine, one per checkout: DEV_STACK names the stack
+# (Compose project choirbus-dev-<name>; none: choirbus-dev, as before), DEV_PORT_OFFSET moves
+# every port it publishes (0: the ports below). Given once in the environment
+# (`DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up`), both are kept in .env with each port,
+# where docker compose, dir.sh and smoke.py read them. The port lines are written when the
+# offset is first set or changes; a line edited by hand stays until then.
+PORTS=(DEV_PORT_MM=8065 DEV_PORT_KC=8081 DEV_PORT_NATS=4222 DEV_PORT_NATS_MON=8222
+       DEV_PORT_GATEWAY=9443 DEV_AUTHD_PORT=8090 DEV_PORT_ADMIN=8443 DEV_PORT_CONSOLE=8747
+       DEV_PORT_BRIDGE=8095 DEV_PORT_COMMANDS=8096
+       DEV_PORT_QS_CONSOLE=9747 DEV_PORT_QS_KC=9081 DEV_PORT_QS_MM=9065)
+env_get() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
+env_set() {
+    grep -v "^$1=" .env > .env.new 2>/dev/null || true
+    printf '%s=%s\n' "$1" "$2" >> .env.new
+    mv .env.new .env
+}
+env_drop() {
+    grep -v "^$1=" .env > .env.new 2>/dev/null || true
+    mv .env.new .env
+}
+stack_settings() {
+    touch .env
+    local saved_stack saved_off stack off p
+    saved_stack=$(env_get DEV_STACK)
+    saved_off=$(env_get DEV_PORT_OFFSET)
+    stack=${DEV_STACK-$saved_stack}
+    off=${DEV_PORT_OFFSET-${saved_off:-0}}
+    if ! [[ $stack =~ ^([a-z0-9][a-z0-9-]{0,29})?$ ]]; then
+        say "DEV_STACK: lower-case letters, digits and hyphens, at most 30"; return 1
+    fi
+    if ! [[ $off =~ ^[0-9]{1,5}$ ]] || ((off > 50000)); then
+        say "DEV_PORT_OFFSET: a whole number from 0 to 50000"; return 1
+    fi
+    # A seeded stack keeps its name and ports: its volumes, its Keycloak issuer (the anchors
+    # follow it) and its client's addresses are made for them.
+    if [ -d "$SECRETS" ] && { [ "$stack" != "$saved_stack" ] || [ "$off" != "${saved_off:-0}" ]; }; then
+        say "this stack was seeded as '${saved_stack:-(none)}' with port offset ${saved_off:-0}; ./seed.sh --down first"
+        return 1
+    fi
+    if [ "$off" != "$saved_off" ]; then
+        for p in "${PORTS[@]}"; do env_set "${p%%=*}" $(( ${p#*=} + off )); done
+        env_set DEV_PORT_OFFSET "$off"
+    fi
+    # an empty name given (DEV_STACK=) is the default stack again: its line goes
+    if [ -n "$stack" ]; then env_set DEV_STACK "$stack"; else env_drop DEV_STACK; fi
+    env_set COMPOSE_PROJECT_NAME "choirbus-dev${stack:+-$stack}"
+}
+stack_settings
+# A name the caller sets wins, as it does for docker compose (an old stack's, README).
+COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-$(env_get COMPOSE_PROJECT_NAME)}
+export COMPOSE_PROJECT_NAME
 
 # The quick start profile is one line in .env, which docker compose reads wherever it runs
 # here (smoke.py, dir.sh): COMPOSE_FILE with compose.quickstart.yml laid over compose.yml.
@@ -250,7 +301,7 @@ TEAM=agents
 CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)  # the public ones; $PRIVATE_CHANNEL is made apart
 bridge_bot=choirbus-bridge
 
-mm_url=http://localhost:8065
+mm_url=http://localhost:${DEV_PORT_MM}
 
 mm() { docker compose exec -T mattermost mmctl --local "$@"; }
 quiet() { "$@" >/dev/null 2>&1 || true; }
@@ -315,10 +366,10 @@ seed_keycloak() {
   "directAccessGrantsEnabled": false,
   "implicitFlowEnabled": false,
   "serviceAccountsEnabled": false,
-  "redirectUris": ["http://localhost:8747/callback", "https://localhost:9747/callback"],
+  "redirectUris": [],
   "attributes": {
     "pkce.code.challenge.method": "S256",
-    "post.logout.redirect.uris": "http://localhost:8747/##https://localhost:9747/",
+    "post.logout.redirect.uris": "",
     "oauth2.device.authorization.grant.enabled": "false"
   },
   "defaultClientScopes": ["basic", "roles"],
@@ -334,12 +385,13 @@ seed_keycloak() {
 }
 JSON
     fi
-    # A client made before the quick start profile (#634) gets its https address too.
-    local cid life=30
+    # The console's addresses on this stack's ports, plain and in the quick start profile
+    # (#634), set on every run, so a client made before either knows them.
+    local cid life=30 plain="http://localhost:$DEV_PORT_CONSOLE" tls="https://localhost:$DEV_PORT_QS_CONSOLE"
     cid=$(kc get clients -r bus -q clientId=choirbus-console --fields id | jq -r '.[0].id')
     kc update "clients/$cid" -r bus \
-        -s 'redirectUris=["http://localhost:8747/callback","https://localhost:9747/callback"]' \
-        -s 'attributes."post.logout.redirect.uris"=http://localhost:8747/##https://localhost:9747/'
+        -s "redirectUris=[\"$plain/callback\",\"$tls/callback\"]" \
+        -s "attributes.\"post.logout.redirect.uris\"=$plain/##$tls/"
     # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
     # where a person approves from a chat message (#634).
     if quickstart; then life=600; fi
@@ -411,7 +463,7 @@ seed_nats() {
 # has had it.
 seed_directory() {
     for _ in $(seq 60); do
-        curl -sk -o /dev/null "https://localhost:8443/" && break
+        curl -sk -o /dev/null "https://localhost:${DEV_PORT_ADMIN}/" && break
         sleep 2
     done
     if [ "$(./dir.sh ls --json 2>/dev/null | jq 'length')" = 0 ]; then
@@ -475,7 +527,7 @@ seed_stack() {
 case "${1:-}" in
     --up) profile off && docker compose up -d --build && seed_stack ;;
     --quickstart) profile on && docker compose up -d --build && docker compose build walker && seed_stack &&
-        say "quick start profile: the console's settings at https://localhost:9747/settings/v1 (CA: $SECRETS/ca.pem)" ;;
+        say "quick start profile: the console's settings at https://localhost:${DEV_PORT_QS_CONSOLE}/settings/v1 (CA: $SECRETS/ca.pem)" ;;
     --stack) seed_stack ;;
     "") say "next: docker compose up -d --build && ./seed.sh --stack (or ./seed.sh --up)" ;;
 esac

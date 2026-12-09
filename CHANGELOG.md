@@ -132,6 +132,13 @@ and `Needs: roles scope on the console client in keycloak, for the homes page.`
   hand, and checks that without either the session stays off. Walking it found that `choirbus
   join` refused on every Linux host: it opened the terminal as a file it could seek, which a
   Linux terminal is not. It now reads and writes the terminal without a seek.
+- **Several dev stacks on one machine** (`dev/compose/`). `DEV_STACK=<name>
+  DEV_PORT_OFFSET=<n> ./seed.sh --up` runs a stack of its own, as the Compose project
+  `choirbus-dev-<name>` with every published port moved by `n`, beside the default one. The
+  quick start profile's ports and Keycloak's issuer move too. `seed.sh` keeps both settings in
+  `.env`, where `smoke.py` and `dir.sh` read them, and refuses another name or offset on a
+  seeded stack. Smoke row 4 now waits for the second session's bus before it reads the
+  history; before, the read could come before the NATS connection.
 
 ### Changed
 
