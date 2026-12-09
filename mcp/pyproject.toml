@@ -34,6 +34,8 @@ dependencies = [
 
 [project.scripts]
 choirbus-mcp = "choirbus.entry:main"
+# the person's commands at the host's terminal (ADR-028 point 4): `choirbus join <url>`
+choirbus = "choirbus.joincmd:main"
 
 [build-system]
 requires = ["hatchling"]

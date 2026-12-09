@@ -2785,16 +2785,17 @@ def console_link(home: str) -> str:
     and the deep link to `home`; '' without the setting, and for one the rule refuses,
     logged once per value."""
     global _link_logged
-    from . import served  # the console's address rule lives beside its settings URL
-    raw = config.env("CB_SETTINGS_URL").strip()
+    from . import hostsettings, served  # the console's address rule lives beside its settings URL
+    raw = hostsettings.console_address()  # the join URL's console, else CB_SETTINGS_URL (RT-6.51)
     if not raw:
         return ""
     origin = served.console_origin(raw)
     if origin is None:
         if _link_logged != raw:
             _link_logged = raw
-            log.warning("CB_SETTINGS_URL is no console address for the header's link (https://, "
-                        "a host, no path, user, query or fragment): the header has no link")
+            log.warning("the console's address (the join URL's or CB_SETTINGS_URL) is none for "
+                        "the header's link (https://, a host, no path, user, query or fragment): "
+                        "the header has no link")
         return ""
     return served.console_link(origin, home)
 

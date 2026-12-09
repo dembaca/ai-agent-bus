@@ -73,11 +73,16 @@ still read under the old names, is in the
 
 ## Settings from the console
 
-Where your operator runs a console that serves the settings, the session needs two
-values from your operator, `CB_SETTINGS_URL` (the console's address) and
-`CB_SETTINGS_FINGERPRINT`, beside your trust list `CB_TRUSTED_HUMANS`. Set them in the
-environment Claude Code starts with; under corral they are grants into the sandbox, and
-the console's host must be reachable from there. The values and the case without a
+Where your operator runs a console that serves the settings, the session needs one join
+URL from it (release 0.114.0): run `choirbus join <url>` yourself, in your own shell on
+the host and never through the agent; it asks you to confirm the agent's owner and writes
+`~/.config/choirbus/join.json`
+([joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
+The fingerprint then comes from your operator's DNS record, or by hand with
+`--fingerprint`. Under corral, grant `~/.config/choirbus` read-only, and the console's host
+must be reachable from the sandbox. Before 0.114.0 the session took two values from your
+operator instead, `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`, set in the environment
+Claude Code starts with. The values and the case without a
 console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person));
 what the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).

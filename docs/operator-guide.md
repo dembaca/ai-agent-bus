@@ -615,9 +615,16 @@ authd dir members rm payments-dev --sub <sub>         # someone who left, by id
 
 ## 10. What you hand to a person
 
-Where a console serves the settings (the next section), two values: the console's
-address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
-`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a bundle of
+Where a console serves the settings (the next section), from 0.114.0 one join URL,
+`https://console.example.test/join/payments-dev?owner=<their username>`: the console's
+address, the person's home and, to pre-fill it, their username. It is no secret and holds
+no token. The person runs `choirbus join <url>` in their own shell on the host, never
+through an agent, confirms there that they are the owner, and grants `~/.config/choirbus`
+read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
+The fingerprint comes from your TXT record (the next section, step 5); where you publish
+none, hand it out too, and they add `--fingerprint <it>`. Before 0.114.0, two values
+instead: the console's address as `CB_SETTINGS_URL` and the fingerprint as
+`CB_SETTINGS_FINGERPRINT`. Either way, plus `CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a bundle of
 the system's CAs plus your private CA, never the private CA alone: the variable reaches
 everything the session starts, so uv fetching packages reads it too, and with only
 the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
@@ -795,11 +802,12 @@ else of the table above but what the console leaves out.
    the console does not answer, and says so at every start. **The accepted risk:** a
    console breach then reaches every such host, with a new bridge record key (which
    decides whose records a host believes) and a new login. A host joined with a
-   fingerprint required refuses a `tls-only` from DNS; its person sets it by hand if
-   you chose it. Only a host with the mark has that guard: one that ran `choirbus join`
-   (0.114.0) or whose person created the mark (step 8). Under corral a host follows a `tls-only` record only where
+   fingerprint required refuses a `tls-only` from DNS and from the environment; its person
+   runs `choirbus join <url> --fingerprint tls-only` if you chose it. Only a host with the
+   mark has that guard: one that ran `choirbus join` or whose person created the mark
+   (step 8). Under corral a host follows a `tls-only` record only where
    `~/.config/choirbus` exists on the host and is granted read-only into the sandbox
-   without the mark in it; elsewhere its person sets `tls-only` by hand. Never set
+   without the mark in it; elsewhere its person sets `tls-only` by hand or with `choirbus join`. Never set
    `tls-only` on an agent's word.
 
 ## 11. Checking it works

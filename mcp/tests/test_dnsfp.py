@@ -220,7 +220,7 @@ def test_a_hand_set_fingerprint_wins_over_the_record_and_the_notice_says_so(stor
     assert info["fingerprint_source"] == "hand" and info["dns"] == {"name": NAME, "records": 1}
     [notice] = info["notices"]
     assert "the hand-set one wins" in notice and "remove CB_SETTINGS_FINGERPRINT once" in notice
-    assert f"settings: {notice}" in hookapi.start_notes()
+    assert notice in hookapi.start_notes()
 
 
 def test_a_hand_set_fingerprint_decides_alone_whatever_the_record_holds(store):
@@ -251,7 +251,7 @@ def test_tls_only_from_dns_follows_the_console_without_a_comparison(store):
     assert notice == (f"the settings from {URL}/settings/v1 are not checked against a fingerprint, "
                       f"by the operator's choice (tls-only, from {NAME}); tls-only is never set "
                       "on a post's word")
-    assert f"settings: {notice}" in hookapi.start_notes()
+    assert notice in hookapi.start_notes()
 
 
 def test_under_tls_only_no_cache_is_written_or_read(store):
@@ -332,9 +332,10 @@ def test_the_mark_refuses_a_tls_only_from_dns(store):
     assert state.reason.startswith(f"{NAME} says tls-only, but the mark {mark} says this host was "
                                    "joined with a fingerprint required")
     assert "set CB_SETTINGS_FINGERPRINT=tls-only by hand" in state.reason and hostsettings.gate()
-    # the person's own tls-only still holds beside the mark
+    # beside the mark only the join file's tls-only, set at the terminal, holds; one from the
+    # environment, which a file an agent writes can set, is refused (RT-6.51)
     state = run({"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": "tls-only"}, store, zone())
-    assert state.reason == ""
+    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: the mark")
 
 
 def test_a_mark_that_is_a_link_or_a_directory_counts(store):

@@ -22,7 +22,7 @@ def main(argv: list[str] | None = None) -> None:
     # start (RT-6.20 and RT-6.27 step 1; a checkout's `uv run --locked` holds them already).
     if why := pins.check():
         sys.exit(fail(why))
-    from . import bushost, config, hostsettings, sandbox  # their imports bring httpx and the rest
+    from . import bushost, config, hostjoin, hostsettings, sandbox  # their imports bring httpx and the rest
 
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] == ["--host"]:
@@ -40,6 +40,11 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(fail(str(exc)))
     # The console's served settings, once per start and before the server module reads any
     # setting (RT-6.48 step 8): a closed gate keeps the session off the bus, never silent.
+    # The join URL and its owner (RT-6.51): from the person's join file, else CB_JOIN_URL;
+    # before the console's settings, which follow the console it names.
+    joined = hostjoin.start()
+    for line in (*joined.notices, *([joined.unreadable] if joined.unreadable else [])):
+        print(f"choirbus: join: {line}", file=sys.stderr, flush=True)
     settings = hostsettings.start()
     if settings.reason:
         print(f"choirbus: settings: {settings.reason}", file=sys.stderr, flush=True)

@@ -63,9 +63,11 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
 - A login store in the sandbox's private home, written once by the browser flow
   ([RT-6.34](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)),
   since a sandbox's `~` is not the host's.
-- **Where a console serves the settings** (release 0.110.0): the grants
-  `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead of the eleven values it
-  serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, `SSL_CERT_FILE` where the
+- **Where a console serves the settings** (release 0.110.0): from 0.114.0 the join file
+  `choirbus join` writes on the host, granted read-only with its directory
+  `~/.config/choirbus` ([joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url));
+  before, the grants `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`; either instead of
+  the eleven values it serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, `SSL_CERT_FILE` where the
   console's certificate comes from one, and the console's host reachable from the sandbox. The cache of the console's answer and the
   confirmed set lie beside the login store in the sandbox's home; under corral the
   cache keeps only the six values under the fingerprint, so when the console does not
@@ -95,16 +97,19 @@ you to approve a repository file before it uses it.
 providers:
   env:
     passthrough:
-      - CB_SETTINGS_URL          # the console's address, from your operator
-      - CB_SETTINGS_FINGERPRINT  # from your operator, never from the console or bus_info
-      - CB_TRUSTED_HUMANS        # who may approve
+      - CB_TRUSTED_HUMANS        # who may approve beside the owner `choirbus join` recorded
       - CB_NATS_CA_FILE          # only where the bus uses a private CA
       - SSL_CERT_FILE            # only where the console's certificate comes from a private CA
   paths:
     ro:
-      - ~/.config/choirbus/nats-ca.pem   # the file CB_NATS_CA_FILE names
-      - ~/.config/choirbus/ca-bundle.pem # the file SSL_CERT_FILE names: the system's CAs plus the private one
+      - ~/.config/choirbus       # the join file and its mark (choirbus join, RT-6.51), and
+                                 # the files CB_NATS_CA_FILE and SSL_CERT_FILE name beside them
 ```
+
+Run `choirbus join <the join URL>` once in your own shell on the host, outside the
+sandbox, before the first session: it writes `~/.config/choirbus/join.json` with the
+owner you confirm there. The grant is read-only, so no agent in the sandbox changes it.
+Before 0.114.0, pass `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` through instead.
 
 **Coming from ai-agent-bus** (0.110.0 or older): a grant you wrote that names an old path
 (`~/.local/state/mm-agent-bus`, a path under `ai-agent-bus`) or the old plugin
@@ -127,6 +132,13 @@ Grant by grant:
   ([the risks](../docs/arc42/11-risks-and-technical-debt.md), RISK-26) and change what
   its neighbouring sessions in the same home start with (RISK-37). Do not share that
   home beyond the sessions that already share it.
+- **The join file** comes in read-only with its directory (`paths.ro`): the sandbox reads
+  the console, the home and the owner from it and cannot change them. Never grant it `rw`,
+  and no `rw` grant of `~/.config` or `~`: a join directory the sandbox can write keeps the
+  session off the bus, since an agent could change the join. Without the grant
+  the session says the file cannot be read, and with a `tls-only` record in DNS it stays
+  off the bus, since the mark beside the file cannot be ruled out
+  ([RT-6.48 step 19](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
 - **The settings** come in by name from the environment `corral run` starts in
   (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
   host's value. Without a console, pass the values your operator hands you through instead
