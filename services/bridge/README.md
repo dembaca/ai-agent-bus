@@ -105,7 +105,7 @@ the ask's thread as a note mentioning the person, at most 5 a minute per person 
 minute, every ask by name, ten a note, so
 everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
 It checks that filter at its start and hourly with the info of its own home's consumer
-(`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, its one consumer-info right): a consumer
+(`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, under its one consumer-info right `$JS.API.CONSUMER.INFO.BUS.*`): a consumer
 without it is an error in the log with the `nats consumer edit` command and a line
 `answers not noted: ~<home>` on `/healthz` (until the next hourly check or a restart);
 without the right, a warning naming it, beside the connection's own `bridge: NATS refused`

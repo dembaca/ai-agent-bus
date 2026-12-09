@@ -101,6 +101,7 @@ import (
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
@@ -204,8 +205,11 @@ type People interface {
 
 // Handler answers one history request. Every field is set once at start.
 type Handler struct {
-	Log      *slog.Logger
-	Team     string // CB_BRIDGE_MM_TEAM
+	Log  *slog.Logger
+	Team string // CB_BRIDGE_MM_TEAM
+	// Homes name each home's Mattermost channel by its binding (#318); nil, or
+	// a home it holds no binding for, by the home's own name
+	Homes    *homes.Set
 	Bots     BotClient
 	Presence Membership
 	Switches Switches
@@ -289,7 +293,7 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	if err != nil {
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
-	cid, err := bot.ChannelIDByName(ctx, h.Team, p.Channel)
+	cid, err := bot.ChannelIDByName(ctx, h.Team, h.Homes.ChatName(p.Channel))
 	if err != nil {
 		return nil, fmt.Errorf("the channel ~%s: %w", p.Channel, err)
 	}

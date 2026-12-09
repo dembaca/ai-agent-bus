@@ -270,9 +270,12 @@ func newRigWith(t *testing.T, seen Seen, set func(*Bridge)) *rig {
 		seen = l.seen
 	}
 	client := mm.New(r.mm.srv.URL, "tok")
-	r.b = &Bridge{Homes: homes.Pinned([]string{"home"}, func(ctx context.Context, name string) (string, error) {
+	pinned := homes.Pinned([]string{"home"}, func(ctx context.Context, name string) (string, error) {
 		return client.ChannelIDByName(ctx, "team", name)
-	}), Team: "team", BusPrefix: "bus", Log: quiet(),
+	})
+	pinned.Begin() // the home records read: none, so the pinned home is carried
+	pinned.Commit()
+	r.b = &Bridge{Homes: pinned, Team: "team", BusPrefix: "bus", Log: quiet(),
 		MM: client, NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: seen, Anchors: l.acc,
 		Events: r.events, Up: r.up.Load, SignalEvery: 50 * time.Millisecond, Retry: 50 * time.Millisecond}
 	if set != nil {

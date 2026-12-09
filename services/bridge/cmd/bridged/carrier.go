@@ -26,7 +26,9 @@ type carrier struct {
 	pipeline func(home string) (*reader.Reader, *reader.FilterCheck)
 	log      *slog.Logger
 	stuck    func(bool) // health.stuckOn
-	retry    time.Duration
+	// unnoted clears a stopped home's "answers not noted" (health.answersMissing)
+	unnoted func(home string, missing bool)
+	retry   time.Duration
 
 	mu      sync.Mutex
 	running map[string]*carried
@@ -97,6 +99,9 @@ func (c *carrier) stop(home string, h *carried) {
 	h.cancel()
 	<-h.done
 	h.stuckOn(c.stuck, false)
+	if c.unnoted != nil {
+		c.unnoted(home, false)
+	}
 	delete(c.running, home)
 	c.log.Info("bridge: a home is no longer read", "home", home)
 }

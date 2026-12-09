@@ -119,7 +119,7 @@ func TestCarrierStartsAPinnedHome(t *testing.T) {
 }
 
 func TestCarrierFollowsAHomeThatJoinsAndLeaves(t *testing.T) {
-	set := homes.Directory()
+	set := homes.Directory(nil)
 	set.Begin()
 	set.Commit()
 	rig := startCarrier(t, set)

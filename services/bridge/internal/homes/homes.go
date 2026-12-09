@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Product is the chat product this bridge binds.
@@ -81,42 +82,80 @@ func Subject(subject string) (channel string, ok bool) {
 	return parts[2], true
 }
 
-// Decode reads a record of this channel: v 1, a known state, a chat id of
-// Mattermost's form where one is set.
+// recordKeys are the record's keys, exactly as the login service writes them.
+var recordKeys = []string{"v", "channel", "state", "by", "why", "at", "public", "bindings", "chat_ids", "iat"}
+
+// maxWhy is the longest reason the login service writes, in characters.
+const maxWhy = 200
+
+// Decode reads a record of this channel strictly: only its keys, in their
+// case, v 1, a known state, `by` owner or admin (or none), a reason of at
+// most 200 characters, a time not before 1970, and a chat id of Mattermost's
+// form where one is set.
 func Decode(data []byte, channel string) (Record, error) {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return Record{}, errors.New("home record: not a JSON object")
+	}
+	for k := range keys {
+		if !slices.Contains(recordKeys, k) {
+			return Record{}, fmt.Errorf("home record: an unknown key %q", k)
+		}
+	}
 	var r Record
 	if err := json.Unmarshal(data, &r); err != nil {
-		return Record{}, errors.New("home record: not a JSON object of the record's form")
+		return Record{}, errors.New("home record: a key of the wrong type")
+	}
+	return r, r.check(channel)
+}
+
+func (r Record) check(channel string) error {
+	switch {
+	case r.By != "" && r.By != "owner" && r.By != "admin":
+		return fmt.Errorf("home record: by is %q, not owner or admin", r.By)
+	case utf8.RuneCountInString(r.Why) > maxWhy:
+		return errors.New("home record: the reason is longer than 200 characters")
+	case r.At < 0:
+		return errors.New("home record: at is negative")
 	}
 	switch {
 	case r.V != 1:
-		return Record{}, errors.New("home record: v is not 1")
+		return errors.New("home record: v is not 1")
 	case r.Channel != channel:
-		return Record{}, errors.New("home record: of another channel")
+		return errors.New("home record: of another channel")
 	case r.State != Active && r.State != Halted && r.State != Retired:
-		return Record{}, fmt.Errorf("home record: unknown state %q", r.State)
+		return fmt.Errorf("home record: unknown state %q", r.State)
 	case r.ChatID() != "" && !chatIDRE.MatchString(r.ChatID()):
-		return Record{}, errors.New("home record: the Mattermost id is not of Mattermost's form")
+		return errors.New("home record: the Mattermost id is not of Mattermost's form")
 	}
-	return r, nil
+	return nil
 }
 
 // Set is the homes the bridge carries; safe for concurrent use. A nil *Set
 // carries none.
 type Set struct {
 	pinned []string
+	// lookup is the id of the team's channel of that name: in pinned mode a
+	// home's channel where the directory holds none, and in both modes the
+	// check of an id the directory holds (verifyID)
 	lookup func(ctx context.Context, name string) (string, error)
 
-	mu      sync.RWMutex
-	recs    map[string]Record
-	staging map[string]Record
-	caught  bool
-	found   map[string]string // pinned mode: the ids found by name
-	watch   []chan struct{}
+	mu       sync.RWMutex
+	recs     map[string]Record
+	staging  map[string]Record
+	caught   bool
+	found    map[string]string // pinned mode: the ids found by name
+	verified map[string]string // home -> the directory's id, checked against its channel's name
+	reserved map[string]bool   // reserved names already logged
+	watch    []chan struct{}
 }
 
-// Directory is the set the login service's records decide.
-func Directory() *Set { return &Set{} }
+// Directory is the set the login service's records decide; lookup (nil in
+// tests) checks each id the directory holds against the team's channel of the
+// binding's name before the home is carried.
+func Directory(lookup func(ctx context.Context, name string) (string, error)) *Set {
+	return &Set{lookup: lookup}
+}
 
 // Pinned is the set of CB_BRIDGE_HOMES: those homes, their channels found by
 // lookup (by name), until a record takes one away.
@@ -124,14 +163,33 @@ func Pinned(homes []string, lookup func(ctx context.Context, name string) (strin
 	return &Set{pinned: slices.Clone(homes), lookup: lookup}
 }
 
-// Fixed is a pinned set without a lookup, for tests and readers that only ask
-// which homes are carried.
-func Fixed(homes ...string) *Set { return Pinned(homes, nil) }
+// Fixed is a pinned set without a lookup and with no records to wait for,
+// for tests and readers that only ask which homes are carried.
+func Fixed(homes ...string) *Set {
+	s := Pinned(homes, nil)
+	s.caught = true
+	return s
+}
 
 // IsPinned says CB_BRIDGE_HOMES decides.
 func (s *Set) IsPinned() bool { return s != nil && s.pinned != nil }
 
+// Reserved are the names no home of the bridge may have: a home's delivery
+// subject is deliver.bridge.<home>, and deliver.bridge.presence is the
+// operator's bridge_presence's (the login service makes no bridge_<home> for it).
+var Reserved = []string{"presence"}
+
+// unreadable is the state the set keeps for a record that does not decode: a
+// home is carried on no record it cannot read, in either mode.
+const unreadable = "unreadable"
+
+// carried: nothing before the records were read once (a halted home must not
+// be carried by a start's catch-up), never a reserved name, never on an
+// unreadable record.
 func (s *Set) carried(name string) bool {
+	if !s.caught || slices.Contains(Reserved, name) {
+		return false
+	}
 	rec, ok := s.recs[name]
 	if s.pinned != nil {
 		return slices.Contains(s.pinned, name) && (!ok || rec.State == Active && rec.Bound())
@@ -182,10 +240,13 @@ func (s *Set) Record(name string) (Record, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rec, ok := s.recs[name]
+	if rec.State == unreadable {
+		return Record{}, false
+	}
 	return rec, ok
 }
 
-// Records are every home's newest record, by channel.
+// Records are every home's newest record that decoded, by channel.
 func (s *Set) Records() map[string]Record {
 	if s == nil {
 		return nil
@@ -194,9 +255,23 @@ func (s *Set) Records() map[string]Record {
 	defer s.mu.RUnlock()
 	out := make(map[string]Record, len(s.recs))
 	for k, v := range s.recs {
-		out[k] = v
+		if v.State != unreadable {
+			out[k] = v
+		}
 	}
 	return out
+}
+
+// ChatName is the name of the home's Mattermost channel: its binding's, or
+// the home's own where the set holds no binding for it.
+func (s *Set) ChatName(home string) string {
+	if s == nil {
+		return home
+	}
+	if rec, ok := s.Record(home); ok && rec.ChatName() != "" {
+		return rec.ChatName()
+	}
+	return home
 }
 
 // ChannelID is the carried home's Mattermost channel id: the directory's, or
@@ -212,7 +287,7 @@ func (s *Set) ChannelID(ctx context.Context, name string) (string, error) {
 	case !carried:
 		return "", fmt.Errorf("the bridge carries no home %q", name)
 	case rec.ChatID() != "":
-		return rec.ChatID(), nil
+		return s.verifyID(ctx, name, rec)
 	case found != "":
 		return found, nil
 	case s.lookup == nil:
@@ -227,6 +302,39 @@ func (s *Set) ChannelID(ctx context.Context, name string) (string, error) {
 		s.found = map[string]string{}
 	}
 	s.found[name] = id
+	s.mu.Unlock()
+	return id, nil
+}
+
+// verifyID checks once that the directory's id is the team's channel of the
+// binding's name: a mistyped id (authd dir chat-id) must not send a home's
+// posts to another team's or another home's channel. A check that fails is
+// not kept, so the next use asks again.
+func (s *Set) verifyID(ctx context.Context, name string, rec Record) (string, error) {
+	id := rec.ChatID()
+	if s.lookup == nil {
+		return id, nil
+	}
+	s.mu.RLock()
+	ok := s.verified[name] == id
+	s.mu.RUnlock()
+	if ok {
+		return id, nil
+	}
+	got, err := s.lookup(ctx, rec.ChatName())
+	if err != nil {
+		return "", fmt.Errorf("the channel %q of the home %q is not found to check the directory's id: %w",
+			rec.ChatName(), name, err)
+	}
+	if got != id {
+		return "", fmt.Errorf("the directory's Mattermost id for the home %q (%s) is not the team's channel %q (%s)",
+			name, id, rec.ChatName(), got)
+	}
+	s.mu.Lock()
+	if s.verified == nil {
+		s.verified = map[string]string{}
+	}
+	s.verified[name] = id
 	s.mu.Unlock()
 	return id, nil
 }
@@ -262,8 +370,10 @@ func (s *Set) CaughtUp() bool {
 }
 
 // Begin starts a replay by a new consumer: its records go to a map of their
-// own, which replaces the old one at Commit, so the set does not shrink
-// while the replay is read.
+// own, merged over the old ones at Commit. A record is never dropped, only
+// replaced: a replay after the PRESENCE stream's 24 h has aged a record out
+// (a login service down that long) keeps the homes as they were, and the
+// login service writes every record again at its start and hourly.
 func (s *Set) Begin() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -274,15 +384,19 @@ func (s *Set) Begin() {
 func (s *Set) Commit() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.staging != nil {
-		s.recs, s.staging = s.staging, nil
+	if s.recs == nil {
+		s.recs = map[string]Record{}
 	}
+	for k, v := range s.staging {
+		s.recs[k] = v
+	}
+	s.staging = nil
 	s.caught = true
 	s.changed()
 }
 
 // Seed is the server's time at the consumer's creation; the home records go
-// stale never (a login service that is down must not end the homes).
+// stale never (a login service that is down must not end the homes, Begin).
 func (s *Set) Seed(time.Time) {}
 
 // Observe takes a channel's newest record.
@@ -303,18 +417,24 @@ func (s *Set) Observe(rec Record) {
 	}
 }
 
-// forget drops a channel's record (one that does not decode).
+// forget marks a channel's record unreadable (one that does not decode): its
+// home is carried in neither mode until a record that decodes comes.
 func (s *Set) forget(channel string) {
+	s.Observe(Record{V: 1, Channel: channel, State: unreadable})
+}
+
+// firstReserved says a reserved name is met for the first time.
+func (s *Set) firstReserved(name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := s.recs
-	if s.staging != nil {
-		m = s.staging
+	if s.reserved[name] {
+		return false
 	}
-	delete(m, channel)
-	if s.staging == nil {
-		s.changed()
+	if s.reserved == nil {
+		s.reserved = map[string]bool{}
 	}
+	s.reserved[name] = true
+	return true
 }
 
 // Sink takes the records a presence.RecordReader replays into the set.
@@ -336,6 +456,10 @@ func (k Sink) Take(subject string, data []byte, _ time.Time) {
 			"subject", subject, "error", err)
 		k.forget(channel)
 		return
+	}
+	if slices.Contains(Reserved, channel) && rec.Bound() && k.firstReserved(channel) {
+		k.Log.Warn("homes: a home of a reserved name is not carried; its delivery subject is the bridge's own",
+			"home", channel)
 	}
 	k.Observe(rec)
 }

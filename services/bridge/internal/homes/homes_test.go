@@ -65,7 +65,7 @@ func TestDecode(t *testing.T) {
 }
 
 func TestDirectory(t *testing.T) {
-	s := Directory()
+	s := Directory(nil)
 	if len(s.List()) != 0 || s.CaughtUp() || s.IsPinned() {
 		t.Fatal("not empty at the start")
 	}
@@ -103,7 +103,7 @@ func TestDirectory(t *testing.T) {
 }
 
 func TestReplayKeepsTheSetUntilCommit(t *testing.T) {
-	s := Directory()
+	s := Directory(nil)
 	s.Begin()
 	s.Observe(rec("a", Active, true, mmID))
 	s.Observe(rec("b", Active, true, mmID))
@@ -117,19 +117,35 @@ func TestReplayKeepsTheSetUntilCommit(t *testing.T) {
 		t.Fatalf("during replay %v", got)
 	}
 	s.Commit()
-	if got := s.List(); !reflect.DeepEqual(got, []string{"a"}) {
+	// merged, never dropped: a record aged out of the stream keeps its home
+	if got := s.List(); !reflect.DeepEqual(got, []string{"a", "b"}) {
 		t.Fatalf("after commit %v", got)
+	}
+	s.Begin()
+	s.Observe(rec("b", Halted, true, mmID))
+	s.Commit()
+	if got := s.List(); !reflect.DeepEqual(got, []string{"a"}) {
+		t.Fatalf("after a replay naming b halted %v", got)
 	}
 }
 
 func TestPinned(t *testing.T) {
 	calls := 0
 	var lookupErr error
+	answer := ""
 	lookup := func(context.Context, string) (string, error) {
 		calls++
+		if answer != "" {
+			return answer, lookupErr
+		}
 		return "found-" + string(rune('0'+calls)), lookupErr
 	}
 	s := Pinned([]string{"a", "b"}, lookup)
+	if len(s.List()) != 0 {
+		t.Fatalf("carried before the records were read: %v", s.List())
+	}
+	s.Begin()
+	s.Commit()
 	if !s.IsPinned() || !reflect.DeepEqual(s.List(), []string{"a", "b"}) {
 		t.Fatalf("List %v", s.List())
 	}
@@ -147,10 +163,18 @@ func TestPinned(t *testing.T) {
 	if id2 != id1 || calls != 2 {
 		t.Fatalf("not cached: %q %q calls %d", id1, id2, calls)
 	}
-	// a record for a: active, bound, with an id -> the record's id, no lookup
+	// a record for a: active, bound, with an id -> the record's id, checked once
+	// against the channel of the binding's name
 	s.Observe(rec("a", Active, true, mmID))
-	if id, err := s.ChannelID(ctx, "a"); err != nil || id != mmID || calls != 2 {
+	if _, err := s.ChannelID(ctx, "a"); err == nil || calls != 3 {
+		t.Fatalf("a mismatching id passed: err %v calls %d", err, calls)
+	}
+	answer = mmID
+	if id, err := s.ChannelID(ctx, "a"); err != nil || id != mmID || calls != 4 {
 		t.Fatalf("id %q err %v calls %d", id, err, calls)
+	}
+	if id, err := s.ChannelID(ctx, "a"); err != nil || id != mmID || calls != 4 {
+		t.Fatalf("the check not kept: id %q err %v calls %d", id, err, calls)
 	}
 	// halted takes a away
 	s.Observe(rec("a", Halted, true, mmID))
@@ -191,7 +215,7 @@ func signalled(c <-chan struct{}) bool {
 }
 
 func TestWatch(t *testing.T) {
-	s := Directory()
+	s := Directory(nil)
 	w := s.Watch()
 	s.Begin()
 	s.Observe(rec("a", Active, true, mmID))
@@ -209,8 +233,10 @@ func TestWatch(t *testing.T) {
 }
 
 func TestSinkTake(t *testing.T) {
-	s := Directory()
+	s := Directory(nil)
 	k := Sink{Set: s, Log: quiet()}
+	s.Begin()
+	s.Commit()
 	good := `{"v":1,"channel":"a","state":"active","bindings":{"mattermost":"a"},"chat_ids":{"mattermost":"` + mmID + `"}}`
 	k.Take("presence.home.a.v1", []byte(good), time.Now())
 	if !s.Has("a") {
@@ -226,5 +252,68 @@ func TestSinkTake(t *testing.T) {
 	}
 	if _, ok := s.Record("a"); ok {
 		t.Fatal("record kept")
+	}
+}
+
+func TestDecodeIsStrict(t *testing.T) {
+	good := `{"v":1,"channel":"a","state":"halted","by":"owner","why":"w","at":5,"public":false,` +
+		`"bindings":{"mattermost":"a"},"chat_ids":{},"iat":9}`
+	if _, err := Decode([]byte(good), "a"); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"unknown key":   strings.Replace(good, `"iat":9`, `"iat":9,"extra":1`, 1),
+		"key's case":    strings.Replace(good, `"state"`, `"State"`, 1),
+		"by":            strings.Replace(good, `"owner"`, `"someone"`, 1),
+		"long why":      strings.Replace(good, `"why":"w"`, `"why":"`+strings.Repeat("x", 201)+`"`, 1),
+		"negative at":   strings.Replace(good, `"at":5`, `"at":-1`, 1),
+		"wrong type":    strings.Replace(good, `"at":5`, `"at":"5"`, 1),
+		"not an object": `[1]`,
+	} {
+		if _, err := Decode([]byte(data), "a"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := Decode([]byte(strings.Replace(good, `"why":"w"`, `"why":"`+strings.Repeat("ä", 200)+`"`, 1)), "a"); err != nil {
+		t.Errorf("200 characters refused: %v", err)
+	}
+}
+
+func TestPinnedHomeStaysHaltedOnAnUnreadableRecord(t *testing.T) {
+	s := Pinned([]string{"a"}, nil)
+	k := Sink{Set: s, Log: quiet()}
+	s.Begin()
+	s.Observe(rec("a", Halted, true, ""))
+	s.Commit()
+	if s.Has("a") {
+		t.Fatal("a halted pinned home carried")
+	}
+	k.Take("presence.home.a.v1", []byte(`{"v":2}`), time.Now())
+	if s.Has("a") {
+		t.Fatal("an unreadable record brought a halted pinned home back")
+	}
+	k.Take("presence.home.a.v1", []byte(`{"v":1,"channel":"a","state":"active","by":"","why":"","at":0,`+
+		`"public":false,"bindings":{"mattermost":"a"},"chat_ids":{},"iat":1}`), time.Now())
+	if !s.Has("a") {
+		t.Fatal("a readable active record does not carry the pinned home again")
+	}
+}
+
+func TestNothingCarriedBeforeTheRecordsAndNeverAReservedName(t *testing.T) {
+	s := Pinned([]string{"a", "presence"}, nil)
+	if s.Has("a") || len(s.List()) != 0 {
+		t.Fatal("a pinned home carried before the records were read")
+	}
+	s.Begin()
+	s.Commit()
+	if !s.Has("a") || s.Has("presence") || !reflect.DeepEqual(s.List(), []string{"a"}) {
+		t.Fatalf("List %v", s.List())
+	}
+	d := Directory(nil)
+	d.Begin()
+	d.Observe(rec("presence", Active, true, mmID))
+	d.Commit()
+	if d.Has("presence") {
+		t.Fatal("a home named presence carried")
 	}
 }

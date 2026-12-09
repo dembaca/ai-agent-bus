@@ -166,7 +166,7 @@ func run(log *slog.Logger) error {
 			defer wg.Done()
 			perm.Run(ctx)
 		}()
-		hist := &history.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
+		hist := &history.Handler{Log: log, Team: cfg.MMTeam, Homes: set, Presence: snapshot,
 			Switches: planb, People: accounts}
 		if bots != nil {
 			hist.Bots = bots
@@ -276,7 +276,7 @@ func run(log *slog.Logger) error {
 		kv.WatchSize(ctx, log)
 	}()
 	// Each carried home's reader, started and stopped as the set changes (#318).
-	car := &carrier{set: set, log: log, stuck: h.stuckOn, pipeline: func(home string) (*reader.Reader, *reader.FilterCheck) {
+	car := &carrier{set: set, log: log, stuck: h.stuckOn, unnoted: h.answersMissing, pipeline: func(home string) (*reader.Reader, *reader.FilterCheck) {
 		cid := func(ctx context.Context) (string, error) { return set.ChannelID(ctx, home) }
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
@@ -606,12 +606,15 @@ func (r roster) Members(ctx context.Context) ([]links.Member, error) {
 }
 
 // homeSet is the homes CB_BRIDGE_HOMES pins, their channels found by name as
-// before #318, or else the directory's records alone.
+// before #318, or else the directory's records alone; in both, an id the
+// directory holds is checked once against the team's channel of the binding's
+// name.
 func homeSet(cfg config.Config, client *mm.Client) *homes.Set {
-	if len(cfg.Homes) == 0 {
-		return homes.Directory()
-	}
-	return homes.Pinned(cfg.Homes, func(ctx context.Context, name string) (string, error) {
+	byName := func(ctx context.Context, name string) (string, error) {
 		return client.ChannelIDByName(ctx, cfg.MMTeam, name)
-	})
+	}
+	if len(cfg.Homes) == 0 {
+		return homes.Directory(byName)
+	}
+	return homes.Pinned(cfg.Homes, byName)
 }

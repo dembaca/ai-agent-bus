@@ -191,11 +191,11 @@ func (b *Bridge) defaults() {
 	b.proofUsers = map[string]cachedUser{}
 	b.byCID = map[string]*home{}
 	b.homes = b.homes[:0]
+	if b.Homes != nil {
+		b.watch = b.Homes.Watch() // before the list: a change in between is not lost
+	}
 	for _, name := range b.Homes.List() {
 		b.homes = append(b.homes, &home{name: name, stopped: true})
-	}
-	if b.Homes != nil {
-		b.watch = b.Homes.Watch()
 	}
 }
 
@@ -209,6 +209,18 @@ func (b *Bridge) home(name string) *home {
 	return nil
 }
 
+// rebind drops a home's channel id when the directory names another one: the
+// home stops and its retry's catch-up resolves the new one.
+func (b *Bridge) rebind(h *home) {
+	rec, ok := b.Homes.Record(h.name)
+	if !ok || rec.ChatID() == "" || h.cid == "" || rec.ChatID() == h.cid {
+		return
+	}
+	delete(b.byCID, h.cid)
+	h.cid, h.stopped, h.caughtUp = "", true, 0
+	b.Log.Info("inbound: a home's Mattermost channel changed", "home", h.name)
+}
+
 // sync follows the carried homes: one that left is dropped with its channel
 // (its signal runs out), one that joined waits stopped for the retry's
 // catch-up.
@@ -217,6 +229,7 @@ func (b *Bridge) sync() {
 	kept := b.homes[:0]
 	for _, h := range b.homes {
 		if slices.Contains(want, h.name) {
+			b.rebind(h)
 			kept = append(kept, h)
 			continue
 		}
