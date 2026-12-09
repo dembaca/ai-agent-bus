@@ -153,6 +153,15 @@ Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on
   `🙋 ask <id>` lines. A copy now never counts as an ask: the NATS original is listed and
   closed by its own rule. An asker's own `resolve_ask` also closes its ask once the asker has
   signed off; before, its owner could no longer be read, so its ✅ counted as foreign.
+- **A 👑 without the signed ask mode leaves the channel header alone** (#728, RT-6.6 step 7,
+  RT-6.25 step 8). With the record keys pinned, a holder whose read of the signed record failed,
+  was refused or found it set by someone it does not trust wrote its own default `direct` into
+  the header, over the home's mode. It now writes no line until a read answers (with
+  none set, only where its `CB_ASK_ROUTE` is `direct`, the reset), and `bus_info`'s `ask_mode`
+  says why (`unread`, with a `warning`). In the lab the cause was elsewhere:
+  `/agent-ask-mode` still went to the old registrar, while the hosts read the bridge's records,
+  which hold no mode for the home. Dropping the slash commands for the console is planned
+  separately.
 - **The bridge links the post ids in an ask's card, not only in its text** (#723, RT-6.15 step 7).
   An id an agent wrote in an ask's fields (Context, Recommendation, Decision, Where) stayed plain
   text in Mattermost, while the same id in a post's text became a permalink. The card's field

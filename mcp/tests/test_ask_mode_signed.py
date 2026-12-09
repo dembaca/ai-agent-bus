@@ -78,7 +78,7 @@ class _Client(FakeChat):
 def clean(monkeypatch):
     for v in ("CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
-    for kept in (askroute._looked, askroute._warned, askroute._fetched, askroute._noted):
+    for kept in (askroute._looked, askroute._warned, askroute._fetched, askroute._noted, askroute._unread):
         kept.clear()
     monkeypatch.setattr(lease, "crown_held", lambda uid: False)
 
@@ -394,3 +394,73 @@ async def test_bus_info_shows_the_signed_source(pinned, monkeypatch):
     c.mode_records[WORK] = record()
     assert json.loads(await server.bus_info())["ask_mode"] == {
         "mode": "coordinator", "source": "registrar", "set_by": "dembaca", "signed": True}
+
+
+# --- a holder without a signed record writes no ask mode into the header (#728) ----------
+
+@pytest.mark.parametrize("answer,unread", [
+    (RuntimeError("bridge down at 10.0.0.1"), "record not read (RuntimeError)"),
+    ("not.a.jws", "record refused"),
+    ("untrusted", "set by visitor, not a trusted human of this session")])
+async def test_a_record_not_taken_leaves_the_mode_unknown_and_says_why(pinned, answer, unread):
+    """#728: keys pinned, and the read failed, was refused or the record was set by someone
+    this session does not trust: the mode is only the host's default. known() says so, and
+    bus_info's ask_mode says why, so a 👑 never writes that default into the header."""
+    c = _Client()
+    c.mode_records[WORK] = record(by=OTHER, name="visitor") if answer == "untrusted" else answer
+    assert askroute.known(BOT, WORK) is False  # nothing read yet
+    assert await askroute.mode(c, BOT) == ("direct", "env")
+    assert askroute.known(BOT, WORK) is False
+    got = await askroute.info(c, BOT)
+    assert unread in got["unread"] and "default" in got["warning"]
+    assert "10.0.0.1" not in got["unread"]  # the exception's text never reaches the model
+    # A read that answers again makes it known: none set is `direct`, the reset.
+    del c.mode_records[WORK]
+    assert await askroute.refresh(c, BOT, WORK) is False
+    assert askroute.known(BOT, WORK) is True
+    assert "unread" not in await askroute.info(c, BOT)
+    c.mode_records[WORK] = record()
+    assert await askroute.refresh(c, BOT, WORK) is True
+    assert askroute.known(BOT, WORK) is True
+
+
+async def test_none_set_is_known_only_where_this_host_defaults_to_direct(pinned, monkeypatch):
+    """#728 review: the records' silence is `direct`, the reset. A host whose CB_ASK_ROUTE is
+    coordinator holds its own default then (RT-6.25 step 8), which is not the home's mode:
+    its 👑 writes no bus part, and bus_info says so."""
+    c = _Client()
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
+    assert await askroute.mode(c, BOT) == ("coordinator", "env")
+    assert askroute.known(BOT, WORK) is False
+    got = await askroute.info(c, BOT)
+    assert "no mode set" in got["unread"] and "CB_ASK_ROUTE=coordinator" in got["unread"]
+    c.header = "Ask mode: direct"
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    lease._header_line.clear()
+    await lease.header_tick(c, BOT)
+    assert c.header == "Ask mode: direct"
+    monkeypatch.setenv("CB_ASK_ROUTE", "direct")
+    assert askroute.known(BOT, WORK) is True
+    assert "unread" not in await askroute.info(c, BOT)
+
+
+async def test_without_keys_the_mode_is_always_known():
+    assert askroute.known(BOT, WORK) is True
+
+
+async def test_the_holder_writes_no_header_without_a_signed_mode(pinned, monkeypatch):
+    """#728, RT-6.6 step 7: the 👑 passed to a session that has no signed record to go by; its
+    default `direct` overwrote the home's mode in the header. Now it leaves the header as it is,
+    and writes the line once the record is read."""
+    c = _Client()
+    c.header = "Ask mode: coordinator"
+    c.mode_records[WORK] = RuntimeError("bridge down")
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    lease._header_line.clear()
+    await lease.header_tick(c, BOT)
+    await lease._header(c, WORK, BOT)
+    assert c.header == "Ask mode: coordinator"
+    c.mode_records[WORK] = record()
+    askroute._fetched.clear()
+    await lease.header_tick(c, BOT)
+    assert c.header != "Ask mode: coordinator" and lease._header_line.get(WORK)
