@@ -125,7 +125,7 @@
    it pushes only the agents to the left, never the selectors. The list's three
    parts become the page grid's own items; the last row takes the panel's extra
    height, so the agents and their note stay together */
-@media (min-width: 900px) {
+@media (width >= 900px) {
   .agents-page {
     grid-template-rows: auto auto 1fr;
     grid-template-areas: "panel head head" "panel list strip" "panel note strip";
@@ -137,7 +137,7 @@
   .agents-page__list > .agents__note { grid-area: note; min-width: 0; }
   .agents-page > .graph-strip { grid-area: strip; }
 }
-@media (max-width: 899px) {
+@media (width < 900px) {
   .agents-page, .agents-page--rail { grid-template-columns: minmax(0, 1fr); }
   .glance--rail { width: auto; flex-direction: row; justify-content: flex-start; }
   .glance--rail .glance__fold { transform: rotate(90deg); }
