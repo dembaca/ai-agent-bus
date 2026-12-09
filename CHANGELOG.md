@@ -124,6 +124,15 @@ Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on
   corral the lookup needs no grant. The operator guide's hand-out has the record, the rule that
   the console's host holds no credential for the zone, the migration from a fingerprint by hand,
   and the TLS only choice with its risk.
+- **The dev stack walks the join path end to end** (#634, `dev/compose/`, RT-6.51).
+  `./seed.sh --quickstart` lays a profile over the stack. In it, the console serves its settings
+  and join page over TLS, Keycloak and Mattermost have https names, and device grants live 600 s,
+  so the quick start can be walked on one machine. Smoke row 13 runs `choirbus join` at a
+  pseudo-terminal in a throwaway host container, then starts a session there that gets on the
+  bus. It does that once with the fingerprint from the TXT record and once with one set by
+  hand, and checks that without either the session stays off. Walking it found that `choirbus
+  join` refused on every Linux host: it opened the terminal as a file it could seek, which a
+  Linux terminal is not. It now reads and writes the terminal without a seek.
 
 ### Changed
 

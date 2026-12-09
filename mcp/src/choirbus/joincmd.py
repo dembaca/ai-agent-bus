@@ -18,10 +18,11 @@ or from the tag directly (``uvx --from 'git+https://github.com/dembaca/choirbus@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import sys
 from collections.abc import Sequence
-from typing import TextIO
+from typing import BinaryIO, TextIO, cast
 
 from . import dnsfp, hostsettings, joinfile, served
 
@@ -123,9 +124,29 @@ def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO) -> int:
     return 0
 
 
+def terminal(path: str = "/dev/tty") -> TextIO:
+    """The controlling terminal, to read and write: one descriptor read, a duplicate written,
+    each unbuffered beneath one text layer. Not ``open(path, "r+")``: that is a
+    BufferedRandom, which needs a file it can seek, and a terminal on Linux is none, so the
+    command refused on every Linux host (found walking the join path, #634)."""
+    fd = os.open(path, os.O_RDWR)
+    try:
+        reader = io.FileIO(fd, "r")
+    except OSError:
+        os.close(fd)
+        raise
+    try:
+        writer = io.FileIO(os.dup(fd), "w")
+    except OSError:
+        reader.close()
+        raise
+    pair = cast(BinaryIO, io.BufferedRWPair(reader, writer))  # typeshed wants a name on the buffer
+    return io.TextIOWrapper(pair, encoding="utf-8", line_buffering=True)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     try:
-        tty = open("/dev/tty", "r+", encoding="utf-8")  # noqa: SIM115 — closed below
+        tty = terminal()
     except OSError:
         print("choirbus: it needs your terminal (/dev/tty): its yes is never read from a pipe, "
               "a harness or the bus", file=sys.stderr)
