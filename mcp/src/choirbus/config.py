@@ -215,7 +215,8 @@ REMOVED_IN = "0.106.0"
 # replaces them. Names only, never a value.
 REMOVED: dict[str, str] = {
     "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): join with `choirbus join <url>` "
-                "or set CB_JOIN_URL; the NATS address comes from the console or by hand (ADR-028)"),
+                "or set CB_JOIN_URL, and the NATS address comes from the console or by hand "
+                "(ADR-028)"),
 }
 
 # Old names whose "can go" warning this process has logged (once each).
@@ -231,7 +232,8 @@ class EnvConflict(RuntimeError):
 
 
 class EnvRefused(EnvConflict):
-    """An old name is set without its new name: no longer read since 0.106.0.
+    """An old name is set without its new name (no longer read since 0.106.0, or since the
+    release config.REMOVED_SINCE names), or a removed setting is set (config.REMOVED).
 
     Ignoring it would drop the setting without a word, for some a protection
     (the release signers, the trusted humans, the pinned CA), so the start is
@@ -398,7 +400,8 @@ def drop(name: str, environ: MutableMapping[str, str] | None = None) -> None:
 
 def check(environ: Mapping[str, str] | None = None) -> None:
     """Refuse the start on any renamed setting whose names disagree or whose
-    old name is set without its new one (since 0.106.0).
+    old name is set without its new one (since 0.106.0, or REMOVED_SINCE's release), and
+    on any removed setting that is set (REMOVED: CB_HOST since 0.114.0).
 
     Raises EnvConflict (EnvRefused when every reason is an old name set alone)
     naming each such setting's names (no values); logs once for each old name

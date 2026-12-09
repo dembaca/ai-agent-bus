@@ -11898,7 +11898,7 @@ build tasks are named.
    - **No DNSSEC validation** is asked of a host. Where its resolver
      validates, so much the better; the decision does not rest on it.
    - **The login's issuer and client never come from DNS**, as they are never
-     derived from a name today (RT-6.49 step 5): a name would then pick the
+     derived from a name today (RT-6.49): a name would then pick the
      identity provider. DNS carries the fingerprint only; the values come from
      the console.
    - **Why not TLS alone** (the owner asked; the reasoning, recorded). TLS
@@ -12189,7 +12189,7 @@ build tasks are named.
   leaves room for it: its own tag, `v=cb2 key=…`, which a `v=cb1` reader
   skips (point 2).
 - **The login's issuer and client from DNS.** Rejected: a name would pick the
-  identity provider (RT-6.49 step 5).
+  identity provider (RT-6.49).
 - **A fingerprint in the join URL** (its fragment). Rejected: a taken-over
   console's manage page would hand out URLs with its own fingerprint (point
   2).

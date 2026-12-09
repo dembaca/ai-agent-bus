@@ -206,6 +206,9 @@ def keys_warning(value: str | None = None) -> str:
     names the setting, never its value. '' when every entry is one."""
     text = _setting(value)
     if text == _CONFLICT:
+        if value is None and not os.environ.get(KEYS_ENV):  # the old name alone (#671's end)
+            return (f"{OLD_KEYS_ENV} is no longer read since 0.114.0: no signed record is "
+                    f"verified; set {KEYS_ENV} instead")
         return (f"{KEYS_ENV} and {OLD_KEYS_ENV} are set to different values: no signed record is "
                 f"verified; set only {KEYS_ENV}")
     keys, bad = _parse(text)

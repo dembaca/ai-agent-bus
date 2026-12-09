@@ -605,8 +605,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # ADR-028 (RT-6.48 steps 18 and 19): SKILL.md and the instructions name `tls-only` beside
 # CB_SETTINGS_FINGERPRINT as never proposed.
 # RT-6.51: SKILL.md and the instructions say an agent never sets or changes a join URL.
-# RT-6.49 (removed in 0.114.0): SKILL.md's console bullet no longer names `CB_HOST`.
-_MODEL_TEXT_SHA256 = "c7f20c4dc241a24b6cca64f877e6b8991435276f0e0bc348e3130acd9c8083f1"
+# RT-6.49 (removed in 0.114.0): SKILL.md's console bullet says `CB_HOST` is refused.
+_MODEL_TEXT_SHA256 = "0e08ea2f8b9b810b5350aeaf3db249ca82508ac894451957e27948412ba283ee"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

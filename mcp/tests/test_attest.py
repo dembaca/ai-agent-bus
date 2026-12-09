@@ -660,3 +660,11 @@ def test_the_reason_texts_say_no_valid_key_not_not_pinned():
     from choirbus import debug, mandate
     for text in (debug.NO_KEYS, mandate.NO_KEYS, mandate.OTHER_HOME):
         assert "no valid" in text and "not pinned" not in text and "pinned (" not in text
+
+
+def test_the_keys_warning_names_the_old_name_alone_as_refused(monkeypatch):
+    """#671's end (0.114.0): the old name set alone is refused, not "set to different values"."""
+    monkeypatch.delenv("CB_RECORD_SIGNERS", raising=False)
+    monkeypatch.setenv("MM_REGISTRAR_KEYS", "kid1:" + "A" * 43)
+    text = attest.keys_warning()
+    assert text.startswith("MM_REGISTRAR_KEYS is no longer read since 0.114.0") and "different" not in text
