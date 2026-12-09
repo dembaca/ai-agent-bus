@@ -98,9 +98,11 @@ and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTR
   `GET /join[/<home>]` on the console is a public page that says what a join URL is and how
   to use it, under the served settings' rate bound.
 - **The login service takes a console token only under the bus's own login rule** (RT-6.50
-  step 1). A person the directory does not know, or whose chat name no account record binds to
-  their `sub` (an unconfirmed claim, a name moving between identities), gets 403 `not under the
-  bus's login rule: <why>` on every route that takes a console token. `GET /v1/homes` names the
+  step 1). The agents' live check of the chat account holds there too, so a deactivated or
+  guest account, or one bound to another identity, is out. So is a person the directory does
+  not know, or whose chat name no account record binds to their `sub` (an unconfirmed claim, a
+  name moving between identities), and everyone before the import. Each gets 403 `not under
+  the bus's login rule: <why>` on every route that takes a console token. `GET /v1/homes` names the
   people of the homes it lists (`names`), so the console shows usernames, never a `sub`.
 - **The settings' fingerprint from DNS, and TLS only as the operator's choice** (ADR-028 point 2,
   RT-6.48 steps 18 and 19). Where the person sets no `CB_SETTINGS_FINGERPRINT`, the host reads it

@@ -400,12 +400,9 @@ class Console:
         token, a cookie or a key."""
         if not self._same_origin(headers):
             return self._answer_refused("cross_site", 403)
-        operator = self._operator(headers)
-        if operator is None:
-            self.telemetry.note_answer_refused("no_session")
-            return _unauthorized()
-        if not operator.operator:
-            return self._answer_refused("not_operator", 403)
+        operator = self._answerer(headers)
+        if isinstance(operator, httpd.Response):
+            return operator
         if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self._answer_refused("media_type", 415)
         raw = headers.get(":body", "").encode("latin-1")
@@ -445,6 +442,17 @@ class Console:
         result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
         slot.set_result(result)
         return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
+    def _answerer(self, headers: dict[str, str]) -> auth.Operator | httpd.Response:
+        """The session's operator who may answer, or the refusal: 401 without a session,
+        403 `not_operator` outside the operators group (RT-6.43 step 1)."""
+        operator = self._operator(headers)
+        if operator is None:
+            self.telemetry.note_answer_refused("no_session")
+            return _unauthorized()
+        if not operator.operator:
+            return self._answer_refused("not_operator", 403)
+        return operator
 
     def _answer_not_sent(self, who: str, req: answers.Request,
                          slot: "asyncio.Future[answers.Result]", sent: str) -> httpd.Response:
@@ -699,7 +707,11 @@ class Console:
 
     async def handle(self, path: str, query: dict[str, str],
                      headers: dict[str, str]) -> httpd.Response | httpd.SSE:
-        answer = await self._route(path, query, headers)
+        home = join.route(path) if headers.get(":method", "GET") == "GET" else None
+        # a join URL's page (ADR-028, RT-6.51 step 11): public, under the served
+        # settings' rate bound; GET only, a POST there meets _route's 405
+        answer = (self._join_page(home, query, headers) if home is not None
+                  else await self._route(path, query, headers))
         # the console's own observation (#158): every answered request, by its
         # bucketed route, its method (the logout posts) and its status; an
         # SSE counts as the 200 its stream answers
@@ -723,10 +735,6 @@ class Console:
             # the routes with a handler of their own: the owner's "Seen" on a
             # theft notice (RT-6.34) and the served settings (RT-6.48)
             return await self._own[path](query, headers)
-        if (home := join.route(path)) is not None:
-            # a join URL's page (ADR-028, RT-6.51): public, under the served
-            # settings' rate bound
-            return self._join_page(home, query, headers)
         if path == s.health_path:
             # readiness: the settings held at the start, and the NATS server
             # answers (a TLS handshake for tls://). There is no reader before
@@ -955,8 +963,9 @@ class Console:
                               content_type="text/html; charset=utf-8", headers=API_HEADERS)
 
     def _too_many(self, headers: dict[str, str]) -> httpd.Response | None:
-        """The 429 of the served settings' rate bound, one bucket for both
-        public paths; None when the request may pass."""
+        """The 429 of the served settings' rate bound, one bucket for the three
+        public paths (/settings/v1, the marketplace, /join); None when the request
+        may pass."""
         wait = self.bound.admit(headers.get(":peer", ""), headers.get("x-forwarded-for", ""))
         if wait:
             return httpd.Response.json({"error": "too many requests"}, 429,

@@ -206,7 +206,12 @@ export function CreateForm({ name, mattermost, onName, onMattermost, onAct }: {
 }
 
 /** The Homes page. */
-export function Homes({ api, me }: { api: ConsoleApi; me: Operator }) {
+/** The Homes page once `/v1/me` answered; nothing before. */
+export function Homes({ api, me }: { api: ConsoleApi; me: Operator | null }) {
+  return me === null ? null : <HomesPage api={api} me={me} />
+}
+
+function HomesPage({ api, me }: { api: ConsoleApi; me: Operator }) {
   const on = me.homes !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
   const [error, setError] = useState<string | null>(null)

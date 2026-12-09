@@ -244,12 +244,16 @@ class Keys:
         self._renew = renew
         self._lock = asyncio.Lock()
 
-    async def refresh(self, _stale: str = "") -> Tokens:
+    async def refresh(self, _stale: str = "", seen: str = "") -> Tokens:
         """Fresh tokens from the newest refresh token, whatever the caller held
-        (the reader's ``Renew`` signature); ``Refused`` once dropped or refused."""
+        (the reader's ``Renew`` signature); ``Refused`` once dropped or refused.
+        ``seen``: the access token the caller found due; when another call renewed
+        it meanwhile, that renewal's tokens serve (no second refresh in a row)."""
         async with self._lock:
             if self._tokens is None:
                 raise Refused("the session ended")
+            if seen and self._tokens.access != seen:
+                return self._tokens
             try:
                 self._tokens = await self._renew(self._tokens.refresh)
             except Refused:
@@ -264,7 +268,7 @@ class Keys:
         if tokens is None:
             raise Refused("the session ended")
         if _expires(tokens.access) - time.time() < KEYS_MARGIN_SEC:
-            tokens = await self.refresh()
+            tokens = await self.refresh(seen=tokens.access)
         return tokens.access
 
     def drop(self) -> None:

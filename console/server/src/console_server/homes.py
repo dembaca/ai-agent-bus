@@ -9,7 +9,9 @@ own login (``auth.Keys``), and nothing else.
   anyway (RT-6.50 step 1), and the table never asks.
 - **The login service decides.** Who may do what, the bus's own login rule included (a
   console token outside it gets 403 on every route), is the login service's word; the
-  console passes its status and its JSON answer on, bounded in size.
+  console passes its status and its JSON answer on, bounded in size; its 401 (the
+  console's token refused there) and a 5xx become 502, so a browser is never sent to log
+  in again on the login service's word.
 - **A members change** reads the home's revision first and sends the change over it
   (RT-6.40 step 5's If-Match): the change is a list of names added and removed, so the
   revision guards only against a home that changed in between, which then answers 409.
@@ -77,16 +79,36 @@ def decode(raw: bytes) -> Request:
     """The browser's ``{"act", "home", ...fields}``, checked against ``ACTS``: a known act,
     the home by the channel rule (none for ``create``, whose ``name`` is the home), only
     the act's fields, each of its form."""
+    doc = _object(raw)
+    act_name = doc.pop("act", None)
+    act = ACTS.get(act_name) if isinstance(act_name, str) else None
+    if act is None or not isinstance(act_name, str):
+        raise BadAct("act: one of " + ", ".join(ACTS))
+    home = _home(act_name, doc)
+    if extra := set(doc) - act.fields:
+        raise BadAct(f"{act_name} takes no {', '.join(sorted(extra))}")
+    if missing := act.needs - set(doc):
+        raise BadAct(f"{act_name} needs {', '.join(sorted(missing))}")
+    for key, value in doc.items():
+        if not FIELDS[key](value):
+            raise BadAct(WHY[key])
+    if act_name == "members" and not (doc.get("add_names") or doc.get("remove_names")):
+        raise BadAct("members: add_names or remove_names")
+    return Request(act_name, home, doc if act.fields else None)
+
+
+def _object(raw: bytes) -> dict[str, Any]:
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise BadAct("not JSON") from None
     if not isinstance(doc, dict):
         raise BadAct("not a JSON object")
-    act_name = doc.pop("act", None)
-    act = ACTS.get(act_name) if isinstance(act_name, str) else None
-    if act is None:
-        raise BadAct("act: one of " + ", ".join(ACTS))
+    return doc
+
+
+def _home(act_name: str, doc: dict[str, Any]) -> str:
+    """The home the act names: ``home``, or ``name`` for ``create``."""
     home = doc.pop("home", "")
     if act_name == "create":
         if home:
@@ -94,35 +116,31 @@ def decode(raw: bytes) -> Request:
         home = doc.get("name", "")
     if not isinstance(home, str) or not HOME_RE.fullmatch(home):
         raise BadAct("home: lower-case letters, digits, hyphen and underscore, at most 64")
-    if extra := set(doc) - act.fields:
-        raise BadAct(f"{act_name} takes no {', '.join(sorted(extra))}")
-    if missing := act.needs - set(doc):
-        raise BadAct(f"{act_name} needs {', '.join(sorted(missing))}")
-    for key, value in doc.items():
-        _check_field(key, value)
-    if act_name == "members" and not (doc.get("add_names") or doc.get("remove_names")):
-        raise BadAct("members: add_names or remove_names")
-    return Request(act_name, home, doc if act.fields else None)
+    return home
 
 
-def _check_field(key: str, value: Any) -> None:
-    if key == "name":
-        return  # checked as the home above
-    if key == "why":
-        if not isinstance(value, str) or len(value) > 200 or any(
-                not c.isprintable() for c in value):
-            raise BadAct("why: at most 200 printable characters")
-    elif key == "to":
-        if not isinstance(value, str) or not USER_RE.fullmatch(value):
-            raise BadAct("to: a chat username")
-    elif key == "bridges":
-        if not isinstance(value, list) or len(value) > 8 or not all(
-                isinstance(p, str) and PRODUCT_RE.fullmatch(p) for p in value):
-            raise BadAct("bridges: a list of products")
-    elif key in ("add_names", "remove_names"):
-        if not isinstance(value, list) or len(value) > NAMES_MAX or not all(
-                isinstance(n, str) and USER_RE.fullmatch(n) for n in value):
-            raise BadAct(f"{key}: a list of chat usernames, at most {NAMES_MAX}")
+def _strings(value: Any, most: int, form: re.Pattern[str]) -> bool:
+    return isinstance(value, list) and len(value) <= most and all(
+        isinstance(v, str) and form.fullmatch(v) for v in value)
+
+
+def _why(value: Any) -> bool:
+    return isinstance(value, str) and len(value) <= 200 and value.isprintable()
+
+
+# each field's check; `name` was checked as the home
+FIELDS: dict[str, Callable[[Any], bool]] = {
+    "name": lambda _v: True,
+    "why": _why,
+    "to": lambda v: isinstance(v, str) and USER_RE.fullmatch(v) is not None,
+    "bridges": lambda v: _strings(v, 8, PRODUCT_RE),
+    "add_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
+    "remove_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
+}
+WHY = {"name": "", "why": "why: at most 200 printable characters", "to": "to: a chat username",
+       "bridges": "bridges: a list of products",
+       "add_names": f"add_names: a list of chat usernames, at most {NAMES_MAX}",
+       "remove_names": f"remove_names: a list of chat usernames, at most {NAMES_MAX}"}
 
 
 @dataclass(frozen=True)
@@ -168,7 +186,11 @@ class Directory:
                         raise Unreachable("the login service's answer is too big")
         except httpx.HTTPError as exc:
             raise Unreachable(type(exc).__name__) from None
-        if res.status_code >= 500:
+        if res.status_code >= 500 or res.status_code == 401:
+            # a 401 from the login service is its refusal of the console's own token
+            # (its client not configured there, another issuer, a clock skew): never
+            # the browser's 401, which sends it to log in again and in a loop through
+            # Keycloak's single sign-on (the cross-review)
             raise Unreachable(f"the login service answered {res.status_code}")
         try:
             doc = json.loads(raw) if raw else {}

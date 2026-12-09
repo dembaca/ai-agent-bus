@@ -394,3 +394,50 @@ async def test_the_homes_page_is_off_without_the_login_services_address(console:
     cookie = await person_login(console)
     status, _h, body = await get(console, "/v1/homes", cookie=cookie)
     assert status == 501 and b"CB_CONSOLE_DIRECTORY_API" in body
+
+
+# --- the review's points: config, the login service's 401, one renewal at a time ------------
+
+def test_the_directory_address_is_checked_at_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    from console_server import config
+    monkeypatch.setenv("CB_CONSOLE_PUBLIC_URL", "http://127.0.0.1:9999")
+    monkeypatch.setenv("CB_CONSOLE_LOGIN_OFF", "1")
+    monkeypatch.setenv("CB_CONSOLE_NATS_URL", "nats://127.0.0.1:4222")
+    for good in ("https://authd.example:8443", "https://authd.example/", "http://127.0.0.1:8443"):
+        monkeypatch.setenv("CB_CONSOLE_DIRECTORY_API", good)
+        assert config.find().directory_api == good.rstrip("/")
+    for bad in ("http://authd.example:8443", "https://authd.example/v1", "https://u@authd.example",
+                "https://authd.example?x=1", "https://authd.example#f", "ftp://authd.example"):
+        monkeypatch.setenv("CB_CONSOLE_DIRECTORY_API", bad)
+        with pytest.raises(config.ConfigError, match="CB_CONSOLE_DIRECTORY_API"):
+            config.find()
+    monkeypatch.delenv("CB_CONSOLE_DIRECTORY_API")
+    monkeypatch.setenv("CB_CONSOLE_DIRECTORY_CA_FILE", "/ca.pem")
+    with pytest.raises(config.ConfigError, match="CB_CONSOLE_DIRECTORY_CA_FILE without"):
+        config.find()
+
+
+async def test_the_login_services_401_is_no_logout(secure: Console) -> None:
+    """Its 401 refuses the console's token there (its client not configured, a clock skew):
+    the browser gets 502, never a 401 that would send it round the login in a loop."""
+    cookie, authd = await homes_login(secure)
+    authd.answers[("GET", "/v1/homes")] = (401, {"error": "token refused: token for another client"}, {})
+    status, _h, body = await get(secure, "/v1/homes", cookie=cookie)
+    assert status == 502 and json.loads(body) == {"error": "the login service did not answer"}
+    assert secure.sessions.views() != []                     # the session stays
+
+
+async def test_keys_renew_once_for_two_calls_at_the_expiry() -> None:
+    renewals: list[str] = []
+    gate = asyncio.Event()
+
+    async def renew(refresh: str) -> auth.Tokens:
+        renewals.append(refresh)
+        await gate.wait()
+        return auth.Tokens(access(), "next")
+    keys = auth.Keys(auth.Tokens(access(exp_in=5), "first"), renew)
+    calls = [asyncio.create_task(keys.access()) for _ in range(2)]
+    await asyncio.sleep(0.01)
+    gate.set()
+    first, second = await asyncio.gather(*calls)
+    assert first == second and renewals == ["first"]
