@@ -266,6 +266,49 @@ def test_under_tls_only_no_cache_is_written_or_read(store):
     assert "did not answer (" in state.reason and "under tls-only no cache is read" in state.reason
 
 
+def test_under_tls_only_the_notice_comes_also_at_a_start_that_stays_off(store):
+    state = run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"), silent())
+    assert state.reason and len(state.notices) == 1 and "not checked against a fingerprint" in state.notices[0]
+
+
+def test_under_corral_a_fingerprint_from_dns_reads_no_cache(store):
+    """The cross-review of the build: a steered agent rewrites the cache in the sandbox's
+    home, an attacker on the resolver forges a record that matches it, the console does not
+    answer: no console breach, no certificate. So under corral only a hand-set fingerprint,
+    which no agent sets, checks a cache."""
+    corral = {"CB_SETTINGS_URL": URL, "CORRAL_SANDBOX": "1"}
+    run(dict(corral), store, zone(f"v=cb1 fp={FP}"))  # a good start writes the cache
+    assert store.load(hostsettings.ANSWER_ENTRY) is not None
+    state = run(dict(corral), store, zone(f"v=cb1 fp={FP}"), silent())
+    assert state.source == "none" and hostsettings.gate()
+    assert state.reason.endswith("and under corral no cache is read with a fingerprint from DNS")
+    # by hand, the cache is read as before
+    state = run({**corral, "CB_SETTINGS_FINGERPRINT": FP}, store, zone(f"v=cb1 fp={FP}"), silent())
+    assert state.reason == "" and state.source == "cache"
+    # and outside corral a fingerprint from DNS reads it too
+    state = run({"CB_SETTINGS_URL": URL}, store, zone(f"v=cb1 fp={FP}"), silent())
+    assert state.reason == "" and state.source == "cache"
+
+
+def test_a_hand_set_fingerprint_beside_a_tls_only_record_keeps_the_comparison(store):
+    env = {"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": FP}
+    state = run(env, store, zone("v=cb1 tls-only"))
+    assert state.reason == "" and hostsettings.info()["fingerprint_source"] == "hand"
+    [notice] = state.notices
+    assert "says tls-only, but a fingerprint is set by hand" in notice and "the comparison stays on" in notice
+    assert "remove" not in notice
+
+
+def test_under_corral_a_mark_directory_that_is_not_visible_cannot_be_ruled_out(store):
+    """A sandbox that hides an ungranted path may answer "no such file"."""
+    state = run({"CB_SETTINGS_URL": URL, "CORRAL_SANDBOX": "1"}, store, zone("v=cb1 tls-only"))
+    assert "cannot be read under corral without the read-only grant of ~/.config/choirbus" in state.reason
+    joinfile.directory().mkdir(parents=True)  # granted, no mark: ruled out
+    assert run({"CB_SETTINGS_URL": URL, "CORRAL_SANDBOX": "1"}, store, zone("v=cb1 tls-only")).reason == ""
+    joinfile.directory().rmdir()  # outside corral a missing directory is no mark
+    assert run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only")).reason == ""
+
+
 def test_tls_only_set_by_hand_is_the_persons_choice_on_this_host(store):
     env = {"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": " TLS-only "}
     state = run(env, store, zone(f"v=cb1 fp={OTHER}"))

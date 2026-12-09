@@ -184,17 +184,16 @@ def _from_cache(url: str, store: keystore.HostFile, corral: bool, why: str) -> _
 
 
 def _obtain(url: str, env: Mapping[str, str], store: keystore.HostFile, corral: bool,
-            transport: Any, cache: bool = True) -> _Got:
+            transport: Any, cache: str = "") -> _Got:
     """A fresh answer; the cache only when none came (no connection, a timeout, a status
-    not 200, over the size), and never under tls-only (`cache` False): no fingerprint
-    would check a rewritten cache. A malformed answer is an answer: refused, no cache read."""
+    not 200, over the size), and never where `cache` says why not (_cache_read). A
+    malformed answer is an answer: refused, no cache read."""
     try:
         body = served.fetch(url, timeout=served.TIMEOUT, transport=transport, environ=env)
     except served.Refused as exc:
-        if not cache:
+        if cache:
             raise served.Refused(f"the console at {served.shown(url)} did not answer "
-                                 f"({served.shown(str(exc))}), and under {TLS_ONLY} no cache "
-                                 "is read") from None
+                                 f"({served.shown(str(exc))}), and {cache}") from None
         return _from_cache(url, store, corral, served.shown(str(exc)))
     return _Got(_read(body, "the console's answer"), "console", body)
 
@@ -343,10 +342,13 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
         raise
     state.dns = record.info()
     if record.tls_only:
-        if why := joinfile.fingerprint_required():
+        if why := joinfile.fingerprint_required(env):
             raise served.Refused(f"{record.name} says {TLS_ONLY}, but {why}: a {TLS_ONLY} from DNS "
-                                 "is refused there. If your operator chose TLS only, set "
-                                 f"{FINGERPRINT_ENV}={TLS_ONLY} by hand (ADR-028)")
+                                 "is refused there, and the record may be forged. Only if your "
+                                 "operator tells you by another way than the console or the bus "
+                                 f"that they chose TLS only, set {FINGERPRINT_ENV}={TLS_ONLY} by "
+                                 "hand. An agent proposes no such change: it tells its human "
+                                 "(ADR-028)")
         state.fingerprint_source, state.tls_from = "tls-only", "dns"
     elif record.fingerprints:
         state.fingerprint_source, state.given = "dns", record.fingerprints
@@ -365,11 +367,32 @@ def _beside(state: State, resolve: dnsfp.Resolve | None) -> None:
         state.dns = {"name": dnsfp.record_name(state.console), "refused": str(exc)}
         return
     state.dns = record.info()
-    if record.count and state.fingerprint_source == "hand":
+    if state.fingerprint_source != "hand":
+        return
+    if record.tls_only:
+        state.notices += (f"{record.name} says {TLS_ONLY}, but a fingerprint is set by hand "
+                          f"({FINGERPRINT_ENV}), which decides: the comparison stays on. Keep "
+                          f"{FINGERPRINT_ENV} unless your operator tells you by another way that "
+                          "they chose TLS only (ADR-028)",)
+    elif record.fingerprints:
         state.notices += (f"a fingerprint is set by hand ({FINGERPRINT_ENV}) and {record.name} "
-                          f"holds {record.count} v=cb1 record(s): the hand-set one wins, so a "
-                          "change of the six needs a new one by hand on this host; remove "
-                          f"{FINGERPRINT_ENV} once the record's fingerprint matches (ADR-028)",)
+                          f"holds {len(record.fingerprints)} fingerprint record(s): the hand-set "
+                          "one wins, so a change of the six needs a new one by hand on this host; "
+                          f"remove {FINGERPRINT_ENV} once the record's fingerprint matches (ADR-028)",)
+
+
+def _cache_read(state: State, corral: bool) -> str:
+    """Why no cache may be read at this start; '' when it may. Never under tls-only: no
+    fingerprint checks a rewritten cache. Under corral never with a fingerprint from DNS:
+    there a steered agent can rewrite the cache in the sandbox's home, and an attacker on
+    the host's resolver forges a record that matches it, with no console breach and no
+    certificate (the cross-review of ADR-028's build); a fingerprint set by hand, which no
+    agent sets, still checks it."""
+    if state.fingerprint_source == "tls-only":
+        return f"under {TLS_ONLY} no cache is read"
+    if corral and state.fingerprint_source == "dns":
+        return "under corral no cache is read with a fingerprint from DNS"
+    return ""
 
 
 def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
@@ -398,15 +421,14 @@ def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
         why_none = _fingerprint(state, env, resolve)
         store = store if store is not None else keystore.HostFile(keystore.store_directory(env))
         corral = keystore.under_corral(env)
-        got = _obtain(url, env, store, corral, transport,
-                      cache=state.fingerprint_source != "tls-only")
+        got = _obtain(url, env, store, corral, transport, cache=_cache_read(state, corral))
         state.source, state.cached_at, state.unanswered = got.source, got.at, got.unanswered
         _compare(state, got, store, env, corral, why_none)
     except served.Refused as exc:
         state.reason = str(exc)
     except Exception as exc:  # noqa: BLE001 — fail closed, never a traceback at the start
         state.reason = f"the console's settings were not read ({type(exc).__name__})"
-    if state.fingerprint_source == "tls-only" and not state.reason:
+    if state.fingerprint_source == "tls-only":  # at every start, also one that stays off
         where = "your own setting" if state.tls_from == "hand" else (state.dns or {}).get("name", "DNS")
         state.notices += (TLS_ONLY_NOTE.format(console=served.shown(state.console), where=where),)
     return state

@@ -12,7 +12,8 @@ before 0.5.0 are described in the git history.
   from the TXT record `_choirbus.<the console's host>` (`v=cb1 fp=<fingerprint>`, up to two during
   a change of one of the six), so a rotation needs no person's step. A fingerprint set by hand
   still comes first, and the start says so where a record exists. A failed lookup is no
-  fingerprint. Three records, one of the wrong form, or `tls-only` beside a fingerprint keep the
+  fingerprint. Under corral a fingerprint from the record reads no cache, so a console that does
+  not answer keeps such a session off the bus. Three records, one of the wrong form, or `tls-only` beside a fingerprint keep the
   session off the bus. `v=cb1 tls-only`, or `CB_SETTINGS_FINGERPRINT=tls-only` on one host,
   follows the console without a comparison and without a cache, with a notice at every start. A
   `tls-only` from DNS is refused where the mark "fingerprint required" lies in

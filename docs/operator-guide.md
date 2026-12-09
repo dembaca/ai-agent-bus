@@ -727,7 +727,9 @@ else of the table above but what the console leaves out.
 
    A host whose console does not answer at a start uses its cache only while the
    fingerprint read at that start still matches it, so a rotation never leaves a host
-   on the old values from its cache. Under corral that cache holds only the six
+   on the old values from its cache; under corral only with a fingerprint set by hand,
+   never one from the record, so there a session whose console does not answer stays
+   off the bus. Under corral that cache holds only the six
    values under the fingerprint; the five others (team, lobby, default home, the homes
    over NATS, the bridge bot) then come only from a fresh answer or by hand.
 8. **From a fingerprint by hand to the record** (the migration, from 0.114.0). Publish

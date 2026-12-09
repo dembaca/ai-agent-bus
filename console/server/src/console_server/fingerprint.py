@@ -60,7 +60,8 @@ def report(url: str, answer: served.Answer) -> str:
     try:
         lines.append(f'TXT record:  {dnsfp.record_name(url)}. TXT "v=cb1 fp={fp}"')
     except served.Refused as exc:
-        lines.append(f"TXT record:  none ({exc} has no name for one): hand the fingerprint out")
+        lines.append(f"TXT record:  none, the console's host has no name for one ({exc}): "
+                     "hand the fingerprint out")
     lines.append("")
     if answer.pin_tag:
         lines.append(f"pin: {answer.pin_tag} {answer.pin_commit} (verified by the console)")

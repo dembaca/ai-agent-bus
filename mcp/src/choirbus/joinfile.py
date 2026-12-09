@@ -17,6 +17,7 @@ from __future__ import annotations
 import errno
 import os
 import pwd
+from collections.abc import Mapping
 from pathlib import Path
 
 DIR_PARTS = (".config", "choirbus")
@@ -41,15 +42,28 @@ def mark_path() -> Path:
     return directory() / MARK
 
 
-def fingerprint_required() -> str:
+def fingerprint_required(environ: Mapping[str, str] | None = None) -> str:
     """'' when the mark is surely absent; else why a fingerprint is required: the mark is
-    there, or whether it is there cannot be read (fail closed)."""
+    there, or whether it is there cannot be read (fail closed). Under corral the directory
+    itself must be visible: a sandbox that hides a path it was not granted may answer "no
+    such file", so only a granted directory without the mark rules it out."""
+    env = os.environ if environ is None else environ
     try:
         path = mark_path()
         os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        if env.get("CORRAL_SANDBOX", "").strip() and not _visible(path.parent):
+            return (f"whether the mark {MARK} is there cannot be read under corral without the "
+                    f"read-only grant of ~/.config/choirbus ({type(exc).__name__})")
         return ""
     except OSError as exc:
         name = errno.errorcode.get(exc.errno or 0, type(exc).__name__)
         return f"whether the mark {MARK} is there cannot be read ({name})"
     return f"the mark {path} says this host was joined with a fingerprint required"
+
+
+def _visible(folder: Path) -> bool:
+    try:
+        return os.path.isdir(folder)
+    except OSError:
+        return False

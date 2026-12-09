@@ -463,7 +463,8 @@ def test_the_command_names_no_record_for_an_ip_literal() -> None:
     fingerprint by hand."""
     answer = fingerprint.served.Answer({}, "", "", "no pin")
     out = fingerprint.report("https://[2001:db8::1]:8443/settings/v1", answer)
-    assert "TXT record:  none (an IP literal has no name for one): hand the fingerprint out" in out
+    assert ("TXT record:  none, the console's host has no name for one (an IP literal): hand the "
+            "fingerprint out") in out
 
 
 def test_the_commands_help_says_the_same(capsys: pytest.CaptureFixture[str]) -> None:
