@@ -34,8 +34,10 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import (answers, askcards, auth, build, config, fleet, httpd, marketplace, notices, pin, served, stats_view,
-               telemetry)
+from choirbus.served import Refused
+
+from . import (answers, askcards, auth, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
+               served, stats_view, telemetry)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -70,9 +72,14 @@ SESSIONS_PER_OPERATOR = 4           # a fifth login closes the oldest (the
 REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
 # What changes state, and so takes POST only: the logout, the owner's "Seen"
 # on a theft notice (RT-6.34) and a person's answer to an agent's ask (RT-6.43
-# step 14), the console's two writes to the bus.
-POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer")
+# step 14), the console's two writes to the bus, and a person's act on their
+# own homes, which the login service makes (RT-6.50)
+HOMES_PATH = "/v1/homes"
+HOMES_ACT_PATH = "/v1/homes/act"
+POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH)
 ANSWER_PATH = "/v1/asks/answer"
+HOMES_ACT_BURST = 10                # acts per person within the window (the login
+HOMES_ACT_WINDOW_SEC = 10.0         # service's own bound is 2/s, burst 10)
 FRESH_LOGIN = "/login?fresh=1"      # login_stale's way out: Keycloak asks for the password
 CONFIRM_BURST = 5                   # "Seen" per session within the window
 CONFIRM_WINDOW_SEC = 5.0
@@ -146,8 +153,13 @@ class Console:
         self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
                                       Awaitable[httpd.Response]]] = {
             "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
-            served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace}
+            served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
+            HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
+        # the Homes page's calls to the login service as the person (RT-6.50); off
+        # without its address
+        self.directory = homes.Directory(settings) if settings.directory_api else None
+        self._act_rate: dict[str, deque[float]] = {}  # person → their acts' times
 
     @property
     def fleet(self) -> Fleet:
@@ -304,8 +316,21 @@ class Console:
             # operator is a stand-in, never a logged-in person
             # (signed in "now": it holds no NATS credential, so it answers nothing)
             return auth.Operator(username="nobody", display="nobody (login off)",
-                                 groups=(), auth_time=time.time())
+                                 groups=(), auth_time=time.time(), operator=True)
         return self.sessions.get(self._cookie_value(headers, COOKIE))
+
+    def _not_operator(self, headers: dict[str, str]) -> httpd.Response | None:
+        """None for a session in the operators group; else the refusal: 401 without a
+        session, 403 for a person outside the group. Today's views and every read or
+        write of the bus they make stay the operators' ("Administration" until that tab
+        is designed; the owner's decision, ask n1:ai-agent-bus-dev:12489); everyone
+        else has the pages for their own homes (RT-6.50)."""
+        person = self._operator(headers)
+        if person is None:
+            return _unauthorized()
+        if not person.operator:
+            return _not_in_group()
+        return None
 
     def _session_token(self, headers: dict[str, str]) -> str | None:
         return self._cookie_value(headers, COOKIE)
@@ -324,8 +349,8 @@ class Console:
         if headers.get("origin", "") != f"{own.scheme}://{own.netloc}" or \
                 headers.get("sec-fetch-site", "same-origin") != "same-origin":
             return httpd.Response.text("cross-site confirmation", 403)
-        if self._operator(headers) is None:
-            return _unauthorized()
+        if refused := self._not_operator(headers):
+            return refused
         key = query.get("id", "")
         if not notices.KEY_RE.fullmatch(key):
             return httpd.Response.text("id: a notice's key", 400)
@@ -379,6 +404,8 @@ class Console:
         if operator is None:
             self.telemetry.note_answer_refused("no_session")
             return _unauthorized()
+        if not operator.operator:
+            return self._answer_refused("not_operator", 403)
         if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self._answer_refused("media_type", 415)
         raw = headers.get(":body", "").encode("latin-1")
@@ -446,6 +473,123 @@ class Console:
                 return None
             raise
 
+    # --- a person's own homes (RT-6.50): the login service decides, as the person ---------
+
+    async def _as_person(self, headers: dict[str, str]
+                         ) -> tuple[auth.Operator, str] | httpd.Response:
+        """The session's person and a fresh access token of their own login, or the
+        refusal: 501 with the page off, 401 without a session (or once its tokens are
+        refused: the session ends), 502 when the realm cannot renew them."""
+        if self.directory is None:
+            return httpd.Response.json({"error": "the Homes page is off: the console has no"
+                                        " CB_CONSOLE_DIRECTORY_API"}, 501, API_HEADERS)
+        person = self._operator(headers)
+        token = self._session_token(headers)
+        view = self.sessions.view(token) if token else None
+        keys = getattr(view, "keys", None)
+        if person is None or keys is None:
+            return _unauthorized()
+        try:
+            return person, await keys.access()
+        except auth.Refused:
+            assert token is not None
+            self.sessions.drop(token)
+            return _unauthorized()
+        except (auth.AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:
+            log.warning("console homes: the login's tokens could not be renewed: %s",
+                        type(exc).__name__)
+            return httpd.Response.json({"error": "the login server did not answer"}, 502,
+                                       API_HEADERS)
+
+    async def _homes_list(self, query: dict[str, str],
+                          headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/homes` (RT-6.50 step 4): the person's own homes, those offered to
+        them and their people's names, as the login service answers; each own home that
+        is not retired with its "Add agents" join URL and commands (ADR-028 point 6)."""
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        person, access = got
+        assert self.directory is not None
+        try:
+            answer = await self.directory.list(access)
+        except homes.Unreachable as exc:
+            log.warning("console homes: %s", exc)
+            return httpd.Response.json({"error": "the login service did not answer"}, 502,
+                                       API_HEADERS)
+        doc = answer.doc
+        if answer.status == 200 and isinstance(doc, dict):
+            doc["join"] = self._home_joins(doc.get("owned"), person.username)
+        return httpd.Response.json(doc, answer.status, API_HEADERS)
+
+    def _home_joins(self, owned: Any, username: str) -> dict[str, Any]:
+        """Each own home's join URL with the person's username as ?owner= and the
+        commands (ADR-028 point 6); a home or username the host's parser refuses has
+        none. Never a fingerprint (RT-6.48 step 2)."""
+        out: dict[str, Any] = {}
+        for rec in owned if isinstance(owned, list) else []:
+            name = rec.get("name") if isinstance(rec, dict) else None
+            if not isinstance(name, str) or rec.get("retired"):
+                continue
+            try:
+                made = self._join(name, username)
+            except Refused:
+                try:
+                    made = self._join(name)
+                except Refused:
+                    continue
+            out[name] = {"url": made.url, "record": made.record or None,
+                         "commands": self._join_commands(made)}
+        return out
+
+    async def _homes_act(self, query: dict[str, str],
+                         headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/homes/act` (RT-6.50 steps 2, 5 and 6): one act of ``homes.ACTS`` on the
+        person's own home, sent to the login service as that person. The page's own fetch
+        only (403), JSON of at most 4 KiB (415, 413, 400), at most HOMES_ACT_BURST acts in
+        HOMES_ACT_WINDOW_SEC per person (429); the login service's status and answer as
+        they come, its failure 502. One INFO line names the act, the home and the person,
+        never a token."""
+        if not self._same_origin(headers):
+            return httpd.Response.json({"error": "cross-site request"}, 403, API_HEADERS)
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return httpd.Response.json({"error": "JSON only"}, 415, API_HEADERS)
+        raw = headers.get(":body", "").encode("latin-1")
+        if len(raw) > homes.REQUEST_MAX:
+            return httpd.Response.json({"error": "body too large"}, 413, API_HEADERS)
+        try:
+            req = homes.decode(raw)
+        except homes.BadAct as exc:
+            return httpd.Response.json({"error": str(exc)}, 400, API_HEADERS)
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        person, access = got
+        if not self._act_allowed(person.sub or person.username):
+            return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
+        assert self.directory is not None
+        try:
+            answer = await self.directory.act(access, req)
+        except homes.Unreachable as exc:
+            log.warning("console homes: %s %s: %s", req.act, req.home, exc)
+            return httpd.Response.json({"error": "the login service did not answer"}, 502,
+                                       API_HEADERS)
+        log.info("console homes: %s %s by %s: %d", req.act, req.home, person.username,
+                 answer.status)
+        return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
+
+    def _act_allowed(self, who: str) -> bool:
+        now = time.monotonic()
+        if who not in self._act_rate and len(self._act_rate) >= CONFIRM_SESSIONS_MAX:
+            self._act_rate.clear()
+        seen = self._act_rate.setdefault(who, deque())
+        while seen and now - seen[0] > HOMES_ACT_WINDOW_SEC:
+            seen.popleft()
+        if len(seen) >= HOMES_ACT_BURST:
+            return False
+        seen.append(now)
+        return True
+
     def _confirm_allowed(self, token: str) -> bool:
         now = time.monotonic()
         if token not in self._confirm_rate and len(self._confirm_rate) >= CONFIRM_SESSIONS_MAX:
@@ -499,8 +643,12 @@ class Console:
         one ``drop`` per gone agent — the app's three event shapes, and
         each stream diffs against what it sent itself. The stream ends
         with its session (logout, expiry) and counts against its cap."""
-        if self.sessions.get(token) is None and not self.settings.login_off:
-            return _unauthorized()
+        if not self.settings.login_off:
+            person = self.sessions.get(token)
+            if person is None:
+                return _unauthorized()
+            if not person.operator:
+                return _not_in_group()
         open_now = self._streams.get(token or "-", 0)
         if token and open_now >= STREAMS_PER_OPERATOR:
             return httpd.Response.json({"error": "too many fleet streams"}, 429,
@@ -575,6 +723,10 @@ class Console:
             # the routes with a handler of their own: the owner's "Seen" on a
             # theft notice (RT-6.34) and the served settings (RT-6.48)
             return await self._own[path](query, headers)
+        if (home := join.route(path)) is not None:
+            # a join URL's page (ADR-028, RT-6.51): public, under the served
+            # settings' rate bound
+            return self._join_page(home, query, headers)
         if path == s.health_path:
             # readiness: the settings held at the start, and the NATS server
             # answers (a TLS handshake for tls://). There is no reader before
@@ -611,13 +763,23 @@ class Console:
                  # how long this login may still answer an ask, and the way to a
                  # fresh one (RT-6.43 step 14): the page's hint, the route checks again
                  "login_fresh_sec": answers.login_fresh_sec(operator.auth_time),
-                 "fresh_login": FRESH_LOGIN},
+                 "fresh_login": FRESH_LOGIN,
+                 # in the operators group: today's views ("Administration" until that
+                 # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Homes page
+                 # alone. A hint for the page; every route checks again
+                 "operator": operator.operator,
+                 # the Homes page (RT-6.50): on when the login service's address is set
+                 "homes": bool(s.directory_api),
+                 # "Add agents" (ADR-028 point 6): the join URL's form for this person,
+                 # with their username as ?owner= and the TXT record's name; never a
+                 # fingerprint (RT-6.48 step 2)
+                 "join": self._join_info(operator.username)},
                 headers=API_HEADERS)
         if path == "/v1/fleet":
             return self._stream(self._session_token(headers))
         if path in ("/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
-            if self._operator(headers) is None:
-                return _unauthorized()
+            if refused := self._not_operator(headers):
+                return refused
             # RT-6.43 steps 6 and 8, #201: read-only, from the agents' own records
             # as this session's own consumers deliver them; "for me" by the
             # operator's anchor; the per-agent rows only of own or trusted agents,
@@ -634,8 +796,8 @@ class Console:
                        else view.agent_stats())
             return httpd.Response.json(payload, headers=API_HEADERS)
         if path in ("/v1/groups", "/v1/goals"):
-            if self._operator(headers) is None:
-                return _unauthorized()
+            if refused := self._not_operator(headers):
+                return refused
             # #283: the agents list's groups and "At a glance", counted here; #326, RT-6.43
             # step 13: the goal records of the homes this login may see, as its own goals
             # consumer delivers them: read-only, nothing computed here
@@ -644,8 +806,8 @@ class Console:
             return httpd.Response.json(read(query.get("by", "home"), query.get("scope", "mine")),
                                        headers=API_HEADERS)
         if path == "/v1/graph":
-            if self._operator(headers) is None:
-                return _unauthorized()
+            if refused := self._not_operator(headers):
+                return refused
             # #353: the graph beside the list, over the list's scope only; the
             # operator's own person node is marked from the login's own record
             # (RT-6.43 step 2), never from anything the browser sends
@@ -661,8 +823,8 @@ class Console:
             # The unattended variant serves on its own listener only
             # (handle_metrics): a token-gated page has no place on the
             # operators' network, the owner's ask said loopback.
-            if self._operator(headers) is None:
-                return _unauthorized()
+            if refused := self._not_operator(headers):
+                return refused
             readers = [v.reader for v in self.sessions.views()
                        if v.reader is not None]
             return httpd.Response(status=200,
@@ -673,8 +835,8 @@ class Console:
                                   content_type="text/plain; version=0.0.4; charset=utf-8",
                                   headers=API_HEADERS)
         if path.startswith("/v1/threads/"):
-            if self._operator(headers) is None:
-                return _unauthorized()
+            if refused := self._not_operator(headers):
+                return refused
             return httpd.Response.json({"posts": [], "next": None},
                                        headers=API_HEADERS)
         if path == "/logout":
@@ -750,6 +912,47 @@ class Console:
         m = self._market
         return httpd.Response(status=m.status, body=m.body, content_type=m.content_type,
                               headers=API_HEADERS)
+
+    def _join(self, home: str = "", owner: str = "") -> join.Join:
+        """This console's join URL for a home and an owner hint (join.make)."""
+        return join.make(self.settings.public_url, home, owner)
+
+    def _join_commands(self, made: join.Join) -> list[str]:
+        """The commands that run a join URL, from the pinned release where there is one."""
+        pinned = self.pin.tag if self.pin.verified else ""
+        return join.command(made, pinned, self.settings.marketplace_repo)
+
+    def _join_info(self, username: str) -> dict[str, Any] | None:
+        """What "Add agents" needs for this person (ADR-028 point 6): the join URL of the
+        console's default home with ?owner=, the TXT record's name and the commands; the
+        page puts a home's name in with the same form. None when the console's address
+        or the username cannot make a join URL the host takes (an http console in a
+        test, a username outside the login's form): the page then says so."""
+        try:
+            made = self._join("", username)
+        except Refused:
+            try:
+                made = self._join()
+            except Refused:
+                return None
+        return {"base": self.settings.public_url.strip().rstrip("/") + join.PATH,
+                "owner": made.owner, "record": made.record or None,
+                "url": made.url, "commands": self._join_commands(made)}
+
+    def _join_page(self, home: str, query: dict[str, str],
+                   headers: dict[str, str]) -> httpd.Response:
+        """`GET /join[/<home>][?owner=]` (ADR-028 point 1, RT-6.51 step 1): what a join
+        URL is and the command that uses it; public, under the served settings' rate
+        bound, plain HTML without a script, never a fingerprint (RT-6.48 step 2). A home
+        or owner of another form than the host's parser takes is 400, without the value."""
+        if refused := self._too_many(headers):
+            return refused
+        try:
+            made = self._join(home, query.get("owner", ""))
+        except Refused as exc:
+            return httpd.Response.json({"error": f"not a join URL: {exc}"}, 400, API_HEADERS)
+        return httpd.Response(status=200, body=join.page(made, self._join_commands(made)),
+                              content_type="text/html; charset=utf-8", headers=API_HEADERS)
 
     def _too_many(self, headers: dict[str, str]) -> httpd.Response | None:
         """The 429 of the served settings' rate bound, one bucket for both
@@ -927,10 +1130,12 @@ class Console:
         try:
             operator = await auth.verify(s, self.endpoints, self.keyring, tokens.access)
         except auth.Refused as exc:
+            # the token itself (issuer, client, expiry, no username or sub): no group
+            # refuses anyone any more (ask n1:ai-agent-bus-dev:12489)
             log.warning("console login refused: %s", exc)
-            return self._error_page(403, "Your account is not a member of the console's"
-                                    " operators group: ask the console's operator to add"
-                                    " you, then sign in again.", done)
+            return self._error_page(403, "The console could not accept this login's token."
+                                    " Ask the console's operator to check its Keycloak"
+                                    " client, then sign in again.", done)
         except (auth.AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:
             return self._fault(exc, done)
         presented = self._session_token(headers)
@@ -963,18 +1168,23 @@ class Console:
     # --- the operator's own connection (RT-6.43) ---------------------------------------
 
     def _open_session(self, operator: auth.Operator, tokens: auth.Tokens) -> str:
-        """A session with a view of its own; with NATS set, a reader that
-        connects as this operator with a key pair made for this login."""
+        """A session with a view of its own and the login's tokens held once
+        (``auth.Keys``: the reader's renewals and the calls to the login service
+        as the person, RT-6.50); for an operator, with NATS set, a reader that
+        connects as this person with a key pair made for this login. A person
+        outside the operators group gets no reader: the login service issues
+        no NATS credential on the console's path without the group (RT-6.43)."""
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,
                     count=self.telemetry.note_event)
-        if s.nats_url:
-            sub = operator.sub
+        sub, in_group = operator.sub, operator.operator
 
-            async def renew(refresh: str) -> auth.Tokens:
-                return await self._renew(sub, refresh)
+        async def renew(refresh: str) -> auth.Tokens:
+            return await self._renew(sub, refresh, in_group)
 
-            view.reader = PersonReader(s, tokens, renew, view,
+        view.keys = auth.Keys(tokens, renew)
+        if s.nats_url and in_group:
+            view.reader = PersonReader(s, tokens, view.keys.refresh, view,
                                        until=time.time() + s.session_sec,
                                        on_end=lambda: self.sessions.end(view))
         token = self.sessions.issue(operator, s.session_sec, view,
@@ -984,10 +1194,11 @@ class Console:
             view.reader.start()
         return token
 
-    async def _renew(self, sub: str, refresh: str) -> auth.Tokens:
+    async def _renew(self, sub: str, refresh: str, in_group: bool = True) -> auth.Tokens:
         """Fresh tokens for a login's renewal, verified as at the login: the
-        realm's refusal, a token without the operators' group or of another
-        ``sub`` is ``auth.Refused`` and ends the session (RT-6.43 step 4)."""
+        realm's refusal, a token of another ``sub`` or, for a session that
+        logged in as an operator, a token no longer in the operators' group is
+        ``auth.Refused`` and ends the session (RT-6.43 step 4)."""
         if self.endpoints is None:
             raise auth.AuthError("the issuer's endpoints are not in")
         tokens = await auth.refresh(self.endpoints, self.settings.client_id, refresh)
@@ -995,6 +1206,8 @@ class Console:
                                      tokens.access)
         if operator.sub != sub:
             raise auth.Refused("the refreshed token names another person")
+        if in_group and not operator.operator:
+            raise auth.Refused("the refreshed token is no longer in the operators group")
         return tokens
 
     async def _nats_reachable(self) -> bool:
@@ -1024,8 +1237,13 @@ def _b64u_cookie() -> str:
 
 
 def _unauthorized() -> httpd.Response:
-    return httpd.Response.json({"error": "operator login required"}, 401,
+    return httpd.Response.json({"error": "login required"}, 401,
                                API_HEADERS)
+
+
+def _not_in_group() -> httpd.Response:
+    """A logged-in person outside the operators group on one of today's views."""
+    return httpd.Response.json({"error": "the operators group's view"}, 403, API_HEADERS)
 
 
 async def serve(settings: config.Settings) -> None:

@@ -144,6 +144,12 @@ class Settings:
     # repository its entry names, "" for none, and the marketplace's name
     marketplace_repo: str = ""
     marketplace_name: str = "choirbus"
+    # the login service's admin API (its CB_AUTH_ADMIN_LISTEN_ADDR, as `authd dir`'s
+    # CB_AUTHD_DIR_API): the Homes page's calls go there as the person (RT-6.50);
+    # "" turns the page off. Its CA when the listener's certificate is not one the
+    # system trusts
+    directory_api: str = ""
+    directory_ca_file: str = ""
 
 
 def find() -> Settings:
@@ -224,6 +230,8 @@ def find() -> Settings:
         release_signers_file=given("CB_CONSOLE_RELEASE_SIGNERS_FILE"),
         marketplace_repo=market_repo,
         marketplace_name=market_name,
+        directory_api=given("CB_CONSOLE_DIRECTORY_API").rstrip("/"),
+        directory_ca_file=given("CB_CONSOLE_DIRECTORY_CA_FILE"),
     )
     check_pin(settings)
     if bool(settings.metrics_nkey_file) != bool(settings.metrics_token_file):
@@ -413,10 +421,11 @@ def _check(s: Settings) -> None:
         raise ConfigError("CB_CONSOLE_ISSUER and CB_CONSOLE_CLIENT_ID are required"
                           " (or CB_CONSOLE_LOGIN_OFF=1 for tests)")
     if not s.login_off and not s.operator_group:
-        # fail closed (the reviews' blocker): an unset group would admit
-        # every user of the realm
+        # fail closed (the reviews' blocker): every person may log in for their
+        # own homes, and today's views would otherwise have no group to stay with
         raise ConfigError("CB_CONSOLE_OPERATOR_GROUP is required: only its"
-                          " members may log in")
+                          " members see the bus's views")
+    _check_directory(s)
     if s.login_off and s.listen_host not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_LOGIN_OFF=1 refuses a non-loopback"
                           " CB_CONSOLE_ADDR: it would serve without a login")
@@ -432,6 +441,25 @@ def _check(s: Settings) -> None:
         raise ConfigError("CB_CONSOLE_NATS_URL: nats:// only to a loopback host"
                           " (a token to anywhere else would go in the clear); use tls://")
     _check_subjects(s)
+
+
+def _check_directory(s: Settings) -> None:
+    """CB_CONSOLE_DIRECTORY_API: https://, or http:// to a loopback host only (a person's
+    token goes there with every call, RT-6.50), with no user, query or fragment; its CA
+    file only beside it."""
+    if s.directory_ca_file and not s.directory_api:
+        raise ConfigError("CB_CONSOLE_DIRECTORY_CA_FILE without CB_CONSOLE_DIRECTORY_API")
+    if not s.directory_api:
+        return
+    _plain_url(s.directory_api, "CB_CONSOLE_DIRECTORY_API", ("https", "http"))
+    parts = urlsplit(s.directory_api)
+    if parts.scheme == "http" and parts.hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise ConfigError("CB_CONSOLE_DIRECTORY_API: http:// only to a loopback host"
+                          " (a person's token to anywhere else would go in the clear);"
+                          " use https://")
+    if parts.path not in ("", "/"):
+        raise ConfigError("CB_CONSOLE_DIRECTORY_API: the login service's address alone,"
+                          " without a path")
 
 
 def _check_subjects(s: Settings) -> None:

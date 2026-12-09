@@ -102,7 +102,7 @@ async def test_the_scrape_token_gates_the_service_page(tmp_path) -> None:
         assert series['choirbus_bus_agents{state="online",harness="other"}'] == 1.0
         # the main listener: the operator's page, a Bearer goes nowhere
         status, _h, _b = await get_console(console, "/metrics", bearer="tok-123456")
-        assert (status, _b) == (401, b'{"error": "operator login required"}')
+        assert (status, _b) == (401, b'{"error": "login required"}')
     finally:
         await console.stop()
 

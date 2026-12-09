@@ -1,17 +1,24 @@
-"""The operator's login (ADR-015 point 4): OpenID Connect, authorization
-code with PKCE, a Keycloak client of the console's own — and, unlike the
-mcp host's login (``login.py``), the console **verifies the token's
-signature** against the realm's JWKS before it believes it (RISK-12).
-Members of the configured operators group only.
+"""A person's login to the console (ADR-015 point 4): OpenID Connect,
+authorization code with PKCE, a Keycloak client of the console's own — and,
+unlike the mcp host's login (``login.py``), the console **verifies the
+token's signature** against the realm's JWKS before it believes it (RISK-12).
+Every person with a token of the console's client gets in (the owner's
+decision, ask n1:ai-agent-bus-dev:12489): the pages for their own homes, whose
+calls the login service checks against the bus's own login rule (RT-6.50 step
+1). Today's views, which read the bus, stay with the configured operators
+group (``Operator.operator``); "Administration" means them until that tab is
+designed.
 
 Verifier rules as the login service's Go one (``services/auth/internal/
 token``): exact issuer, audience and azp (the client's own), a required
 exp with 30 s leeway, an alg allowlist (asymmetric only), a kid that
 names a JWKS key, and the group claim checked against the configured
-group. Verification is RS256 (the realm's ordinary keys).
+group read into ``Operator.operator``. Verification is RS256 (the realm's
+ordinary keys).
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -58,6 +65,10 @@ class Operator:
     # seconds; 0 when it names none): an answer needs it at most 10 minutes old
     # (RT-6.43 step 14); the session keeps the login's, a refresh changes nothing
     auth_time: float = 0.0
+    # in the operators group (CB_CONSOLE_OPERATOR_GROUP): today's views, their
+    # reads and the person's NATS reader (RT-6.43); everyone else gets the
+    # pages for their own homes only
+    operator: bool = False
 
 
 @dataclass
@@ -217,6 +228,59 @@ class Tokens:
         return "Tokens(…)"
 
 
+KEYS_MARGIN_SEC = 30.0   # an access token this close to its exp is renewed before a call
+
+
+class Keys:
+    """One session's tokens, held once (RT-6.43 step 4, RT-6.50): the reader's
+    renewals and the calls to the login service as the person take them from
+    here, so the realm sees one refresh chain per login, never two that
+    rotate each other's refresh token away. Each renewal goes through
+    ``renew`` (verified, the same ``sub``); a refusal there ends the tokens.
+    ``drop`` at the session's end: nothing is kept."""
+
+    def __init__(self, tokens: Tokens, renew: Callable[[str], Awaitable[Tokens]]) -> None:
+        self._tokens: Tokens | None = tokens
+        self._renew = renew
+        self._lock = asyncio.Lock()
+
+    async def refresh(self, _stale: str = "") -> Tokens:
+        """Fresh tokens from the newest refresh token, whatever the caller held
+        (the reader's ``Renew`` signature); ``Refused`` once dropped or refused."""
+        async with self._lock:
+            if self._tokens is None:
+                raise Refused("the session ended")
+            try:
+                self._tokens = await self._renew(self._tokens.refresh)
+            except Refused:
+                self._tokens = None
+                raise
+            return self._tokens
+
+    async def access(self) -> str:
+        """An access token with at least KEYS_MARGIN_SEC left, renewed first when
+        it has less; ``Refused`` once the session's tokens are gone."""
+        tokens = self._tokens
+        if tokens is None:
+            raise Refused("the session ended")
+        if _expires(tokens.access) - time.time() < KEYS_MARGIN_SEC:
+            tokens = await self.refresh()
+        return tokens.access
+
+    def drop(self) -> None:
+        self._tokens = None
+
+
+def _expires(raw: str) -> float:
+    """A verified access token's ``exp`` (0 when unreadable: renew it)."""
+    try:
+        payload = json.loads(_unb64u(raw.split(".")[1]))
+        exp = payload.get("exp") if isinstance(payload, dict) else None
+    except (ValueError, IndexError):
+        return 0.0
+    return float(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else 0.0
+
+
 async def _token_call(endpoints: Endpoints, form: dict[str, str],
                       post: Post | None, what: str) -> Tokens:
     if post is not None:  # as _get: a test seam
@@ -273,7 +337,8 @@ async def verify(settings: config.Settings, endpoints: Endpoints,
                  fetch: Fetch | None = None) -> Operator:
     """One access token to an Operator: the signature verified against the
     realm's keys, and the claims checked as the login service checks them —
-    the console's own client, the operators group, a username."""
+    the console's own client, a username and a ``sub``; the operators group
+    only marks the operator, it refuses nobody."""
     try:
         head_raw, payload_raw, signature_raw = raw.split(".")
         head = json.loads(_unb64u(head_raw))
@@ -329,25 +394,22 @@ def _check_claims(settings: config.Settings, endpoints: Endpoints,
     username = payload.get("preferred_username")
     if not isinstance(username, str) or not username:
         raise Refused("token without a username")
-    if not settings.operator_group:
-        # defence in depth: the config already refuses to start without a
-        # group; an empty one here admits nobody either
-        raise Refused("no operators group configured")
     groups = payload.get("groups")
     if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
         groups = []
-    if settings.operator_group not in groups:
-        # the match is exact, as the login service's verifier: name the
-        # group with its full path ("/operators") when the realm's group
-        # mapper writes the full path
-        raise Refused("not a member of the operators group")
+    # the match is exact, as the login service's verifier: name the group with
+    # its full path ("/operators") when the realm's group mapper writes the full
+    # path. An unset group makes nobody an operator (the config refuses to
+    # start without one anyway: defence in depth)
+    operator = bool(settings.operator_group) and settings.operator_group in groups
     sub = payload.get("sub")
     if not isinstance(sub, str) or not sub:
         raise Refused("token without a sub")
     display = payload.get("name")
     return Operator(username=username,
                     display=display if isinstance(display, str) and display else username,
-                    groups=tuple(groups), sub=sub, auth_time=_auth_time(payload))
+                    groups=tuple(groups), sub=sub, auth_time=_auth_time(payload),
+                    operator=operator)
 
 
 def _auth_time(payload: dict[str, Any]) -> float:

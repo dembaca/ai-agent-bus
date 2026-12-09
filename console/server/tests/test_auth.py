@@ -87,7 +87,6 @@ async def test_every_wrong_token_is_refused() -> None:
         "another audience": token(private, aud="other-console"),
         "another azp": token(private, azp="agent-bus"),
         "expired": token(private, exp=int(time.time()) - 3600),
-        "not in the group": token(private, groups=("viewers",)),
         "alg none": token(private, alg="none"),
         "signed by another key": sign(other_private,
                                       {"alg": "RS256", "kid": "kid-1", "typ": "Bearer"},
@@ -101,13 +100,21 @@ async def test_every_wrong_token_is_refused() -> None:
         except auth.AuthError:
             continue
         raise AssertionError(f"verified a bad token: {what}")
-    # the groups claim broken is refused, not read as empty
+    # outside the group a person logs in, as no operator (ask n1:ai-agent-bus-dev:12489);
+    # a broken groups claim reads as no group, never as the operators'
     head = {"alg": "RS256", "kid": "kid-1", "typ": "Bearer"}
     payload = {"iss": "https://kc/realms/x", "aud": "console", "azp": "console",
                "exp": int(time.time()) + 300, "preferred_username": "d", "sub": "s",
-               "groups": "no list is fine (rejected to empty)", "name": "D"}
-    with pytest.raises(auth.AuthError, match="not a member"):
-        await auth.verify(SETTINGS, ENDPOINTS, keyring, sign(private, head, payload))
+               "groups": "operators", "name": "D"}
+    for raw in (token(private, groups=("viewers",)), sign(private, head, payload)):
+        person = await auth.verify(SETTINGS, ENDPOINTS, keyring, raw)
+        assert person.operator is False
+    assert (await auth.verify(SETTINGS, ENDPOINTS, keyring, token(private))).operator is True
+    # no username or no sub is still refused
+    for drop in ("preferred_username", "sub"):
+        broken = {k: v for k, v in payload.items() if k != drop}
+        with pytest.raises(auth.Refused):
+            await auth.verify(SETTINGS, ENDPOINTS, keyring, sign(private, head, broken))
 
 
 async def test_a_broken_token_never_verifies() -> None:
@@ -216,7 +223,7 @@ async def test_discovery_reads_the_end_session_endpoint() -> None:
 def test_a_sessions_id_token_goes_with_it() -> None:
     from console_server.auth import Operator
     sessions = Sessions()
-    operator = Operator(username="dion", display="d", groups=("operators",))
+    operator = Operator(operator=True, username="dion", display="d", groups=("operators",))
     value = sessions.issue(operator, ttl=3600, id_token="the-id-token")
     assert "the-id-token" not in repr(sessions)
     assert sessions.drop(value) == "the-id-token"
@@ -245,7 +252,7 @@ def test_a_sessions_id_token_goes_with_it() -> None:
 def test_sessions_hash_the_token_in_memory() -> None:
     from console_server.auth import Operator
     sessions = Sessions()
-    operator = Operator(username="dion", display="d", groups=("operators",))
+    operator = Operator(operator=True, username="dion", display="d", groups=("operators",))
     value = sessions.issue(operator, ttl=3600)
     unknown = sessions.issue(operator, ttl=3600)
     assert sessions.get(value) == operator
@@ -268,15 +275,14 @@ async def test_the_group_match_is_exact_and_the_full_path_works() -> None:
                            operator_group="/operators")
     operator = await auth.verify(full, ENDPOINTS, keyring,
                                  token(private, groups=("/operators",)))
-    assert operator.username == "dion"
-    with pytest.raises(auth.Refused):
-        await auth.verify(full, ENDPOINTS, keyring,
-                         token(private, groups=("operators",)))
+    assert operator.username == "dion" and operator.operator
+    bare = await auth.verify(full, ENDPOINTS, keyring, token(private, groups=("operators",)))
+    assert not bare.operator
 
 
-async def test_an_empty_group_admits_nobody() -> None:
+async def test_an_empty_group_makes_nobody_an_operator() -> None:
     """Defence in depth: the config refuses to start without a group; a
-    verify with an empty one refuses too, never everyone."""
+    verify with an empty one makes nobody an operator, never everyone."""
     private, jwk = keypair()
     keyring = Keyring()
     keyring._keys = {jwk["kid"]: jwk}
@@ -284,5 +290,6 @@ async def test_an_empty_group_admits_nobody() -> None:
     settings = config.Settings(public_url="https://console.example",
                                issuer="https://kc/realms/x", client_id="console",
                                operator_group="")
-    with pytest.raises(auth.Refused, match="no operators group"):
-        await auth.verify(settings, ENDPOINTS, keyring, token(private))
+    for groups in (("operators",), ("",), ()):
+        person = await auth.verify(settings, ENDPOINTS, keyring, token(private, groups=groups))
+        assert person.operator is False

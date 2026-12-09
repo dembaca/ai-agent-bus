@@ -1,0 +1,198 @@
+"""The Homes page's calls (RT-6.50, ADR-023 points 2, 3 and 8): the console calls the login
+service's routes for a person's own homes as that person, with the access token of their
+own login (``auth.Keys``), and nothing else.
+
+- **A fixed table, never a path passed on.** The browser names an act and a home; the
+  console builds the login service's path itself from ``ACTS`` and the home's name, which
+  follows the directory's channel rule. No act reaches ``/v1/admin`` or any route an
+  administrator's token takes: the login service answers a console token there with 403
+  anyway (RT-6.50 step 1), and the table never asks.
+- **The login service decides.** Who may do what, the bus's own login rule included (a
+  console token outside it gets 403 on every route), is the login service's word; the
+  console passes its status and its JSON answer on, bounded in size.
+- **A members change** reads the home's revision first and sends the change over it
+  (RT-6.40 step 5's If-Match): the change is a list of names added and removed, so the
+  revision guards only against a home that changed in between, which then answers 409.
+"""
+from __future__ import annotations
+
+import json
+import re
+import ssl
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from . import config
+
+REQUEST_MAX = 4096         # an act's JSON from the browser
+ANSWER_MAX = 1 << 20       # the login service's answer: a person's homes and their people
+TIMEOUT_SEC = 10.0
+NAMES_MAX = 64             # names in one members change
+# the directory's channel rule (directory.channelRE), the host's HOME_RE
+HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# a chat username as the members route and a handover take it (directory.UsernameRE,
+# compared after lowercasing by the login service)
+USER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+PRODUCT_RE = re.compile(r"[a-z]{1,16}")
+
+
+@dataclass(frozen=True)
+class Act:
+    method: str
+    path: str               # with {home}
+    fields: frozenset[str]  # the body's fields, all optional unless named in `needs`
+    needs: frozenset[str] = frozenset()
+
+
+ACTS: dict[str, Act] = {
+    "create": Act("POST", "/v1/homes", frozenset({"name", "bridges"}), frozenset({"name"})),
+    "bridges": Act("PUT", "/v1/homes/{home}/bridges", frozenset({"bridges"}), frozenset({"bridges"})),
+    "halt": Act("POST", "/v1/homes/{home}/halt", frozenset({"why"})),
+    "lift": Act("DELETE", "/v1/homes/{home}/halt", frozenset()),
+    "retire": Act("POST", "/v1/homes/{home}/retire", frozenset()),
+    "handover": Act("POST", "/v1/homes/{home}/handover", frozenset({"to"}), frozenset({"to"})),
+    "withdraw": Act("DELETE", "/v1/homes/{home}/handover", frozenset()),
+    "accept": Act("POST", "/v1/homes/{home}/accept", frozenset()),
+    "decline": Act("DELETE", "/v1/homes/{home}/offer", frozenset()),
+    "members": Act("PATCH", "/v1/directory/channels/{home}/members",
+                   frozenset({"add_names", "remove_names"})),
+}
+
+
+class BadAct(ValueError):
+    """The browser's request is not one the table takes: 400 with why."""
+
+
+@dataclass(frozen=True)
+class Request:
+    act: str
+    home: str
+    body: dict[str, Any] | None   # None: the route takes no body
+
+
+def decode(raw: bytes) -> Request:
+    """The browser's ``{"act", "home", ...fields}``, checked against ``ACTS``: a known act,
+    the home by the channel rule (none for ``create``, whose ``name`` is the home), only
+    the act's fields, each of its form."""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise BadAct("not JSON") from None
+    if not isinstance(doc, dict):
+        raise BadAct("not a JSON object")
+    act_name = doc.pop("act", None)
+    act = ACTS.get(act_name) if isinstance(act_name, str) else None
+    if act is None:
+        raise BadAct("act: one of " + ", ".join(ACTS))
+    home = doc.pop("home", "")
+    if act_name == "create":
+        if home:
+            raise BadAct("create: the home's name goes in name")
+        home = doc.get("name", "")
+    if not isinstance(home, str) or not HOME_RE.fullmatch(home):
+        raise BadAct("home: lower-case letters, digits, hyphen and underscore, at most 64")
+    if extra := set(doc) - act.fields:
+        raise BadAct(f"{act_name} takes no {', '.join(sorted(extra))}")
+    if missing := act.needs - set(doc):
+        raise BadAct(f"{act_name} needs {', '.join(sorted(missing))}")
+    for key, value in doc.items():
+        _check_field(key, value)
+    if act_name == "members" and not (doc.get("add_names") or doc.get("remove_names")):
+        raise BadAct("members: add_names or remove_names")
+    return Request(act_name, home, doc if act.fields else None)
+
+
+def _check_field(key: str, value: Any) -> None:
+    if key == "name":
+        return  # checked as the home above
+    if key == "why":
+        if not isinstance(value, str) or len(value) > 200 or any(
+                not c.isprintable() for c in value):
+            raise BadAct("why: at most 200 printable characters")
+    elif key == "to":
+        if not isinstance(value, str) or not USER_RE.fullmatch(value):
+            raise BadAct("to: a chat username")
+    elif key == "bridges":
+        if not isinstance(value, list) or len(value) > 8 or not all(
+                isinstance(p, str) and PRODUCT_RE.fullmatch(p) for p in value):
+            raise BadAct("bridges: a list of products")
+    elif key in ("add_names", "remove_names"):
+        if not isinstance(value, list) or len(value) > NAMES_MAX or not all(
+                isinstance(n, str) and USER_RE.fullmatch(n) for n in value):
+            raise BadAct(f"{key}: a list of chat usernames, at most {NAMES_MAX}")
+
+
+@dataclass(frozen=True)
+class Answer:
+    status: int
+    doc: Any
+
+
+class Unreachable(Exception):
+    """The login service did not answer, or answered out of bounds: 502."""
+
+
+class Directory:
+    """The login service's person routes, called with a person's access token."""
+
+    def __init__(self, settings: config.Settings,
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.base = settings.directory_api.rstrip("/")
+        verify: ssl.SSLContext | bool = True
+        if settings.directory_ca_file:
+            verify = ssl.create_default_context(cafile=settings.directory_ca_file)
+        self._client: Callable[[], httpx.AsyncClient] = lambda: httpx.AsyncClient(
+            timeout=TIMEOUT_SEC, follow_redirects=False, verify=verify, transport=transport,
+            trust_env=False)
+
+    async def _call(self, client: httpx.AsyncClient, method: str, path: str, token: str,
+                    body: dict[str, Any] | None = None,
+                    if_match: str = "") -> tuple[Answer, str]:
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        if if_match:
+            headers["If-Match"] = if_match
+        content = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            content = json.dumps(body).encode()
+        try:
+            async with client.stream(method, self.base + path, headers=headers,
+                                     content=content) as res:
+                raw = b""
+                async for chunk in res.aiter_bytes():
+                    raw += chunk
+                    if len(raw) > ANSWER_MAX:
+                        raise Unreachable("the login service's answer is too big")
+        except httpx.HTTPError as exc:
+            raise Unreachable(type(exc).__name__) from None
+        if res.status_code >= 500:
+            raise Unreachable(f"the login service answered {res.status_code}")
+        try:
+            doc = json.loads(raw) if raw else {}
+        except ValueError:
+            raise Unreachable("the login service's answer is no JSON") from None
+        return Answer(res.status_code, doc), res.headers.get("etag", "")
+
+    async def list(self, token: str) -> Answer:
+        """``GET /v1/homes``: the person's own homes, those offered to them, their names."""
+        async with self._client() as client:
+            answer, _etag = await self._call(client, "GET", "/v1/homes", token)
+            return answer
+
+    async def act(self, token: str, req: Request) -> Answer:
+        """One act of ``ACTS`` as the person; a members change over the home's revision."""
+        act = ACTS[req.act]
+        path = act.path.format(home=req.home)
+        async with self._client() as client:
+            if req.act != "members":
+                answer, _etag = await self._call(client, act.method, path, token, req.body)
+                return answer
+            read, etag = await self._call(client, "GET", f"/v1/directory/channels/{req.home}",
+                                          token)
+            if read.status != 200 or not etag:
+                return read
+            answer, _etag = await self._call(client, act.method, path, token, req.body, etag)
+            return answer

@@ -258,6 +258,9 @@ class View:
         self.fleet.card_lookup = self.card_book.card
         self.wakes: set[asyncio.Event] = set()
         self.reader: PersonReader | None = None
+        # the session's tokens (auth.Keys): the reader's renewals and the calls to
+        # the login service as the person (RT-6.50); dropped with the session
+        self.keys: Any = None
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
 
     def fire(self) -> None:
@@ -268,6 +271,9 @@ class View:
         """The session ended: the reader stops and drops key and tokens."""
         if self.reader is not None:
             self.reader.stop()
+        if self.keys is not None:
+            self.keys.drop()
+            self.keys = None
 
     def anchor(self) -> str | None:
         """The operator's anchor from the login's own record (RT-6.43 step 2), the only
