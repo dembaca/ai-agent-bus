@@ -531,7 +531,7 @@ the bus (Agents, Asks, Progress, Stats): every operator reads NATS with a creden
 of their own from the login service
 ([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
 [the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console)).
-To keep some people of the realm out of the console entirely, close its Keycloak client
+The console's Keycloak client needs the `roles` client scope among its default scopes: the login service takes a person's Homes calls only with the realm role `offline_access` in their token, which the agents need too, and without the scope no token carries it. To keep some people of the realm out of the console entirely, close its Keycloak client
 to them (a client role or an authentication flow that requires one); the console itself
 no longer refuses a login outside the group.
 

@@ -9734,7 +9734,8 @@ swept (RT-6.50 step 8); the administrator's acts on the command line and the
 orphan check with its read-only Keycloak client (RT-6.50 step 7); the console's
 pages for a person's own homes (point 8, RT-6.50 steps 10 and 11), open to
 every person under the bus's own login rule, which the login service checks on
-every route that takes the console's token (RT-6.50 step 1), while the
+every route that takes the console's token (RT-6.50 step 1: the agents' chat
+check, the realm role `offline_access`, the directory's binding), while the
 operators group keeps today's views (RT-6.43 step 1; the owner's decision, ask
 n1:ai-agent-bus-dev:12489); the host's
 notice of the reason and the bridges' side follow. It starts from ADR-020 point 4,

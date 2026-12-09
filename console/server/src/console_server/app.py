@@ -952,7 +952,8 @@ class Console:
         """`GET /join[/<home>][?owner=]` (ADR-028 point 1, RT-6.51 step 1): what a join
         URL is and the command that uses it; public, under the served settings' rate
         bound, plain HTML without a script, never a fingerprint (RT-6.48 step 2). A home
-        or owner of another form than the host's parser takes is 400, without the value."""
+        or owner of another form than the host's parser takes is 400 with the parser's
+        reason, a fixed text that never names the value (RT-6.51 step 1)."""
         if refused := self._too_many(headers):
             return refused
         try:
