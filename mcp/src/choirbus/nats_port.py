@@ -142,7 +142,7 @@ from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, ow
 from . import requests as bridge_requests
 from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
-from .ids import _ID, NATS_POST, dm_seq
+from .ids import _ID, MIRROR_PROP, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
 from .model import BusNotFound, Channel, FileInfo, Post, Reaction, Thread, UnreadChannel
 from .natsbus import BOT_RE, DM_SINCE, Attestation, Event, NameMismatch, NatsBus, NatsBusError, NatsSettings
@@ -165,7 +165,7 @@ ECHO_WAIT_SEC = 10.0  # how long a send waits for its own copy from the stream
 _NOTE = "a2a_"  # after the props prefix: the bus's own note, flat
 _NONCE = "nats_nonce"  # after the props prefix: tells a post its own copy
 _ROOT = "nats_root"  # after the props prefix: the NATS post a Mattermost post answers
-_NATS_ID = "nats_id"  # after the props prefix: the NATS post the bridge's copy mirrors (RT-6.36 step 4)
+_NATS_ID = MIRROR_PROP  # after the props prefix: the NATS post the bridge's copy mirrors (RT-6.36 step 4)
 # Plan B piece 6 (RT-6.11): an ask over NATS carries its card, its alternatives and the one person it
 # mentions as flat props after the props prefix; the bridge posts the card and keeps that one mention.
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text

@@ -15,6 +15,8 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # A post of a home that runs over NATS (nats_port.py): n1:<channel name>:<stream
 # sequence>. Never 26 characters of [a-z0-9], so no Mattermost id looks like it.
 NATS_POST = re.compile(r"n1:(?P<channel>[a-z0-9][a-z0-9_-]{0,63}):(?P<seq>[1-9][0-9]{0,17})")
+# After the props prefix: the NATS post a bridge's Mattermost copy mirrors (RT-6.36 step 4).
+MIRROR_PROP = "nats_id"
 
 # A direct message between agents (plan B piece 3, RT-6.36 step 7): it has no channel, so
 # its id says so (`n1:@dm:<stream sequence>`) and no channel's post can carry it.
