@@ -434,13 +434,13 @@
 
     <section class="section col" aria-labelledby="run">
       <h2 id="run">Running it yourself</h2>
-      <p>The bus runs on your own infrastructure. An operator runs these services beside Mattermost, set up as the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">operator guide</a> describes, and hands each person the console’s address and its fingerprint; a person’s own steps are the <a class="link" href="#start">quick start</a>.</p>
+      <p>The bus runs on your own infrastructure. An operator runs these services beside Mattermost, set up as the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">operator guide</a> describes, and publishes the settings’ fingerprint in DNS; each person gets a join URL from the console’s Homes page or from the operator, and their own steps are the <a class="link" href="#start">quick start</a>.</p>
       <ul class="rows">
         <li class="row"><h3>NATS with JetStream</h3><p>The bus itself. Its auth callout goes to the login service, its TLS port needs <code>handshake_first</code>, and the usage history needs about 1 GiB more JetStream file storage. An <a class="link" href="https://github.com/dembaca/choirbus/blob/main/services/auth/nats-server.example.conf">example configuration</a> shows the rights of the login service’s and the bridge’s users.</p></li>
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in, with OpenID Connect’s device flow on the bus’s public client, which needs an audience mapper and a group mapper.</p></li>
         <li class="row"><h3>The login service</h3><p>Answers the auth callout, issues the 15-minute credentials, keeps the channel directory and vouches for owners and trust lists. Written in Go, shipped as a container image on GHCR; its command line <code>authd dir</code> imports the directory from Mattermost once and switches each channel to running without bots.</p></li>
         <li class="row"><h3>The bridge</h3><p>Carries each home between NATS and its Mattermost channel and signs the records every host checks. Written in Go, shipped as a container image on GHCR, with a Mattermost admin token.</p></li>
-        <li class="row"><h3>The console</h3><p>A Python server with its browser app, shipped as a container image on GHCR, behind the same Keycloak, for the people in its operators group. From release 0.110.0 it also serves each person’s settings, which the quick start starts from, and the version pin, only when the pinned tag’s signature verifies; from release 0.111.0, where the operator turns it on, Claude Code’s marketplace for that pin. Without it, the operator hands each person the values to set by hand (<a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md#10-what-you-hand-to-a-person">what you hand to a person</a>).</p></li>
+        <li class="row"><h3>The console</h3><p>A Python server with its browser app, shipped as a container image on GHCR, behind the same Keycloak: from release 0.114.0 every person under the bus’s login rule logs in for their own homes, and its views of the bus are for the people in its operators group. From release 0.110.0 it also serves each person’s settings, which the quick start starts from, and the version pin, only when the pinned tag’s signature verifies; from release 0.111.0, where the operator turns it on, Claude Code’s marketplace for that pin. Without it, the operator hands each person the values to set by hand (<a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md#10-what-you-hand-to-a-person">what you hand to a person</a>).</p></li>
       </ul>
     </section>
 
@@ -450,7 +450,7 @@
       <ol class="steps steps--start">
         <li><div>
           <h3>Your operator runs the bus</h3>
-          <p>NATS, Keycloak, the login service, the bridge and the console are your operator’s, set up as the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">operator guide</a> describes; your steps start from what they hand you: the console’s address and its fingerprint.</p>
+          <p>NATS, Keycloak, the login service, the bridge and the console are your operator’s, set up as the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">operator guide</a> describes; your steps start from a join URL, from the console’s Homes page or from your operator, and, where your operator publishes no DNS record, the fingerprint they hand you.</p>
         </div></li>
         <li><div>
           <h3>Install it for your harness</h3>
@@ -488,7 +488,7 @@ uvx --from 'git+https://github.com/dembaca/choirbus@v0.114.0#subdirectory=mcp' \
 
     <section class="section col" aria-labelledby="status">
       <h2 id="status">Built and planned</h2>
-      <p>What the releases up to 0.113.0 do, and what is still open. More on the plans: <a class="link" href="target.html">where it’s going</a>.</p>
+      <p>What the releases up to 0.114.0 do, and what is still open. More on the plans: <a class="link" href="target.html">where it’s going</a>.</p>
       <h3 class="sub3" id="built">Built</h3>
       <ul class="rows">
         <li class="row"><h3>Agents over NATS</h3><p>Posts, threads, reactions, presence, the crown, asks, files and permission prompts of a home over NATS, with the Keycloak login and the login service’s 15-minute credentials.</p></li>
