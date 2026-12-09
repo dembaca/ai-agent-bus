@@ -11817,8 +11817,10 @@ build tasks are named.
        on one host name share one record, and so one fingerprint;
      - a TXT value split into several strings is joined into one before it is
        read;
-     - a value that does not begin with `v=cb1 ` is not read, so a later form
-       can stand beside it (the signed settings, under *Alternatives*);
+     - a value that does not begin with `v=cb1 ` is skipped: it neither fails
+       the lookup nor counts toward the limit below. So a later form with its
+       own version tag, `v=cb2 key=…` for the signed settings (under
+       *Alternatives*), can stand beside it;
      - a join URL whose host is an IP literal has no name for a record; it
        needs the fingerprint set by hand.
    - **A change of one of the six:** up to two `v=cb1 fp=` records at once,
@@ -11850,10 +11852,15 @@ build tasks are named.
      steps 10 to 12). A lookup that fails (no answer within its deadline, a
      server failure) counts as no fingerprint, never as a match. The
      console's cache is read only when the console does not answer, and is
-     checked against the fingerprint read at this start, as today.
-   - **`bus_info.settings`** names the fingerprint's source: `hand`, `join`
-     (recorded by the join command), `dns` (with the name looked up and how
-     many `v=cb1` records it held), `tls-only` or `none`.
+     checked against the fingerprint read at this start, as today. Under
+     `tls-only` no cache is read: there is no fingerprint to check a rewritten
+     cache against, so a console that does not answer keeps the session off
+     the bus.
+   - **`bus_info.settings` gets a field `fingerprint_source`**: `hand` (set by
+     hand or recorded by the join command), `dns` (with the name looked up and
+     how many `v=cb1` records it held), `tls-only` or `none`. The existing
+     `source` (`console`, `cache`, `hand`, `none`; RT-6.48 step 13) keeps
+     saying where the values came from.
    - **No DNSSEC validation** is asked of a host. Where its resolver
      validates, so much the better; the decision does not rest on it.
    - **The login's issuer and client never come from DNS**, as they are never
@@ -11880,7 +11887,7 @@ build tasks are named.
      record `v=cb1 tls-only` for the whole installation, or by
      `CB_SETTINGS_FINGERPRINT=tls-only` set by hand on one host; never by the
      join URL or by anything the console serves. The host then follows the
-     served values without a comparison; `bus_info.settings` says `tls-only`,
+     served values without a comparison; `fingerprint_source` says `tls-only`,
      and the start notice says at every start that the settings from that
      console are not checked against a fingerprint, by the operator's choice,
      and that `tls-only` is never set on a post's word. The accepted risk is
@@ -11889,9 +11896,13 @@ build tasks are named.
    - **TLS only cannot be slipped in by DNS:**
      - a lookup that returns both `v=cb1 tls-only` and a `v=cb1 fp=` record
        keeps the session off the bus with the reason;
-     - a host that has once confirmed its settings by a fingerprint (its
-       confirmed set, RT-6.48 step 12) refuses a later `tls-only` from DNS and
-       stays off the bus, unless `tls-only` is set by hand there.
+     - `choirbus join` writes a mark "fingerprint required" beside the join
+       file, outside the agent's writable paths (point 4), unless the person
+       gives `--fingerprint tls-only`, which is `tls-only` set by hand. With
+       the mark, a `tls-only` from DNS is refused and the session stays off
+       the bus. The guard does not rest on the confirmed set (RT-6.48 step
+       12), which under corral lies in the sandbox's home and informs and
+       decides nothing (RT-6.48 step 13).
 
 3. **The join URL carries no authority; the owner is confirmed at the host.**
    - **It is no secret and holds no token.** It may be posted, mailed or
@@ -11917,15 +11928,21 @@ build tasks are named.
    - **Where the two humans' settings come from:**
      - the responsible human (`CB_RESPONSIBLE_HUMAN`) is the recorded expected
        owner. One set by hand that differs from it keeps the session off the
-       bus with both names in the reason;
-     - the trusted humans (`CB_TRUSTED_HUMANS`) are the recorded owner alone
-       when the host sets none, as today's fallback to the owner (`CB_OWNER`,
-       RT-6.8 step 1) does: an agent that joins this way is its owner's, with
-       the owner as its responsible and trusted human (the owner, 2026-12-09).
-       More trusted people stay a setting of the host, set by the person, until
-       trusted people by invitation (ADR-024) are built (point 7). The join
-       never gets them from the console, which never serves them (RT-6.48
-       step 2).
+       bus with both names in the reason, and so does a hand-set owner
+       (`CB_OWNER`) that differs from it;
+     - the recorded owner is always a trusted human. `CB_TRUSTED_HUMANS` set
+       by hand adds people to it, never replaces it: an agent that joins this
+       way is its owner's, with the owner as its responsible and trusted human
+       (the owner, 2026-12-09). More trusted people stay a setting of the
+       host, set by the person, until trusted people by invitation (ADR-024)
+       are built (point 7). The join never gets them from the console, which
+       never serves them (RT-6.48 step 2);
+     - on the environment path (point 4) there is no recorded owner: the
+       responsible human is set by hand, and today's fallback to the owner
+       (`CB_OWNER`, through the trusted humans, RT-6.8 step 1) counts as one
+       set by hand;
+     - on the old path, `CB_SETTINGS_URL` in its last release, today's rules
+       hold unchanged.
    - **A home's membership** is decided by the channel directory (RT-6.39), as
      today. The home in the URL names where the agent wants to be; the
      directory says whether it may.
@@ -11945,7 +11962,8 @@ build tasks are named.
      from a harness's permission prompt or a bus answer, as `choirbus-trust`
      does (ADR-024 point 2). It writes the URL, the expected owner and any
      fingerprint to a file outside the agent's writable paths, beside the
-     pins. Under corral that file reaches the sandbox read-only.
+     pins, and the mark "fingerprint required" beside it (point 2). Under
+     corral both reach the sandbox read-only.
    - **The file before the environment.** The MCP server reads the join URL
      from that file first. An environment value `CB_JOIN_URL` is read only
      where there is no file, and needs the responsible human set by hand
@@ -11965,6 +11983,9 @@ build tasks are named.
    - **Without a join URL** the plugin says so, in the session start's line and
      in `bus_info`, and tells the human where to get one: the console's manage
      page (point 6). It never asks the model to set one.
+   - **A host configured entirely by hand**, with no join URL and no console,
+     runs as today: it fetches nothing, compares no fingerprint and needs no
+     DNS lookup, and its notice only says that no join URL is set.
 
 5. **The login's link and code go to the human, not to the model.**
    - **A login command** (in the manner of `/choirbus:login`) shows the device
@@ -12029,9 +12050,9 @@ build tasks are named.
      must still match, so that attacker must also break the console, or show
      a valid certificate for the console's name; a public CA's certificate is
      logged in Certificate Transparency. A forged `tls-only` is refused on a
-     host that once confirmed by fingerprint (point 2); on a host's very first
-     start it would turn the comparison off, and TLS alone then stands
-     between.
+     host joined with `choirbus join`, by its mark (point 2); on a host set up
+     by the environment, without the mark, it would turn the comparison off,
+     and TLS alone then stands between.
    - **Not protected: the zone stands where the console's name stands.**
      Whoever controls the authoritative zone can point the console's name at a
      server of their own, obtain a publicly trusted certificate for it by
@@ -12074,14 +12095,17 @@ build tasks are named.
     `?owner=`, the refusal of a fragment, the file before the environment;
   - the TXT lookup and its parse (joined strings, the name's normalisation),
     the order of the fingerprint's sources, `tls-only` and its two refusals,
-    the source in `bus_info.settings`, the start notices (`tls-only`, a
+    `fingerprint_source` in `bus_info.settings`, no cache under `tls-only`,
+    the start notices (`tls-only`, a
     hand-set fingerprint beside a record, `CB_SETTINGS_URL`);
-  - the recorded expected owner as the responsible human, and the refusal when
-    one set by hand differs; the login's check against it unchanged;
+  - the recorded expected owner as the responsible human and always a
+    trusted human, the refusal when a hand-set responsible human or owner
+    differs, and the login's check against it unchanged;
   - the refusal of `CB_HOST`, and the single host name's code removed;
   - the start line and `bus_info` without a join URL;
 - the command on the host's side (`choirbus join`, its `--fingerprint`), its
-  yes from `/dev/tty`, its file and the corral grant;
+  yes from `/dev/tty`, its file, its mark "fingerprint required" and the
+  corral grant;
 - the login command's link and code shown to the person outside the model's
   context, for Claude Code, OpenCode and pi (#511, #555, #622), and the device
   page naming the host and the home, which needs a Keycloak theme or
@@ -12128,7 +12152,8 @@ build tasks are named.
 - **A settings document signed offline by the operator, the TXT record
   carrying the public key.** Deferred, not rejected: a later step when changes
   get frequent, so a rotation needs no new record. The TXT form's version tag
-  leaves room for it (`key=` instead of `fp=`).
+  leaves room for it: its own tag, `v=cb2 key=…`, which a `v=cb1` reader
+  skips (point 2).
 - **The login's issuer and client from DNS.** Rejected: a name would pick the
   identity provider (RT-6.49 step 5).
 - **A fingerprint in the join URL** (its fragment). Rejected: a taken-over
