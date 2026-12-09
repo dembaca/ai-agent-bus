@@ -30,6 +30,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
 	"github.com/dembaca/choirbus/services/auth/internal/mattermost"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/realm"
 	"github.com/dembaca/choirbus/services/auth/internal/theft"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
@@ -91,6 +92,10 @@ type Settings struct {
 	HomesRetiredTerm time.Duration
 	HomesPlanB       []int
 	HomesBridges     []string
+	// The realm's read right (ADR-023 point 5): CB_AUTH_REALM_CLIENT_ID and
+	// CB_AUTH_REALM_SECRET_FILE, both or neither; neither: no orphan check.
+	RealmClientID   string
+	RealmSecretFile string
 }
 
 // LoadSettings reads the callout's settings by their CB_AUTH_ names; an old
@@ -184,7 +189,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.DirectoryAdminGroup = get("CB_AUTH_DIRECTORY_ADMIN_GROUP")
 	s.StatsChannel = statsChannel(env)
 	// The admin API's settings, and the callout's limit per source (#652).
-	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s)); err != nil {
+	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
 		return Settings{}, true, err
 	}
 	if s.DirectoryBucket != "" && !bucketRE.MatchString(s.DirectoryBucket) {
@@ -279,6 +284,49 @@ func withPerson(c *admin.Config, pv *token.Verifier, client string) {
 	if pv != nil {
 		c.Person, c.PersonClient = pv, client
 	}
+}
+
+// realmSettings reads the realm's read right: both names or neither.
+func realmSettings(get func(string) string, s *Settings) error {
+	s.RealmClientID, s.RealmSecretFile = get("CB_AUTH_REALM_CLIENT_ID"), get("CB_AUTH_REALM_SECRET_FILE")
+	if (s.RealmClientID == "") != (s.RealmSecretFile == "") {
+		return fmt.Errorf("%w: CB_AUTH_REALM_CLIENT_ID and CB_AUTH_REALM_SECRET_FILE: set both or neither", ErrConfig)
+	}
+	return nil
+}
+
+// withRealm sets the orphan check when a client is configured; c is a
+// *realm.Client only if it exists (no typed nil in the interface).
+func withRealm(c *admin.Config, rc *realm.Client) {
+	if rc != nil {
+		c.Realm = rc
+	}
+}
+
+// newAdmin builds the admin handler, with the orphan check when configured.
+func newAdmin(acfg admin.Config, s Settings, v admin.Verifier, dir *directory.Store, mm admin.Source) (http.Handler, error) {
+	rc, err := newRealm(s)
+	if err != nil {
+		return nil, err
+	}
+	withRealm(&acfg, rc)
+	return admin.New(acfg, v, dir, mm)
+}
+
+// newRealm builds the realm client when the read right is configured.
+func newRealm(s Settings) (*realm.Client, error) {
+	if s.RealmClientID == "" {
+		return nil, nil
+	}
+	sec, err := secret(s.RealmSecretFile, "CB_AUTH_REALM_SECRET_FILE")
+	if err != nil {
+		return nil, err
+	}
+	rc, err := realm.New(realm.Config{Issuer: s.Token.Issuer, ClientID: s.RealmClientID, Secret: sec})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
+	}
+	return rc, nil
 }
 
 // homesSettings reads the settings of a person's own homes (ADR-023); a bad
@@ -607,12 +655,13 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		}
 		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, NameBinding: binding, Log: log,
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
-			HomesPlanB: s.HomesPlanB, HomesBridges: s.HomesBridges}
+			HomesPlanB: s.HomesPlanB, HomesBridges: s.HomesBridges,
+			Rooms: mgr} // mgr is never nil here, so no typed nil in the interface
 		withPerson(&acfg, pv, s.Callout.Console.ClientID)
 		if s.StatsChannel != "" { // the STATS import (RT-6.45)
 			acfg.Stats = &admin.StatsImport{Channel: s.StatsChannel, Source: mm, Store: stats}
 		}
-		h, err := admin.New(acfg, v, dir, mm)
+		h, err := newAdmin(acfg, s, v, dir, mm)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrConfig, err)
 		}

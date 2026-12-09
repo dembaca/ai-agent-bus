@@ -205,6 +205,9 @@ func checkKey(s string) error {
 	return nil
 }
 
+// ValidKey reports whether s is a safe key token for a `sub`.
+func ValidKey(s string) bool { return keyRE.MatchString(s) }
+
 // ValidChannel reports whether s is a channel name the directory accepts.
 func ValidChannel(s string) bool { return channelRE.MatchString(s) }
 
@@ -442,7 +445,9 @@ func (s *Store) Memberships(ctx context.Context, sub string, channels []string) 
 		if err != nil {
 			return nil, err
 		}
-		out[name] = ok && (c.Public || slices.Contains(c.Members, sub))
+		// A halted or retired home grants nothing to anyone, public or not, from
+		// the next credential (ADR-023 point 5, RT-6.50 step 8).
+		out[name] = ok && c.Halt == nil && c.Retired == nil && (c.Public || slices.Contains(c.Members, sub))
 	}
 	return out, nil
 }

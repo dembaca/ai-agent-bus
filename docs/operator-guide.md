@@ -485,7 +485,26 @@ administrators' group to let them keep members. Point it at the admin listener w
    | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
 
    With `CB_AUTH_CONSOLE_CLIENT_ID` set the admin API takes the console's token on a
-   person's routes and never on an administrator's. An administrator no longer sets a
+   person's routes and never on an administrator's. An administrator halts, lifts and
+   retires any home on the command line (`authd dir halt <home> --why <text>`,
+   `lift <home>`, `retire <home> --yes`); the console offers none of these acts.
+
+   **The orphan check** finds homes whose owner Keycloak no longer knows
+   (`authd dir orphaned`) and lets an administrator offer one to a new owner. It needs
+   a Keycloak client of its own that may read the realm's users and nothing else:
+
+   1. In the realm, make a confidential client (client authentication on, only
+      *Service accounts roles* as its flow), for example `choirbus-realm-read`.
+   2. On its *Service accounts roles* tab, assign the client role `view-users` of
+      `realm-management`, and no other role.
+   3. Put its secret into a file only the login service reads, and set
+      `CB_AUTH_REALM_CLIENT_ID=choirbus-realm-read` and
+      `CB_AUTH_REALM_SECRET_FILE=<file>`. Set both or neither.
+
+   Without them the check answers 501, and only a home with no owner at all can be
+   offered. A user that is disabled, or a lookup that fails, never counts as gone. In a
+   realm with user federation (LDAP), some Keycloak versions answer "no such user" for a
+   federated user while its provider is down: check the provider before an orphan offer. An administrator no longer sets a
    home's owner: `authd dir owner` is gone. A home without an owner (the import leaves
    some), and a new one made for a person, is offered instead, and becomes theirs when
    they accept it:

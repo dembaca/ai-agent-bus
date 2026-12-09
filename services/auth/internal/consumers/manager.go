@@ -1171,38 +1171,74 @@ func (m *Manager) sweptStreams() []string {
 	return out
 }
 
+// SweepChannel removes at once every consumer of a channel that was halted or
+// retired (ADR-023 point 5, RT-6.50 step 8): an agent's `_ch_` and `_hu_`
+// consumers by name, and any consumer, an agent's goals or a console person's,
+// whose filters name the channel as a whole subject token. A person's consumer
+// that names several channels goes too: it is made again without the closed
+// channel at their next credential. A failure on one consumer does not stop
+// the others; the errors come back joined.
+func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
+	if !channelRE.MatchString(channel) {
+		return fmt.Errorf("consumers: channel %q is not valid", channel)
+	}
+	// Exactly the filters EnsureAgent and the person consumers build, so a
+	// match is a whole token: "dev" never matches "devops".
+	named := map[string]bool{
+		m.cfg.Bus + ".ch." + channel + ".*":     true,
+		m.cfg.Bus + ".hu." + channel + ".*":     true,
+		m.cfg.Bus + ".ans." + channel + ".*":    true,
+		m.cfg.Goals + "." + channel + ".v1":     true,
+		m.cfg.AskCards + "." + channel + ".*.*": true,
+	}
+	// By filter only, never by name: a channel name may hold `_`, so the
+	// consumer of home `a_ch_dev` also ends in `_ch_dev` (review
+	// n1:ai-agent-bus-dev:12607). Every `_ch_` and `_hu_` consumer carries its
+	// channel's exact filter, which `named` holds.
+	return m.sweepInfo(ctx, m.sweptStreams(), func(ci *nats.ConsumerInfo) string {
+		for _, f := range append([]string{ci.Config.FilterSubject}, ci.Config.FilterSubjects...) {
+			if named[f] {
+				return "filter"
+			}
+		}
+		return ""
+	}, "home halted or retired")
+}
+
 // sweep deletes the consumers this service made whose metadata choose names
 // (an agent's carry the agent and owner, a console login's the person).
 func (m *Manager) sweep(ctx context.Context, streams []string, choose func(md map[string]string) string, reason string) error {
-	var firstErr error
+	return m.sweepInfo(ctx, streams, func(ci *nats.ConsumerInfo) string { return choose(ci.Config.Metadata) }, reason)
+}
+
+// sweepInfo is sweep over the whole consumer; it goes on after a failed one
+// and returns every error, joined.
+func (m *Manager) sweepInfo(ctx context.Context, streams []string, choose func(ci *nats.ConsumerInfo) string, reason string) error {
+	var errs []error
 	for _, st := range streams {
 		cis, err := m.list(ctx, st)
 		if isAPI(err, errStreamNotFound) { // a stream not made (yet) holds no consumer
 			continue
 		}
 		if err != nil { // the other streams are still swept
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs = append(errs, err)
 			continue
 		}
 		for _, ci := range cis {
 			md := ci.Config.Metadata
-			by := choose(md)
+			by := choose(ci)
 			if by == "" {
 				continue
 			}
 			if err := m.delete(ctx, st, ci.Name); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
+				errs = append(errs, err)
 				continue
 			}
 			m.log.Info("consumers", "event", "removed", "agent", md[metaAgent], "person", md[metaPerson],
 				"owner", md[metaOwner], "consumer", ci.Name, "reason", reason, "by", by)
 		}
 	}
-	return firstErr
+	return errors.Join(errs...)
 }
 
 // WatchBrake looks at the brake every BrakeInterval until ctx ends and

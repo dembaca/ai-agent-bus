@@ -87,8 +87,11 @@ var renamed = map[string][]string{
 	"CB_AUTH_HOMES_RETIRED_TERM": nil,
 	"CB_AUTH_HOMES_PLANB":        nil,
 	"CB_AUTH_HOMES_BRIDGES":      nil,
-	"CB_AUTHD_DIR_API":           {"AUTHD_DIR_API"},
-	"CB_AUTHD_DIR_CA_FILE":       {"AUTHD_DIR_CA_FILE"},
+	// New with the orphan check (ADR-023 point 5): no old spelling.
+	"CB_AUTH_REALM_CLIENT_ID":   nil,
+	"CB_AUTH_REALM_SECRET_FILE": nil,
+	"CB_AUTHD_DIR_API":          {"AUTHD_DIR_API"},
+	"CB_AUTHD_DIR_CA_FILE":      {"AUTHD_DIR_CA_FILE"},
 	// The stats channel the STATS import reads (RT-6.45): the MCP server's
 	// setting, read here by the same rule.
 	"CB_MM_STATS_CHANNEL": {"MM_STATS_CHANNEL"},
