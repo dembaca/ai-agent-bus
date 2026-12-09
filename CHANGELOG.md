@@ -38,7 +38,10 @@ and `Needs: new bridge rights in the nats config, and the login service at 0.114
   halted nor retired and whose Mattermost channel id the directory holds. A home that joins
   starts its reader, inbound path and signal; one that leaves stops them; a reader that fails
   waits a minute and starts again, and the other homes go on (before, the bridge exited).
-  `CB_BRIDGE_HOMES` is optional: while set, it pins the homes as before. The bridge user's
+  No home is carried until the records were read once, in either mode, so a start's
+  catch-up carries no halted home; a record is only ever replaced, never dropped, so a login
+  service down past PRESENCE's 24 hours ends no home. `CB_BRIDGE_HOMES` is optional: while set,
+  it pins the homes as before, and needs `bridge_homes` too, for the halts. The bridge user's
   per-home rights are wildcards until the callout issues them per home (0.115.0, the owner's
   decision of 2026-12-09): `bus.hu.*.*`, `presence.bridge.*.v1`, `goals.*.v1`,
   `$JS.ACK.BUS.*.>`, `$JS.API.CONSUMER.INFO.BUS.*`; new beside them the create of
