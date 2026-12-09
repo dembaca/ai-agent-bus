@@ -765,6 +765,13 @@ func TestHomeConsoleTokenTakesTheAgentsChatCheck(t *testing.T) {
 		}
 		e.chat.Users["carol"] = was
 	}
+	// a chat that cannot say how the account logs in: 503, as on the agents' path
+	u := e.chat.Users["carol"]
+	was := u
+	u.AuthKnown = false
+	e.chat.Users["carol"] = u
+	e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 503)
+	e.chat.Users["carol"] = was
 	if _, _, ok, _ := e.store.Channel(ctx(t), "mine"); ok {
 		t.Fatal("a home was made by a refused person")
 	}
