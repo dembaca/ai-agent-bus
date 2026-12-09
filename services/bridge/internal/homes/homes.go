@@ -171,6 +171,12 @@ func Fixed(homes ...string) *Set {
 	return s
 }
 
+// Wants says the home is the bridge's to look after at all: every home of the
+// directory, or in pinned mode only a pinned one.
+func (s *Set) Wants(name string) bool {
+	return s != nil && (s.pinned == nil || slices.Contains(s.pinned, name))
+}
+
 // IsPinned says CB_BRIDGE_HOMES decides.
 func (s *Set) IsPinned() bool { return s != nil && s.pinned != nil }
 
@@ -337,6 +343,29 @@ func (s *Set) verifyID(ctx context.Context, name string, rec Record) (string, er
 	s.verified[name] = id
 	s.mu.Unlock()
 	return id, nil
+}
+
+// KnownChannel is the home's Mattermost channel id whether it is carried or
+// not (a halted or retired home's, for its line and its archiving): the
+// directory's, or in pinned mode the one found by name; "" when none is known.
+func (s *Set) KnownChannel(ctx context.Context, name string) string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	rec, found := s.recs[name], s.found[name]
+	s.mu.RUnlock()
+	switch {
+	case rec.ChatID() != "":
+		return rec.ChatID()
+	case found != "" || s.lookup == nil:
+		return found
+	}
+	id, err := s.lookup(ctx, name)
+	if err != nil {
+		return ""
+	}
+	return id
 }
 
 // Watch is signalled after every change of the records (capacity one: a

@@ -32,6 +32,14 @@ and `Needs: new bridge rights in the nats config, and the login service at 0.114
 
 ### Added
 
+- **A new home appears in Mattermost; a halted or retired one stops there** (#318, ADR-023
+  points 4 and 6, RT-6.50 step 8). With the admin token the bridge makes a new home's private
+  channel of the binding's name, joins its bot, adds the home's people who have a chat
+  account and reports the id to the login service, which writes `chat_ids`. It never takes
+  over a channel it did not make: the home waits with one warning. A halt gets one line in
+  the channel naming who halted it and why, a lift another; a retirement a line, and the
+  channel is archived. Each ends the home's mandate, as a dropped binding does. What the
+  bridge did per home is noted in `BUS_BRIDGE` (`h.<home>`), so a restart repeats nothing.
 - **The bridge carries the homes of the channel directory, with no restart** (#318, ADR-023 point
   4). It reads the login service's record of each home (`presence.home.<home>.v1`) through its
   own consumer `bridge_homes`, and carries every home bound to `mattermost` that is neither

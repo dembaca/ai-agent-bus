@@ -498,3 +498,9 @@ func (l *limiter) allow(ip string) bool {
 	l.hits[ip] = append(kept, now)
 	return true
 }
+
+// EndMandate ends a channel's mandate (ADR-023 point 6): its home was
+// halted, retired or unbound (#318).
+func (s *Server) EndMandate(channelID string) error {
+	return s.svc.Mandates.Delete(channelID)
+}

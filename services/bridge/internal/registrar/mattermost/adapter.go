@@ -754,3 +754,67 @@ func (m *Adapter) do(ctx context.Context, method, path string, body any, token s
 	}
 	return json.Unmarshal(data, out)
 }
+
+// HomeChannel is the team's channel of that name (public or private, an
+// archived one too: its name stays taken); found false when there is none.
+func (m *Adapter) HomeChannel(ctx context.Context, name string) (id string, found bool, err error) {
+	t, err := m.team(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	var ch channel
+	err = m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/channels/name/"+url.PathEscape(name)+
+		"?include_deleted=true", nil, m.Cfg.Token, &ch)
+	if isNotFound(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return ch.ID, true, nil
+}
+
+// CreatePrivateChannel makes a private channel in the team for a new home
+// (#318, ADR-023 point 4) and answers its id.
+func (m *Adapter) CreatePrivateChannel(ctx context.Context, name, display string) (string, error) {
+	t, err := m.team(ctx)
+	if err != nil {
+		return "", err
+	}
+	var ch channel
+	if err := m.do(ctx, http.MethodPost, "/api/v4/channels", map[string]string{
+		"team_id": t.ID, "name": name, "display_name": display, "type": "P",
+	}, m.Cfg.Token, &ch); err != nil {
+		return "", fmt.Errorf("create channel %q: %w", name, err)
+	}
+	return ch.ID, nil
+}
+
+// AddMember adds a user to the team and then to the channel; already a
+// member is no error.
+func (m *Adapter) AddMember(ctx context.Context, channelID, userID string) error {
+	t, err := m.team(ctx)
+	if err != nil {
+		return err
+	}
+	if err := m.do(ctx, http.MethodPost, "/api/v4/teams/"+t.ID+"/members", map[string]string{
+		"team_id": t.ID, "user_id": userID,
+	}, m.Cfg.Token, nil); err != nil && teamFull(err) {
+		return m.fullError(ctx)
+	}
+	if err := m.do(ctx, http.MethodPost, "/api/v4/channels/"+url.PathEscape(channelID)+"/members",
+		map[string]string{"user_id": userID}, m.Cfg.Token, nil); err != nil {
+		return fmt.Errorf("add %s to the channel: %w", userID, err)
+	}
+	return nil
+}
+
+// ArchiveChannel archives a retired home's channel (ADR-023 point 4): its
+// posts stay readable, nothing new is posted.
+func (m *Adapter) ArchiveChannel(ctx context.Context, channelID string) error {
+	err := m.do(ctx, http.MethodDelete, "/api/v4/channels/"+url.PathEscape(channelID), nil, m.Cfg.Token, nil)
+	if isNotFound(err) {
+		return nil
+	}
+	return err
+}
