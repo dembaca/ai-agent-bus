@@ -26,7 +26,8 @@ const consoleClient = "bus-console"
 
 type homesEnv struct {
 	*env
-	now *time.Time
+	now  *time.Time
+	chat *testrealm.Chat
 }
 
 // fakeRealm is Persons: gone says who the realm no longer knows.
@@ -59,7 +60,7 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	e := &homesEnv{now: &now}
+	e := &homesEnv{now: &now, chat: chat}
 	cfg.AdminGroup, cfg.Burst = testrealm.Group, 1000
 	cfg.Person, cfg.PersonClient = pv, consoleClient
 	cfg.Now = func() time.Time { return *e.now }
@@ -698,6 +699,9 @@ func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
 	}
 	// a chat account the directory has never seen log in
 	check("the directory does not know you yet")
+	// the other routes that take a console token hold the same rule
+	routes = append(routes, [3]string{"GET", "/v1/directory/channels/mine", ""},
+		[3]string{"PATCH", "/v1/directory/channels/mine/members", `{"add_names":["bob"]}`})
 	// known, but no account record binds the chat name to it
 	if _, err := e.store.Login(ctx(t), "sub-mal", "mal", ""); err != nil {
 		t.Fatal(err)
@@ -737,4 +741,70 @@ func TestHomeListNamesThePeople(t *testing.T) {
 	if out := e.send(t, "GET", "/v1/homes", e.console("dave", false), "", 200); strings.Contains(out, "carol") {
 		t.Fatalf("dave sees carol's home's people: %s", out)
 	}
+}
+
+// The agents' live check of the chat account holds on the console's path
+// too (the build's review): a person whose chat account was deactivated,
+// made a guest, or bound to another identity is out, though the directory
+// still holds their name; a chat that cannot be asked is a 503.
+func TestHomeConsoleTokenTakesTheAgentsChatCheck(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
+	for what, change := range map[string]func(u *token.User){
+		"chat account is not an active human":     func(u *token.User) { u.Deactivated = true },
+		"chat account is a guest":                 func(u *token.User) { u.Guest = true },
+		"chat account belongs to another subject": func(u *token.User) { u.AuthData = "sub-someone-else" },
+	} {
+		u := e.chat.Users["carol"]
+		was := u
+		change(&u)
+		e.chat.Users["carol"] = u
+		out := e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 403)
+		if !strings.Contains(out, "not under the bus's login rule: your chat account: "+what) {
+			t.Fatalf("%s: %s", what, out)
+		}
+		e.chat.Users["carol"] = was
+	}
+	if _, _, ok, _ := e.store.Channel(ctx(t), "mine"); ok {
+		t.Fatal("a home was made by a refused person")
+	}
+	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
+}
+
+// Before the directory import a console token is told so, not that its name
+// is unbound.
+func TestHomeConsoleTokenBeforeTheImport(t *testing.T) {
+	e := setupHomes(t, Config{})
+	store := newStore(t)
+	for _, n := range []string{"carol"} {
+		if _, err := store.Login(ctx(t), "sub-"+n, n, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.store = store
+	h, err := New(Config{AdminGroup: testrealm.Group, Person: e.personVerifier(t), PersonClient: consoleClient,
+		HomesPerPerson: 2, HomesRetiredTerm: time.Hour}, e.realm.Verifier(e.chat), store, &fakeMM{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	e.srv = srv
+	out := e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 403)
+	if !strings.Contains(out, "the directory is not imported yet") {
+		t.Fatal(out)
+	}
+}
+
+func (e *homesEnv) personVerifier(t *testing.T) PersonVerifier {
+	t.Helper()
+	pc := e.realm.Config()
+	pc.ClientID, pc.OtherClients = consoleClient, []string{testrealm.Client}
+	c, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	pv, err := token.New(c, pc, e.chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pv
 }

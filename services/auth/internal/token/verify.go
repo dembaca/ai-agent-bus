@@ -103,6 +103,12 @@ type Identity struct {
 	// the answer right only within callout.AnswerLoginWindow of it (RT-6.43
 	// step 2, #628), and a zero one never does.
 	AuthTime time.Time
+	// ChatErr is, from VerifyRealm only, what the agents' check of the chat
+	// account (Verify's checkChat: an active human of exactly that name, not a
+	// guest, its OpenID or LDAP id the token's, the name binding) says of
+	// this token: nil when it passes. VerifyRealm refuses nothing by it; the
+	// admin API's person routes do (RT-6.50 step 1, the bus's own login rule).
+	ChatErr error
 }
 
 // Verifier checks tokens. It is safe for concurrent use.
@@ -225,11 +231,8 @@ func (v *Verifier) checkChat(ctx context.Context, owner, sub, ldapID string) (ch
 	if err != nil {
 		return chatProof{}, err
 	}
-	if err := v.cfg.Binding.Check(ctx, sub, u); err != nil {
-		if errors.Is(err, ErrBinding) {
-			return chatProof{}, ErrBinding
-		}
-		return chatProof{}, ErrDirectory
+	if err := v.bindingErr(ctx, sub, u); err != nil {
+		return chatProof{}, err
 	}
 	return p, nil
 }
