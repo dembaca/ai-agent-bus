@@ -676,3 +676,65 @@ func TestHaltAndRetireSweepTheHomesConsumers(t *testing.T) {
 	swept("the administrator's retirement", "adminretire")
 	notSwept("anything else")
 }
+
+// RT-6.50 step 1: a console token's person must be under the bus's own login
+// rule (ask n1:ai-agent-bus-dev:12489): known to the directory, the chat name
+// held by that `sub`. The console admits any token of its client; these
+// routes are where the rule holds.
+func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
+	e := setupHomes(t, Config{})
+	routes := [][3]string{
+		{"GET", "/v1/homes", ""}, {"POST", "/v1/homes", `{"name":"mals"}`},
+		{"GET", "/v1/directory/channels", ""}, {"POST", "/v1/homes/x/accept", ""},
+	}
+	check := func(why string) {
+		t.Helper()
+		for _, r := range routes {
+			out := e.send(t, r[0], r[1], e.console("mal", false), r[2], 403)
+			if !strings.Contains(out, "not under the bus's login rule: "+why) {
+				t.Fatalf("%v: %s", r, out)
+			}
+		}
+	}
+	// a chat account the directory has never seen log in
+	check("the directory does not know you yet")
+	// known, but no account record binds the chat name to it
+	if _, err := e.store.Login(ctx(t), "sub-mal", "mal", ""); err != nil {
+		t.Fatal(err)
+	}
+	check("your chat account is not bound to this login")
+	// a password account's claim no administrator confirmed
+	if err := e.store.AddPending(ctx(t), "mal", "somewhere"); err != nil {
+		t.Fatal(err)
+	}
+	check("your chat account's claim waits for an administrator's confirmation")
+	if _, _, ok, _ := e.store.Channel(ctx(t), "mals"); ok {
+		t.Fatal("a home was made outside the rule")
+	}
+	// the bus client's token keeps its own rule (the chat check at Verify)
+	e.send(t, "GET", "/v1/homes", e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"} }), "", 200)
+	// inside the rule, the console's token passes
+	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
+}
+
+// GET /v1/homes names the people of the homes it lists, so the console shows
+// the owner beside a home's name (ADR-023 point 2), never a `sub`.
+func TestHomeListNamesThePeople(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.console("carol", false), "mine")
+	e.send(t, "POST", "/v1/homes/mine/handover", e.console("carol", false), `{"to":"bob"}`, 200)
+	var got struct {
+		Offered []directory.Channel `json:"offered"`
+		Names   map[string]string   `json:"names"`
+	}
+	out := e.send(t, "GET", "/v1/homes", e.console("bob", false), "", 200)
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Offered) != 1 || got.Names["sub-carol"] != "carol" || got.Names["sub-bob"] != "bob" {
+		t.Fatalf("%s", out)
+	}
+	if out := e.send(t, "GET", "/v1/homes", e.console("dave", false), "", 200); strings.Contains(out, "carol") {
+		t.Fatalf("dave sees carol's home's people: %s", out)
+	}
+}
