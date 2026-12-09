@@ -268,7 +268,9 @@ setting stops it at the start with a message naming the variable.
    (not a bot: Mattermost lets no bot create bots) with the `system_admin` role, used
    by nobody interactively, with MFA, its personal access token a file for
    `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, beside it the prefix of the bots it makes,
-   `CB_BRIDGE_MM_BOT_PREFIX` (required with it; the development stack uses `agent-`).
+   `CB_BRIDGE_MM_BOT_PREFIX` (required with it; `cb-` is the suggested one, chat-neutral and
+   apart from the old registrar's default `agent-`, and the development stack uses it; a
+   running deployment keeps its prefix, since a new one makes new bots for every agent).
    The bridge's slash commands need it too (chapter 6). With it, every agent posts as a
    bot of its own
    instead of the bridge's bot, and people's posts in a home that checks the account
