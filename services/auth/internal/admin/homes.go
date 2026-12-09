@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
@@ -49,6 +50,14 @@ func (h *handler) homeRoutes(mux *http.ServeMux) {
 // writeHome runs step over the record of name and writes the result,
 // trying again on a lost race up to writeRetries times, then 409.
 func (h *handler) writeHome(w http.ResponseWriter, r *http.Request, id token.Identity, name, event string, change any, step homeStep) {
+	h.writeHomeSweeping(w, r, id, name, event, change, step, false)
+}
+
+// writeHomeSweeping is writeHome that, when sweep is set and the write
+// went through, has the home's consumers removed at once (ADR-023 point 5,
+// RT-6.50 step 8): a halt or a retirement must not wait for the consumers'
+// inactive threshold. Never set for a lifted halt.
+func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id token.Identity, name, event string, change any, step homeStep, sweep bool) {
 	ctx := r.Context()
 	for range writeRetries {
 		c, rev, found, err := h.store.Channel(ctx, name)
@@ -75,6 +84,9 @@ func (h *handler) writeHome(w http.ResponseWriter, r *http.Request, id token.Ide
 			return
 		}
 		h.logWrite(id, event, name, change)
+		if sweep {
+			h.sweepHome(r, name)
+		}
 		w.Header().Set("ETag", etag(n))
 		code := http.StatusOK
 		if !found {
@@ -84,6 +96,24 @@ func (h *handler) writeHome(w http.ResponseWriter, r *http.Request, id token.Ide
 		return
 	}
 	fail(w, http.StatusConflict, "changed meanwhile; read again")
+}
+
+// sweepHome removes the home's consumers in the background: the record is
+// written, so the request neither fails nor waits for it, and the sweep
+// outlives the request's context. A failure is logged; the consumers then
+// end by their inactive threshold and are not made again, since the
+// credential grants nothing in the home.
+func (h *handler) sweepHome(r *http.Request, name string) {
+	if h.cfg.Rooms == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	go func() {
+		defer cancel()
+		if err := h.cfg.Rooms.SweepChannel(ctx, name); err != nil {
+			h.cfg.Log.Warn("home's consumers not swept", "channel", name, "reason", err.Error())
+		}
+	}()
 }
 
 func (h *handler) denied(w http.ResponseWriter, r *http.Request, id token.Identity, d *deny) {
@@ -330,13 +360,13 @@ func (h *handler) haltHome(w http.ResponseWriter, r *http.Request, id token.Iden
 	if !ok {
 		return
 	}
-	h.writeHome(w, r, id, r.PathValue("name"), "home halted", map[string]any{"why": why}, h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
+	h.writeHomeSweeping(w, r, id, r.PathValue("name"), "home halted", map[string]any{"why": why}, h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
 		if c.Halt != nil {
 			return &deny{http.StatusConflict, "already halted"}, nil
 		}
 		c.Halt = &directory.Halt{By: id.Subject, At: h.cfg.Now(), Why: why}
 		return nil, nil
-	}))
+	}), true)
 }
 
 func (h *handler) liftHalt(w http.ResponseWriter, r *http.Request, id token.Identity) {
@@ -353,11 +383,11 @@ func (h *handler) liftHalt(w http.ResponseWriter, r *http.Request, id token.Iden
 }
 
 func (h *handler) retireHome(w http.ResponseWriter, r *http.Request, id token.Identity) {
-	h.writeHome(w, r, id, r.PathValue("name"), "home retired", nil, h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
+	h.writeHomeSweeping(w, r, id, r.PathValue("name"), "home retired", nil, h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
 		c.Retired = &directory.Retired{By: id.Subject, At: h.cfg.Now()}
 		c.Offer = nil
 		return nil, nil
-	}))
+	}), true)
 }
 
 type toBody struct {

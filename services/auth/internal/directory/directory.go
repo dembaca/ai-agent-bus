@@ -442,7 +442,9 @@ func (s *Store) Memberships(ctx context.Context, sub string, channels []string) 
 		if err != nil {
 			return nil, err
 		}
-		out[name] = ok && (c.Public || slices.Contains(c.Members, sub))
+		// A halted or retired home grants nothing to anyone, public or not, from
+		// the next credential (ADR-023 point 5, RT-6.50 step 8).
+		out[name] = ok && c.Halt == nil && c.Retired == nil && (c.Public || slices.Contains(c.Members, sub))
 	}
 	return out, nil
 }

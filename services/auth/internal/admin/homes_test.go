@@ -623,3 +623,56 @@ func TestDecodeWhyTakesAnEmptyBodyOfUnknownLengthAsNoReason(t *testing.T) {
 		t.Fatalf("%v %d", ok, w.Code)
 	}
 }
+
+// sweepRecorder is a RoomSweeper that reports each channel it is asked to sweep.
+type sweepRecorder struct{ got chan string }
+
+func (s sweepRecorder) SweepChannel(_ context.Context, channel string) error {
+	s.got <- channel
+	return nil
+}
+
+// ADR-023 point 5, RT-6.50 step 8: a written halt or retirement, the owner's
+// or an administrator's, has the home's consumers swept once; a lift and a
+// refused halt sweep nothing.
+func TestHaltAndRetireSweepTheHomesConsumers(t *testing.T) {
+	rec := sweepRecorder{got: make(chan string, 8)}
+	e := setupHomes(t, Config{HomesPerPerson: 5, Rooms: rec})
+	swept := func(what, name string) {
+		t.Helper()
+		select {
+		case got := <-rec.got:
+			if got != name {
+				t.Fatalf("%s swept %q, want %q", what, got, name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s swept nothing", what)
+		}
+	}
+	notSwept := func(what string) {
+		t.Helper()
+		select {
+		case got := <-rec.got:
+			t.Fatalf("%s swept %q", what, got)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	for _, n := range []string{"ownhalt", "adminhalt", "ownretire", "adminretire"} {
+		e.create(t, e.carol, n)
+	}
+	e.send(t, "POST", "/v1/homes/ownhalt/halt", e.carol, `{}`, 200)
+	swept("the owner's halt", "ownhalt")
+	e.send(t, "POST", "/v1/homes/ownhalt/halt", e.carol, `{}`, 409) // refused
+	notSwept("a refused halt")
+	e.send(t, "DELETE", "/v1/homes/ownhalt/halt", e.carol, "", 200)
+	notSwept("a lift")
+	e.send(t, "POST", "/v1/admin/homes/adminhalt/halt", e.admin, `{"why":"x"}`, 200)
+	swept("the administrator's halt", "adminhalt")
+	e.send(t, "DELETE", "/v1/admin/homes/adminhalt/halt", e.admin, "", 200)
+	notSwept("an administrator's lift")
+	e.send(t, "POST", "/v1/homes/ownretire/retire", e.carol, "", 200)
+	swept("the owner's retirement", "ownretire")
+	e.send(t, "POST", "/v1/admin/homes/adminretire/retire", e.admin, "", 200)
+	swept("the administrator's retirement", "adminretire")
+	notSwept("anything else")
+}

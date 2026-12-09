@@ -1349,3 +1349,39 @@ func TestARetiredHomeTakesNoMemberFromAClaim(t *testing.T) {
 		t.Fatalf("a live home did not: %+v", c)
 	}
 }
+
+// ADR-023 point 5, RT-6.50 step 8: a halted or retired channel grants nothing,
+// public or not, and lifting the halt grants again.
+func TestAHaltedOrRetiredChannelGrantsNothing(t *testing.T) {
+	s, _ := open(t)
+	for _, c := range []Channel{
+		{Name: "halted", Owner: "sub-a", Members: []string{"sub-a", "sub-bob"}, Halt: &Halt{By: "sub-a"}},
+		{Name: "retired", Owner: "sub-a", Members: []string{"sub-a", "sub-bob"}, Retired: &Retired{By: "sub-a"}},
+		{Name: "pubhalt", Owner: "sub-a", Public: true, Halt: &Halt{By: "sub-a"}},
+	} {
+		if _, err := s.PutChannel(ctx(t), c, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := []string{"halted", "retired", "pubhalt"}
+	got, err := s.Memberships(ctx(t), "sub-bob", names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if got[n] {
+			t.Errorf("%s granted while halted or retired", n)
+		}
+	}
+	c, rev, _, err := s.Channel(ctx(t), "halted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Halt = nil
+	if _, err := s.PutChannel(ctx(t), c, rev); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Memberships(ctx(t), "sub-bob", []string{"halted"}); err != nil || !got["halted"] {
+		t.Fatalf("after the lift: %v, %v", got, err)
+	}
+}
