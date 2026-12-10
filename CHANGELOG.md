@@ -64,9 +64,12 @@ and `Needs: CB_AUTH_BRIDGE_NKEY on the login service, and the bridge out of the 
     `presence.bridge.<home>.v1`, `goals.<home>.v1` and its `bridge_<home>`'s acks and info.
 
   The bridge connects again when its homes change, so a new home gets its rights and a closed
-  one loses them; each reconnect pauses its record readers for up to about 35 s. The example
-  NATS configuration has no static bridge user any more. For 0.114.0 only, a static user with
-  wildcards for the per-home lines is the fallback (operator guide, chapter 2).
+  one loses them; each reconnect pauses its record readers for up to about 35 s. While the
+  login service is down or its brake is on, the bridge's login is refused and it keeps trying
+  every 2 s, back without a restart. Switch only after the directory import, once every
+  carried home is bound with its chat id. The example NATS configuration has no static bridge
+  user any more. For 0.114.0 only, a static user with wildcards for the per-home lines is the
+  fallback (operator guide, chapter 2).
 - **A person makes their own homes** (ADR-023 points 2 and 3, RT-6.50). After the import, any
   person may make a home over the login service's admin API with their own token, from the
   console's Homes page or the command line. On the command line a person accepts or declines a home offered

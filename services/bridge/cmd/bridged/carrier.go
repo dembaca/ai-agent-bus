@@ -19,7 +19,9 @@ const carrierRetry = time.Minute
 // carrier runs a reader and its filter check for each home the set carries
 // (#318): a home that joins starts, one that leaves (halted, retired, its
 // binding dropped) stops, with no restart of the bridge. A reader that stops
-// on an error starts again after carrierRetry; the other homes go on.
+// on an error starts again after carrierRetry, or at once when the bridge
+// connects again (a new home's rights come with the reconnect, RT-6.36 step 9);
+// the other homes go on.
 type carrier struct {
 	set *homes.Set
 	// pipeline builds a home's reader and filter check.
@@ -29,6 +31,8 @@ type carrier struct {
 	// unnoted clears a stopped home's "answers not noted" (health.answersMissing)
 	unnoted func(home string, missing bool)
 	retry   time.Duration
+	// reconnected wakes a stopped home's reader at the bridge's next connect
+	reconnected *reconnects
 
 	mu      sync.Mutex
 	running map[string]*carried
@@ -125,6 +129,7 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 	go func() {
 		defer wg.Done()
 		for hctx.Err() == nil {
+			again := c.reconnected.next() // taken first: a reconnect during the run counts
 			err := r.Run(hctx, nc, channelID)
 			if err == nil || hctx.Err() != nil {
 				continue
@@ -136,6 +141,7 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 			select {
 			case <-hctx.Done():
 			case <-time.After(retry):
+			case <-again:
 			}
 			h.stuckOn(c.stuck, false)
 		}

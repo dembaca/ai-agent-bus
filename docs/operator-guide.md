@@ -367,6 +367,11 @@ What it does, every setting and its NATS rights:
    the login service of 0.114.0 runs. Its rights come from the login service's
    callout (chapter 2, step 5): set `CB_AUTH_BRIDGE_NKEY` to the bridge's public key and
    take the bridge's static user and its `auth_users` entry out of the NATS configuration.
+   Switch only after the directory import, once every home the bridge carries is bound
+   to `mattermost` with its chat id: before, its credential holds the fixed rights alone,
+   and a home pinned by `CB_BRIDGE_HOMES` that is not bound and open gets none, so no home
+   would be carried. While the login service is down or its brake is on, the bridge's
+   login is refused and it keeps trying every 2 s; it is back without a restart.
    Each carried home's lines (`bus.hu.<home>.*`, `presence.bridge.<home>.v1`,
    `goals.<home>.v1`, `$JS.ACK.BUS.bridge_<home>.>`, `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`)
    come with the credential; a new home's come when the bridge connects again, a few

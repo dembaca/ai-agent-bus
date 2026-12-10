@@ -100,10 +100,49 @@ func (r *renewer) check() {
 }
 
 // renewOnHomes wires a renewer to the connection and the home set: it runs
-// until ctx ends.
+// until ctx ends. Each reconnect also wakes the homes waiting to try again.
 func renewOnHomes(ctx context.Context, nc *nats.Conn, list func() []string, caughtUp func() bool,
-	changed <-chan struct{}, log *slog.Logger) {
+	changed <-chan struct{}, woke *reconnects, log *slog.Logger) {
 	r := &renewer{reconnect: nc.ForceReconnect, list: list, caughtUp: caughtUp, log: log, debounce: renewDebounce}
-	nc.SetReconnectHandler(func(*nats.Conn) { r.connected() })
+	nc.SetReconnectHandler(func(*nats.Conn) {
+		r.connected()
+		woke.fire()
+	})
 	r.run(ctx, changed)
+}
+
+// reconnects tells the homes' readers that the bridge connected again (#318,
+// RT-6.36 step 9). A new home starts as soon as its record lists it, a few
+// seconds before the reconnect brings its rights, so its reader may stop on a
+// missing right; it then tries again at the reconnect, not only after
+// carrierRetry. A nil reconnects never fires.
+type reconnects struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+// next is closed at the next reconnect.
+func (w *reconnects) next() <-chan struct{} {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.ch == nil {
+		w.ch = make(chan struct{})
+	}
+	return w.ch
+}
+
+// fire wakes whoever waits on next.
+func (w *reconnects) fire() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.ch != nil {
+		close(w.ch)
+		w.ch = nil
+	}
 }
