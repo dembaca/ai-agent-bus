@@ -23,6 +23,17 @@ and `Needs: CB_BRIDGE_INBOX, CB_BRIDGE_STREAM, CB_BRIDGE_DELIVER and the bucket 
   callout grants only the defaults, so another name would run without its rights. A value
   equal to the default still starts.
 
+### Changed
+
+- **`coordinator("who")` and `roster` say why a home over NATS has no coordinator** (RT-6.6
+  step 2, RT-6.38 step 4). Where nobody holds the crown, both answers carry `no_coordinator`:
+  `nobody stands: <reason>`, `the NATS crown cannot be read now`, or the NATS side not
+  reachable. Where an agent of a foreign owner circle keeps everyone from the crown, the reason
+  names it by NATS name and owner, in `take`'s answer too. An agent no longer reports a crown
+  that nobody may hold as about to come back, as one did in a lab home with another owner's
+  agent. The `coordinator` tool's docstring says so in place of "takes it on its own", at the
+  same length.
+
 ## 0.114.0
 
 Needs: roles scope on the console client in keycloak, for the homes page.

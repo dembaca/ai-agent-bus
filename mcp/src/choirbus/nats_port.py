@@ -5077,7 +5077,21 @@ class NatsPort:
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
                                why=why, take_pending=pending(me), handover=handover,
                                takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by,
-                               awaited=awaited)
+                               awaited=awaited, foreign=self._crown_foreign(election, order, me, agents))
+
+    def _crown_foreign(self, election: lease.Election, order: Sequence[str], me: str,
+                       agents: Mapping[str, owners.Owner | None]) -> tuple[tuple[str, str], ...]:
+        """The claimants that keep everyone from the crown as a foreign owner circle (crown_view,
+        RT-6.38 step 4): (NATS name, owner as people read it) in claim order, those with an owner
+        that are no peer of this session (owners.is_peer, as lease.standing judges them); () while
+        somebody stands or nobody does for another reason."""
+        if election.ids or election.unbound or not order:
+            return ()
+        anchors = self._own_anchors()
+        names = self._names or frozenset()
+        return tuple((a, o.display()) for a in order
+                     if a != me and (o := agents.get(a)) is not None and o.owner
+                     and not owners.is_peer(o, names, anchors))
 
     def _crown_owner(self, bus: BusLike, agent: str, records_on: bool) -> owners.Owner:
         """The owner the standing rule reads of `agent` (crown_view): its login record's circle, else,
