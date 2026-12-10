@@ -1457,6 +1457,7 @@ async def row14() -> None:
         return
     await _walk_session(row, "smoke-walk-1", cid, since, first=True)
     joined = await _until(lambda: WALK_PERSON in _members(cid), 60, step=2)
+    # proves #755 on a fresh stack only: on a re-run her account record is there before the channel
     check(row, bool(joined), "carol is in the channel within a minute of her agent's first login", _members(cid))
 
     why = "smoke row 14: halted on purpose"
@@ -1466,7 +1467,8 @@ async def row14() -> None:
     check(row, f"`{why}`" in (line or ""), "the bridge's line names the halt, its reason as inline code", line)
     status, _ = homes_act(b, {"act": "lift", "home": home})
     check(row, status == 200, "carol lifts the halt", status)
-    lifted = await _until(lambda: any("halt is lifted" in m for m in _channel_posts(cid, since)), 30)
+    # its own line's start: the halt's line ends with "until the halt is lifted." (#756's review)
+    lifted = await _until(lambda: any(m.startswith("The halt is lifted:") for m in _channel_posts(cid, since)), 30)
     check(row, bool(lifted), "the bridge's line says the halt is lifted")
     await _walk_session(row, "smoke-walk-2", cid, since, first=False)
 
