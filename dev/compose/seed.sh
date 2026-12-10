@@ -22,8 +22,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
 
-# The home, and every channel the bridge serves (compose.yml's CB_BRIDGE_HOMES):
-# people's posts reach the agents in each, the guest channel and the lobby too.
+# The home and the channels people post in. The bridge carries every channel the
+# directory binds to mattermost (#318), the stats channel too; the list only fills
+# the <HOME> of the example configuration's comments.
 HOME_CHANNEL=web-app
 # ops-private is the one private channel: the directory lists alice alone as its member, so
 # row 10 can show a member reading its goals and an operator who is no member not.
@@ -175,6 +176,10 @@ ISSUER=$(key account "$SECRETS/issuer.seed")
 XKEY=$(key curve "$SECRETS/xkey.seed")
 JS_USER=$(key user "$SECRETS/js-user.seed")
 bridge_user_key=$(key user "$SECRETS/bridge-user.seed")
+# The bridge logs in through the login service's callout with this key (no static
+# user in nats.conf): the public key goes into .env, which compose gives the login
+# service as CB_AUTH_BRIDGE_NKEY. Rewritten at every run, since the seed may be new.
+env_set CB_AUTH_BRIDGE_NKEY "$bridge_user_key"
 console_metrics_key=$(key user "$SECRETS/console-metrics.seed")
 # The local stack's operator: a user of the tenant account without limits, for
 # the nats CLI's buckets and consumers below. A deployment has its own; the
@@ -443,17 +448,11 @@ seed_nats() {
     for b in bucket seen_bucket records_bucket; do
         quiet natsops stream add --config "/store/$b.json"
     done
-    local h
-    for h in "${BRIDGE_HOMES[@]}"; do
-        quiet natsops consumer add BUS "bridge_$h" \
-            --filter "bus.ch.$h.*" --filter "bus.hu.$h.*" \
-            --target "deliver.bridge.$h" --deliver new --ack explicit --wait 5m \
-            --heartbeat=-1 --defaults
-    done
+    # each home's bridge_<home> is the login service's to make (#318)
     quiet natsops consumer add PRESENCE bridge_presence --filter 'presence.*.*' \
         --target deliver.bridge.presence --deliver last_per_subject --ack none --defaults
     natsops stream ls -n | grep -q KV_BUS_BRIDGE_SEEN || { say "the bridge's buckets are missing"; return 1; }
-    say "NATS: the bridge's buckets and consumers for ${BRIDGE_HOMES[*]}"
+    say "NATS: the bridge's buckets and its presence consumer"
 }
 
 # The channel directory (README): the one import from Mattermost,

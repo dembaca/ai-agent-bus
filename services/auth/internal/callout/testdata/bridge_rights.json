@@ -1,0 +1,40 @@
+{
+  "deny": [
+    "bus.ans.>"
+  ],
+  "publish": [
+    "$JS.API.INFO",
+    "$JS.ACK.PRESENCE.bridge_presence.>",
+    "$JS.API.STREAM.INFO.KV_BUS_BRIDGE",
+    "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE",
+    "$KV.BUS_BRIDGE.>",
+    "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN",
+    "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_SEEN",
+    "$KV.BUS_BRIDGE_SEEN.>",
+    "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_RECORDS",
+    "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_RECORDS",
+    "$KV.BUS_BRIDGE_RECORDS.>",
+    "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*",
+    "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>",
+    "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1",
+    "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*",
+    "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1",
+    "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1",
+    "bus.hu.dm.*.*",
+    "bus.relay.dm.*.*",
+    "deliver.*.req.*",
+    "presence.bot.*.v1",
+    "bridge.members.mattermost.*",
+    "bridge.chatid.mattermost.*",
+    "bus.hu.<HOME>.*",
+    "presence.bridge.<HOME>.v1",
+    "goals.<HOME>.v1",
+    "$JS.ACK.BUS.bridge_<HOME>.>",
+    "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"
+  ],
+  "subscribe": [
+    "_INBOX_bridge.>",
+    "deliver.bridge.>",
+    "req.>"
+  ]
+}

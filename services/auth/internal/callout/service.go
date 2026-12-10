@@ -545,10 +545,10 @@ func (s *Service) request(data []byte, now time.Time) (*jwt.AuthorizationRequest
 
 // authorize returns the user JWT for req, and log attributes without secrets.
 func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestClaims, now time.Time) (string, []any, error) {
-	opts := req.ConnectOptions
-	if raw, ok := s.personToken(opts.Token); ok {
-		return s.authorizePerson(ctx, req, raw, now)
+	if userJWT, who, handled, err := s.otherPath(ctx, req, now); handled {
+		return userJWT, who, err
 	}
+	opts := req.ConnectOptions
 	var hello Hello
 	if err := json.Unmarshal([]byte(opts.Token), &hello); err != nil || hello.Token == "" {
 		return "", nil, ErrRequest

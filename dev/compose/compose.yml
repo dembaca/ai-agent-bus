@@ -177,6 +177,7 @@ services:
       CB_AUTH_JS_SEED_FILE: /run/secrets/js-user.seed
       CB_AUTH_ACCOUNT: BUS
       CB_AUTH_LOBBY: agents
+      CB_AUTH_BRIDGE_NKEY: ${CB_AUTH_BRIDGE_NKEY:?run ./seed.sh first}   # the bridge's public key (seed.sh); its login is through the callout
       # CB_AUTH_DIRECTORY_IMPORTED stays false here: the import's own mark
       # (seed.sh --stack) already switches membership to the directory; true
       # would only forbid making a lost directory anew, which a throwaway
@@ -234,9 +235,9 @@ services:
       CB_BRIDGE_MM_ADMIN_TOKEN_FILE: /run/secrets/mm-admin.token
       # The suggested prefix, chat-neutral and apart from the old registrar's `agent-` (#736).
       CB_BRIDGE_MM_BOT_PREFIX: cb-
-      # Every channel people post in, so their posts in the guest channel and the
-      # lobby reach the agents too (seed.sh grants the bridge each one's subjects).
-      CB_BRIDGE_HOMES: web-app,core-infra,agents,ops-private
+      # No CB_BRIDGE_HOMES (#318): the bridge carries every channel the directory binds
+      # to mattermost, which the import does for each one, from the login service's home
+      # records, and the login service makes each one's bridge_<home> consumer.
       CB_BRIDGE_LISTEN_ADDR: ":8095"
       # The slash commands (/agent-*) need Mattermost's command tokens
       # (CB_BRIDGE_*_COMMAND_TOKEN_FILE); no smoke row uses them, so their

@@ -3,6 +3,8 @@ package callout
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/homes"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
 
 // #318, RT-6.50 step 8, with exactly the example configuration's rights: the
@@ -82,9 +85,37 @@ func TestTheHomesRunWithTheExamplesRights(t *testing.T) {
 		}
 	}
 
+	// The bridge logs in through the callout (#318): its key is the service's
+	// Bridge.Nkey, it presents no token, and its credential carries the rights
+	// of the homes the directory binds to Mattermost.
+	if err := dir.MarkImported(ctx5(t), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	brake := filepath.Join(t.TempDir(), "brake")
+	if err := os.WriteFile(brake, []byte("# nobody stopped\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chat := testrealm.NewChat()
+	svc, err := New(Config{Account: "BUS", Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey,
+		testrealm.New(t).Verifier(chat), directory.Channels{Store: dir, Fallback: chat}, NewBrake(brake, nil), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcNC, err := nats.Connect(nc.ConnectedUrl(), nats.RootCAs(k.certFile), nats.TLSHandshakeFirst(),
+		nats.Nkey(k.svcPub, k.svcUser.Sign))
+	if err != nil {
+		t.Fatalf("the callout's user cannot connect: %v", err)
+	}
+	served := make(chan struct{})
+	go func() { _ = svc.Serve(ctx, svcNC); close(served) }()
+	t.Cleanup(func() { cancel(); <-served; svcNC.Close() })
+	if err := svcNC.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
 	bridgeDenied := make(chan error, 4)
 	bnc, err := nats.Connect(nc.ConnectedUrl(), nats.RootCAs(k.certFile), nats.TLSHandshakeFirst(),
-		nats.Nkey(k.bridgePub, k.bridgeUser.Sign), nats.CustomInboxPrefix("_INBOX_bridge"),
+		nats.Nkey(k.bridgePub, k.bridgeUser.Sign), nats.MaxReconnects(0), nats.CustomInboxPrefix("_INBOX_bridge"),
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { bridgeDenied <- err }))
 	if err != nil {
 		t.Fatalf("the bridge cannot connect: %v", err)
@@ -99,6 +130,16 @@ func TestTheHomesRunWithTheExamplesRights(t *testing.T) {
 	m, err = bnc.Request(homes.ChatIDSubject+".dev", []byte(`{"v":1,"id":"abcdefghijklmnopqrstuvwxyz"}`), 5*time.Second)
 	if err != nil || json.Unmarshal(m.Data, &a) != nil || !a.OK {
 		t.Fatalf("chat id: %v %+v", err, a)
+	}
+	// Its own signal for the home it carries is allowed.
+	if err := bnc.Publish("presence.bridge.dev.v1", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	_ = bnc.Flush()
+	select {
+	case err := <-bridgeDenied:
+		t.Fatalf("the bridge's own signal: %v", err)
+	case <-time.After(300 * time.Millisecond):
 	}
 	if err := bnc.Publish("presence.home.dev.v1", []byte("{}")); err != nil {
 		t.Fatal(err)

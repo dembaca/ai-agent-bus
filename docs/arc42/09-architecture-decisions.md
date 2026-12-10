@@ -9738,8 +9738,13 @@ every person under the bus's own login rule, which the login service checks on
 every route that takes the console's token (RT-6.50 step 1: the agents' chat
 check, the realm role `offline_access`, the directory's binding), while the
 operators group keeps today's views (RT-6.43 step 1; the owner's decision, ask
-n1:ai-agent-bus-dev:12489); the host's
-notice of the reason and the bridges' side follow. It starts from ADR-020 point 4,
+n1:ai-agent-bus-dev:12489); the bridge's side of point 4 and of a halt, a
+retirement and a mandate's end (point 6): its homes from the directory's
+records with no restart, a new home's private channel made with the admin token,
+its people added and its id reported to the login service, which writes
+`chat_ids` (#318, RT-6.50 step 8; its rights per home through the callout
+follow in 0.115.0, wildcards until then); the host's notice of the reason
+follows. It starts from ADR-020 point 4,
 which allows administering rooms only under two conditions, from the input
 record's section 7.4 ("Was ein Administrator danach darf", "Was für einen
 Administrator noch fehlt"), its question 4 in section 7.8 and its build task 15
@@ -9763,9 +9768,12 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
   channel; nothing halts one; a person who leaves leaves homes without an
   owner, and no one can then change their members (RT-6.40 step 5: a channel
   without an owner has no member changes).
-- **A new home needs an operator's hand three times** (issue #318): a NATS
+- **A new home needed an operator's hand three times** (issue #318): a NATS
   configuration change for the bridge's publish rights, a restart of the bridge
-  for `CB_BRIDGE_HOMES`, and the bridge's consumer made by hand. The owner's
+  for `CB_BRIDGE_HOMES`, and the bridge's consumer made by hand. Since 0.114.0
+  the bridge takes its homes from the login service's home records at runtime,
+  with wildcard rights until the callout issues them per home (0.115.0, the
+  owner's decision of 2026-12-09), and the login service makes `bridge_<home>`. The owner's
   word of 2026-11-28: adding a channel becomes a function of the console, with
   no restart; the bridge bot makes the Mattermost side; `CB_NATS_HOMES` stays
   the person's own setting at the host.

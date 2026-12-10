@@ -11,6 +11,8 @@ For the release entry (`Needs:` lines go there, not here):
 `Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.`
 and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.`
 and `Needs: roles scope on the console client in keycloak, for the homes page.`
+and `Needs: new bridge rights in the nats config, and the login service at 0.114.0 before the bridge.`
+and `Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the static users of the nats config, by 0.115.0.`
 
 - **`authd dir owner` is gone; a home's owner changes only by a handover or an offer** (ADR-023
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
@@ -31,6 +33,43 @@ and `Needs: roles scope on the console client in keycloak, for the homes page.`
 
 ### Added
 
+- **A new home appears in Mattermost; a halted or retired one stops there** (#318, ADR-023
+  points 4 and 6, RT-6.50 steps 2 and 8). With the admin token the bridge makes a new home's
+  private channel of the binding's name, joins its bot, adds the home's people whose account
+  record binds them with the binding's proof (in the team, active, no bot; again every 15
+  minutes, never removing anyone) and reports the id to the login service, which writes
+  `chat_ids`. It never takes
+  over a channel it did not make: the home waits with one warning. A halt gets one line in
+  the channel naming who halted it and why (the reason as inline code), a lift another; a retirement a line, and the
+  channel is archived. Each ends the home's mandate, as a dropped binding does. What the
+  bridge did per home is noted in `BUS_BRIDGE` (`h.<home>`), so a restart repeats nothing.
+- **The bridge carries the homes of the channel directory, with no restart** (#318, ADR-023 point
+  4). It reads the login service's record of each home (`presence.home.<home>.v1`) through its
+  own consumer `bridge_homes`, and carries every home bound to `mattermost` that is neither
+  halted nor retired and whose Mattermost channel id the directory holds. A home that joins
+  starts its reader, inbound path and signal; one that leaves stops them; a reader that fails
+  waits a minute and starts again, and the other homes go on (before, the bridge exited).
+  No home is carried until the records were read once, in either mode, so a start's
+  catch-up carries no halted home; a record is only ever replaced, never dropped, so a login
+  service down past PRESENCE's 24 hours ends no home. `CB_BRIDGE_HOMES` is optional: while set,
+  it pins the homes as before, and needs `bridge_homes` too, for the halts. Its rights come per
+  home from the login service's callout (next entry).
+- **The bridge logs in through the login service's callout, with rights per home** (#318,
+  RT-6.39 step 7, RT-6.36 step 9). With `CB_AUTH_BRIDGE_NKEY` set to the bridge's public key,
+  the bridge's connection (its own key, no token) gets a credential for an hour:
+  - its fixed rights: its buckets, its pinned consumers (`bridge_homes` among them), the DM
+    relay, the request answers, and the two requests `bridge.chatid.mattermost.*` and
+    `bridge.members.mattermost.*`;
+  - for each home the directory binds to Mattermost and keeps open: `bus.hu.<home>.*`,
+    `presence.bridge.<home>.v1`, `goals.<home>.v1` and its `bridge_<home>`'s acks and info.
+
+  The bridge connects again when its homes change, so a new home gets its rights and a closed
+  one loses them; each reconnect pauses its record readers for up to about 35 s. While the
+  login service is down or its brake is on, the bridge's login is refused and it keeps trying
+  every 2 s, back without a restart. Switch only after the directory import, once every
+  carried home is bound with its chat id. The example NATS configuration has no static bridge
+  user any more. For 0.114.0 only, a static user with wildcards for the per-home lines is the
+  fallback (operator guide, chapter 2).
 - **A person makes their own homes** (ADR-023 points 2 and 3, RT-6.50). After the import, any
   person may make a home over the login service's admin API with their own token, from the
   console's Homes page or the command line. On the command line a person accepts or declines a home offered

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/config"
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/postlinks"
@@ -25,22 +26,18 @@ func (r postReader) Read(ctx context.Context, id string) (postlinks.Post, error)
 // newPostLinker links the post ids of the texts the mirrors write (#476): the
 // copies of NATS ids come from the bridge's id map, the posts from Mattermost,
 // and only posts of the channels the bridge serves are linked.
-func newPostLinker(cfg config.Config, client *mm.Client, store mirror.Store, log *slog.Logger) *postlinks.Linker {
+func newPostLinker(cfg config.Config, set *homes.Set, client *mm.Client, store mirror.Store, log *slog.Logger) *postlinks.Linker {
 	return &postlinks.Linker{Team: cfg.MMTeam, Reader: postReader{client: client},
-		Copies: postlinks.StoreCopies{Store: store}, Channels: homeChannels(cfg, client), Log: log}
+		Copies: postlinks.StoreCopies{Store: store}, Channels: homeChannels(set), Log: log}
 }
 
 // homeChannels names the channels of the homes the bridge serves, by id; one
 // that cannot be found yet is left out, so nothing of it is linked.
-func homeChannels(cfg config.Config, client *mm.Client) func(context.Context) (map[string]string, error) {
-	lookups := map[string]func(context.Context) (string, error){}
-	for _, home := range cfg.Homes {
-		lookups[home] = channelOnce(cfg.MMTeam, home, client)
-	}
+func homeChannels(set *homes.Set) func(context.Context) (map[string]string, error) {
 	return func(ctx context.Context) (map[string]string, error) {
 		out := map[string]string{}
-		for home, lookup := range lookups {
-			if id, err := lookup(ctx); err == nil {
+		for _, home := range set.List() {
+			if id, err := set.ChannelID(ctx, home); err == nil {
 				out[id] = home
 			}
 		}

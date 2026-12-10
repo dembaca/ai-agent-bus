@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
 	"github.com/dembaca/choirbus/services/bridge/internal/config"
 	"github.com/dembaca/choirbus/services/bridge/internal/header"
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
@@ -24,7 +24,7 @@ import (
 // The crown claims come through the bridge's own consumer, bridge_crown, made
 // at every start (crowns.go), which the crown records read too.
 type piece9 struct {
-	homes    []string
+	homes    *homes.Set
 	switches *presence.Switches
 	claims   *presence.Claims
 	shown    *presence.ShownStore
@@ -34,34 +34,24 @@ type piece9 struct {
 }
 
 // newPiece9 is nil without the agents' own bots.
-func newPiece9(cfg config.Config, log *slog.Logger, client *mm.Client, bots *agentbots.Bots,
+func newPiece9(cfg config.Config, set *homes.Set, log *slog.Logger, client *mm.Client, bots *agentbots.Bots,
 	snapshot *presence.Snapshot, switches *presence.Switches, claims *presence.Claims) *piece9 {
 	if bots == nil {
 		return nil
 	}
-	p := &piece9{homes: cfg.Homes, switches: switches, claims: claims,
+	p := &piece9{homes: set, switches: switches, claims: claims,
 		shown: &presence.ShownStore{}, log: log}
 	own := ownBots{bots}
-	p.mirror = &status.Mirror{Homes: cfg.Homes, Presence: snapshot, Shown: p.shown, Claims: p.claims,
+	p.mirror = &status.Mirror{Homes: set, Presence: snapshot, Shown: p.shown, Claims: p.claims,
 		Switches: switches, Bots: statusBots{own}, Member: snapshot.CrownMember,
 		MembersRead: snapshot.MembersRead, Log: log}
-	ids := map[string]func(context.Context) (string, error){}
-	for _, home := range cfg.Homes {
-		ids[home] = channelOnce(cfg.MMTeam, home, client)
-	}
 	// The header line's mark and link (RT-6.6 step 7, #541): the custom emoji looked up
 	// with the bridge bot (the emoji is the server's, alike for every bot), the console
 	// from the bridge's own setting.
 	emoji := &header.Emoji{Exists: func(ctx context.Context) bool { return client.EmojiExists(ctx, header.EmojiName) }}
-	p.writer = &header.Writer{Homes: cfg.Homes, Claims: p.claims, Presence: snapshot, Switches: switches,
+	p.writer = &header.Writer{Homes: set, Claims: p.claims, Presence: snapshot, Switches: switches,
 		Member: snapshot.CrownMember, MembersRead: snapshot.MembersRead, Console: cfg.ConsoleURL, Emoji: emoji,
-		Bots: headerBots{own}, Possible: bots.CanHave, ChannelID: func(ctx context.Context, home string) (string, error) {
-			id, ok := ids[home]
-			if !ok {
-				return "", fmt.Errorf("the bridge serves no home %q", home)
-			}
-			return id(ctx)
-		}}
+		Bots: headerBots{own}, Possible: bots.CanHave, ChannelID: set.ChannelID}
 	return p
 }
 
@@ -90,7 +80,7 @@ func (p *piece9) on() bool {
 	if p == nil {
 		return false
 	}
-	for _, home := range p.homes {
+	for _, home := range p.homes.List() {
 		if p.switches.On(status.Piece, home) {
 			return true
 		}

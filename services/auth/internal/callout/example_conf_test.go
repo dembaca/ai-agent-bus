@@ -101,14 +101,13 @@ func exampleConfig(t *testing.T) (*server.Options, exampleKeys) {
 	k.metricsUser, _ = nkeys.CreateUser()
 	k.metricsPub, _ = k.metricsUser.PublicKey()
 	k.certFile, k.keyFile = selfSigned(t)
-	issuerPub, xkeyPub, svcPub, jsPub, bridgePub, metricsPub := k.issuerPub, k.xkeyPub, k.svcPub, k.jsPub, k.bridgePub, k.metricsPub
+	issuerPub, xkeyPub, svcPub, jsPub, metricsPub := k.issuerPub, k.xkeyPub, k.svcPub, k.jsPub, k.metricsPub
 	certFile, keyFile := k.certFile, k.keyFile
 	for placeholder, value := range map[string]string{
 		"<ISSUER_ACCOUNT_PUBLIC_KEY>":   issuerPub,
 		"<XKEY_PUBLIC_KEY>":             xkeyPub,
 		"<SERVICE_USER_PUBLIC_NKEY>":    svcPub,
 		"<JS_USER_PUBLIC_NKEY>":         jsPub,
-		"<BRIDGE_USER_PUBLIC_NKEY>":     bridgePub,
 		"<CONSOLE_METRICS_PUBLIC_NKEY>": metricsPub,
 		"<HOME>":                        "home",
 		"<PATH_TO_SERVER_CERT>":         certFile,
@@ -625,7 +624,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 		t.Fatal("the example sets a password, token or seed")
 	}
 	opts, k := exampleConfig(t)
-	issuerPub, xkeyPub, svcPub, jsPub, bridgePub, metricsPub := k.issuerPub, k.xkeyPub, k.svcPub, k.jsPub, k.bridgePub, k.metricsPub
+	issuerPub, xkeyPub, svcPub, jsPub, metricsPub := k.issuerPub, k.xkeyPub, k.svcPub, k.jsPub, k.metricsPub
 	jsUser, certFile := k.jsUser, k.certFile
 
 	co := opts.AuthCallout
@@ -635,8 +634,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if co.Issuer != issuerPub || co.Account != "AUTH" || co.XKey != xkeyPub {
 		t.Errorf("auth_callout: %+v", co)
 	}
-	if want := []string{svcPub, jsPub, bridgePub, metricsPub}; !slices.Equal(co.AuthUsers, want) {
-		t.Errorf("auth_users %v, want the login service's two users, the bridge's and the metrics service's", co.AuthUsers)
+	if want := []string{svcPub, jsPub, metricsPub}; !slices.Equal(co.AuthUsers, want) {
+		t.Errorf("auth_users %v, want the login service's two users and the metrics service's", co.AuthUsers)
 	}
 	if opts.TLSConfig == nil {
 		t.Error("no tls")
@@ -648,8 +647,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if len(opts.Users) != 0 {
 		t.Errorf("%d users with a password", len(opts.Users))
 	}
-	if len(opts.Nkeys) != 4 {
-		t.Fatalf("%d nkey users, want the login service's two, the bridge's and the metrics service's", len(opts.Nkeys))
+	if len(opts.Nkeys) != 3 {
+		t.Fatalf("%d nkey users, want the login service's two and the metrics service's (the bridge logs in through the callout)", len(opts.Nkeys))
 	}
 	for _, u := range opts.Nkeys {
 		switch u.Nkey {
@@ -672,103 +671,6 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			}
 			if want := (server.ResponsePermission{MaxMsgs: 1, Expires: 2 * time.Minute}); *p.Response != want {
 				t.Errorf("the callout's user answers %+v, want %+v", *p.Response, want)
-			}
-		case bridgePub:
-			if u.Account == nil || u.Account.Name != "BUS" {
-				t.Errorf("the bridge's user is not in BUS: %+v", u.Account)
-			}
-			// Read-only on the bus, its own consumers and its bucket, which the
-			// operator makes: it may create no stream (a source would read what
-			// it must not), and no consumer but its own.
-			pub := strings.Join(u.Permissions.Publish.Allow, " ")
-			for _, want := range []string{"$JS.ACK.BUS.bridge_home.>",
-				// its home's consumer's filters, checked for bus.ans (RT-6.42 step 14)
-				"$JS.API.CONSUMER.INFO.BUS.bridge_home",
-				"$JS.ACK.PRESENCE.bridge_presence.>", "$KV.BUS_BRIDGE.>",
-				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE",
-				// people onto NATS (RT-6.42)
-				"bus.hu.home.*", "bus.hu.dm.*.*", "presence.bridge.home.v1", "presence.bot.*.v1",
-				// the DM relay's replies (#460, RT-6.47)
-				"bus.relay.dm.*.*",
-				// the crown claims, its own consumer (plan B piece 9, RT-6.38)
-				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*",
-				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>",
-				// plan B's switches per channel, its own consumer (RT-6.39 step 5)
-				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1",
-				// the memberships the history read checks, its own consumer
-				// (RT-6.37, RT-6.42 step 11)
-				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*",
-				// the attestations the permission DMs check, its own consumer
-				// (plan B piece 10, RT-6.13)
-				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1",
-				"$KV.BUS_BRIDGE_SEEN.>",
-				"$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_SEEN",
-				// the bridge's own slash command records (issue #151 step 3),
-				// which only it writes: no stream create, no direct get.
-				"$JS.API.STREAM.INFO.KV_BUS_BRIDGE_RECORDS",
-				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_RECORDS", "$KV.BUS_BRIDGE_RECORDS.>",
-				// the request scaffold (ADR-014 phase 5): the answer goes to
-				// deliver.<agent>.req.<request id>, and nowhere else on deliver
-				"deliver.*.req.*",
-				// its two requests to the login service (#318)
-				homes.MembersSubject + ".*", homes.ChatIDSubject + ".*"} {
-				if !strings.Contains(pub, want) {
-					t.Errorf("the bridge's rights lack %s: %+v", want, u.Permissions.Publish.Allow)
-				}
-			}
-			// Its rights on the bus itself, exactly: the people's subjects of its
-			// homes, a person's DM to one agent and the DM relay's replies
-			// (#460, RT-6.47), none wider (no bus.relay.>, no bus.dm.>, no bus.>).
-			var busRights []string
-			for _, r := range u.Permissions.Publish.Allow {
-				if strings.HasPrefix(r, "bus.") {
-					busRights = append(busRights, r)
-				}
-			}
-			slices.Sort(busRights)
-			if want := []string{"bus.hu.dm.*.*", "bus.hu.home.*", "bus.relay.dm.*.*"}; !slices.Equal(busRights, want) {
-				t.Errorf("the bridge's rights on the bus are %v, want exactly %v", busRights, want)
-			}
-			// The request answer's subject, exactly once (ADR-014 phase 5).
-			if n := strings.Count(pub, "deliver.*.req.*"); n != 1 {
-				t.Errorf("the bridge's request answer right appears %d times: %+v", n, u.Permissions.Publish.Allow)
-			}
-			// The records bucket's three rights, each exactly once: read, write,
-			// and no stream create or direct get (issue #151 step 3).
-			for _, want := range []string{"$JS.API.STREAM.INFO.KV_BUS_BRIDGE_RECORDS",
-				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_RECORDS", "$KV.BUS_BRIDGE_RECORDS.>"} {
-				if n := strings.Count(pub, want); n != 1 {
-					t.Errorf("the bridge's records right %s appears %d times: %+v", want, n, u.Permissions.Publish.Allow)
-				}
-			}
-			// no direct get (its answer carries a key's value onto a reply
-			// subject the server does not check), no stream create, and no
-			// stream info (its subjects filter lists who writes DMs to whom)
-			for _, unwanted := range []string{"bus.>", "$JS.API.STREAM.CREATE",
-				"DIRECT.GET", "$JS.API.STREAM.INFO.BUS", "$JS.API.STREAM.INFO.PRESENCE",
-				"$JS.API.CONSUMER.DELETE", "$JS.API.CONSUMER.MSG.NEXT",
-				"$JS.API.STREAM.MSG.GET.PRESENCE"} {
-				if strings.Contains(pub, unwanted) {
-					t.Errorf("the bridge may %s: %+v", unwanted, u.Permissions.Publish.Allow)
-				}
-			}
-			// one consumer create, its filter fixed in the subject (RT-6.42)
-			for _, subject := range u.Permissions.Publish.Allow {
-				if strings.HasPrefix(subject, "$JS.API.CONSUMER.CREATE") &&
-					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*" &&
-					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>" &&
-					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1" &&
-					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*" &&
-					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1" {
-					t.Errorf("the bridge may create consumers by %s", subject)
-				}
-			}
-			sub := strings.Join(u.Permissions.Subscribe.Allow, " ")
-			if !strings.Contains(sub, "_INBOX_bridge.>") || !strings.Contains(sub, "deliver.bridge.>") ||
-				!strings.Contains(sub, "req.>") ||
-				strings.Contains(sub, "_INBOX.>") ||
-				strings.Contains(sub, "bus.>") || strings.Contains(sub, "presence.>") {
-				t.Errorf("the bridge subscribes to %q", sub)
 			}
 		case metricsPub:
 			if u.Account == nil || u.Account.Name != "BUS" {
@@ -969,7 +871,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if err := os.WriteFile(brake, []byte("# nobody stopped\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(Config{Account: "BUS", Lobby: "lobby"}.WithDefaults(), k.issuer, k.xkey, realm.Verifier(chat), chat,
+	svc, err := New(Config{Account: "BUS", Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey, realm.Verifier(chat), chat,
 		NewBrake(brake, nil), slogTo(logs))
 	if err != nil {
 		t.Fatal(err)
@@ -1037,7 +939,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	for _, u := range []struct {
 		who string
 		key nkeys.KeyPair
-	}{{"the bridge", k.bridgeUser}, {"the JetStream user", k.jsUser}, {"the metrics user", k.metricsUser}} {
+	}{{"the bridge (through the callout: its key is the service's Bridge.Nkey, no token)", k.bridgeUser}, {"the JetStream user", k.jsUser}, {"the metrics user", k.metricsUser}} {
 		pub, _ := u.key.PublicKey()
 		denied := make(chan error, 4)
 		unc, err := nats.Connect(srv.ClientURL(), nats.RootCAs(certFile), nats.TLSHandshakeFirst(),

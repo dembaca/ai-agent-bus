@@ -52,8 +52,9 @@ func EditCommand(stream, prefix, home string) string {
 	return b.String()
 }
 
-// InfoRight is the right the check needs, as the example configuration
-// grants it for this home: the info of the home's own consumer, nothing else.
+// InfoRight is the subject the check asks on: the info of the home's own
+// consumer. The example configuration grants it as $JS.API.CONSUMER.INFO.BUS.*
+// since the homes come from the directory (#318), per home before.
 func InfoRight(stream, home string) string {
 	return "$JS.API.CONSUMER.INFO." + stream + "." + ConsumerName(home)
 }

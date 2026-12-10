@@ -25,6 +25,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/mmws"
@@ -268,8 +269,14 @@ func newRigWith(t *testing.T, seen Seen, set func(*Bridge)) *rig {
 	if seen == nil {
 		seen = l.seen
 	}
-	r.b = &Bridge{Homes: []string{"home"}, Team: "team", BusPrefix: "bus", Log: quiet(),
-		MM: mm.New(r.mm.srv.URL, "tok"), NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: seen, Anchors: l.acc,
+	client := mm.New(r.mm.srv.URL, "tok")
+	pinned := homes.Pinned([]string{"home"}, func(ctx context.Context, name string) (string, error) {
+		return client.ChannelIDByName(ctx, "team", name)
+	})
+	pinned.Begin() // the home records read: none, so the pinned home is carried
+	pinned.Commit()
+	r.b = &Bridge{Homes: pinned, Team: "team", BusPrefix: "bus", Log: quiet(),
+		MM: client, NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: seen, Anchors: l.acc,
 		Events: r.events, Up: r.up.Load, SignalEvery: 50 * time.Millisecond, Retry: 50 * time.Millisecond}
 	if set != nil {
 		set(r.b)
@@ -804,6 +811,46 @@ func TestARefusedPublishStopsTheHome(t *testing.T) {
 	}
 }
 
+// #318, RT-6.36: between a home's record and the reconnect that brings its
+// rights through the login service's callout, the bridge's publishes in that
+// home are refused. The home stops and nothing is marked carried; once the
+// right has come its retry carries the post, so nothing is lost.
+func TestAPostRefusedUntilTheHomesRightComesIsCarriedAfterwards(t *testing.T) {
+	r := newRig(t, nil)
+	gate := &untilRight{next: r.b.NATS}
+	r.b.NATS = gate
+	r.connect(1)
+	at := now()
+	r.mm.setPosts(map[string]any{"id": pid(1), "user_id": aliceID, "channel_id": cid, "message": "go ahead",
+		"create_at": at, "update_at": at})
+	r.send(alicePost(pid(1), at))
+	r.none(t)
+	if done, _ := r.seen.Post(context.Background(), pid(1)); done {
+		t.Fatal("a refused post is marked carried")
+	}
+	gate.open.Store(true) // the reconnect brought the home's rights
+	if _, got := r.next(t); got["mm"] != pid(1) {
+		t.Fatalf("carried %v after the right came, want the refused post", got["mm"])
+	}
+	if done, _ := r.seen.Post(context.Background(), pid(1)); !done {
+		t.Fatal("the post is not marked carried once it went out")
+	}
+}
+
+// untilRight refuses the people's subjects until open, as a credential
+// without the home's right does; then it publishes through next.
+type untilRight struct {
+	next Publisher
+	open atomic.Bool
+}
+
+func (g *untilRight) Publish(subject string, data []byte) error {
+	if !g.open.Load() && strings.HasPrefix(subject, "bus.hu.") {
+		return errors.New("publish " + subject + ": refused: permissions violation")
+	}
+	return g.next.Publish(subject, data)
+}
+
 type refuser struct{ signals atomic.Int64 }
 
 func (f *refuser) Publish(subject string, _ []byte) error {
@@ -1002,7 +1049,7 @@ func TestTheWatermarkWaitsForQueuedEvents(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
 	events := make(chan mmws.Event, 1)
-	b := &Bridge{Homes: []string{"home"}, Log: quiet(), NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: l.seen,
+	b := &Bridge{Homes: homes.Fixed("home"), Log: quiet(), NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: l.seen,
 		Anchors: l.acc, Events: events, Up: func() uint64 { return 1 }}
 	b.defaults()
 	h := b.homes[0]
