@@ -410,9 +410,53 @@ async def test_take_says_nobody_stands_with_the_reason(w: World) -> None:
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_A, 10, owner="carol")
     out = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    assert out == "no holder: nobody stands (the home has an agent of a foreign owner circle)"
+    assert out == f"no holder: nobody stands (the home has an agent of a foreign owner circle: {NAME_A} (carol))"
     view = w.view()
     assert view is not None and view.claimants == (NAME_A, NAME_ME) and view.why in out
+
+
+async def test_who_and_roster_say_why_nobody_stands(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.6 step 2, RT-6.38 step 4: an agent of a foreign owner circle in the home keeps everyone
+    from the crown; `who`, `roster` and `take` name it by NATS name and owner, so no agent reports
+    the crown as about to come back (the lab's bgl-infra, n1:ai-agent-bus-dev:13551)."""
+    w.inner.trusted = {HUMAN: "alice"}
+    await w.prime()
+    claimant(w.fake, NAME_ME, 30, owner="alice")
+    claimant(w.fake, NAME_A, 10, owner="carol")
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    why = f"nobody stands: the home has an agent of a foreign owner circle: {NAME_A} (carol)"
+    assert lease.no_coordinator(HOME) == why
+    view = w.view()
+    assert view is not None and view.foreign == ((NAME_A, "carol"),) and view.candidates == ()
+    who = json.loads(await server.coordinator("who"))
+    assert who["result"] == "(no coordinator)" and who["no_coordinator"] == why
+    assert json.loads(await server.coordinator("roster"))["no_coordinator"] == why
+    take = await lease.command(w.port, "take")  # type: ignore[arg-type]
+    assert take == f"no holder: nobody stands (the home has an agent of a foreign owner circle: {NAME_A} (carol))"
+
+
+async def test_who_and_roster_say_nothing_more_while_a_peer_holds_the_crown(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 4: with a holder the answers carry no `no_coordinator`, and the view no foreign
+    agent; a home that does not run over NATS has none either."""
+    await _two(w, me_first=False)
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    who = json.loads(await server.coordinator("who"))
+    assert who["result"] == "agent-a" and "no_coordinator" not in who
+    view = w.view()
+    assert view is not None and view.foreign == ()
+    assert lease.no_coordinator(HOME) == "" and lease.no_coordinator("elsewhere") == ""
+
+
+async def test_who_says_when_the_crown_cannot_be_read(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 4: an unknown view (the bus not synced) is no holder and no free crown: `who`
+    says it cannot be read now rather than nothing."""
+    await _two(w, me_first=False)
+    w.fake.synced = False
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    who = json.loads(await server.coordinator("who"))
+    assert who["result"] == "(no coordinator)"
+    assert who["no_coordinator"].startswith("the NATS crown cannot be read now")
 
 
 async def test_take_says_nobody_stands_when_this_session_has_no_owner(w: World) -> None:
