@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
@@ -77,7 +78,7 @@ func (v view) cleared() bool { return v.presence == "offline" && v.emoji == "" }
 // Mirror sets the agents' bots' statuses. Pass is not safe for concurrent
 // use: Run calls it from one goroutine.
 type Mirror struct {
-	Homes    []string // the homes the bridge serves, in order
+	Homes    *homes.Set // the homes the bridge serves, in order
 	Presence presence.PresenceOf
 	Shown    *presence.ShownStore
 	Claims   *presence.Claims
@@ -168,7 +169,7 @@ func (m *Mirror) Pass(ctx context.Context) int {
 	}
 	now := m.Claims.Now()
 	want := map[string]view{}
-	for _, home := range m.Homes {
+	for _, home := range m.Homes.List() {
 		if !m.Switches.On(Piece, home) {
 			continue
 		}

@@ -681,13 +681,13 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			// operator makes: it may create no stream (a source would read what
 			// it must not), and no consumer but its own.
 			pub := strings.Join(u.Permissions.Publish.Allow, " ")
-			for _, want := range []string{"$JS.ACK.BUS.bridge_home.>",
-				// its home's consumer's filters, checked for bus.ans (RT-6.42 step 14)
-				"$JS.API.CONSUMER.INFO.BUS.bridge_home",
+			for _, want := range []string{"$JS.ACK.BUS.*.>",
+				// its homes' consumers' filters, checked for bus.ans (RT-6.42 step 14)
+				"$JS.API.CONSUMER.INFO.BUS.*",
 				"$JS.ACK.PRESENCE.bridge_presence.>", "$KV.BUS_BRIDGE.>",
 				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE",
 				// people onto NATS (RT-6.42)
-				"bus.hu.home.*", "bus.hu.dm.*.*", "presence.bridge.home.v1", "presence.bot.*.v1",
+				"bus.hu.*.*", "bus.hu.dm.*.*", "presence.bridge.*.v1", "presence.bot.*.v1",
 				// the DM relay's replies (#460, RT-6.47)
 				"bus.relay.dm.*.*",
 				// the crown claims, its own consumer (plan B piece 9, RT-6.38)
@@ -701,6 +701,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// the attestations the permission DMs check, its own consumer
 				// (plan B piece 10, RT-6.13)
 				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1",
+				// the home records, its own consumer (#318, ADR-023 point 4)
+				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1",
 				"$KV.BUS_BRIDGE_SEEN.>",
 				"$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_SEEN",
 				// the bridge's own slash command records (issue #151 step 3),
@@ -716,9 +718,10 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 					t.Errorf("the bridge's rights lack %s: %+v", want, u.Permissions.Publish.Allow)
 				}
 			}
-			// Its rights on the bus itself, exactly: the people's subjects of its
-			// homes, a person's DM to one agent and the DM relay's replies
-			// (#460, RT-6.47), none wider (no bus.relay.>, no bus.dm.>, no bus.>).
+			// Its rights on the bus itself, exactly: the people's subjects of the
+			// homes (a wildcard until the callout issues them per home, #318), a
+			// person's DM to one agent and the DM relay's replies (#460, RT-6.47),
+			// none wider (no bus.relay.>, no bus.dm.>, no bus.ch, no bus.>).
 			var busRights []string
 			for _, r := range u.Permissions.Publish.Allow {
 				if strings.HasPrefix(r, "bus.") {
@@ -726,7 +729,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				}
 			}
 			slices.Sort(busRights)
-			if want := []string{"bus.hu.dm.*.*", "bus.hu.home.*", "bus.relay.dm.*.*"}; !slices.Equal(busRights, want) {
+			if want := []string{"bus.hu.*.*", "bus.hu.dm.*.*", "bus.relay.dm.*.*"}; !slices.Equal(busRights, want) {
 				t.Errorf("the bridge's rights on the bus are %v, want exactly %v", busRights, want)
 			}
 			// The request answer's subject, exactly once (ADR-014 phase 5).
@@ -759,7 +762,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>" &&
 					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1" &&
 					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*" &&
-					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1" {
+					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1" &&
+					subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1" {
 					t.Errorf("the bridge may create consumers by %s", subject)
 				}
 			}

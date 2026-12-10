@@ -304,14 +304,23 @@ setting stops it at the start with a message naming the variable.
 What it does, every setting and its NATS rights:
 [`services/bridge/README.md`](../services/bridge/README.md). The steps:
 
-1. **Its homes.** `CB_BRIDGE_HOMES` names every channel whose traffic people should see
-   in Mattermost: the homes, the guest channels and the lobby. The permission lines of
-   chapter 2, step 5 are repeated for each, among them, since 0.111.0, the right to
-   read its own consumer's info, which the bridge checks for the third filter (step 2):
-
-   ```
-   "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"
-   ```
+1. **Its homes.** Since 0.114.0 the bridge carries every home the channel directory
+   binds to `mattermost` (`authd dir` or the console's Homes page), unless halted or
+   retired, once the directory holds its Mattermost channel's id (`chat_ids`; an
+   existing home needs `authd dir chat-id <home> mattermost <id>` once if it has none).
+   It reads the login service's home records and needs no restart for a new home
+   (#318). `CB_BRIDGE_HOMES`, while set, pins the homes instead, as before: unset it once
+   the login service of 0.114.0 runs. The bridge user's rights in chapter 2, step 5 name
+   no home any more: its per-home lines are wildcards (`bus.hu.*.*`,
+   `presence.bridge.*.v1`, `goals.*.v1`, `$JS.ACK.BUS.*.>`,
+   `$JS.API.CONSUMER.INFO.BUS.*`) until the callout issues them per home (0.115.0),
+   and it needs the new lines `$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1`,
+   `bridge.chatid.mattermost.*` and `bridge.members.mattermost.*`. The info wildcard reads
+   the info of any consumer on `BUS`, the agents' too (their filters name who reads
+   what); the ack wildcard acts only on deliveries the bridge receives. A home's halt
+   stops it at once; after the lift the catch-up carries the people's posts of the
+   last 10 minutes (RT-6.42 step 1), so posts made in Mattermost in the last minutes of
+   a halt reach the agents then.
 
    The stats channel needs no place there: the statistics go over NATS.
 2. **Its buckets and consumers**, made once by you with the `nats` command line (the
@@ -321,7 +330,9 @@ What it does, every setting and its NATS rights:
    nats stream add --config services/bridge/internal/store/bucket.json
    nats stream add --config services/bridge/internal/store/seen_bucket.json
    nats stream add --config services/bridge/internal/store/records_bucket.json
-   # for each home of CB_BRIDGE_HOMES:
+   # only before 0.114.0, or for a home CB_BRIDGE_HOMES pins that the directory does not
+   # bind to mattermost: from 0.114.0 the login service makes bridge_<home> for each
+   # home bound to mattermost (#318)
    nats consumer add BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
        --filter 'bus.ans.payments-dev.*' \
@@ -354,7 +365,7 @@ What it does, every setting and its NATS rights:
    answers that passed while the filter was missing are not noted after your edit: the
    consumer's position is past them, and the edit does not rewind it. The check reads the
    consumer's info with the bridge user's line
-   `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (step 1); a server configuration
+   `"$JS.API.CONSUMER.INFO.BUS.*"` (step 1, `"…bridge_<HOME>"` per home before 0.114.0); a server configuration
    without it only gets a warning naming that right (beside the connection's own error
    line `bridge: NATS refused` for the refused request, per home and hour), and the home
    is mirrored as before.

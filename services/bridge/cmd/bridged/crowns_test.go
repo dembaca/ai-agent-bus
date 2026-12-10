@@ -12,6 +12,7 @@ import (
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
@@ -66,7 +67,7 @@ func TestTheCrownViewFollowsTheNATSConnection(t *testing.T) {
 	snap.Observed("agent-a", "anchor~a", "", presence.Online, time.Now())
 	snap.ObservedMember("home", "agent-a", time.Now().Add(-time.Hour), 1)
 	snap.MarkMembersRead()
-	v := crownView([]string{"home"}, claims, snap, attests, switchesRead(), nc, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	v := crownView(homes.Fixed("home"), claims, snap, attests, switchesRead(), nc, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		func(context.Context, string) (string, error) { return crownHomeID, nil })
 	ctx := context.Background()
 	if c, ok, err := v.Of(ctx, crownHomeID); err != nil || !ok || c.Holder() != "agent-a" {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 )
 
 // MaxCandidates caps the candidates a crown record lists (RT-6.38 step 11). It
@@ -91,7 +93,7 @@ func (c Crown) Holder() string {
 // the request's context, and a failed one is asked again only after
 // ResolveRetry and logged once until it succeeds (RT-6.38 step 11).
 type CrownView struct {
-	Homes     []string
+	Homes     *homes.Set
 	Claims    *Claims
 	Presence  *Snapshot
 	ChannelID func(ctx context.Context, home string) (string, error)
@@ -203,7 +205,7 @@ func (v *CrownView) resolve(ctx context.Context, home string) (string, bool) {
 // a home's id is not resolved.
 func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, error) {
 	unresolved := false
-	for _, home := range v.Homes {
+	for _, home := range v.Homes.List() {
 		id, ok := v.resolve(ctx, home)
 		if !ok {
 			unresolved = true

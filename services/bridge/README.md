@@ -47,7 +47,7 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | `CB_BRIDGE_MM_URL` | Mattermost, `https://` (http only to a loopback host, or with `CB_BRIDGE_MM_ALLOW_HTTP`) |
 | `CB_BRIDGE_MM_TOKEN_FILE` | the bridge bot's token; the bot may hold no role beyond `system_user`, `system_post_all` and `system_post_all_public` |
 | `CB_BRIDGE_MM_TEAM` | the team of the homes |
-| `CB_BRIDGE_HOMES` | the channels it carries, comma-separated, the same names on both sides |
+| `CB_BRIDGE_HOMES` | optional since 0.114.0: pins the channels it carries, comma-separated, the same names on both sides; unset, it carries the homes the channel directory binds to `mattermost` (the login service's home records, #318) |
 
 **NATS and Mattermost, optional**
 
@@ -105,7 +105,7 @@ the ask's thread as a note mentioning the person, at most 5 a minute per person 
 minute, every ask by name, ten a note, so
 everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
 It checks that filter at its start and hourly with the info of its own home's consumer
-(`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, its one consumer-info right): a consumer
+(`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, under its one consumer-info right `$JS.API.CONSUMER.INFO.BUS.*`): a consumer
 without it is an error in the log with the `nats consumer edit` command and a line
 `answers not noted: ~<home>` on `/healthz` (until the next hourly check or a restart);
 without the right, a warning naming it, beside the connection's own `bridge: NATS refused`

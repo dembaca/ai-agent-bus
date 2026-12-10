@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
@@ -621,7 +622,7 @@ func TestTheBridgeRecordsAreTheMCPFixtures(t *testing.T) {
 		snap.ObservedMember("home", n, now.Add(-time.Hour), 1)
 	}
 	snap.MarkMembersRead()
-	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(),
+	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(),
 		Connected: func() bool { return true },
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	dir := filepath.Join("..", "..", "..", "..", "mcp", "tests", "testdata")

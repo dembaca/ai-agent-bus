@@ -33,6 +33,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
@@ -202,7 +203,7 @@ func (n NATS) Publish(ctx context.Context, subject string, body []byte) error {
 // Writer answers one home's goal request: the home is served, the claims name
 // the sender its holder, and the record validates. The zero Writer refuses.
 type Writer struct {
-	Homes    []string // the homes the bridge serves
+	Homes    *homes.Set // the homes the bridge serves
 	Claims   *presence.Claims
 	Presence presence.PresenceOf
 	Prefix   string // the goals subject prefix; "" takes DefaultPrefix
@@ -260,7 +261,7 @@ func (w *Writer) holds(agent string, req requests.Request) (Payload, error) {
 	if err := dec.Decode(&p); err != nil || dec.More() {
 		return p, errors.New(`a goal request's payload is {"v":1,"home":<home>,"goals":[…]}`)
 	}
-	if !slices.Contains(w.Homes, p.Home) {
+	if !w.Homes.Has(p.Home) {
 		return p, fmt.Errorf("the bridge serves no home %.64q", p.Home)
 	}
 	if w.Claims == nil || !w.Claims.Read() {
