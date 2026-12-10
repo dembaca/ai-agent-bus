@@ -1355,6 +1355,8 @@ async def row15() -> None:
             check(row, isinstance(closed, list) and any(
                 h.get("channel") == f"~{HOME_CH}" and h.get("state") == "halted" and h.get("why") == HALT_WHY
                 for h in closed), "bus_info.closed_homes names the halted home with its reason", info)
+            check(row, isinstance(info, dict) and info.get("on_bus") is True,
+                  "the session is on the bus without the home (the lobby and the guest over NATS)", info)
             check(row, "did not start" not in a.log(), "the bus starts without the home, not again and again",
                   a.log()[-800:])
             warn = str(info.get("warning", "")) if isinstance(info, dict) else ""
