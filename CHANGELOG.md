@@ -3,6 +3,26 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+For the release entry (`Needs:` lines go there, not here):
+`Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.`
+and `Needs: CB_BRIDGE_INBOX, CB_BRIDGE_STREAM, CB_BRIDGE_DELIVER and the bucket names of the bridge at their defaults.`
+
+### Breaking
+
+- **The bridge's static NATS user is gone; the bridge logs in only through the login
+  service's callout** (#318, RT-6.36 step 9, RT-6.39 step 7). 0.114.0 kept a static bridge
+  user with wildcards as a fallback for one release. From 0.115.0 the bridge's credential
+  comes only from the callout (`CB_AUTH_BRIDGE_NKEY`), with the rights of the homes it
+  carries. Before the update, set `CB_AUTH_BRIDGE_NKEY` and take the static user and its
+  `auth_users` entry out of the NATS configuration (operator guide, chapter 2). The bridge
+  now refuses to start with a bucket, stream, delivery or inbox name other than its default
+  (`CB_BRIDGE_KV_BUCKET`, `CB_BRIDGE_SEEN_BUCKET`, `CB_BRIDGE_RECORDS_BUCKET`,
+  `CB_BRIDGE_STREAM`, `CB_BRIDGE_DELIVER`, `CB_BRIDGE_INBOX`), and names the setting. The
+  callout grants only the defaults, so another name would run without its rights. A value
+  equal to the default still starts.
+
 ## 0.114.0
 
 Needs: roles scope on the console client in keycloak, for the homes page.
