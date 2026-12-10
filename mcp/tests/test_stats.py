@@ -65,7 +65,9 @@ def test_tool_results_and_posts_are_counted():
 # are never posted (13,722 measured with push, trusted humans and a NATS home, with RT-6.48's line).
 # #542: stats_report is removed (the owner's answer of 2026-12-04, the console's stats page
 # replaces it): its name, docstring and argument leave the tool docs; the bound stays.
-STATIC_BOUND = 13_750
+# + 50 (RT-6.50 step 8): bus_info's docstring names its `closed_homes` field and that its why is
+# data (13,795 measured with push, trusted humans and a NATS home).
+STATIC_BOUND = 13_800
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:

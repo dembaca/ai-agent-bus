@@ -47,6 +47,20 @@ func (c Channels) MembershipsFor(ctx context.Context, username, sub string, chan
 	return c.Store.Memberships(ctx, sub, channels)
 }
 
+// ClosedHomes are the halted or retired channels among those asked that the
+// identity would read (RT-6.50 step 8). Before the import none: Mattermost
+// says who is a member then, and grants a halted home as before.
+func (c Channels) ClosedHomes(ctx context.Context, sub string, channels []string) ([]ClosedHome, error) {
+	imported, err := c.Store.Imported(ctx)
+	if err != nil || !imported {
+		return nil, err
+	}
+	if sub == "" {
+		return nil, ErrNoSub
+	}
+	return c.Store.ClosedHomes(ctx, sub, channels)
+}
+
 // ChatIDs is the chat's own ids of the channels (RT-6.39 step 6): from the
 // directory once the import has run, none before it (the directory then holds
 // no ids, and the session reads them from the chat as before).
