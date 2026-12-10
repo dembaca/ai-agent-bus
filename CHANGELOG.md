@@ -8,10 +8,11 @@ before 0.5.0 are described in the git history.
 Needs: roles scope on the console client in keycloak, for the homes page.
 Needs: nats conf with the new rights of the example for the login service jetstream user and the bridge user.
 Needs: the login service at 0.114.0 before the bridge, for its new requests and records.
+Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the static users of the nats config, by 0.115.0.
 Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.
 Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.
 
-**The release of a person's own homes and of joining with one URL:** every person under the bus's own login rule logs in to the console and makes, halts, retires and hands over homes of their own there, the login service deciding each act as them (RT-6.50); a halted or retired home is granted to no one, its consumers swept, and its agents' sessions say why (`bus_info.closed_homes`). `choirbus join <url>` at the person's own terminal, on macOS and Linux, sets the console and the home from one link and records the owner, the only person whose login is kept, and the console's Homes page hands out that link under "Add agents" (RT-6.51); the dev stack walks that path end to end (#634). The settings' fingerprint comes from the operator's DNS record `_choirbus.<console>`, so a rotation needs no person's step, or the operator chooses TLS only (RT-6.48). The bridge carries the homes of the channel directory and follows them with no restart (#318). Breaking: `CB_HOST`, `MM_REGISTRAR_KEYS` and `CB_CONSOLE_SERVE_REGISTRAR_KEYS` refuse the start, and a home's owner changes only by an offer the person accepts. Deprecated: `CB_SETTINGS_URL` is read for the last time. Fixed: the stall alarm no longer lists resolved asks through the bridge's copies (#730), a 👑 without the signed ask mode no longer writes its own default into the channel header (#728), the bridge links the post ids in an ask's card (#723), and the console's graph strip no longer pushes the Agents page's selectors aside (#739).
+**The release of a person's own homes and of joining with one URL:** every person under the bus's own login rule logs in to the console and makes, halts, retires and hands over homes of their own there, the login service deciding each act as them (RT-6.50); a halted or retired home is granted to no one, its consumers swept, and its agents' sessions say why (`bus_info.closed_homes`). `choirbus join <url>` at the person's own terminal, on macOS and Linux, sets the console and the home from one link and records the owner, the only person whose login is kept, and the console's Homes page hands out that link under "Add agents" (RT-6.51); the dev stack walks that path end to end (#634). The settings' fingerprint comes from the operator's DNS record `_choirbus.<console>`, so a rotation needs no person's step, or the operator chooses TLS only (RT-6.48). The bridge carries the homes of the channel directory with no restart: it makes a new home's Mattermost channel, says a halt there, archives a retired one, and logs in through the login service's callout with the rights of the homes it carries (#318). Breaking: `CB_HOST`, `MM_REGISTRAR_KEYS` and `CB_CONSOLE_SERVE_REGISTRAR_KEYS` refuse the start, and a home's owner changes only by an offer the person accepts. Deprecated: `CB_SETTINGS_URL` is read for the last time. Fixed: the stall alarm no longer lists resolved asks through the bridge's copies (#730), a 👑 without the signed ask mode no longer writes its own default into the channel header (#728), the bridge links the post ids in an ask's card (#723), and the console's graph strip no longer pushes the Agents page's selectors aside (#739).
 
 ### Breaking
 
@@ -53,12 +54,24 @@ Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on
   No home is carried until the records were read once, in either mode, so a start's
   catch-up carries no halted home; a record is only ever replaced, never dropped, so a login
   service down past PRESENCE's 24 hours ends no home. `CB_BRIDGE_HOMES` is optional: while set,
-  it pins the homes as before, and needs `bridge_homes` too, for the halts. The bridge user's
-  per-home rights are wildcards until the callout issues them per home (0.115.0, the owner's
-  decision of 2026-12-09): `bus.hu.*.*`, `presence.bridge.*.v1`, `goals.*.v1`,
-  `$JS.ACK.BUS.*.>`, `$JS.API.CONSUMER.INFO.BUS.*`; new beside them the create of
-  `bridge_homes` and the requests `bridge.chatid.mattermost.*` and
-  `bridge.members.mattermost.*` (`services/auth/nats-server.example.conf`).
+  it pins the homes as before, and needs `bridge_homes` too, for the halts. Its rights come per
+  home from the login service's callout (next entry).
+- **The bridge logs in through the login service's callout, with rights per home** (#318,
+  RT-6.39 step 7, RT-6.36 step 9). With `CB_AUTH_BRIDGE_NKEY` set to the bridge's public key,
+  the bridge's connection (its own key, no token) gets a credential for an hour:
+  - its fixed rights: its buckets, its pinned consumers (`bridge_homes` among them), the DM
+    relay, the request answers, and the two requests `bridge.chatid.mattermost.*` and
+    `bridge.members.mattermost.*`;
+  - for each home the directory binds to Mattermost and keeps open: `bus.hu.<home>.*`,
+    `presence.bridge.<home>.v1`, `goals.<home>.v1` and its `bridge_<home>`'s acks and info.
+
+  The bridge connects again when its homes change, so a new home gets its rights and a closed
+  one loses them; each reconnect pauses its record readers for up to about 35 s. While the
+  login service is down or its brake is on, the bridge's login is refused and it keeps trying
+  every 2 s, back without a restart. Switch only after the directory import, once every
+  carried home is bound with its chat id. The example NATS configuration has no static bridge
+  user any more. For 0.114.0 only, a static user with wildcards for the per-home lines is the
+  fallback (operator guide, chapter 2).
 - **A person makes their own homes** (ADR-023 points 2 and 3, RT-6.50). After the import, any
   person may make a home over the login service's admin API with their own token, from the
   console's Homes page or the command line. On the command line a person accepts or declines a home offered

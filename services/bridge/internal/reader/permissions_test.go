@@ -2,6 +2,7 @@ package reader
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -243,9 +244,9 @@ accounts {
 	_ = bridgeNC.Flush()
 	deniedOn(t, denied, "bus.ans.home.alice")
 	// People onto NATS (RT-6.42 steps 4, 7 and 3): a person's event in a home
-	// and the home's signal pass, in any home while the rights are wildcards
-	// (#318, until the callout issues them per home); an agent's post or a DM
-	// stays refused; the seen bucket binds; the account records arrive through
+	// and the home's signal pass, in that home alone, the login service's
+	// callout naming each carried home (#318); an agent's post or a DM stays
+	// refused; the seen bucket binds; the account records arrive through
 	// bridge_accounts, and the bridge's ack lands there.
 	if err := bridgeNC.Publish("bus.hu.home.alice", []byte(`{"v":1}`)); err != nil {
 		t.Fatal(err)
@@ -260,7 +261,7 @@ accounts {
 		t.Fatal(err)
 	}
 	_ = bridgeNC.Flush()
-	storedOn(t, ajs, "BUS", "bus.hu.other.alice")
+	deniedOn(t, denied, "bus.hu.other.alice") // a home it does not carry
 	for _, subject := range []string{"bus.ch.other.alice", "bus.dm.alice.bob"} {
 		if err := bridgeNC.Publish(subject, []byte("x")); err != nil {
 			t.Fatal(err)
@@ -486,25 +487,27 @@ func startPresence(t *testing.T, ctx context.Context, nc *nats.Conn, r *presence
 // the rights the lab is told to grant drift apart.
 func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []string) {
 	t.Helper()
-	raw, err := os.ReadFile("../../../auth/nats-server.example.conf")
+	// The bridge's rights are its credential's from the login service's callout
+	// (#318, RT-6.39 step 7): the fixture its test writes from the code, for the
+	// home <HOME>.
+	raw, err := os.ReadFile("../../../auth/internal/callout/testdata/bridge_rights.json")
+	if err != nil {
+		t.Fatalf("the bridge's rights (the login service's callout, #318): %v", err)
+	}
+	var rights struct{ Publish, Subscribe []string }
+	if err := json.Unmarshal(raw, &rights); err != nil {
+		t.Fatalf("the bridge's rights: %v", err)
+	}
+	conf, err := os.ReadFile("../../../auth/nats-server.example.conf")
 	if err != nil {
 		t.Fatalf("the example configuration: %v", err)
 	}
-	text := string(raw)
-	i := strings.Index(text, `nkey: "<BRIDGE_USER_PUBLIC_NKEY>"`)
-	if i < 0 {
-		t.Fatal("the example configuration has no bridge user")
-	}
-	block := text[i:]
-	if end := strings.Index(block, "\n      }"); end > 0 {
-		block = block[:end]
-	}
-	// the home's consumer the operator is told to make carries the console's
+	// the home's consumer the login service makes carries the console's
 	// answers too (RT-6.42 step 14), so the bridge notes them
-	if !strings.Contains(text, `--filter 'bus.ans.<HOME>.*'`) {
+	if !strings.Contains(string(conf), `--filter 'bus.ans.<HOME>.*'`) {
 		t.Fatal("the example configuration's bridge_<HOME> has no bus.ans filter")
 	}
-	publish, subscribe = listIn(block, "publish:"), listIn(block, "subscribe:")
+	publish, subscribe = rights.Publish, rights.Subscribe
 	if len(publish) < 5 || len(subscribe) == 0 {
 		t.Fatalf("the bridge user's lists: %v / %v", publish, subscribe)
 	}
@@ -537,9 +540,9 @@ func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []str
 			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+homes.Consumer+"."+homes.Filter {
 			t.Errorf("the bridge may create consumers by %s", subject)
 		}
-		// the info of BUS's consumers alone, for the filter check (RT-6.42 step 14):
-		// a wildcard while the homes come from the directory (#318)
-		if strings.HasPrefix(subject, "$JS.API.CONSUMER.INFO") && subject != "$JS.API.CONSUMER.INFO.BUS.*" {
+		// the info of its home's consumer alone, for the filter check (RT-6.42
+		// step 14), named per home by the login service's callout (#318)
+		if strings.HasPrefix(subject, "$JS.API.CONSUMER.INFO") && subject != "$JS.API.CONSUMER.INFO.BUS.bridge_"+home {
 			t.Errorf("the bridge may read consumer info by %s", subject)
 		}
 		for _, broad := range []string{"$JS.API.CONSUMER.DELETE",
