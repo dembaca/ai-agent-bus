@@ -317,7 +317,9 @@ class CrownView:
     holder of a young handover naming this session, pending take or not ('' none; ADR-007
     amendment 2 point 3, the hand-back); awaited: the holder is the taker a release named whose
     take has not landed yet (#618: it holds the view for at most two crown beats, its own server
-    arms no 👑 until it takes), '' otherwise."""
+    arms no 👑 until it takes), '' otherwise; foreign: where a foreign owner circle keeps
+    everyone from the crown, the claimants of it, (NATS name, owner as people read it) in claim
+    order, so that `who`, `roster` and `take` can name them (RT-6.38 step 4)."""
 
     me: str
     holder: str = ""
@@ -332,6 +334,7 @@ class CrownView:
     takers: tuple[str, ...] = ()
     handed_by: str = ""
     awaited: str = ""
+    foreign: tuple[tuple[str, str], ...] = ()
 
     @property
     def mine(self) -> bool:
@@ -521,6 +524,33 @@ def crown_hint(name: str) -> str:
     """The roster's hint for the home `name` (RT-6.38): that its crown over NATS cannot be
     reached; '' for any other home or while it can."""
     return HINT_NATS_DOWN if is_nats_home(name) and nats_state().kind == "down" else ""
+
+
+def nobody_why(view: CrownView) -> str:
+    """Why nobody stands, as `take`, `who` and `roster` say it (RT-6.38 step 4): the view's
+    reason, and the agents of a foreign owner circle by NATS name and owner."""
+    why = view.why or "no reason known"
+    if view.foreign:
+        why += ": " + ", ".join(f"{n} ({o or 'no owner'})" for n, o in view.foreign)
+    return why
+
+
+def no_coordinator(name: str) -> str:
+    """Why the home `name` has no coordinator now, for `who` and `roster` (RT-6.6 step 2,
+    RT-6.38 step 4): nobody stands (with the reason), the crown cannot be read or is not
+    reachable; '' for a home not over NATS and while the view names a holder. So an agent
+    does not take a crown that nobody may hold for one that is about to come back."""
+    if not is_nats_home(name):
+        return ""
+    state = nats_state()
+    why = f" ({state.why})" if state.why else ""
+    if state.kind == "down":
+        return f"no crown: {HINT_NATS_DOWN}{why}"
+    if state.kind != "ok" or state.view is None:
+        return f"the NATS crown cannot be read now{why}"
+    if state.view.holder:
+        return ""
+    return f"nobody stands: {nobody_why(state.view)}"
 
 
 def nats_visibility() -> str:
@@ -2302,7 +2332,7 @@ async def _take_nats(source: NatsSource, name: str, view: CrownView, rows: list[
         if not view.member:
             return ("no claim: this session is not a member of the home yet; its tick claims "
                     "the crown once it is")
-        return f"no holder: nobody stands ({view.why or 'no reason known'})"
+        return f"no holder: nobody stands ({nobody_why(view)})"
     who = _take_who(view, holder)
     if not view.member:
         return f"pending: {who}; the claim order decides, so take waits for it to pass"
