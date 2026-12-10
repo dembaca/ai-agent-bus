@@ -832,8 +832,19 @@ func TestAPostRefusedUntilTheHomesRightComesIsCarriedAfterwards(t *testing.T) {
 	if _, got := r.next(t); got["mm"] != pid(1) {
 		t.Fatalf("carried %v after the right came, want the refused post", got["mm"])
 	}
-	if done, _ := r.seen.Post(context.Background(), pid(1)); !done {
-		t.Fatal("the post is not marked carried once it went out")
+	// The mark is written after the publish returns (Bridge.post: publish, then
+	// Seen.MarkPost), so the test can read the post before the mark is there:
+	// it waits for the mark, as the release suite's run showed (bridge run
+	// 48508556926, also seen without -race).
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if done, _ := r.seen.Post(context.Background(), pid(1)); done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the post is not marked carried once it went out")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -1180,6 +1191,93 @@ func TestOwnerIsTheOneAccountWhoseRecordBindsTheAnchor(t *testing.T) {
 	acc.one("presence.account.mattermost."+a1+".v1", rec(a1, `null`))
 	if got := acc.Owner("alice"); got != a2 {
 		t.Fatalf("after the change: %q", got)
+	}
+}
+
+// #318 (the manage page's walk): Watch tells the home keeper when an account
+// may have become bound anew, so a person is added to their homes' channels
+// at once: at the catch-up, for a new or changed anchor and for a new or
+// changed proof; never while a new consumer stages, and never for a record or
+// a proof each login writes again as it was.
+func TestWatchTellsOfAnAccountBoundAnew(t *testing.T) {
+	const uid = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	rec := func(anchor string, iat int) []byte {
+		return []byte(fmt.Sprintf(`{"v":1,"account":"%s","anchor":%s,"name":"x","approver":false,`+
+			`"token_iat":%d,"iat":%d,"exp":9999999999}`, uid, anchor, iat, iat))
+	}
+	proof := func(data string, iat int) []byte {
+		return []byte(fmt.Sprintf(`{"v":1,"account":"%s","auth_service":"openid","auth_data":"%s","iat":%d}`,
+			uid, data, iat))
+	}
+	acc := newAccounts()
+	w := acc.Watch()
+	told := func() bool {
+		select {
+		case <-w:
+			return true
+		default:
+			return false
+		}
+	}
+	acc.one("presence.account.mattermost."+uid+".v1", rec(`"carol"`, 1))
+	acc.one("presence.account.mattermost."+uid+".auth.v1", proof("sub-carol", 1))
+	if told() {
+		t.Fatal("told while the new consumer stages")
+	}
+	acc.caught()
+	if !told() {
+		t.Fatal("not told at the catch-up")
+	}
+	acc.one("presence.account.mattermost."+uid+".v1", rec(`"carol"`, 2))
+	acc.one("presence.account.mattermost."+uid+".auth.v1", proof("sub-carol", 2))
+	if told() {
+		t.Fatal("told for a record and a proof written again as they were")
+	}
+	acc.one("presence.account.mattermost."+uid+".v1", rec(`"dave"`, 3))
+	if !told() {
+		t.Fatal("not told for a changed anchor")
+	}
+	acc.one("presence.account.mattermost."+uid+".v1", rec(`null`, 4))
+	if told() {
+		t.Fatal("told for an account unbound")
+	}
+	acc.one("presence.account.mattermost."+uid+".auth.v1", proof("sub-dave", 5))
+	if !told() {
+		t.Fatal("not told for a changed proof")
+	}
+	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	acc.one("presence.account.mattermost."+other+".v1", []byte(`{"v":1,"account":"`+other+
+		`","anchor":"erin","name":"x","approver":false,"token_iat":1,"iat":1,"exp":9999999999}`))
+	if !told() {
+		t.Fatal("not told for a new account")
+	}
+	// A new consumer (as after a reconnect) reads the records again: told only
+	// when a binding differs from the records it replaces (#755's review).
+	again := func(anchor, data string) {
+		acc.mu.Lock()
+		acc.staging, acc.sproofs, acc.caughtUp = map[string]Account{}, map[string]Proof{}, false
+		acc.mu.Unlock()
+		acc.one("presence.account.mattermost."+uid+".v1", rec(anchor, 9))
+		acc.one("presence.account.mattermost."+uid+".auth.v1", proof(data, 9))
+		acc.one("presence.account.mattermost."+other+".v1", []byte(`{"v":1,"account":"`+other+
+			`","anchor":"erin","name":"x","approver":false,"token_iat":9,"iat":9,"exp":9999999999}`))
+		acc.caught()
+	}
+	again(`null`, "sub-dave")
+	if told() {
+		t.Fatal("told at a re-read that changed no binding")
+	}
+	again(`"dave"`, "sub-dave")
+	if !told() {
+		t.Fatal("not told at a re-read with a binding new since the last read")
+	}
+	again(`"dave"`, "sub-dave2")
+	if !told() {
+		t.Fatal("not told at a re-read with a changed proof")
+	}
+	again(`"dave"`, "sub-dave2")
+	if told() {
+		t.Fatal("told at a second re-read as the first")
 	}
 }
 

@@ -699,6 +699,82 @@ func TestKeeperAddsLaterPeopleOnlyEveryPeopleEvery(t *testing.T) {
 	}
 }
 
+// #318 (the manage page's walk): a person whose account becomes bound after
+// the home's people were added (their first agent logs in) is added at once
+// once the accounts tell so (PeopleAgain, from AccountsChanged), not only after
+// PeopleEvery.
+func TestKeeperAddsAPersonAtOnceWhenTheirAccountIsBound(t *testing.T) {
+	f := newFakes()
+	f.people = []string{"a1", "a2"}
+	f.own("a1", "u1") // a2 has no account record yet
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	s := caught(bound("a", Active, ""))
+	k := f.keeper(s, nil)
+	k.Now = at(t0, 0)
+	ctx := context.Background()
+	k.Once(ctx)
+	s.Observe(bound("a", Active, f.createdID))
+	if want := []string{f.createdID + "|botid", f.createdID + "|u1"}; !reflect.DeepEqual(f.added, want) {
+		t.Fatalf("added %v", f.added)
+	}
+	f.own("a2", "u2") // a2's first agent logged in: its record and proof came
+	k.Now = at(t0, time.Minute)
+	k.Once(ctx)
+	if len(f.added) != 2 {
+		t.Fatalf("added before the accounts told: %v", f.added)
+	}
+	k.PeopleAgain()
+	k.Once(ctx)
+	if n := len(f.added); n != 5 || f.added[n-1] != f.createdID+"|u2" {
+		t.Fatalf("added %v", f.added)
+	}
+	k.Once(ctx)
+	if len(f.added) != 5 {
+		t.Fatalf("added again without a cause: %v", f.added)
+	}
+}
+
+// Run takes AccountsChanged as a cause to add the people again.
+func TestKeeperRunAddsPeopleWhenTheAccountsChange(t *testing.T) {
+	f := newFakes()
+	f.people = []string{"a1"}
+	f.own("a1", "u1")
+	s := caught(bound("a", Active, ""))
+	k := f.keeper(s, nil)
+	changed := make(chan struct{}, 1)
+	k.AccountsChanged = changed
+	k.Every = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); k.Run(ctx) }()
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		for i := 0; i < 200; i++ {
+			f.mu.Lock()
+			ok := cond()
+			f.mu.Unlock()
+			if ok {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("no %s", what)
+	}
+	// the channel made and its people added: the bot and u1
+	waitFor("channel made", func() bool { return len(f.reported) == 1 && len(f.added) == 2 })
+	time.Sleep(50 * time.Millisecond)
+	f.mu.Lock()
+	n := len(f.added)
+	f.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("added again without a cause: %d", n)
+	}
+	changed <- struct{}{} // the people are added again at once, within the hour of Every
+	waitFor("people added again", func() bool { return len(f.added) == 4 })
+	cancel()
+	<-done
+}
+
 func TestKeeperHaltReasonIsDefused(t *testing.T) {
 	f := newFakes()
 	k := f.keeper(caught(halted("a", "owner", "first\nsecond\t`code` @channel a\u258db", 1)), nil)

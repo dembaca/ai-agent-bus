@@ -614,7 +614,7 @@ func homeSet(cfg config.Config, client *mm.Client) *homes.Set {
 func homeKeeper(cfg config.Config, set *homes.Set, client *mm.Client, botID string,
 	accounts *inbound.Accounts, kv *store.KV, nc *nats.Conn, log *slog.Logger) *homes.Keeper {
 	k := &homes.Keeper{Set: set, Bot: client, BotID: botID, Dir: homes.NATSLogin{NC: nc},
-		Accounts: accounts, Notes: kv, Log: log}
+		Accounts: accounts, Notes: kv, Log: log, AccountsChanged: accounts.Watch()}
 	if cfg.AdminToken != "" {
 		// the same configuration agentBots checked at the start
 		if adm, err := mattermost.New(mattermost.Config{URL: cfg.MMURL, AllowHTTP: cfg.MMAllowHTTP,
