@@ -177,6 +177,7 @@ services:
       CB_AUTH_JS_SEED_FILE: /run/secrets/js-user.seed
       CB_AUTH_ACCOUNT: BUS
       CB_AUTH_LOBBY: agents
+      CB_AUTH_BRIDGE_NKEY: ${CB_AUTH_BRIDGE_NKEY:?run ./seed.sh first}   # the bridge's public key (seed.sh); its login is through the callout
       # CB_AUTH_DIRECTORY_IMPORTED stays false here: the import's own mark
       # (seed.sh --stack) already switches membership to the directory; true
       # would only forbid making a lost directory anew, which a throwaway

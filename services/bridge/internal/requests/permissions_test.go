@@ -430,20 +430,17 @@ func waitSubs(t *testing.T, srv *natsserver.Server, before uint32) {
 // them entry by entry. This one only reads them.
 func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []string) {
 	t.Helper()
-	raw, err := os.ReadFile("../../../auth/nats-server.example.conf")
+	// The bridge's rights are its credential's from the login service's callout
+	// (#318, RT-6.39 step 7): the fixture its test writes, for the home <HOME>.
+	raw, err := os.ReadFile("../../../auth/internal/callout/testdata/bridge_rights.json")
 	if err != nil {
-		t.Fatalf("the example configuration: %v", err)
+		t.Fatalf("the bridge's rights (the login service's callout, #318): %v", err)
 	}
-	text := string(raw)
-	i := strings.Index(text, `nkey: "<BRIDGE_USER_PUBLIC_NKEY>"`)
-	if i < 0 {
-		t.Fatal("the example configuration has no bridge user")
+	var rights struct{ Publish, Subscribe []string }
+	if err := json.Unmarshal(raw, &rights); err != nil {
+		t.Fatalf("the bridge's rights: %v", err)
 	}
-	block := text[i:]
-	if end := strings.Index(block, "\n      }"); end > 0 {
-		block = block[:end]
-	}
-	publish, subscribe = listIn(block, "publish:"), listIn(block, "subscribe:")
+	publish, subscribe = rights.Publish, rights.Subscribe
 	if len(publish) == 0 || len(subscribe) == 0 {
 		t.Fatalf("the bridge user's lists: %v / %v", publish, subscribe)
 	}

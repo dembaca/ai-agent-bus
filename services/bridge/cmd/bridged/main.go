@@ -105,6 +105,15 @@ func run(log *slog.Logger) error {
 	}
 	h := &health{}
 	var wg sync.WaitGroup
+	// The homes' rights (#318, RT-6.36): through the login service's callout the
+	// credential names each carried home, so the bridge connects again when the
+	// carried homes change.
+	homesChanged := set.Watch()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		renewOnHomes(ctx, nc, set.List, set.CaughtUp, homesChanged, log)
+	}()
 	permissionDMs := false // set once the permission handler is wired (plan B piece 10)
 	fileCopies := false    // set once the file handler is wired (plan B piece 8)
 	// Plan B piece 8 (RT-6.33, #411): the copies of the posts with files, written

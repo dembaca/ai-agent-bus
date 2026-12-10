@@ -811,6 +811,46 @@ func TestARefusedPublishStopsTheHome(t *testing.T) {
 	}
 }
 
+// #318, RT-6.36: between a home's record and the reconnect that brings its
+// rights through the login service's callout, the bridge's publishes in that
+// home are refused. The home stops and nothing is marked carried; once the
+// right has come its retry carries the post, so nothing is lost.
+func TestAPostRefusedUntilTheHomesRightComesIsCarriedAfterwards(t *testing.T) {
+	r := newRig(t, nil)
+	gate := &untilRight{next: r.b.NATS}
+	r.b.NATS = gate
+	r.connect(1)
+	at := now()
+	r.mm.setPosts(map[string]any{"id": pid(1), "user_id": aliceID, "channel_id": cid, "message": "go ahead",
+		"create_at": at, "update_at": at})
+	r.send(alicePost(pid(1), at))
+	r.none(t)
+	if done, _ := r.seen.Post(context.Background(), pid(1)); done {
+		t.Fatal("a refused post is marked carried")
+	}
+	gate.open.Store(true) // the reconnect brought the home's rights
+	if _, got := r.next(t); got["mm"] != pid(1) {
+		t.Fatalf("carried %v after the right came, want the refused post", got["mm"])
+	}
+	if done, _ := r.seen.Post(context.Background(), pid(1)); !done {
+		t.Fatal("the post is not marked carried once it went out")
+	}
+}
+
+// untilRight refuses the people's subjects until open, as a credential
+// without the home's right does; then it publishes through next.
+type untilRight struct {
+	next Publisher
+	open atomic.Bool
+}
+
+func (g *untilRight) Publish(subject string, data []byte) error {
+	if !g.open.Load() && strings.HasPrefix(subject, "bus.hu.") {
+		return errors.New("publish " + subject + ": refused: permissions violation")
+	}
+	return g.next.Publish(subject, data)
+}
+
 type refuser struct{ signals atomic.Int64 }
 
 func (f *refuser) Publish(subject string, _ []byte) error {
