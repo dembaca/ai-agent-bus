@@ -154,7 +154,7 @@ uv run --directory mcp choirbus join 'https://localhost:9747/join/web-app?owner=
 | `nats` | `nats:2.15.3-alpine` | `nats/nats.conf` renders `services/auth/nats-server.example.conf`, plus a local operator user; JetStream in the `nats-js` volume; TLS first from the local CA |
 | `loopback` | `caddy:2.11.4-alpine` | the network namespace `authd` and `console` share: Mattermost on `localhost:8065`, Keycloak on `localhost:8081` there (`loopback.Caddyfile`), since both take plain http only on a loopback host; publishes their ports |
 | `authd` | `services/auth/Dockerfile` | the auth callout, the directory and its admin API (`8443`, TLS from the local CA) |
-| `bridge` | `services/bridge/Dockerfile` | the central bridge for `web-app`, `core-infra`, the lobby `agents` and the private `ops-private` (`CB_BRIDGE_HOMES`; `seed.sh` grants it each one's subjects in `nats.conf`), its own bot `choirbus-bridge`, the admin's token for the agents' bots |
+| `bridge` | `services/bridge/Dockerfile` | the central bridge for every channel the directory binds to `mattermost` (the import binds each: `web-app`, `core-infra`, the lobby `agents`, `agents-stats` and the private `ops-private`), read from the login service's home records with no `CB_BRIDGE_HOMES` (#318), its own bot `choirbus-bridge`, the admin's token for the agents' bots and a new home's channel |
 | `console` | `console/server/Dockerfile` | the operator console, client `choirbus-console` |
 
 Every pulled image is pinned by tag and digest. The agents themselves are not

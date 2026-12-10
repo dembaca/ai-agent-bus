@@ -9737,8 +9737,13 @@ every person under the bus's own login rule, which the login service checks on
 every route that takes the console's token (RT-6.50 step 1: the agents' chat
 check, the realm role `offline_access`, the directory's binding), while the
 operators group keeps today's views (RT-6.43 step 1; the owner's decision, ask
-n1:ai-agent-bus-dev:12489); the host's
-notice of the reason and the bridges' side follow. It starts from ADR-020 point 4,
+n1:ai-agent-bus-dev:12489); the bridge's side of point 4 and of a halt, a
+retirement and a mandate's end (point 6): its homes from the directory's
+records with no restart, a new home's private channel made with the admin token,
+its people added and its id reported to the login service, which writes
+`chat_ids` (#318, RT-6.50 step 8; its rights per home through the callout
+follow in 0.115.0, wildcards until then); the host's notice of the reason
+follows. It starts from ADR-020 point 4,
 which allows administering rooms only under two conditions, from the input
 record's section 7.4 ("Was ein Administrator danach darf", "Was für einen
 Administrator noch fehlt"), its question 4 in section 7.8 and its build task 15

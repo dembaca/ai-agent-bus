@@ -171,6 +171,12 @@ func Fixed(homes ...string) *Set {
 	return s
 }
 
+// Wants says the home is the bridge's to look after at all: every home of the
+// directory, or in pinned mode only a pinned one.
+func (s *Set) Wants(name string) bool {
+	return s != nil && !slices.Contains(Reserved, name) && (s.pinned == nil || slices.Contains(s.pinned, name))
+}
+
 // IsPinned says CB_BRIDGE_HOMES decides.
 func (s *Set) IsPinned() bool { return s != nil && s.pinned != nil }
 
@@ -335,6 +341,38 @@ func (s *Set) verifyID(ctx context.Context, name string, rec Record) (string, er
 		s.verified = map[string]string{}
 	}
 	s.verified[name] = id
+	s.mu.Unlock()
+	return id, nil
+}
+
+// KnownChannel is the home's Mattermost channel id whether it is carried or
+// not (a halted or retired home's, for its line and its archiving): the
+// directory's, checked as ChannelID checks it (verifyID: a mistyped id must
+// not take a home's people, lines or mandate elsewhere), or in pinned mode the
+// one found by name, kept; "" when none is known. A lookup or a check that
+// fails is the error, so the caller tries again.
+func (s *Set) KnownChannel(ctx context.Context, name string) (string, error) {
+	if s == nil {
+		return "", nil
+	}
+	s.mu.RLock()
+	rec, found := s.recs[name], s.found[name]
+	s.mu.RUnlock()
+	switch {
+	case rec.ChatID() != "":
+		return s.verifyID(ctx, name, rec)
+	case found != "" || s.lookup == nil || s.pinned == nil:
+		return found, nil
+	}
+	id, err := s.lookup(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	if s.found == nil {
+		s.found = map[string]string{}
+	}
+	s.found[name] = id
 	s.mu.Unlock()
 	return id, nil
 }

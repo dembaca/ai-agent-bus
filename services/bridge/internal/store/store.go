@@ -29,6 +29,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
 
@@ -494,4 +495,36 @@ func answerKey(home string, ask uint64, token string) string {
 
 func postKey(home string, seq uint64) string {
 	return "p." + home + "." + strconv.FormatUint(seq, 10)
+}
+
+// HomeNote reads the home's note; ok false when there is none.
+func (s *KV) HomeNote(ctx context.Context, home string) (homes.Note, bool, error) {
+	if !validKey(home) {
+		return homes.Note{}, false, nil
+	}
+	e, err := s.kv.Get(ctx, "h."+home)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return homes.Note{}, false, nil
+	}
+	if err != nil {
+		return homes.Note{}, false, err
+	}
+	var n homes.Note
+	if err := json.Unmarshal(e.Value(), &n); err != nil {
+		return homes.Note{}, false, fmt.Errorf("store: the note of %s: %w", home, err)
+	}
+	return n, true, nil
+}
+
+// SetHomeNote writes the home's note whole.
+func (s *KV) SetHomeNote(ctx context.Context, home string, n homes.Note) error {
+	if !validKey(home) {
+		return fmt.Errorf("store: %q is no channel token", home)
+	}
+	b, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	_, err = s.kv.Put(ctx, "h."+home, b)
+	return err
 }
