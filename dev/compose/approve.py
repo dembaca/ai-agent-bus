@@ -31,7 +31,8 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
-USERS = {"alice": "DEV_KC_ALICE_PASSWORD", "mallory": "DEV_KC_MALLORY_PASSWORD", "bob": "DEV_KC_BOB_PASSWORD"}
+USERS = {"alice": "DEV_KC_ALICE_PASSWORD", "mallory": "DEV_KC_MALLORY_PASSWORD", "bob": "DEV_KC_BOB_PASSWORD",
+         "carol": "DEV_KC_CAROL_PASSWORD"}
 ENV = Path(__file__).resolve().parent / ".env"
 
 
