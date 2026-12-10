@@ -160,6 +160,8 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			AskCards: get("CB_AUTH_ASKCARDS_PREFIX"),
 			Req:      get("CB_AUTH_REQ_PREFIX"),
 		},
+		// The central bridge's key: it logs in through the callout (#318).
+		Bridge: callout.Bridge{Nkey: get("CB_AUTH_BRIDGE_NKEY")},
 	}
 	s.Token = token.Config{
 		Issuer:        get("CB_AUTH_KEYCLOAK_ISSUER"),

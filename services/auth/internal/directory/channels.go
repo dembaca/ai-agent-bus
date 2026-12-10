@@ -61,6 +61,16 @@ func (c Channels) ClosedHomes(ctx context.Context, sub string, channels []string
 	return c.Store.ClosedHomes(ctx, sub, channels)
 }
 
+// ListChannels is the directory's channels, for the bridge's credential
+// (#318): none before the import, when Mattermost still says who is a member.
+func (c Channels) ListChannels(ctx context.Context) ([]Channel, error) {
+	imported, err := c.Store.Imported(ctx)
+	if err != nil || !imported {
+		return nil, err
+	}
+	return c.Store.ListChannels(ctx)
+}
+
 // ChatIDs is the chat's own ids of the channels (RT-6.39 step 6): from the
 // directory once the import has run, none before it (the directory then holds
 // no ids, and the session reads them from the chat as before).
