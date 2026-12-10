@@ -1240,6 +1240,34 @@ func TestWatchTellsOfAnAccountBoundAnew(t *testing.T) {
 	if !told() {
 		t.Fatal("not told for a new account")
 	}
+	// A new consumer (as after a reconnect) reads the records again: told only
+	// when a binding differs from the records it replaces (#755's review).
+	again := func(anchor, data string) {
+		acc.mu.Lock()
+		acc.staging, acc.sproofs, acc.caughtUp = map[string]Account{}, map[string]Proof{}, false
+		acc.mu.Unlock()
+		acc.one("presence.account.mattermost."+uid+".v1", rec(anchor, 9))
+		acc.one("presence.account.mattermost."+uid+".auth.v1", proof(data, 9))
+		acc.one("presence.account.mattermost."+other+".v1", []byte(`{"v":1,"account":"`+other+
+			`","anchor":"erin","name":"x","approver":false,"token_iat":9,"iat":9,"exp":9999999999}`))
+		acc.caught()
+	}
+	again(`null`, "sub-dave")
+	if told() {
+		t.Fatal("told at a re-read that changed no binding")
+	}
+	again(`"dave"`, "sub-dave")
+	if !told() {
+		t.Fatal("not told at a re-read with a binding new since the last read")
+	}
+	again(`"dave"`, "sub-dave2")
+	if !told() {
+		t.Fatal("not told at a re-read with a changed proof")
+	}
+	again(`"dave"`, "sub-dave2")
+	if told() {
+		t.Fatal("told at a second re-read as the first")
+	}
 }
 
 // ADR-014 phase 5 piece 5: Record is the record itself, which a history answer

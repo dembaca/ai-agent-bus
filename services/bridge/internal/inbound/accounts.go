@@ -84,6 +84,7 @@ type Accounts struct {
 	proofs   map[string]Proof   // accounts with a proof that decodes
 	sproofs  map[string]Proof   // a new consumer's proofs until it caught up
 	caughtUp bool
+	read     bool // caught up once since the start (caughtUp goes false at each new consumer)
 	watch    []chan struct{}
 }
 
@@ -347,17 +348,38 @@ const errConsumerExists = 10148
 var errStale = errors.New("accounts: a consumer of an earlier start")
 
 // caught commits the new consumer's records over the old ones, once it caught
-// up.
+// up. Watch is told at the first catch-up, and at a later one (a new consumer,
+// as after a reconnect) only when an account's binding is new or changed.
 func (a *Accounts) caught() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	anew := !a.read
 	if a.staging != nil {
+		anew = anew || boundAnew(a.records, a.staging, a.proofs, a.sproofs)
 		a.records, a.staging = a.staging, nil
 		a.proofs, a.sproofs = a.sproofs, nil
 		a.Log.Info("accounts: the account records are read", "accounts", len(a.records), "proofs", len(a.proofs))
 	}
-	a.caughtUp = true
-	a.changed()
+	a.caughtUp, a.read = true, true
+	if anew {
+		a.changed()
+	}
+}
+
+// boundAnew: an account of the new records has an anchor the old ones did not
+// give it, or a proof binding the old ones did not hold.
+func boundAnew(oldRecs, newRecs map[string]Account, oldProofs, newProofs map[string]Proof) bool {
+	for uid, r := range newRecs {
+		if o, ok := oldRecs[uid]; r.Anchor != "" && (!ok || o.Anchor != r.Anchor) {
+			return true
+		}
+	}
+	for uid, p := range newProofs {
+		if o, ok := oldProofs[uid]; !ok || o.AuthService != p.AuthService || o.AuthData != p.AuthData {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Accounts) one(subject string, data []byte) {
