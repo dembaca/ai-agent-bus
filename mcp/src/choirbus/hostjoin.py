@@ -9,7 +9,11 @@ sets it. From it:
 - the console's address, everything before ``/join``: ``hostsettings`` fetches its settings
   and compares the fingerprint (set by hand, the file's, or the TXT record);
 - the home, where none is set by hand: ``CB_MM_PROJECT_CHANNEL``, ahead of the default
-  home the console serves;
+  home the console serves; once the console's settings are applied, that home also runs over
+  NATS (``nats_home``): it joins ``CB_NATS_HOMES``, which the console serves as a fixed list
+  that a home made on the Homes page is not in (#318's walk). Only a home this join set: a
+  hand-set or project home never does, and the login service still grants it only to the
+  directory's members;
 - from the file, the expected owner: the responsible human (``CB_RESPONSIBLE_HUMAN``) and
   always a trusted human (``CB_TRUSTED_HUMANS``, which a hand-set list adds to, never
   replaces). A hand-set responsible human or owner (``CB_OWNER``) that differs keeps the
@@ -23,6 +27,7 @@ humans and ``CB_OWNER``, RT-6.8 step 1), and its ``?owner=`` decides nothing.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +38,8 @@ RESPONSIBLE = "CB_RESPONSIBLE_HUMAN"
 TRUSTED = "CB_TRUSTED_HUMANS"
 OWNER = "CB_OWNER"
 HOME = "CB_MM_PROJECT_CHANNEL"
+NATS_HOMES = "CB_NATS_HOMES"
+NATS_URL = "CB_NATS_URL"
 # where the person gets a join URL, in every line that says none is set
 WHERE = ("your human gets a join URL from the console's manage page (\"Add agents\") and runs "
          "`choirbus join <url>` in their own shell on this host; an agent never sets it (ADR-028)")
@@ -49,6 +56,7 @@ class State:
     file: str = ""                         # the join file's path
     unreadable: str = ""                   # why the file's place could not be looked at
     home_applied: bool = False             # the URL's home became CB_MM_PROJECT_CHANNEL
+    nats_home: bool = False                # and nats_home added it to CB_NATS_HOMES
     notices: tuple[str, ...] = ()
     reason: str = ""                       # not empty: the gate is closed
 
@@ -165,6 +173,26 @@ def start(environ: MutableMapping[str, str] | None = None) -> State:
     return _state
 
 
+def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
+    """After the console's settings are applied (``hostsettings.start``): the home this join
+    set runs over NATS. The console serves ``CB_NATS_HOMES`` as a fixed list, which a home made
+    on the Homes page is not in, so its session would stay on Mattermost and start no NATS
+    login (RT-6.51 step 6). Only the home that came from the join file or ``CB_JOIN_URL``
+    (``home_applied``), never a hand-set or project home, and only with a NATS address. The
+    list is a pre-filter: the login service grants the home only to the directory's members."""
+    env = os.environ if environ is None else environ
+    s = _state
+    if s.reason or not s.home_applied or s.url is None or not s.url.home:
+        return
+    if not config.env(NATS_URL, environ=env).strip():
+        return
+    listed = [n for n in re.split(r"[,\s]+", config.env(NATS_HOMES, environ=env)) if n.lstrip("~")]
+    if s.url.home in {n.lstrip("~").lower() for n in listed}:
+        return
+    config.put(NATS_HOMES, ",".join([*listed, s.url.home]), env)
+    s.nats_home = True
+
+
 def sandboxed(environ: Mapping[str, str] | None = None) -> bool:
     return bool((os.environ if environ is None else environ).get("CORRAL_SANDBOX", "").strip())
 
@@ -178,7 +206,7 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     if s.url is not None:
         out |= {"url": served.shown(s.url.url), "console": served.shown(s.url.console),
                 "home": s.url.home or None,
-                "home_used": s.home_applied}
+                "home_used": s.home_applied, "home_added_to_nats": s.nats_home}
     if s.source == "file":
         out |= {"owner": s.owner, "file": s.file,
                 "fingerprint": "tls-only" if s.fingerprint.lower() == "tls-only"

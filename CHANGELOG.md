@@ -134,7 +134,9 @@ and `Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the 
   file, the owner becomes the responsible human and always a trusted human; a hand-set
   `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs keeps the session off the bus. The login
   still keeps only that person's approval. The URL's home becomes the home where none is set
-  by hand, ahead of the console's default. The join URL's console comes before
+  by hand, ahead of the console's default, and runs over NATS: it joins `CB_NATS_HOMES` after
+  the served list, which a home made on the Homes page is not in. Only that home is added,
+  never a hand-set or project one. The join URL's console comes before
   `CB_SETTINGS_URL`. A recorded fingerprint counts as set by hand. `bus_info.settings.join`
   says where it all came from, and without a join URL the start line says where to get one.
   Where the mark lies or cannot be ruled out, `CB_SETTINGS_FINGERPRINT=tls-only` from the
