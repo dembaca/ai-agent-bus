@@ -3,6 +3,47 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Breaking
+
+For the release entry (`Needs:` lines go there, not here):
+`Needs: the bridge at 0.115.0 before the login service, hosts on 0.115.0 for the agent settings.`
+and `Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_LISTEN_ADDR on the bridge.`
+
+- **The slash commands `/agent-ask-mode`, `/agent-mandate` and `/agent-debug` are gone; a home's
+  owner sets the ask mode, the mandate and debug in the console** (ADR-029, #745, RT-6.25 step 8,
+  RT-6.26 step 8, RT-6.31). The bridge's command listener goes with them: `CB_BRIDGE_COMMANDS_*`,
+  `CB_BRIDGE_*_COMMAND_TOKEN_FILE` and `CB_BRIDGE_RECORDS_BUCKET` refuse the bridge's start, naming
+  the console. Nothing carries over from the old `BUS_BRIDGE_RECORDS` bucket, which the bridge no
+  longer reads: each owner sets the settings again. Delete the three commands in Mattermost and
+  the proxy's route of their `POST` paths (operator guide, chapter 6).
+- **A bridge before 0.115.0 stops carrying a home whose record holds agent settings**: it reads the
+  home record strictly. Update the bridge before the login service.
+- **The records name the setter as a person over the bus**, `set_by_id` `hu:<anchor>` (ADR-029
+  point 4, amended by the owner, ask n1:ai-agent-bus-dev:13243). Hosts from 0.115.0 read that form;
+  a host before it refuses the record and sees none set (direct, no mandate, no debug). Which
+  records a session follows is unchanged: only those its own trusted humans set.
+
+### Added
+
+- **The Homes page sets a home's agent settings** (ADR-029 point 2, RT-6.50 step 10). Each home a
+  person owns that is not retired gets an Agents section: the ask mode (`direct` or
+  `coordinator`), the mandate (the home whose 👑 gives tasks, an optional end day and note, or
+  none) and the debug categories for 15 min to 24 h. The console's act `agents` writes
+  `PUT /v1/homes/<home>/agents` of the login service as the person; an administrator sets them
+  for any home with `authd dir agents <home>`, never in the console (ADR-023 point 8). Each
+  setting keeps who set it (username and anchor) and when, in the directory and the home record.
+- **The bridge signs the mode, mandate and debug records from the home record** for the home it
+  carries whose Mattermost channel is asked (the directory's id, checked against the team's
+  channel), with its own key, on `CB_BRIDGE_SIGNING_KEY_FILE` alone; 503 while a channel cannot
+  be checked, none for a halted, retired or unbound home.
+
+### Changed
+
+- **A halt and a retirement end the home's mandate** in the directory (ADR-023 point 6); a lift
+  does not bring it back.
+
 ## 0.114.0
 
 Needs: roles scope on the console client in keycloak, for the homes page.
