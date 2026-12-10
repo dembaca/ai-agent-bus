@@ -22,7 +22,8 @@ import (
 //     home's people (below) and reports the id to the login service, which
 //     writes chat_ids once. A channel of that name the bridge did not make is
 //     never taken over: the home waits, and the log names the clash once.
-//   - The people of a carried home are added again every PeopleEvery, never
+//   - The people of a carried home are added again every PeopleEvery, and at
+//     once when an account becomes bound anew (AccountsChanged), never
 //     removed (ADR-016 decision 5): the owner and members the login service
 //     names, each by the account its record binds with the binding's proof
 //     (as a person's post is bound, #266), in the team, active and no bot.
@@ -121,6 +122,11 @@ type Keeper struct {
 	Log      *slog.Logger
 	Every    time.Duration    // the retry of what failed; default a minute
 	Now      func() time.Time // the clock of PeopleEvery; default time.Now
+	// AccountsChanged tells that an account became bound anew (inbound.Accounts.Watch):
+	// every carried home's people are added again at once, not only every PeopleEvery,
+	// so a person whose first agent logs in is in their homes' channels seconds later
+	// (the manage page's walk, #318). nil: only PeopleEvery.
+	AccountsChanged <-chan struct{}
 
 	mu      sync.Mutex
 	warned  map[string]string    // home -> the last warning, logged once
@@ -143,8 +149,17 @@ func (k *Keeper) Run(ctx context.Context) {
 			return
 		case <-watch:
 		case <-tick.C:
+		case <-k.AccountsChanged:
+			k.PeopleAgain()
 		}
 	}
+}
+
+// PeopleAgain makes every carried home's people due at the next pass.
+func (k *Keeper) PeopleAgain() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.aligned = nil
 }
 
 // Once goes over every record once.
