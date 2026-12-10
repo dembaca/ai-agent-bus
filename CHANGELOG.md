@@ -6,9 +6,9 @@ before 0.5.0 are described in the git history.
 ## 0.114.0
 
 Needs: roles scope on the console client in keycloak, for the homes page.
-Needs: nats conf with the new rights of the example for the login service jetstream user and the bridge user.
+Needs: nats conf with the new rights of the example for the login service jetstream user.
 Needs: the login service at 0.114.0 before the bridge, for its new requests and records.
-Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the static users of the nats config, by 0.115.0.
+Needs: CB_AUTH_BRIDGE_NKEY on the login service, or the fallback rights on the static bridge user until 0.115.0.
 Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.
 Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.
 
