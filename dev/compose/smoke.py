@@ -804,10 +804,8 @@ async def row9() -> None:
         await a.__aexit__()
 
 
-def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, Any]:
-    """The console's `/v1/goals?by=home&scope=everyone` for `user`, who logs in at the console as a
-    browser would (Keycloak's form), polled until a goal shows (the goal `want`, when named) or the time ends;
-    (status, JSON or text)."""
+def console_browser(user: str) -> Any:
+    """A browser logged in at the console as `user` (Keycloak's form, as a person logs in)."""
     browser = approve._Browser()  # noqa: SLF001 - the stack's own helper, as the device login uses it
     status, url, page = browser.go("GET", f"{CONSOLE}/login")
     for _ in range(4):
@@ -823,6 +821,41 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
             data.update({k: v for k, v in form["buttons"].items() if k.lower() in ("accept", "login", "yes")})
         action = urllib.parse.urljoin(url, form["action"])
         status, url, page = browser.go("POST", action, data)
+    return browser
+
+
+def homes_list(browser: Any) -> tuple[int, Any]:
+    """The Homes page's `GET /v1/homes` (RT-6.50 step 4): (status, JSON or text)."""
+    status, _url, text = browser.go("GET", f"{CONSOLE}/v1/homes")
+    try:
+        return status, json.loads(text)
+    except ValueError:
+        return status, text[:300]
+
+
+def homes_act(browser: Any, act: dict) -> tuple[int, Any]:
+    """One act of the Homes page (`POST /v1/homes/act`, RT-6.50 step 10), as the page's own fetch."""
+    req = urllib.request.Request(f"{CONSOLE}/v1/homes/act", data=json.dumps(act).encode(), method="POST")
+    for k, v in (("Content-Type", "application/json"), ("Origin", CONSOLE), ("Sec-Fetch-Site", "same-origin"),
+                 ("Cookie", "; ".join(f"{k}={v}" for k, v in browser.cookies.items()))):
+        req.add_header(k, v)
+    try:
+        resp = browser.opener.open(req, timeout=30)
+        status = resp.status
+    except urllib.error.HTTPError as e:
+        resp, status = e, e.code
+    text = resp.read().decode("utf-8", "replace")
+    try:
+        return status, json.loads(text)
+    except ValueError:
+        return status, text[:300]
+
+
+def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, Any]:
+    """The console's `/v1/goals?by=home&scope=everyone` for `user`, who logs in at the console as a
+    browser would (Keycloak's form), polled until a goal shows (the goal `want`, when named) or the time ends;
+    (status, JSON or text)."""
+    browser = console_browser(user)
     end = time.monotonic() + timeout
     status, body = 0, None
     while time.monotonic() < end:
@@ -1318,9 +1351,137 @@ async def row13() -> None:
     fresh_walker_home()
 
 
+WALK_PERSON = "carol"  # no operator, a Mattermost account bound to her Keycloak id (seed.sh)
+
+
+async def _until(get: Callable[[], Any], timeout: float, step: float = 1) -> Any:
+    """`get()` polled until it gives something true or the time ends; an error counts as nothing."""
+    end = time.monotonic() + timeout
+    got: Any = None
+    while time.monotonic() < end:
+        try:
+            got = get()
+        except (urllib.error.URLError, KeyError, ValueError):
+            got = None
+        if got:
+            return got
+        await asyncio.sleep(step)
+    return got
+
+
+def _mm_channel(name: str) -> dict | None:
+    try:
+        return mm("GET", f"/teams/name/agents/channels/name/{name}")
+    except urllib.error.HTTPError:
+        return None
+
+
+def _channel_posts(cid: str, since_ms: int) -> list[str]:
+    got = mm("GET", f"/channels/{cid}/posts?since={since_ms}")
+    return [got["posts"][i].get("message", "") for i in got.get("order", [])]
+
+
+def _members(cid: str) -> list[str]:
+    return [mm("GET", f"/users/{m['user_id']}")["username"] for m in mm("GET", f"/channels/{cid}/members")]
+
+
+def _owned(browser: Any, home: str) -> dict:
+    _status, body = homes_list(browser)
+    owned = body.get("owned", []) if isinstance(body, dict) else []
+    return next((h for h in owned if h.get("name") == home), {})
+
+
+async def _walk_session(row: str, name: str, cid: str, since: int, first: bool) -> None:
+    """A session of the walker in the joined home: on the bus without a bot, a post that reaches
+    Mattermost; `first`: also the join's NATS home and its approval."""
+    a = walker(name, approver=WALK_PERSON)
+    await a.__aenter__()
+    try:
+        approved = await a.approve(timeout=60 if first else 20)
+        if first and not check(row, approved, f"{name}: carol approves the session's login", a.log()[-400:]):
+            return
+        info = await a.on_bus()
+        check(row, info.get("on_bus") is True and not info.get("bot"),
+              f"{name}: on the bus in the new home, without a bot",
+              {k: info.get(k) for k in ("on_bus", "home", "bot", "reason")})
+        if first:
+            join = (info.get("settings") or {}).get("join") or {}
+            check(row, join.get("home_added_to_nats") is True,
+                  f"{name}: the join's home joined CB_NATS_HOMES, not served by the console (RT-6.51 step 6)", join)
+        token = f"smoke-walk-{name}-{int(time.time())}"
+        sent = await a.call("post_message", message=f"{token} from carol's agent")
+        check(row, isinstance(sent, dict) and "id" in sent, f"{name}: post_message", sent)
+        copy = await _until(lambda: any(token in m for m in _channel_posts(cid, since)), 30)
+        check(row, bool(copy), f"{name}: its post reaches the home's Mattermost channel")
+    finally:
+        await a.__aexit__()
+
+
+async def row14() -> None:
+    """The manage page end to end (RT-6.50, RT-6.51; the release check of 0.114.0's goal, #318):
+    carol, no operator, makes a home on the console's Homes page; the bridge makes its private
+    Mattermost channel and the directory records its id; "Add agents" gives the join URL, and a
+    session joined with it gets on the bus in that home without a bot and its post reaches
+    Mattermost, carol in the channel once her agent logged in; a halt and its lift get their
+    lines, a session after the lift posts, and the retirement archives the channel."""
+    row = "14"
+    say("\n== 14. the manage page end to end (RT-6.50, RT-6.51), on the quick start profile")
+    if not QUICKSTART:
+        skip(row, "needs the quick start profile: ./seed.sh --quickstart (compose.quickstart.yml)")
+        return
+    home = f"walk-{int(time.time())}"
+    since = int(time.time() * 1000) - 2000
+    b = console_browser(WALK_PERSON)
+    status, body = homes_list(b)
+    check(row, status == 200 and isinstance(body, dict), "carol (no operator) logs in at the console; the Homes page answers",
+          (status, str(body)[:200]))
+    status, body = homes_act(b, {"act": "create", "name": home, "bridges": ["mattermost"]})
+    if not check(row, status == 201 and isinstance(body, dict) and body.get("bindings") == {"mattermost": home},
+                 f"carol makes ~{home} bound to Mattermost", (status, body)):
+        return
+    ch = await _until(lambda: _mm_channel(home), 60)
+    if not check(row, bool(ch) and ch.get("type") == "P" and home in ch.get("purpose", ""),
+                 "the bridge makes the home's private Mattermost channel", ch):
+        return
+    cid = ch["id"]
+    rec = await _until(lambda: (_owned(b, home).get("chat_ids") or {}).get("mattermost") == cid, 60)
+    check(row, bool(rec), "the directory records the channel's id (chat_ids)", _owned(b, home))
+    _status, body = homes_list(b)
+    url = ((body.get("join") or {}).get(home) or {}).get("url", "") if isinstance(body, dict) else ""
+    check(row, url == f"{CONSOLE}/join/{home}?owner={WALK_PERSON}", "\"Add agents\" gives the home's join URL", url)
+
+    fingerprint = operator_fingerprint()
+    fresh_walker_home()
+    j = walk_join(url, "--fingerprint", fingerprint)
+    if not check(row, j.get("rc") == 0, "choirbus join writes the join file", j):
+        return
+    await _walk_session(row, "smoke-walk-1", cid, since, first=True)
+    joined = await _until(lambda: WALK_PERSON in _members(cid), 60, step=2)
+    check(row, bool(joined), "carol is in the channel within a minute of her agent's first login", _members(cid))
+
+    why = "smoke row 14: halted on purpose"
+    status, _ = homes_act(b, {"act": "halt", "home": home, "why": why})
+    check(row, status == 200, "carol halts the home on the Homes page", status)
+    line = await _until(lambda: next((m for m in _channel_posts(cid, since) if "halted by its owner" in m), ""), 30)
+    check(row, f"`{why}`" in (line or ""), "the bridge's line names the halt, its reason as inline code", line)
+    status, _ = homes_act(b, {"act": "lift", "home": home})
+    check(row, status == 200, "carol lifts the halt", status)
+    lifted = await _until(lambda: any("halt is lifted" in m for m in _channel_posts(cid, since)), 30)
+    check(row, bool(lifted), "the bridge's line says the halt is lifted")
+    await _walk_session(row, "smoke-walk-2", cid, since, first=False)
+
+    status, _ = homes_act(b, {"act": "retire", "home": home})
+    check(row, status == 200, "carol retires the home", status)
+    retired = await _until(lambda: any("is retired by its owner" in m for m in _channel_posts(cid, since)), 30)
+    check(row, bool(retired), "the bridge's line says the home is retired")
+    archived = await _until(lambda: mm("GET", f"/channels/{cid}").get("delete_at", 0) > 0, 30)
+    check(row, bool(archived), "the bridge archives the retired home's channel")
+    fresh_walker_home()
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12, "13": row13}
+    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

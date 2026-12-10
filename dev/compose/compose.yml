@@ -193,6 +193,14 @@ services:
       CB_AUTH_MM_TEAM: agents
       CB_AUTH_MM_TOKEN_FILE: /run/secrets/mm-admin.token
       CB_AUTH_CONSOLE_CLIENT_ID: choirbus-console
+      # A person's own homes (RT-6.50) may be bound to Mattermost, whose channel the
+      # bridge makes (smoke row 14: the Homes page end to end)
+      CB_AUTH_HOMES_BRIDGES: mattermost
+      # and start with the seeded homes' plan B pieces (seed.sh), or its sessions would need
+      # a bot (the operator guide's table)
+      CB_AUTH_HOMES_PLANB: "1,2,3,4,5,6,7,8,9,10,11,12,13,15"
+      # each run of row 14 retires one home of carol's, which counts for the retired term
+      CB_AUTH_HOMES_PER_PERSON: "50"
       # A full path: the console client's group mapper writes it so (seed.sh
       # makes the group and the client in the realm).
       CB_AUTH_OPERATOR_GROUP: /ops
@@ -279,6 +287,10 @@ services:
       CB_CONSOLE_ISSUER: "http://127.0.0.1:${DEV_PORT_KC:-8081}/realms/bus"
       CB_CONSOLE_CLIENT_ID: choirbus-console
       CB_CONSOLE_OPERATOR_GROUP: /ops   # the group claim is the full path (seed.sh), as CB_AUTH_OPERATOR_GROUP
+      # The Homes page (RT-6.50): the login service's admin API, called as the person, in
+      # the loopback namespace both share
+      CB_CONSOLE_DIRECTORY_API: "https://localhost:8443"
+      CB_CONSOLE_DIRECTORY_CA_FILE: /run/secrets/ca.pem
       # The unattended metrics page (CB_CONSOLE_METRICS_*) needs a scrape token
       # beside the nkey seed: off until a row needs it (README).
     volumes:
