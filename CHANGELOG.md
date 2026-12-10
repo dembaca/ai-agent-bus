@@ -37,7 +37,9 @@ and `Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the 
   points 4 and 6, RT-6.50 steps 2 and 8). With the admin token the bridge makes a new home's
   private channel of the binding's name, joins its bot, adds the home's people whose account
   record binds them with the binding's proof (in the team, active, no bot; again every 15
-  minutes, never removing anyone) and reports the id to the login service, which writes
+  minutes and at once when an account becomes bound anew, so a person is in the channel
+  seconds after their first agent's login; never removing anyone) and reports the id to the
+  login service, which writes
   `chat_ids`. It never takes
   over a channel it did not make: the home waits with one warning. A halt gets one line in
   the channel naming who halted it and why (the reason as inline code), a lift another; a retirement a line, and the
