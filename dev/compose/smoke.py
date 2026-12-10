@@ -16,6 +16,7 @@ run stays green) or NOT RUN with the reason; any FAIL exits non-zero.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import html
 import json
@@ -29,11 +30,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import approve
+from choirbus import attest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -78,6 +82,9 @@ ISSUER = (f"https://localhost:{port('DEV_PORT_QS_KC', 9081)}/realms/bus" if QUIC
           else f"http://127.0.0.1:{port('DEV_PORT_KC', 8081)}/realms/bus")
 CONSOLE = (f"https://localhost:{port('DEV_PORT_QS_CONSOLE', 9747)}" if QUICKSTART
            else f"http://localhost:{port('DEV_PORT_CONSOLE', 8747)}")
+# The bridge's main listener: its signed records (ask mode, mandate, debug, crowns), plain http on
+# loopback, which a host takes for CB_RECORDS_URL.
+BRIDGE = f"http://127.0.0.1:{port('DEV_PORT_BRIDGE', 8095)}"
 if QUICKSTART:
     os.environ["SSL_CERT_FILE"] = str(SECRETS / "ca.pem")
 LINK = re.compile(r"open (http\S+), log in as yourself and type the code (\S+) shown here")
@@ -1534,9 +1541,166 @@ async def row15() -> None:
         check(row, r.returncode == 0, f"alice lifts ~{HOME_CH}", (r.returncode, r.stderr[-400:]))
 
 
+MANDATE_HOME = "core-infra"  # the home whose 👑 the mandate names: one the bridge carries (seed.sh)
+SETTINGS_WHY = "smoke row 16: the halt clears the mandate"
+SETTINGS_NOTE = "row 16"
+
+
+def bridge_signer() -> str:
+    """The bridge's public key as CB_RECORD_SIGNERS takes it (base64url), derived from its
+    signing key's seed (seed.sh: base64 of 32 random bytes)."""
+    seed = base64.b64decode((SECRETS / "bridge-signing.key").read_text().strip())
+    raw = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return attest.b64url(raw)
+
+
+def bridge_record(kind: str, cid: str) -> tuple[int, dict]:
+    """`GET /register/v1/<kind>/<channel id>` on the bridge: the status and the JSON body."""
+    try:
+        with urllib.request.urlopen(f"{BRIDGE}/register/v1/{kind}/{cid}", timeout=5) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {}
+
+
+def _typ(token: str) -> str:
+    """The `typ` of a compact JWS's header, '' when it is not readable."""
+    try:
+        head = token.split(".", 1)[0]
+        return str(json.loads(base64.urlsafe_b64decode(head + "=" * (-len(head) % 4))).get("typ", ""))
+    except (ValueError, AttributeError):
+        return ""
+
+
+_VERIFY: dict[str, tuple[Callable[..., tuple[Any, str]], str]] = {
+    "modes": (attest.verify_mode, attest.MODE_TYP),
+    "mandates": (attest.verify_mandate, attest.MANDATE_TYP),
+    "debug": (attest.verify_debug, attest.DEBUG_TYP)}
+
+
+def signed_record(kind: str, cid: str, keys: Any) -> tuple[Any, str]:
+    """The bridge's record of `kind` for the home `cid`, verified against `keys` as a host does
+    (choirbus.attest), its typ checked too; (None, why) when there is none or it does not verify."""
+    status, body = bridge_record(kind, cid)
+    token = body.get("record")
+    if status != 200 or not isinstance(token, str):
+        return None, f"{status} {body}"
+    verify, typ = _VERIFY[kind]
+    rec, why = verify(token, keys, channel_id=cid)
+    if rec is not None and _typ(token) != typ:
+        return None, f"typ {_typ(token)!r}, not {typ}"
+    return rec, why
+
+
+def _none_set(kind: str, cid: str, error: str) -> bool:
+    status, body = bridge_record(kind, cid)
+    return status == 404 and body.get("error") == error
+
+
+async def _settings_signed(row: str, cid: str, ops: str, until: str, keys: Any) -> bool:
+    """Step 2: the three records verify against the bridge's key with the values alice set, each
+    naming her by the same `hu:<anchor>`; False when the mode record never comes."""
+    mode = await _until(lambda: signed_record("modes", cid, keys)[0], 45)
+    if not check(row, mode is not None, f"the bridge signs ~{HOME_CH}'s ask mode record ({attest.MODE_TYP})",
+                 signed_record("modes", cid, keys)):
+        return False
+    check(row, mode.mode == "coordinator" and mode.set_by == "alice" and mode.set_by_id.startswith("hu:"),
+          "its mode is coordinator, set by alice as hu:<her anchor>", mode)
+    mandate = await _until(lambda: signed_record("mandates", cid, keys)[0], 30)
+    check(row, mandate is not None and mandate.home == ops and mandate.home_name == MANDATE_HOME
+          and mandate.until == until and mandate.note == SETTINGS_NOTE and mandate.set_by == "alice"
+          and mandate.set_by_id == mode.set_by_id,
+          f"the mandate record ({attest.MANDATE_TYP}) names ~{MANDATE_HOME}'s chat id, the until and the note",
+          mandate or signed_record("mandates", cid, keys))
+    debug = await _until(lambda: signed_record("debug", cid, keys)[0], 30)
+    in_an_hour = (time.time() + 3600) * 1000
+    check(row, debug is not None and debug.categories == ("wake", "asks") and debug.set_by_id == mode.set_by_id
+          and abs(debug.until_ms - in_an_hour) < 5 * 60_000,
+          f"the debug record ({attest.DEBUG_TYP}) carries wake,asks for an hour",
+          debug or signed_record("debug", cid, keys))
+    other = attest.pinned(attest.b64url(Ed25519PrivateKey.generate().public_key().public_bytes(
+        Encoding.Raw, PublicFormat.Raw)))
+    check(row, signed_record("modes", cid, other)[0] is None, "the record does not verify against another key")
+    return True
+
+
+async def _settings_read(row: str, a: Agent) -> None:
+    """Step 5: the session that pins the bridge's key reads the home's mode and mandate from it."""
+    info: Any = {}
+    for _ in range(45):
+        info = await a.call("bus_info")
+        if isinstance(info, dict) and (info.get("ask_mode") or {}).get("mode") == "coordinator":
+            break
+        await asyncio.sleep(2)
+    mode = (info.get("ask_mode") or {}) if isinstance(info, dict) else {}
+    check(row, mode.get("mode") == "coordinator" and mode.get("signed") is True,
+          "bus_info: the session reads ask mode coordinator, signed, from CB_RECORDS_URL", info)
+    mandate = (info.get("mandate") or {}) if isinstance(info, dict) else {}
+    check(row, mandate.get("by") == "alice" and mandate.get("note") == SETTINGS_NOTE,
+          "bus_info: and the mandate alice set", mandate)
+
+
+async def _settings_after_lift(row: str, cid: str, keys: Any) -> None:
+    """Step 3: a halt clears the mandate; after the lift the mode and the debug setting are back."""
+    r = dir_cmd("halt", HOME_CH, "--why", SETTINGS_WHY)
+    if not check(row, r.returncode == 0, f"alice halts ~{HOME_CH}", (r.returncode, r.stderr[-400:])):
+        return
+    r = dir_cmd("lift", HOME_CH)
+    if not check(row, r.returncode == 0, f"alice lifts ~{HOME_CH}", (r.returncode, r.stderr[-400:])):
+        return
+    back = await _until(lambda: _none_set("mandates", cid, "no mandate set")
+                        and signed_record("modes", cid, keys)[0] is not None, 45)
+    check(row, bool(back), "after the halt and the lift: no mandate (404 no mandate set)",
+          bridge_record("mandates", cid))
+    check(row, signed_record("modes", cid, keys)[0] is not None and signed_record("debug", cid, keys)[0] is not None,
+          "and the ask mode and the debug setting stay", (bridge_record("modes", cid), bridge_record("debug", cid)))
+
+
+async def row16() -> None:
+    """A home's agent settings (ADR-029, #745; RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2):
+    alice sets ~web-app's ask mode, a mandate naming ~core-infra and debug categories with
+    `authd dir agents`; the login service puts them in the home's record and the bridge serves
+    them signed with its key, set by her as `hu:<anchor>`. A session that pins that key and reads
+    the bridge's records (CB_RECORD_SIGNERS, CB_RECORDS_URL) takes them. A halt clears the
+    mandate and keeps the rest; `--ask-mode none` and `--debug-off` clear those."""
+    row = "16"
+    say("\n== 16. a home's agent settings, signed by the bridge (ADR-029)")
+    signer = bridge_signer()
+    keys = attest.pinned(signer)
+    cid, ops = channel_id(HOME_CH), channel_id(MANDATE_HOME)
+    until = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%d")
+    # alice's session logs in first: a setter needs an anchor, which her login over the bus writes.
+    a = await logged_in("smoke-settings", row, CB_RECORD_SIGNERS=signer, CB_RECORDS_URL=BRIDGE)
+    if a is None:
+        return
+    try:
+        r = dir_cmd("agents", HOME_CH, "--ask-mode", "coordinator", "--mandate", MANDATE_HOME, "--until", until,
+                    "--note", SETTINGS_NOTE, "--debug", "wake,asks", "--for", "1h")
+        if not check(row, r.returncode == 0, f"alice sets ~{HOME_CH}'s agent settings (authd dir agents)",
+                     (r.returncode, r.stderr[-400:])):
+            return
+        if await _settings_signed(row, cid, ops, until, keys):
+            await _settings_read(row, a)
+            await _settings_after_lift(row, cid, keys)
+        r = dir_cmd("agents", HOME_CH, "--ask-mode", "none", "--debug-off")
+        check(row, r.returncode == 0, "alice clears the ask mode and the debug setting",
+              (r.returncode, r.stderr[-400:]))
+        off = await _until(lambda: _none_set("modes", cid, "no mode set") and _none_set("debug", cid, "no debug set"),
+                           45)
+        check(row, bool(off), "both are gone (404 no mode set, no debug set)",
+              (bridge_record("modes", cid), bridge_record("debug", cid)))
+    finally:
+        await a.__aexit__()
+        dir_cmd("lift", HOME_CH)
+        dir_cmd("agents", HOME_CH, "--ask-mode", "none", "--mandate-off", "--debug-off")
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15}
+    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

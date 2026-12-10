@@ -41,9 +41,10 @@ const (
 	bridgeName  = "bridge"
 )
 
-// bridgeBuckets are the bridge's key-value buckets: its state, the people's
-// events carried, its slash command records.
-var bridgeBuckets = []string{"BUS_BRIDGE", "BUS_BRIDGE_SEEN", "BUS_BRIDGE_RECORDS"}
+// bridgeBuckets are the bridge's key-value buckets: its state and the people's
+// events carried. BUS_BRIDGE_RECORDS, the slash commands' records, is no
+// longer the bridge's since 0.115.0 (ADR-029) and gets no right.
+var bridgeBuckets = []string{"BUS_BRIDGE", "BUS_BRIDGE_SEEN"}
 
 // Bridge is the bridge's path: its public user nkey; empty: no bridge logs in
 // (a bridge with its key and no token is then refused, like any such login).

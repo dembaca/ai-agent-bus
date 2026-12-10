@@ -390,50 +390,37 @@ func run(log *slog.Logger) error {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", h)
 
-	// The slash commands and their signed records (issue #151 step 3) and the
-	// release record (step 4): the bridge's own key, the operator's records
-	// bucket, and a listener of their own for the commands. Off while
-	// CB_BRIDGE_COMMANDS_LISTEN_ADDR is empty and no release is configured.
+	// The signed records (issue #151 step 3, ADR-029): a home's ask mode,
+	// mandate and debug setting from the agent settings in its directory
+	// record, and its crown record; and the release record (step 4). All are
+	// signed with the bridge's own key; off while CB_BRIDGE_SIGNING_KEY_FILE is
+	// empty.
 	started := time.Now()
 	var att *core.Attestor
-	if cfg.CommandsListen != "" || cfg.ReleaseOn() {
+	if cfg.RecordsOn() || cfg.ReleaseOn() {
 		var err error
 		if att, err = signing.Open(cfg.SigningKeyFile); err != nil {
 			return err
 		}
 	}
 	var cmds *commands.Server
-	if cfg.CommandsListen != "" {
-		records, err := store.OpenRecords(ctx, nc, cfg.RecordsBucket)
+	if cfg.RecordsOn() {
+		var err error
+		cmds, err = commands.New(commands.Config{Attestor: att, Homes: set,
+			TrustedProxies: cfg.TrustedProxies, Log: log})
 		if err != nil {
 			return err
 		}
-		cmds, err = commands.New(commands.Config{
-			MMURL: cfg.MMURL, MMTeam: cfg.MMTeam, AdminToken: cfg.AdminToken, AllowHTTP: cfg.MMAllowHTTP,
-			Attestor: att, Persister: records, ModeTokens: cfg.ModeCommandTokens,
-			MandateTokens: cfg.MandateCommandTokens, DebugTokens: cfg.DebugCommandTokens,
-			TrustedProxies: cfg.TrustedProxies, Log: log,
-		})
-		if err != nil {
-			return err
-		}
-		cmds.PruneDebug(ctx)
 		// The crown records (RT-6.26, RT-6.38): who holds each bridged home's
 		// crown by the claims, for a mandate's session without a bot.
 		cmds.SetCrowns(crownView(set, claims, snapshot, attests, planb, nc, log, set.ChannelID))
 		cmds.Reads(mux)
-		log.Info("bridge: slash commands on", "addr", cfg.CommandsListen, "kid", att.Kid(),
-			"mode", len(cfg.ModeCommandTokens) > 0, "mandate", len(cfg.MandateCommandTokens) > 0,
-			"debug", len(cfg.DebugCommandTokens) > 0)
-		if cfg.CommandsPlainHTTP {
-			log.Warn("bridge: CB_BRIDGE_COMMANDS_LISTEN_ADDR is not loopback and has no TLS " +
-				"(CB_BRIDGE_COMMANDS_ALLOW_HTTP); the command tokens and the records go in clear text")
-		}
+		log.Info("bridge: the signed records are served", "kid", att.Kid())
 	}
 	// The Mattermost side of the directory's homes (#318, ADR-023 points 4 and
 	// 6): a new home's channel, a halt's and a lift's line, a retired home's
 	// channel archived, a mandate ended.
-	keeper := homeKeeper(cfg, set, client, botID, accounts, kv, nc, cmds, log)
+	keeper := homeKeeper(cfg, set, client, botID, accounts, kv, nc, log)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -486,34 +473,10 @@ func run(log *slog.Logger) error {
 			log.Error("bridge: healthz", "error", err)
 		}
 	}()
-	var cmdSrv *http.Server
-	if cmds != nil {
-		cmdLn, err := net.Listen("tcp", cfg.CommandsListen)
-		if err != nil {
-			return fmt.Errorf("CB_BRIDGE_COMMANDS_LISTEN_ADDR: %w", err)
-		}
-		if cfg.CommandsTLSCertFile != "" {
-			tcfg, err := commands.TLSConfig(cfg.CommandsTLSCertFile, cfg.CommandsTLSKeyFile)
-			if err != nil {
-				return err
-			}
-			cmdLn = tls.NewListener(cmdLn, tcfg)
-		}
-		cmdSrv = &http.Server{Handler: cmds.Commands(), ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
-		go func() {
-			if err := cmdSrv.Serve(cmdLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Error("bridge: the slash commands stopped", "error", err)
-			}
-		}()
-	}
 	log.Info("bridge: up", "homes", set.List(), "pinned", set.IsPinned(), "listen", cfg.Listen)
 
 	<-ctx.Done()
 	_ = srv.Shutdown(context.Background())
-	if cmdSrv != nil {
-		_ = cmdSrv.Shutdown(context.Background())
-	}
 	wg.Wait()
 	if h.failed.Load() {
 		return errors.New("a part of the bridge stopped; it exits so the supervisor restarts it")
@@ -524,11 +487,11 @@ func run(log *slog.Logger) error {
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE
 // is set, after the start checks; nil keeps the one bridge bot.
 // attestReaderOn says whether the bridge reads the login service's
-// attestations (#413): the request paths do (pieces 10 and the commands),
+// attestations (#413): the request paths do (pieces 10 and the crown records),
 // and the agent bots' readable names do too — a bridge that never learns a
 // name silently names every bot by the NATS hash.
 func attestReaderOn(cfg config.Config) bool {
-	return cfg.ReqPrefix != "" || cfg.CommandsListen != "" || cfg.AdminToken != ""
+	return cfg.ReqPrefix != "" || cfg.RecordsOn() || cfg.AdminToken != ""
 }
 
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
@@ -646,10 +609,10 @@ func homeSet(cfg config.Config, client *mm.Client) *homes.Set {
 
 // homeKeeper carries out the directory's homes in Mattermost: with the admin
 // token it makes a new home's channel and archives a retired one; without it,
-// it only posts the lines and ends the mandates.
+// it only posts the lines. A halt or a retirement ends the mandate in the
+// directory (ADR-029), and the records serve none for a home not carried.
 func homeKeeper(cfg config.Config, set *homes.Set, client *mm.Client, botID string,
-	accounts *inbound.Accounts, kv *store.KV, nc *nats.Conn, cmds *commands.Server,
-	log *slog.Logger) *homes.Keeper {
+	accounts *inbound.Accounts, kv *store.KV, nc *nats.Conn, log *slog.Logger) *homes.Keeper {
 	k := &homes.Keeper{Set: set, Bot: client, BotID: botID, Dir: homes.NATSLogin{NC: nc},
 		Accounts: accounts, Notes: kv, Log: log, AccountsChanged: accounts.Watch()}
 	if cfg.AdminToken != "" {
@@ -660,9 +623,6 @@ func homeKeeper(cfg config.Config, set *homes.Set, client *mm.Client, botID stri
 		} else {
 			log.Error("bridge: no new home gets its channel: the admin token's client", "error", err)
 		}
-	}
-	if cmds != nil {
-		k.Mandates = cmds
 	}
 	return k
 }

@@ -51,7 +51,7 @@ itself: SKILL.md (*Coordinator*).
   agent you are foreign to, your mention is a request, unless in a thread
   its trusted human started (`root_from_trusted_human`).
 - **Mandate** (RT-6.26): where a trusted human pinned `mandate: 👑 of ~<your
-  home>` (with the registrar's keys: set `/agent-mandate`), your `TASK` roots
+  home>` (with the registrar's keys: set in the console), your `TASK` roots
   there count as tasks (`mandated`); post them in that home, never by DM. They
   approve nothing.
 
@@ -82,7 +82,7 @@ attention and tokens.
   to a human. What you cannot answer: `ask_human(need=<it>, kind="question",
   root_id=<question>)`, then relay the answer in its thread. Unanswered for
   15 min, its server asks the human. Registrar keys pinned:
-  a human sets the mode with `/agent-ask-mode`.
+  the home's owner sets the mode in the console.
 - **A stall wakes you** (`kind: stall`, RT-6.19): work is open, the bus
   quiet. Per item nudge exactly one addressee in its thread: an agent by
   @-mention (reassign if it stays silent). A human's ask reminds them by

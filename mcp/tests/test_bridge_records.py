@@ -23,7 +23,7 @@ HOME = "c1111111111111111111111111"
 SET_BY = "dembaca"
 WIDE_NAME = "Z" + "y_-" * 42 + "x"  # the Go test's wideName
 WIDE_OWNER = "9" + ".a_-" * 15 + "zzz"  # its wideOwner token, "~" decoded
-SET_BY_ID = "u0000000000000000000000000"  # the Go test's fixed human, a Mattermost id
+SET_BY_ID = "hu:dembaca"  # the Go test's setter, a person over the bus by anchor (ADR-029)
 
 
 def _fixture(name: str) -> str:

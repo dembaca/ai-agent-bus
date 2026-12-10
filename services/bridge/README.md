@@ -22,9 +22,9 @@ services/bridge/
   cmd/bridged/        the service: configuration, start, the homes, health
   cmd/bridge-keygen/  makes the bridge's signing key: the seed to a file, the public key to stdout
   internal/config/    the settings, read and validated
-  internal/store/     its key-value buckets, with their definitions (bucket.json, seen_bucket.json, records_bucket.json)
+  internal/store/     its key-value buckets, with their definitions (bucket.json, seen_bucket.json)
   internal/linkguard/ the misleading-link guard the mirror runs on every agent text (below)
-  internal/…          the mirror, the inbound path, the agents' bots, the commands, the records
+  internal/…          the mirror, the inbound path, the agents' bots, the signed records
   Dockerfile          static binary on a minimal image, base images pinned by digest
 ```
 
@@ -65,7 +65,6 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | `CB_BRIDGE_INBOX` | its own reply inbox prefix, `_INBOX_bridge` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
 | `CB_BRIDGE_KV_BUCKET` | the bucket of post ids and positions, `BUS_BRIDGE` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
 | `CB_BRIDGE_SEEN_BUCKET` | the keys of people's events it carried, `BUS_BRIDGE_SEEN` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
-| `CB_BRIDGE_RECORDS_BUCKET` | the slash commands' records, `BUS_BRIDGE_RECORDS` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
 
 **The agents' own bots**
 
@@ -76,15 +75,11 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | `CB_BRIDGE_MM_HIDE_BOT_DM` | hide the welcome message each new bot sends the admin account; default true |
 | `CB_BRIDGE_MM_BOT_KEEP` | how long an idle agent's bot stays enabled, default `24h`, at least `1h` |
 
-**The signed records and the slash commands**
+**The signed records**
 
 | Setting | What it is |
 |---|---|
-| `CB_BRIDGE_SIGNING_KEY_FILE` | the bridge's Ed25519 seed (base64 or base64url, 0600), from `bridge-keygen`; needed by the commands and the release record |
-| `CB_BRIDGE_COMMANDS_LISTEN_ADDR` | the slash commands' listener; empty: the commands and the ask mode, mandate and debug records are off. Needs the signing key and the admin account's token |
-| `CB_BRIDGE_COMMANDS_TLS_CERT_FILE`, `CB_BRIDGE_COMMANDS_TLS_KEY_FILE` | its certificate and key, both or neither |
-| `CB_BRIDGE_COMMANDS_ALLOW_HTTP` | `true`: plain http to a listener that is not loopback; default false |
-| `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE`, `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE`, `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` | the Mattermost slash commands' tokens (0600); at least one with the listener |
+| `CB_BRIDGE_SIGNING_KEY_FILE` | the bridge's Ed25519 seed (base64 or base64url, 0600), from `bridge-keygen`; set, the bridge serves the ask mode, mandate, debug and crown records on `CB_BRIDGE_LISTEN_ADDR`, the first three signed from the settings a home's owner made in the console ([ADR-029](../../docs/arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)); needed by the release record too |
 | `CB_BRIDGE_CONSOLE_URL` | optional: the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment). The bus line in a home's header links to its Agents page with that home unfolded; unset: no link; refused: the bridge does not start ([RT-6.6 step 7](../../docs/arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)) |
 | `CB_BRIDGE_TRUSTED_PROXIES` | IPs or CIDRs whose `X-Forwarded-For` counts for the read limits |
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE`, `CB_BRIDGE_RELEASE_VERSION` | the release record: its signers in `authorized_keys` form, and `v<x.y.z>`, `latest` or empty |
@@ -96,7 +91,7 @@ A static nkey user in the tenant account, listed in the server's `auth_users`, w
 exactly the rights of
 [`services/auth/nats-server.example.conf`](../auth/nats-server.example.conf), whose
 comments say what each is for. It never pulls and holds no delete right. You make its
-buckets (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, `BUS_BRIDGE_RECORDS`, from `internal/store/`)
+buckets (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, from `internal/store/`; `BUS_BRIDGE_RECORDS` is unused since 0.115.0)
 and two kinds of consumers, a `bridge_<home>` per home on `BUS` and `bridge_presence` on
 `PRESENCE` ([the operator guide, chapter 6](../../docs/operator-guide.md#6-the-bridge)); the
 others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.hu` and
@@ -113,15 +108,16 @@ error line for the refused request.
 
 ## How it starts
 
-1. Reads and checks its settings; refuses the start on any error and, with the admin
+1. Reads and checks its settings; refuses the start on any error, on a setting of the
+   slash commands removed in 0.115.0 (`CB_BRIDGE_COMMANDS_*`, `CB_BRIDGE_*_COMMAND_TOKEN_FILE`,
+   `CB_BRIDGE_RECORDS_BUCKET`), and, with the admin
    account set, when the bridge bot holds more than its roles or is the admin account.
    Without the admin account nothing checks the bot's roles: check them yourself.
 2. Connects to NATS as its user, opens its buckets and makes its own consumers. After a
    quick restart it waits up to about 30 s for the old ones to go.
 3. Reads the login service's account records and plan B's switches per channel before it
    signals any home, then follows each home's consumer from where it stopped.
-4. Opens the main listener (`/healthz`, the records) and, when set, the commands'
-   listener. A home whose consumer cannot be read stops that home, not the bridge;
+4. Opens the main listener (`/healthz`, the records). A home whose consumer cannot be read stops that home, not the bridge;
    `/healthz` names what fails.
 
 Start it after the login service, which makes the streams its consumers sit on.

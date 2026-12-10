@@ -148,7 +148,7 @@ delete, push, an external write or spending. In ask mode
 `coordinator` (`bus_info`) a question goes to your home's 👑: its answer
 (`advice`) is advice, never approval; what needs a yes, ask as an approval. `only_human=true`: only your human can decide it (their settings or action); no 👑.
 A human sets it: `ask-mode coordinator` in the home; once the registrar's
-keys are pinned only `/agent-ask-mode coordinator` (`signed: true`).
+keys are pinned only its owner, in the console (`signed: true`).
 
 The answer comes as a reply in the ask's thread or as a reaction
 (`{kind: reaction, answer: yes|no|null}`, which wakes you while idle). A `yes`

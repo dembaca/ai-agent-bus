@@ -87,6 +87,17 @@ export interface JoinInfo extends JoinEntry {
   owner: string
 }
 
+/** Who set a home's agent setting, and when (`at`: RFC3339). */
+export interface AgentsBy { by: string; by_anchor?: string; at: string }
+
+/** A home's agent settings as `GET /v1/homes` lists them; each field is absent when unset. */
+export interface HomeAgents {
+  ask_mode?: "direct" | "coordinator"
+  ask_mode_by?: AgentsBy
+  mandate?: { home: string; until?: string; note?: string } & AgentsBy
+  debug?: { categories: string[]; until: string } & AgentsBy
+}
+
 /** A home record as `GET /v1/homes` lists it; people are subs (see `HomesAnswer.names`). */
 export interface HomeRecord {
   name: string
@@ -99,6 +110,7 @@ export interface HomeRecord {
   halt?: { by: string; admin: boolean; at: number | string; why?: string }
   retired?: { by: string; admin: boolean; at: number | string }
   offer?: { to: string; by: string; at: number | string }
+  agents?: HomeAgents
 }
 
 /** `GET /v1/homes`. */
@@ -116,6 +128,9 @@ export type HomeAct =
   | { act: "halt"; home: string; why?: string }
   | { act: "lift" | "retire" | "withdraw" | "accept" | "decline"; home: string }
   | { act: "handover"; home: string; to: string }
+  | { act: "agents"; home: string; ask_mode?: "direct" | "coordinator" | ""
+      mandate?: { home: string; until?: string; note?: string } | null
+      debug?: { categories: string[]; for_sec?: number } | null }
   | { act: "members"; home: string; add_names?: string[]; remove_names?: string[] }
 
 /** The console's release version and source commit, written at image build

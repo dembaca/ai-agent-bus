@@ -47,3 +47,13 @@
   margin: 0; padding: 6px 10px; flex: 1; min-width: 0; overflow-x: auto;
   background: var(--surface-2); border-radius: var(--radius); font-size: 12px;
 }
+
+.homes-agents {
+  border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
+}
+.homes-setting { display: flex; flex-direction: column; gap: 6px; }
+.homes-setting__now { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.homes select, .homes input[type="date"] {
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink);
+}
+.homes-agents label { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }

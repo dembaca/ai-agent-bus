@@ -653,7 +653,7 @@ All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
 ([#166](https://github.com/dembaca/choirbus/pull/166), not merged when
 this was written); the sweep's keep time (#151 step 2), the slash commands'
-ten (#151 step 3) and the release record's two (#151 step 4) are new after the
+ten (#151 step 3, eight of them removed again in 0.115.0) and the release record's two (#151 step 4) are new after the
 rename and have no old spelling. The bridge as a whole exists for
 Mattermost; the column says whether the setting itself is about Mattermost.
 
@@ -681,15 +681,15 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `BRIDGE_BOT_PREFIX` | `CB_BRIDGE_MM_BOT_PREFIX` | yes | `internal/config/config.go` | new with #166; the Mattermost bots' username prefix (at least two characters, #274) |
 | `BRIDGE_HIDE_BOT_DM` | `CB_BRIDGE_MM_HIDE_BOT_DM` | yes | `internal/config/config.go` | new with #166; a Mattermost direct message |
 | `CB_BRIDGE_MM_BOT_KEEP` | `CB_BRIDGE_MM_BOT_KEEP` | yes | `internal/config/config.go` | new with #151 step 2: no old spelling; the sweep's keep time for the agents' bots |
-| `CB_BRIDGE_COMMANDS_ALLOW_HTTP` | `CB_BRIDGE_COMMANDS_ALLOW_HTTP` | no | `internal/config/config.go` | plain http to a listener that is not loopback; default false |
-| `CB_BRIDGE_COMMANDS_LISTEN_ADDR` | `CB_BRIDGE_COMMANDS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/bridged/main.go` | empty: the whole feature is off |
-| `CB_BRIDGE_COMMANDS_TLS_CERT_FILE` | `CB_BRIDGE_COMMANDS_TLS_CERT_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | with the key file, or neither |
-| `CB_BRIDGE_COMMANDS_TLS_KEY_FILE` | `CB_BRIDGE_COMMANDS_TLS_KEY_FILE` | no | same | with the cert file, or neither |
-| `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` | `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` | yes | `internal/config/config.go` | the debug command's tokens, 0600 |
-| `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE` | `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE` | yes | same | the mandate command's tokens, 0600 |
-| `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE` | `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE` | yes | same | the mode command's tokens, 0600 |
-| `CB_BRIDGE_RECORDS_BUCKET` | `CB_BRIDGE_RECORDS_BUCKET` | no | `internal/config/config.go` | only `BUS_BRIDGE_RECORDS` since 0.115.0: the callout grants no other (#318) |
-| `CB_BRIDGE_SIGNING_KEY_FILE` | `CB_BRIDGE_SIGNING_KEY_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | base64 or base64url of a 32-byte seed, 0600 |
+| `CB_BRIDGE_COMMANDS_ALLOW_HTTP` | `CB_BRIDGE_COMMANDS_ALLOW_HTTP` | no | `internal/config/config.go` | was: plain http to a listener that is not loopback; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
+| `CB_BRIDGE_COMMANDS_LISTEN_ADDR` | `CB_BRIDGE_COMMANDS_LISTEN_ADDR` | no | `internal/config/config.go` | was: the command listener; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name; the records are on with `CB_BRIDGE_SIGNING_KEY_FILE` |
+| `CB_BRIDGE_COMMANDS_TLS_CERT_FILE` | `CB_BRIDGE_COMMANDS_TLS_CERT_FILE` | no | `internal/config/config.go` | was: the command listener's certificate; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
+| `CB_BRIDGE_COMMANDS_TLS_KEY_FILE` | `CB_BRIDGE_COMMANDS_TLS_KEY_FILE` | no | same | was: its key; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
+| `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` | `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` | yes | `internal/config/config.go` | was: the debug command's tokens; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
+| `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE` | `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE` | yes | same | was: the mandate command's tokens; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
+| `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE` | `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE` | yes | same | was: the mode command's tokens; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
+| `CB_BRIDGE_RECORDS_BUCKET` | `CB_BRIDGE_RECORDS_BUCKET` | no | `internal/config/config.go` | was: the commands' records bucket, default `BUS_BRIDGE_RECORDS`; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
+| `CB_BRIDGE_SIGNING_KEY_FILE` | `CB_BRIDGE_SIGNING_KEY_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | base64 or base64url of a 32-byte seed, 0600; since 0.115.0 set alone it turns the mode, mandate, debug and crown records on (ADR-029) |
 | `CB_BRIDGE_TRUSTED_PROXIES` | `CB_BRIDGE_TRUSTED_PROXIES` | no | `internal/config/config.go`, `internal/commands` | IPs or CIDRs, comma-separated; only their `X-Forwarded-For` counts for the read buckets, empty: the peer's address |
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | the release record's signers in authorized_keys form; unset: the registrar's exact 404 |
 | `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |

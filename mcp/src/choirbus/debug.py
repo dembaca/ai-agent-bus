@@ -1,7 +1,8 @@
 """MCP debug, the bus side (RT-6.31 in docs/arc42/06-runtime-view.md; ADR-010 phase 2).
 
-A trusted human switches debug categories on for a home with the registrar's
-`/agent-debug` (phase 1, registrar 0.8.0), which signs one record per home.
+A home's owner switches debug categories on for a home in the console (the Homes
+page, since 0.115.0, ADR-029; earlier the registrar's `/agent-debug`), and the
+bridge signs one record per home.
 With the registrar's keys pinned, each server reads that record at its first
 look and then every REFRESH_SEC, and holds what it read only until the next
 read: the registrar's exact 404 `no debug set`, a failed read, a record that
@@ -139,7 +140,7 @@ async def _read(client: ChatPort, home: str, now: float) -> State:
         return State(why=f"{release.records_signer()}'s record not read ({type(exc).__name__}): off "
                          "until a read goes through", at=now)
     if token is None:
-        return State(why="none set with /agent-debug", at=now)
+        return State(why="none set in the console", at=now)
     record, why = attest.verify_debug(token, keys, channel_id=home, now=now)
     if record is None:
         _note(("refused", home, why), "debug: %s's record for %s refused: %s", release.records_signer(), home,

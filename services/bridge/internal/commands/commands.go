@@ -1,21 +1,19 @@
-// Package commands serves the bridge's slash commands and their signed records
-// (issue #151 step 3): the registrar's mode, mandate and debug commands, on
-// listeners of their own, signed with the bridge's own Ed25519 key and kept in
-// the bridge's NATS bucket instead of the registrar's files.
+// Package commands serves the bridge's signed records on its main listener: a
+// home's ask mode, mandate and debug setting, signed from the agent settings
+// the login service writes into the home's record (ADR-029; RT-6.25, RT-6.26,
+// RT-6.31), and the crown records (RT-6.26, RT-6.38). The slash commands that
+// set them before are gone, and so is their listener: a home's owner sets
+// them in the console, an administrator on `authd dir`.
 //
-// The HTTP behavior is the registrar's: the same routes, the same bodies, the
-// same buckets (30 command posts a minute, per user and per channel; 120
-// reads a minute per read route), the same 64 KiB
-// body limit, and 413 for a body over it.
+// The HTTP behavior of the reads is the registrar's: the same routes, the same
+// bodies, 120 reads a minute per read route and client.
 package commands
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,42 +22,29 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
-	"github.com/dembaca/choirbus/services/bridge/internal/registrar/mattermost"
 )
 
-const (
-	// maxBody is the largest command POST the registrar accepts; a slash
-	// command's form is far smaller.
-	maxBody = 64 << 10
-	// commandRatePerMin is the bucket of the command posts, one per Mattermost
-	// user and one per channel: behind the lab's ingress or Mattermost's one
-	// address a peer bucket would be one shared budget for everyone.
-	commandRatePerMin = 30
-	// readRatePerMin is each read route's own bucket, so agents polling their
-	// channel's record never starve a command.
-	readRatePerMin = 120
-	// pruneEvery is how often ended debug settings are dropped while running.
-	pruneEvery = time.Hour
-)
+// readRatePerMin is each read route's own bucket, so agents polling one
+// record never starve another.
+const readRatePerMin = 120
 
-// Config is what the commands need: the Mattermost admin token their lookups
-// use, the signing key, the records' persister and each command's own
-// verification tokens.
+// Settings are the homes' agent settings (homes.Set): those of the carried
+// home whose Mattermost channel is chatID, and a home's channel by its name
+// (the mandate names the home whose 👑 holds it).
+type Settings interface {
+	AgentsOf(ctx context.Context, chatID string) (home string, a *homes.Agents, err error)
+	KnownChannel(ctx context.Context, name string) (string, error)
+	// Has says the bridge carries the home: a mandate names only such a one.
+	Has(name string) bool
+}
+
+// Config is what the records need: the signing key and the homes' settings.
 type Config struct {
-	MMURL      string
-	MMTeam     string
-	AdminToken string
-	// AllowHTTP lets the admin token go over plain http to a host that is not
-	// loopback; the bridge's own CB_BRIDGE_MM_ALLOW_HTTP, already validated.
-	AllowHTTP bool
-	Attestor  *core.Attestor
-	// Persister keeps the three stores (keys modes, mandates, debug).
-	Persister core.Persister
-	// The command tokens; an empty list leaves that command out.
-	ModeTokens    []string
-	MandateTokens []string
-	DebugTokens   []string
+	Attestor *core.Attestor
+	// Homes are the settings the records are signed from; nil serves none.
+	Homes Settings
 	// TrustedProxies are the addresses (IPs or CIDRs) whose X-Forwarded-For is
 	// read: only a request from one of them names a client there.
 	TrustedProxies []string
@@ -68,37 +53,28 @@ type Config struct {
 	Now func() time.Time
 }
 
-// Server is the commands: the read records on the main listener and the
-// command posts on their own one.
+// Server is the read records on the bridge's main listener.
 type Server struct {
-	svc *core.Service
-	log *slog.Logger
+	att   *core.Attestor
+	homes Settings
+	log   *slog.Logger
+	now   func() time.Time
 	// trustedProxies are the configured proxies; the header counts only from
 	// one of them.
 	trustedProxies []netip.Prefix
-	// One adapter per command, verifying that command's own tokens; nil when
-	// its token list is empty.
-	modePort    core.ProviderPort
-	mandatePort core.ProviderPort
-	debugPort   core.ProviderPort
-	userRate    *limiter
-	channelRate *limiter
-	modeRate    *limiter
-	mandateRate *limiter
-	debugRate   *limiter
-	crownRate   *limiter
+	modeRate       *limiter
+	mandateRate    *limiter
+	debugRate      *limiter
+	crownRate      *limiter
 	// crowns is the bridge's view of its homes' crowns; nil serves none (404).
 	crowns CrownSource
 }
 
-// New builds the commands. It reads the three stores through cfg.Persister and
-// refuses a missing key or persister: without either no record can be served.
+// New builds the records; it refuses a missing key, without which no record
+// can be signed.
 func New(cfg Config) (*Server, error) {
-	switch {
-	case cfg.Attestor == nil:
+	if cfg.Attestor == nil {
 		return nil, errors.New("commands: no signing key")
-	case cfg.Persister == nil:
-		return nil, errors.New("commands: no records store")
 	}
 	log := cfg.Log
 	if log == nil {
@@ -108,62 +84,17 @@ func New(cfg Config) (*Server, error) {
 	if now == nil {
 		now = time.Now
 	}
-	mmcfg := mattermost.Config{URL: cfg.MMURL, AllowHTTP: cfg.AllowHTTP, Token: cfg.AdminToken, Team: cfg.MMTeam}
-	port, err := mattermost.New(mmcfg, log)
-	if err != nil {
-		return nil, err
-	}
-	modes, err := core.OpenModeStoreWith(cfg.Persister, "modes")
-	if err != nil {
-		return nil, err
-	}
-	mandates, err := core.OpenMandateStoreWith(cfg.Persister, "mandates")
-	if err != nil {
-		return nil, err
-	}
-	debug, err := core.OpenDebugStoreWith(cfg.Persister, "debug")
-	if err != nil {
-		return nil, err
-	}
-	s := &Server{
-		log: log,
-		svc: &core.Service{Provider: port, Log: log, Attestor: cfg.Attestor,
-			Modes: modes, Mandates: mandates, Debug: debug, Now: now},
-		userRate:    newLimiter(commandRatePerMin),
-		channelRate: newLimiter(commandRatePerMin),
-		modeRate:    newLimiter(readRatePerMin),
-		mandateRate: newLimiter(readRatePerMin),
-		debugRate:   newLimiter(readRatePerMin),
-		crownRate:   newLimiter(readRatePerMin),
-	}
 	proxies, err := parseProxies(cfg.TrustedProxies)
 	if err != nil {
 		return nil, err
 	}
-	s.trustedProxies = proxies
-	for _, l := range []*limiter{s.userRate, s.channelRate, s.modeRate, s.mandateRate, s.debugRate, s.crownRate} {
+	s := &Server{att: cfg.Attestor, homes: cfg.Homes, log: log, now: now, trustedProxies: proxies,
+		modeRate: newLimiter(readRatePerMin), mandateRate: newLimiter(readRatePerMin),
+		debugRate: newLimiter(readRatePerMin), crownRate: newLimiter(readRatePerMin)}
+	for _, l := range []*limiter{s.modeRate, s.mandateRate, s.debugRate, s.crownRate} {
 		l.now = now
 	}
-	if s.modePort, err = commandPort(mmcfg, cfg.ModeTokens, log); err != nil {
-		return nil, err
-	}
-	if s.mandatePort, err = commandPort(mmcfg, cfg.MandateTokens, log); err != nil {
-		return nil, err
-	}
-	if s.debugPort, err = commandPort(mmcfg, cfg.DebugTokens, log); err != nil {
-		return nil, err
-	}
 	return s, nil
-}
-
-// commandPort is one command's adapter, verifying only its own tokens; nil
-// when the list is empty, which leaves the command out.
-func commandPort(cfg mattermost.Config, tokens []string, log *slog.Logger) (core.ProviderPort, error) {
-	if len(tokens) == 0 {
-		return nil, nil
-	}
-	cfg.CommandTokens = tokens
-	return mattermost.New(cfg, log)
 }
 
 // Reads adds the public record routes to the bridge's main listener: one record
@@ -175,170 +106,119 @@ func (s *Server) Reads(mux *http.ServeMux) {
 	mux.HandleFunc("GET /register/v1/crowns/{channel_id}", s.handleCrown)
 }
 
-// Commands is the command listener's handler: a command only while its token
-// list is set. No read route is here.
-func (s *Server) Commands() http.Handler {
-	mux := http.NewServeMux()
-	if s.modePort != nil {
-		mux.HandleFunc("POST /register/v1/mode", s.command(s.modePort, s.svc.ModeCommand))
-	}
-	if s.mandatePort != nil {
-		mux.HandleFunc("POST /register/v1/mandate", s.command(s.mandatePort, s.svc.MandateCommand))
-	}
-	if s.debugPort != nil {
-		mux.HandleFunc("POST /register/v1/debug", s.command(s.debugPort, s.svc.DebugCommand))
-	}
-	return mux
-}
-
-// TLSConfig is the command listener's TLS: the bridge's certificate and key,
-// and at least TLS 1.2.
-func TLSConfig(certFile, keyFile string) (*tls.Config, error) {
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
-		return nil, fmt.Errorf("commands: %w", err)
-	}
-	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
-}
-
-// PruneDebug drops ended debug settings now and then hourly until ctx ends. The
-// command store is the only one that grows by itself: an ended setting is
-// unpublished but would stay stored.
-func (s *Server) PruneDebug(ctx context.Context) {
-	s.svc.PruneDebug()
-	go func() {
-		t := time.NewTicker(pruneEvery)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				s.svc.PruneDebug()
-			}
-		}
-	}()
-}
-
-// command is one command post: the registrar's 64 KiB limit, its bucket, its
-// adapter and its private answer.
-func (s *Server) command(port core.ProviderPort, run func(context.Context, core.Invocation) string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		body := &limitedBody{Reader: http.MaxBytesReader(w, r.Body, maxBody)}
-		r.Body = body
-		// A form that announces its size is refused before a rate hit is spent;
-		// the reader catches one that does not (chunked).
-		if r.ContentLength > maxBody {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		inv, err := port.VerifyInvocation(r)
-		if err != nil {
-			if body.tooBig {
-				// The Mattermost adapter reports ParseForm's error as a bad
-				// request; a body over the limit is a 413.
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			if errors.Is(err, core.ErrForbidden) {
-				port.ReplyPrivate(w, inv, strings.TrimPrefix(err.Error(), core.ErrForbidden.Error()+": "))
-				return
-			}
-			s.fail(w, err)
-			return
-		}
-		// The caller and its channel are known only now, after the token check:
-		// one budget per person and one per channel, so a busy channel or a
-		// busy person cannot drain the other's.
-		if !s.userRate.allow("u:" + inv.Human.ID) {
-			http.Error(w, "rate limit", http.StatusTooManyRequests)
-			return
-		}
-		if !s.channelRate.allow("c:" + inv.ChannelID) {
-			http.Error(w, "rate limit", http.StatusTooManyRequests)
-			return
-		}
-		port.ReplyPrivate(w, inv, run(r.Context(), inv))
-	}
-}
-
-// limitedBody remembers that the 64 KiB reader refused, so the handler can
-// answer 413 where the adapter's form error would be a 400.
-type limitedBody struct {
-	io.Reader
-	tooBig bool
-}
-
-func (b *limitedBody) Read(p []byte) (int, error) {
-	n, err := b.Reader.Read(p)
-	var large *http.MaxBytesError
-	if errors.As(err, &large) {
-		b.tooBig = true
-	}
-	return n, err
-}
-
-// Close closes what the limit wraps; the server closes the body after the
-// handler either way.
-func (b *limitedBody) Close() error {
-	if c, ok := b.Reader.(io.Closer); ok {
-		return c.Close()
-	}
-	return nil
-}
-
-// fail maps a core error kind to a status; the message after the kind is meant
-// for the caller.
-func (s *Server) fail(w http.ResponseWriter, err error) {
-	status, msg := http.StatusInternalServerError, "internal error"
-	switch {
-	case errors.Is(err, core.ErrBadRequest):
-		status, msg = http.StatusBadRequest, err.Error()
-	case errors.Is(err, core.ErrUnauthorized):
-		status, msg = http.StatusUnauthorized, err.Error()
-	case errors.Is(err, core.ErrForbidden):
-		status, msg = http.StatusForbidden, err.Error()
-	case errors.Is(err, core.ErrConflict):
-		status, msg = http.StatusConflict, err.Error()
-	case errors.Is(err, core.ErrUpstream):
-		// "provider error: create bot: <detail>" -> "create bot failed"; the
-		// detail goes to the log only.
-		status = http.StatusBadGateway
-		msg = strings.SplitN(strings.TrimPrefix(err.Error(), core.ErrUpstream.Error()+": "), ":", 2)[0] + " failed"
-	}
-	if status >= 500 {
-		s.log.Error("request failed", "err", err)
-	}
-	http.Error(w, msg, status)
-}
-
-// handleMode publishes a channel's ask mode as a signed record, signed fresh
-// for each request.
+// handleMode publishes a home's ask mode as a signed record.
 func (s *Server) handleMode(w http.ResponseWriter, r *http.Request) {
-	s.record(w, r, s.modeRate, s.svc.ModeRecord, core.ErrNoMode, "no mode set", "sign mode record")
+	s.record(w, r, s.modeRate, s.ModeRecord, core.ErrNoMode, "no mode set", "sign mode record")
 }
 
-// handleMandate publishes a channel's mandate as a signed record, signed fresh
-// for each request.
+// handleMandate publishes a home's mandate as a signed record.
 func (s *Server) handleMandate(w http.ResponseWriter, r *http.Request) {
-	s.record(w, r, s.mandateRate, s.svc.MandateRecord, core.ErrNoMandate, "no mandate set", "sign mandate record")
+	s.record(w, r, s.mandateRate, s.MandateRecord, core.ErrNoMandate, "no mandate set", "sign mandate record")
 }
 
-// handleDebug publishes a channel's debug setting as a signed record, signed
-// fresh for each request; both no setting and an ended one are 404.
+// handleDebug publishes a home's debug setting as a signed record; both no
+// setting and an ended one are 404.
 func (s *Server) handleDebug(w http.ResponseWriter, r *http.Request) {
-	s.record(w, r, s.debugRate, s.svc.DebugRecord, core.ErrNoDebug, "no debug set", "sign debug record")
+	s.record(w, r, s.debugRate, s.DebugRecord, core.ErrNoDebug, "no debug set", "sign debug record")
 }
 
-// record is one read route: its own bucket, its store's record, the registrar's
-// exact bodies.
+// agents are the settings of the carried home whose channel is id; nil when
+// it has none or no carried home has that channel, errNotYet while a home's
+// channel cannot be checked.
+func (s *Server) agents(ctx context.Context, id string) (*homes.Agents, error) {
+	if !core.ValidChannelID(id) {
+		return nil, fmt.Errorf("%w: invalid channel id", core.ErrBadRequest)
+	}
+	if s.homes == nil {
+		return nil, nil
+	}
+	_, a, err := s.homes.AgentsOf(ctx, id)
+	if err != nil {
+		s.log.Warn("records: a home's channel is not checked yet", "channel", id, "error", err)
+		return nil, errNotYet
+	}
+	return a, nil
+}
+
+// setBy and setByID name the setter as the hosts read them: the username in
+// lower case, and the person over the bus by their anchor (`hu:<anchor>`,
+// RT-6.42), whom a host follows only when it is one of its trusted humans.
+func setBy(p homes.Setter) string   { return strings.ToLower(p.By) }
+func setByID(p homes.Setter) string { return "hu:" + p.ByAnchor }
+
+// ModeRecord is the signed record of the ask mode of the home whose channel
+// is id: ErrBadRequest for an invalid id, ErrNoMode when none is set.
+func (s *Server) ModeRecord(ctx context.Context, id string) (string, error) {
+	a, err := s.agents(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if a == nil || a.AskMode == nil {
+		return "", core.ErrNoMode
+	}
+	m := a.AskMode
+	return s.att.SignMode(core.ModeClaims{ChannelID: id, Mode: m.Mode, SetBy: setBy(m.Setter),
+		SetByID: setByID(m.Setter), SetAtMs: m.At}, s.now())
+}
+
+// MandateRecord is the signed record of the mandate of the home whose channel
+// is id, naming the channel of the home whose 👑 holds it: ErrNoMandate when
+// none is set, or that home is not carried (halted, retired, unbound, or
+// none: the login service refuses such a name, a later act may make it so)
+// or its channel is not known. The record never names a channel the bridge
+// does not carry (RT-6.26 step 8).
+func (s *Server) MandateRecord(ctx context.Context, id string) (string, error) {
+	a, err := s.agents(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if a == nil || a.Mandate == nil {
+		return "", core.ErrNoMandate
+	}
+	m := a.Mandate
+	if !s.homes.Has(m.Home) {
+		s.log.Warn("records: the mandate's home is not carried; no mandate is served", "channel", id, "home", m.Home)
+		return "", core.ErrNoMandate
+	}
+	home, err := s.homes.KnownChannel(ctx, m.Home)
+	if err != nil {
+		s.log.Warn("records: the mandate's home is not checked yet", "home", m.Home, "error", err)
+		return "", errNotYet
+	}
+	if home == "" {
+		s.log.Warn("records: the mandate's home has no Mattermost channel the bridge knows; no mandate is served",
+			"channel", id, "home", m.Home)
+		return "", core.ErrNoMandate
+	}
+	return s.att.SignMandate(core.MandateClaims{ChannelID: id, Home: home, HomeName: m.Home,
+		SetBy: setBy(m.Setter), SetByID: setByID(m.Setter), SetAtMs: m.At, Until: m.Until, Note: m.Note}, s.now())
+}
+
+// DebugRecord is the signed record of the debug setting of the home whose
+// channel is id: ErrNoDebug when none is set or it ended.
+func (s *Server) DebugRecord(ctx context.Context, id string) (string, error) {
+	a, err := s.agents(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	now := s.now()
+	if a == nil || a.Debug == nil || now.UnixMilli() >= a.Debug.UntilMs {
+		return "", core.ErrNoDebug
+	}
+	d := a.Debug
+	return s.att.SignDebug(core.DebugClaims{ChannelID: id, Categories: d.Categories, SetBy: setBy(d.Setter),
+		SetByID: setByID(d.Setter), SetAtMs: d.At, UntilMs: d.UntilMs}, now)
+}
+
+// record is one read route: its own bucket, its record, the registrar's exact
+// bodies.
 func (s *Server) record(w http.ResponseWriter, r *http.Request, rate *limiter,
-	sign func(string) (string, error), none error, noneMsg, logMsg string) {
+	sign func(context.Context, string) (string, error), none error, noneMsg, logMsg string) {
 	if !rate.allow(s.clientIP(r)) {
 		http.Error(w, "rate limit", http.StatusTooManyRequests)
 		return
 	}
-	rec, err := sign(r.PathValue("channel_id"))
+	rec, err := sign(r.Context(), r.PathValue("channel_id"))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	switch {
@@ -497,10 +377,4 @@ func (l *limiter) allow(ip string) bool {
 	}
 	l.hits[ip] = append(kept, now)
 	return true
-}
-
-// EndMandate ends a channel's mandate (ADR-023 point 6): its home was
-// halted, retired or unbound (#318).
-func (s *Server) EndMandate(channelID string) error {
-	return s.svc.Mandates.Delete(channelID)
 }

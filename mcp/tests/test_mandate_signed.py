@@ -97,12 +97,20 @@ def test_the_interop_vector_holds():
 @pytest.mark.parametrize("over", [
     {"home": "H" * 26}, {"home": "short"}, {"set_by_id": "u" * 25}, {"set_by": "no handle"},
     {"set_at_ms": 0}, {"until": "soon"}, {"until": 20990102}, {"note": "x" * 201},
-    {"note": 5}, {"channel": "C" * 26},
+    {"note": 5}, {"channel": "C" * 26}, {"set_by_id": "hu:"}, {"set_by_id": "hu:Dembaca"},
+    {"set_by_id": "HU:dembaca"}, {"set_by_id": "hu:" + "a" * 65},
 ])
 def test_records_that_do_not_hold(over):
     keys = attest.pinned(_x(_key()))
     got, why = attest.verify_mandate(record(**over), keys, channel_id=WORK)
     assert got is None and why in ("bad claims", "channel_id mismatch")
+
+
+def test_a_mandate_by_a_person_over_the_bus_is_read():
+    """ADR-029: the console's mandate, signed by the bridge naming the setter by anchor."""
+    keys = attest.pinned(_x(_key()))
+    got, why = attest.verify_mandate(record(by="hu:dembaca"), keys, channel_id=WORK)
+    assert why == "" and got is not None and got.set_by_id == "hu:dembaca"
 
 
 def test_a_mandate_record_never_raises_and_needs_a_pinned_key():
@@ -132,7 +140,7 @@ async def test_without_a_record_a_pinned_post_mandates_nothing(chat):
     [item] = await _items(_event(_post(HOLDER), "mention"))
     assert "mandated" not in item
     m, why = await mandate.current(chat, NOW)
-    assert m is None and "/agent-mandate" in why and chat.pinned_reads == 0
+    assert m is None and "none set in the console" in why and chat.pinned_reads == 0
 
 
 async def test_without_pinned_keys_the_post_holds_and_no_record_is_read(monkeypatch):
@@ -184,10 +192,10 @@ async def test_without_trusted_humans_no_record_counts(monkeypatch, pinned):
 
 async def test_off_ends_it_at_the_next_read_and_the_post_does_not_come_back(chat):
     assert (await mandate.current(chat, NOW))[0] is not None
-    chat.mandate_records.clear()           # `/agent-mandate off`: the registrar answers 404
+    chat.mandate_records.clear()           # the mandate ended in the console: the bridge answers 404
     assert await mandate.refresh(chat, NOW + 200) is True
     m, why = await mandate.current(chat, NOW + 200)
-    assert m is None and "/agent-mandate" in why
+    assert m is None and "none set in the console" in why
     chat.pinned = [_mandate()]
     await mandate.refresh(chat, NOW + 400)
     assert (await mandate.current(chat, NOW + 400))[0] is None
@@ -255,7 +263,7 @@ async def test_a_mandate_post_with_keys_pinned_gets_the_hint_once(chat, monkeypa
     assert await mandate.observe(chat, _pinned_post(), BOT) is True
     [sent] = chat.posted
     assert sent["root_id"] == MPOST and sent["props"]["a2a"]["kind"] == "mandate"
-    assert "/agent-mandate set ~hub until 2099-01-02" in sent["message"]
+    assert "in the console (the Homes page: 👑 of ~hub until 2099-01-02)" in sent["message"]
     assert "mandates nothing" in sent["message"]
     chat.posts = [_pinned_post(), post_of({"id": "r" * 26, "user_id": BOT, "channel_id": WORK,
                                            "root_id": MPOST, "message": "x",
@@ -293,7 +301,7 @@ async def test_bus_info_names_the_source_and_the_note(chat, monkeypatch):
     assert got["role"] == "coordinator of ~hub" and got["by"] == "dembaca"
     chat.mandate_records.clear()
     await mandate.refresh(chat, NOW + 200)
-    assert "/agent-mandate" in (await mandate.info(chat, NOW + 200))["why"]
+    assert "none set in the console" in (await mandate.info(chat, NOW + 200))["why"]
 
 
 # --- the fetch (client.mandate_record) --------------------------------------------------
@@ -428,7 +436,7 @@ async def test_a_guest_is_read_again_only_after_the_refresh_period(chat):
     await mandate.held(chat, NOW)
     await mandate.held(chat, NOW + mandate.REFRESH_SEC - 1)
     assert chat.fetched_mandates.count(GUEST) == 1
-    chat.mandate_records.pop(GUEST)               # `/agent-mandate off` there
+    chat.mandate_records.pop(GUEST)               # ended in the console there
     assert await mandate.held(chat, NOW + mandate.REFRESH_SEC + 1) == ([], set())
     assert chat.fetched_mandates.count(GUEST) == 2
 

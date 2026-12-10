@@ -49,7 +49,7 @@ PROVEN = {
     "requests.py _decode_answer":
         "12769d631d8ce16920efdca7f80dc374baee68db599ff95267cb99194494bfd9",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "ed3f48ef1adf496291b1fb16aa3a71d26575bbfb727b2748b8206c23ca030471",
+        "58ff7b0c1d2665a391284cfe5a5f17ddde10a2b8a53bbae878ef91c064919062",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
@@ -75,11 +75,11 @@ PROVEN = {
     "bridge-crown.jws":
         "54a076e9e67102d7e9231845d282e0be6205f22e1d80827c1263eeb82e4cab05",
     "bridge-debug.jws":
-        "f44f6de698ab215bb5e508bcaae0575f48c82f8d6f679781459f147ff528816f",
+        "b397bbb449ad0afd791e5f1948926c9a369358f916ec0fcbf8b488db142a8f92",
     "bridge-mandate.jws":
-        "3c34c513779798303aac382e4b6926bc1f1408d0027bf2c2735484237c5bd31c",
+        "146b49c19ce2189911515d6b787655cd37a7f53e25911510988e8871f5367af1",
     "bridge-mode.jws":
-        "043104167dce6396776727ddc50736342f0a2e2774ec31251fcf7adb778012c9",
+        "a86f2b401edbc9dc97c0858b9672304ee54d5b95253857728f3ff7a5e2676369",
 }
 TEST = "tests/test_bridge_records_older_hosts.py"
 
@@ -249,18 +249,36 @@ def _jws(name: str) -> str:
 
 
 @pytest.mark.parametrize("host", HOSTS)
-def test_every_host_verifies_the_bridge_s_signed_records(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_signed_settings_are_read_since_0_115_and_the_crown_by_every_host(
+        host: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The mode, mandate, debug and crown records test_bridge_records.py checks in
-    full, verified by each host's own `attest.verify_*`."""
+    full, verified by each host's own `attest.verify_*`.
+
+    Since 0.115.0 the bridge signs the mode, mandate and debug records from the
+    settings a home's owner made in the console (ADR-029), naming the setter as a
+    person over the bus, `set_by_id` `hu:<anchor>`. Today's host reads them; 0.108.0
+    and 0.109.0 take `set_by_id` for a Mattermost id only and refuse them as "bad
+    claims". That refusal is the documented, expected outcome (0.115.0's `Needs:`
+    line: hosts on 0.115.0 for the console's settings); if an older reader ever reads
+    them, this row fails. What such a host loses: the console's settings, so its
+    sessions ask directly, follow no mandate and show no debug notes, as with no
+    record at all. The crown record names no setter, and every host reads it."""
     mods, from_tag = _readers(host, monkeypatch)
     at = mods["attest"]
     keys = at.pinned(PUBLIC)
-    rec, why = at.verify_mode(_jws("bridge-mode.jws"), keys, channel_id=CHANNEL, now=NOW)
-    assert why == "" and rec is not None and rec.mode == "coordinator"
-    rec, why = at.verify_mandate(_jws("bridge-mandate.jws"), keys, channel_id=CHANNEL, now=NOW)
-    assert why == "" and rec is not None and (rec.home, rec.until, rec.note) == (HOME, "2027-01-20", "ship it")
-    rec, why = at.verify_debug(_jws("bridge-debug.jws"), keys, channel_id=CHANNEL, now=NOW)
-    assert why == "" and rec is not None and rec.categories == ("wake", "props")
+    mode = at.verify_mode(_jws("bridge-mode.jws"), keys, channel_id=CHANNEL, now=NOW)
+    mandate = at.verify_mandate(_jws("bridge-mandate.jws"), keys, channel_id=CHANNEL, now=NOW)
+    debug = at.verify_debug(_jws("bridge-debug.jws"), keys, channel_id=CHANNEL, now=NOW)
+    if host == "today":
+        rec, why = mode
+        assert why == "" and rec is not None and (rec.mode, rec.set_by_id) == ("coordinator", "hu:dembaca")
+        rec, why = mandate
+        assert why == "" and rec is not None and (rec.home, rec.until, rec.note) == (HOME, "2027-01-20", "ship it")
+        rec, why = debug
+        assert why == "" and rec is not None and rec.categories == ("wake", "props")
+    elif from_tag:
+        assert mode == mandate == debug == (None, "bad claims")
+    # without the tags, PROVEN stands for the last run that showed the refusal
     rec, why = at.verify_crown(_jws("bridge-crown.jws"), keys, channel_id=HOME, now=NOW)
     assert why == "" and rec is not None
     assert [c.name for c in rec.candidates][:2] == ["agent-x", "agent-a"] and rec.candidates[0].owner == "carol"

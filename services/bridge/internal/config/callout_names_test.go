@@ -9,13 +9,15 @@ import (
 // callout grants only its default bucket, stream, delivery and inbox names,
 // and since 0.115.0 no static user grants others. Unset or set to the
 // default, each starts; another value refuses the start and names the
-// setting, the value and the default; the old spelling counts alike.
+// setting, the value and the default; the old spelling beside the new counts
+// alike. CB_BRIDGE_RECORDS_BUCKET is no such name: it is gone with the slash
+// commands (ADR-029) and refuses the start at any value (TestTheRecordsSettings).
 func TestTheBridgeKeepsTheCalloutsNames(t *testing.T) {
 	c, err := Load(mapEnv(loadable(), nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.KVBucket != "BUS_BRIDGE" || c.SeenBucket != "BUS_BRIDGE_SEEN" || c.RecordsBucket != "BUS_BRIDGE_RECORDS" ||
+	if c.KVBucket != "BUS_BRIDGE" || c.SeenBucket != "BUS_BRIDGE_SEEN" ||
 		c.NATSStream != "BUS" || c.Deliver != "deliver.bridge" || c.Inbox != "_INBOX_bridge" {
 		t.Fatalf("the defaults: %+v", c)
 	}
@@ -37,9 +39,11 @@ func TestTheBridgeKeepsTheCalloutsNames(t *testing.T) {
 			}
 		}
 	}
+	// Both spellings set alike to another inbox pass the names' check of env.Get
+	// (an old name alone is refused there since 0.106.0) and reach this one.
 	env := loadable()
-	env["BRIDGE_INBOX"] = "_INBOX_other"
-	if _, err := Load(mapEnv(env, nil)); err == nil || !strings.Contains(err.Error(), "CB_BRIDGE_INBOX") {
-		t.Fatalf("the old spelling with another inbox: %v", err)
+	env["BRIDGE_INBOX"], env["CB_BRIDGE_INBOX"] = "_INBOX_other", "_INBOX_other"
+	if _, err := Load(mapEnv(env, nil)); err == nil || !strings.Contains(err.Error(), "callout grants only") {
+		t.Fatalf("both spellings with another inbox: %v", err)
 	}
 }

@@ -102,7 +102,6 @@ const (
 	chanPriv  = "c1111111111111111111111111" // private; alice only
 	chanDM    = "d0000000000000000000000000"
 	chanGroup = "g0000000000000000000000000"
-	chanNone  = "n0000000000000000000000000" // does not exist
 )
 
 func (f *fakeProvider) HumanInChannel(_ context.Context, h Human, id string) (bool, error) {

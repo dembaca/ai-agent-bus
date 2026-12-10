@@ -87,7 +87,7 @@ public keys and file paths only. A test starts a server from it, so it does not 
    its homes change ([the channel directory (RT-6.39)](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)
    step 7). The static user 0.114.0 still allowed is gone since 0.115.0: take it and its
    `auth_users` entry out before you update. The bridge's own names stay its defaults
-   (buckets `BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, `BUS_BRIDGE_RECORDS`, stream `BUS`, deliveries
+   (buckets `BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, stream `BUS`, deliveries
    `deliver.bridge`, inbox `_INBOX_bridge`): the credential grants no others, and the
    bridge refuses to start with another.
 6. **The auth callout.** `auth_callout.issuer` is the public account key,
@@ -280,7 +280,7 @@ setting stops it at the start with a message naming the variable.
    `CB_BRIDGE_MM_BOT_PREFIX` (required with it; `cb-` is the suggested one, chat-neutral and
    apart from the old registrar's default `agent-`, and the development stack uses it; a
    running deployment keeps its prefix, since a new one makes new bots for every agent).
-   The bridge's slash commands need it too (chapter 6). With it, every agent posts as a
+   With it, every agent posts as a
    bot of its own
    instead of the bridge's bot, and people's posts in a home that checks the account
    binding can be bound. What it may do and why:
@@ -400,8 +400,9 @@ What it does, every setting and its NATS rights:
    the old key is still valid
    ([the deployment view on the pinned keys](arc42/07-deployment-view.md#71-production-deployment-a-persons-host)).
 4. **Its address for the records.** The bridge serves the signed records on its main
-   listener (`CB_BRIDGE_LISTEN_ADDR`, loopback by default): the ask mode, mandate and
-   debug records only while the slash commands' listener (step 5) is on, the release
+   listener (`CB_BRIDGE_LISTEN_ADDR`, loopback by default): the ask mode, mandate,
+   debug and crown records while its signing key (step 3) is set, signed from the
+   settings a home's owner makes in the console (step 5), the release
    record only with `CB_BRIDGE_RELEASE_SIGNERS_FILE` (its signers in `authorized_keys`
    form) and `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>` or `latest`), and its withdrawn
    releases with `CB_BRIDGE_RELEASE_WITHDRAWN` (chapter 12); without them those
@@ -410,30 +411,24 @@ What it does, every setting and its NATS rights:
    ([the deployment view's endpoints](arc42/07-deployment-view.md)), so
    `https://console.example.test` is every person's `CB_RECORDS_URL`. Name the proxy in
    `CB_BRIDGE_TRUSTED_PROXIES`.
-5. **Its slash commands** (optional: without them nobody sets the ask mode, a mandate or
-   the debug setting by a signed record). They need the signing key (step 3) and the
-   admin account's token (chapter 5, step 5): without either the bridge does not
-   start. They have a listener of their own,
-   `CB_BRIDGE_COMMANDS_LISTEN_ADDR`, with TLS off loopback
-   (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`); the same proxy sends the three
-   `POST` paths below to it, so Mattermost reaches them at
-   `https://console.example.test/register/v1/…`. `CB_BRIDGE_TRUSTED_PROXIES` (step 4)
-   serves the main listener's read buckets (records and release) only: the command
-   listener is bucketed by Mattermost user and channel, so the proxy does not merge its
-   callers. In Mattermost, under
-   *Integrations → Slash Commands*, add one command per route, method `POST`:
-
-   | Trigger word | Request URL | The token's file |
-   |---|---|---|
-   | `agent-ask-mode` | `…/register/v1/mode` | `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE` |
-   | `agent-mandate` | `…/register/v1/mandate` | `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE` |
-   | `agent-debug` | `…/register/v1/debug` | `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` |
-
-   Mattermost shows each command's token once it is saved; write it into its file
-   (mode 0600). A file may hold several tokens, comma-separated, so a new token and
-   the old one both work while you rotate. The bridge answers with the trigger
-   Mattermost sends, so another trigger word works too; the bus's texts name these
-   three. A route without a token file stays off.
+5. **The agent settings come from the console** (since 0.115.0,
+   [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)).
+   A home's owner sets its ask mode, mandate and debug categories in the console (the
+   Homes page); you set them for any home with `authd dir agents <home>` (chapter 7).
+   The login service keeps them in the directory and publishes them in the home's
+   record, and the bridge signs its records from them: there is no slash command, no
+   command listener and no token to set. Update the bridge before the login service: a
+   bridge before 0.115.0 stops carrying a home whose record holds these settings. On an
+   update from an older release, delete the three slash commands (`agent-ask-mode`,
+   `agent-mandate`, `agent-debug`) under *Integrations → Slash Commands*, remove
+   `CB_BRIDGE_COMMANDS_*`, `CB_BRIDGE_*_COMMAND_TOKEN_FILE` and
+   `CB_BRIDGE_RECORDS_BUCKET` (a bridge that still finds one does not start), and the
+   proxy's route of the `POST` paths. The `BUS_BRIDGE_RECORDS` bucket is no longer read;
+   nothing in it carries over, so each home's owner sets its settings again. Only
+   sessions on 0.115.0 or later read the console's settings (they name the setter by
+   anchor), and only over NATS, where the session's attestation names that person; an
+   older session sees none set, and one without a live NATS bus takes the setter for
+   someone it does not trust.
 6. **The console link in the header** (optional): `CB_BRIDGE_CONSOLE_URL` is the
    console's address, `https://console.example.test` (the origin only: `https://`, or
    `http://` to `127.0.0.1`, `[::1]` or `localhost`; no path but `/`, no user, query or
@@ -521,6 +516,21 @@ administrators' group to let them keep members. Point it at the admin listener w
    person's routes and never on an administrator's. An administrator halts, lifts and
    retires any home on the command line (`authd dir halt <home> --why <text>`,
    `lift <home>`, `retire <home> --yes`); the console offers none of these acts.
+
+   **A home's agent settings** (ADR-029): its owner sets the ask mode, the mandate and
+   the debug categories in the console; an administrator sets them for any home on the
+   command line only:
+
+   ```bash
+   authd dir agents payments-dev --ask-mode coordinator
+   authd dir agents payments-dev --mandate ops --until 2026-12-31 --note "release week"
+   authd dir agents payments-dev --debug wake,asks --for 2h
+   authd dir agents payments-dev --mandate-off --debug-off
+   ```
+
+   Each setting names who set it (username and anchor) and when; the bridge signs its
+   records from them, and a session follows one only when that person is one of its
+   trusted humans. A halt or a retirement ends the home's mandate.
 
    **The orphan check** finds homes whose owner Keycloak no longer knows
    (`authd dir orphaned`) and lets an administrator offer one to a new owner. It needs

@@ -109,6 +109,11 @@ _HOME_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")  # a home's name, lower cas
 # with a name or owner one side allows is refused whole; bridge-crown.jws carries the widest.
 _NATS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # an agent's NATS name (natsbus.AGENT_RE)
 _ANCHOR = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")  # an owner anchor (natsbus.OWNER_RE)
+# The setter of a mode, mandate or debug record (`set_by_id`): a Mattermost id, or since
+# 0.115.0 a person over the bus by their anchor, `hu:<anchor>` (ADR-029: the console sets
+# them, the bridge signs them from the directory). It only names the setter: a host follows
+# the record only when it is one of its own trusted humans, in either form.
+_SETTER_ID = re.compile(r"[a-z0-9]{26}|hu:[a-z0-9][a-z0-9._-]{0,63}")
 
 # The status words bus_info shows (RT-6.24 step 2).
 VALID, INVALID, UNVERIFIED, NONE = "valid", "invalid", "unverified", "none"
@@ -365,8 +370,9 @@ def _verify_jws(token: object, keys: Mapping[str, Ed25519PublicKey], *, typ: str
 
 @dataclass(frozen=True)
 class ModeRecord:
-    """A verified ask-mode record: the mode a human set for a home with the
-    registrar's `/agent-ask-mode`, and who set it (name lower case)."""
+    """A verified ask-mode record: the mode a human set for a home (in the console
+    since 0.115.0, ADR-029; earlier the registrar's `/agent-ask-mode`), and who set it
+    (name lower case; `set_by_id` a Mattermost id or `hu:<anchor>`)."""
 
     channel_id: str
     mode: str
@@ -384,7 +390,7 @@ def _mode_record(payload: Mapping[str, Any], kid: str) -> ModeRecord | str:
     mode, set_by = payload.get("mode"), _handle(payload.get("set_by"))
     set_at = _int(payload.get("set_at_ms"))
     if not (isinstance(channel_id, str) and _ID.fullmatch(channel_id)
-            and isinstance(set_by_id, str) and _ID.fullmatch(set_by_id)
+            and isinstance(set_by_id, str) and _SETTER_ID.fullmatch(set_by_id)
             and isinstance(mode, str) and set_by is not None and set_at is not None and set_at > 0):
         return "bad claims"
     if mode not in MODE_MODES:
@@ -418,8 +424,8 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 @dataclass(frozen=True)
 class MandateRecord:
-    """A verified mandate record: what a human set with the registrar's
-    `/agent-mandate` in the home `channel_id`: the coordinator of the channel
+    """A verified mandate record: what a human set for the home `channel_id` (in
+    the console since 0.115.0, earlier `/agent-mandate`): the coordinator of the channel
     `home` (a channel id) gives tasks and priorities for them there. `until`
     is `YYYY-MM-DD` or empty, `note` free text."""
 
@@ -446,7 +452,7 @@ def _mandate_record(payload: Mapping[str, Any], kid: str) -> MandateRecord | str
         return "bad claims"
     if not (isinstance(channel_id, str) and _ID.fullmatch(channel_id)
             and isinstance(home, str) and _ID.fullmatch(home)
-            and isinstance(set_by_id, str) and _ID.fullmatch(set_by_id)
+            and isinstance(set_by_id, str) and _SETTER_ID.fullmatch(set_by_id)
             and set_by is not None and set_at is not None and set_at > 0
             and isinstance(until, str) and (not until or _DAY.fullmatch(until))
             and isinstance(note, str) and len(note) <= MANDATE_NOTE_MAX):
@@ -563,7 +569,7 @@ def verify_crown(token: object, keys: Mapping[str, Ed25519PublicKey], *, channel
 @dataclass(frozen=True)
 class DebugRecord:
     """A verified debug record: the categories a human switched on for a home
-    with the registrar's `/agent-debug`, in canonical order, until when, and
+    (in the console since 0.115.0, earlier `/agent-debug`), in canonical order, until when, and
     who set them (name lower case)."""
 
     channel_id: str
@@ -585,7 +591,7 @@ def _debug_record(payload: Mapping[str, Any], kid: str) -> DebugRecord | str:
     set_by, cats = _handle(payload.get("set_by")), payload.get("categories")
     set_at, until = _int(payload.get("set_at_ms")), _int(payload.get("until_ms"))
     if not (isinstance(channel_id, str) and _ID.fullmatch(channel_id)
-            and isinstance(set_by_id, str) and _ID.fullmatch(set_by_id)
+            and isinstance(set_by_id, str) and _SETTER_ID.fullmatch(set_by_id)
             and set_by is not None and set_at is not None and set_at > 0
             and until is not None and until > 0):
         return "bad claims"
