@@ -22,6 +22,7 @@ import json
 import re
 import ssl
 from collections.abc import Callable
+from datetime import date
 from dataclasses import dataclass
 from typing import Any
 
@@ -59,6 +60,7 @@ ACTS: dict[str, Act] = {
     "withdraw": Act("DELETE", "/v1/homes/{home}/handover", frozenset()),
     "accept": Act("POST", "/v1/homes/{home}/accept", frozenset()),
     "decline": Act("DELETE", "/v1/homes/{home}/offer", frozenset()),
+    "agents": Act("PUT", "/v1/homes/{home}/agents", frozenset({"ask_mode", "mandate", "debug"})),
     "members": Act("PATCH", "/v1/directory/channels/{home}/members",
                    frozenset({"add_names", "remove_names"})),
 }
@@ -94,6 +96,8 @@ def decode(raw: bytes) -> Request:
             raise BadAct(WHY[key])
     if act_name == "members" and not (doc.get("add_names") or doc.get("remove_names")):
         raise BadAct("members: add_names or remove_names")
+    if act_name == "agents" and not doc:
+        raise BadAct("agents: ask_mode, mandate or debug")
     return Request(act_name, home, doc if act.fields else None)
 
 
@@ -128,6 +132,53 @@ def _why(value: Any) -> bool:
     return isinstance(value, str) and len(value) <= 200 and value.isprintable()
 
 
+DEBUG_CATEGORIES = frozenset({"wake", "identity", "sig", "asks", "calls", "props", "crown"})
+DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _only(value: Any, allowed: frozenset[str]) -> bool:
+    return isinstance(value, dict) and set(value) <= allowed
+
+
+def _mandate(value: Any) -> bool:
+    """None (ends it), or ``{"home", "until"?, "note"?}``."""
+    if value is None:
+        return True
+    if not _only(value, frozenset({"home", "until", "note"})):
+        return False
+    home = value.get("home")
+    if not isinstance(home, str) or not HOME_RE.fullmatch(home):
+        return False
+    return _until(value.get("until", "")) and _why(value.get("note", ""))
+
+
+def _until(value: Any) -> bool:
+    """"" or a real date as YYYY-MM-DD."""
+    if value == "":
+        return True
+    if not isinstance(value, str) or not DATE_RE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _debug(value: Any) -> bool:
+    """None (switches it off), or ``{"categories", "for_sec"?}``."""
+    if value is None:
+        return True
+    if not _only(value, frozenset({"categories", "for_sec"})):
+        return False
+    cats = value.get("categories")
+    if not (isinstance(cats, list) and cats and len(set(map(str, cats))) == len(cats)
+            and all(isinstance(c, str) and c in DEBUG_CATEGORIES for c in cats)):
+        return False
+    secs = value.get("for_sec", 3600)
+    return isinstance(secs, int) and not isinstance(secs, bool) and 60 <= secs <= 86400
+
+
 # each field's check; `name` was checked as the home
 FIELDS: dict[str, Callable[[Any], bool]] = {
     "name": lambda _v: True,
@@ -136,9 +187,17 @@ FIELDS: dict[str, Callable[[Any], bool]] = {
     "bridges": lambda v: _strings(v, 8, PRODUCT_RE),
     "add_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
     "remove_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
+    "ask_mode": lambda v: v in ("direct", "coordinator", ""),
+    "mandate": _mandate,
+    "debug": _debug,
 }
 WHY = {"name": "", "why": "why: at most 200 printable characters", "to": "to: a chat username",
        "bridges": "bridges: a list of products",
+       "ask_mode": 'ask_mode: "direct", "coordinator" or "" (clears it)',
+       "mandate": "mandate: null, or a home, an optional until (YYYY-MM-DD) and a note of at most"
+                  " 200 printable characters",
+       "debug": "debug: null, or categories (distinct, of wake, identity, sig, asks, calls, props,"
+                " crown) and an optional for_sec of 60 to 86400",
        "add_names": f"add_names: a list of chat usernames, at most {NAMES_MAX}",
        "remove_names": f"remove_names: a list of chat usernames, at most {NAMES_MAX}"}
 

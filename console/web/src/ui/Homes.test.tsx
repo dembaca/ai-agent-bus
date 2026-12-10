@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import type { HomeAct, HomeRecord } from "../api/types"
 import { VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
-import { AddAgents, CreateForm, Homes, HomeActions, Inbox, NO_RECORD_TEXT, OFF_TEXT, OwnHome, RUN_TEXT,
+import { AddAgents, AgentsSection, AGENTS_BIND_TEXT, CreateForm, Homes, HomeActions, Inbox, NO_RECORD_TEXT, OFF_TEXT, OwnHome, RUN_TEXT,
   personName } from "./Homes"
 import { mockApi } from "../api/mock"
 
@@ -181,5 +181,83 @@ describe("what the buttons post", () => {
     }
     submit("alpha", false); submit("alpha", true); submit("Bad Name", false)
     expect(sent).toEqual([{ act: "create", name: "alpha" }, { act: "create", name: "alpha", bridges: ["mattermost"] }])
+  })
+})
+
+describe("the Agents section", () => {
+  const NOW = Date.parse("2026-12-08T09:30:00Z")
+  const set: HomeRecord["agents"] = {
+    ask_mode: "coordinator",
+    ask_mode_by: { by: "andreas.dembach", at: "2026-12-08T09:00:00Z" },
+    mandate: { home: "ops", until: "2026-12-20", note: "ship it", by: "dion", at: "2026-12-08T09:05:00Z" },
+    debug: { categories: ["wake", "asks"], until: "2026-12-08T10:00:00Z", by: "dion", at: "2026-12-08T09:00:00Z" },
+  }
+  const run = (h: HomeRecord, draft = {}) => {
+    const sent: HomeAct[] = []
+    const tree = <AgentsSection home={h} names={names} draft={draft} onAct={(b) => sent.push(b)} now={NOW} />
+    return { sent, tree, click: (label: string) => { (button(tree, label).props.onClick as () => void)() } }
+  }
+
+  it("shows the current settings, who set them and when", () => {
+    const html = renderToStaticMarkup(
+      <OwnHome home={home({ agents: set })} names={names} draft={{ members: "", why: "", to: "" }}
+        setDraft={noop} onAct={noop} confirm={() => true} now={NOW} />)
+    expect(html).toContain("Ask mode: coordinator (set by andreas.dembach 2026-12-08T09:00:00Z)")
+    expect(html).toContain("Mandate: ops until 2026-12-20, ship it (set by dion 2026-12-08T09:05:00Z)")
+    expect(html).toContain("Debug: wake, asks until 2026-12-08T10:00:00Z (set by dion")
+    expect(html).toContain(AGENTS_BIND_TEXT.replace(/'/g, "&#x27;"))
+    expect(html).toContain("7 days by default, at most 30")
+  })
+  it("shows no debug once it has run out, and nothing set for a bare home", () => {
+    const late = renderToStaticMarkup(<AgentsSection home={home({ agents: set })} names={names} onAct={noop}
+      now={Date.parse("2026-12-08T11:00:00Z")} />)
+    expect(late).toContain("Debug: none")
+    const bare = renderToStaticMarkup(<AgentsSection home={home()} names={names} onAct={noop} now={NOW} />)
+    expect(bare).toContain("Ask mode: not set")
+    expect(bare).toContain("Mandate: none")
+  })
+  it("posts each save", () => {
+    const r = run(home({ agents: set }), { mode: "direct", mHome: " web ", until: "2027-01-01", note: " n ", cats: ["crown"], forSec: 14400 })
+    r.click("Save the ask mode of alpha"); r.click("Save the mandate of alpha"); r.click("Save the debug setting of alpha")
+    expect(r.sent).toEqual([
+      { act: "agents", home: "alpha", ask_mode: "direct" },
+      { act: "agents", home: "alpha", mandate: { home: "web", until: "2027-01-01", note: "n" } },
+      { act: "agents", home: "alpha", debug: { categories: ["crown"], for_sec: 14400 } },
+    ])
+  })
+  it("sends the current values when nothing was typed, and a bare mandate", () => {
+    const r = run(home({ agents: set }))
+    r.click("Save the ask mode of alpha"); r.click("Save the debug setting of alpha")
+    expect(r.sent).toEqual([
+      { act: "agents", home: "alpha", ask_mode: "coordinator" },
+      { act: "agents", home: "alpha", debug: { categories: ["wake", "asks"], for_sec: 3600 } },
+    ])
+    const m = run(home(), { mHome: "ops" })
+    m.click("Save the mandate of alpha")
+    expect(m.sent).toEqual([{ act: "agents", home: "alpha", mandate: { home: "ops" } }])
+  })
+  it("ends the mandate and switches debug off with null", () => {
+    const r = run(home({ agents: set }))
+    r.click("End the mandate of alpha"); r.click("Switch debug off in alpha")
+    expect(r.sent).toEqual([
+      { act: "agents", home: "alpha", mandate: null },
+      { act: "agents", home: "alpha", debug: null },
+    ])
+  })
+  it("holds the mandate and debug saves back until they are valid", () => {
+    const bad = run(home(), { mHome: "Bad Name" })
+    expect(button(bad.tree, "Save the mandate of alpha").props.disabled).toBe(true)
+    expect(button(bad.tree, "Save the debug setting of alpha").props.disabled).toBe(true)
+  })
+  it("shows no section for a retired home or an offered one", () => {
+    const retired = renderToStaticMarkup(
+      <OwnHome home={home({ agents: set, retired: { by: "u-dion-0001", admin: false, at: 1 } })} names={names}
+        draft={{ members: "", why: "", to: "" }} setDraft={noop} onAct={noop} confirm={() => true} />)
+    expect(retired).not.toContain("Agents of alpha")
+    const offered = renderToStaticMarkup(
+      <Inbox offered={[home({ name: "beta", agents: set, offer: { to: "u-ann-0002", by: "u-dion-0001", at: 1 } })]}
+        names={names} onAct={noop} />)
+    expect(offered).not.toContain("Agents of beta")
+    expect(offered).not.toContain("Ask mode")
   })
 })

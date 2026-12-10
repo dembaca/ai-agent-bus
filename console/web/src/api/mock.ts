@@ -692,7 +692,15 @@ export function mockApi(): ConsoleApi {
     homes(): Promise<HomesAnswer> {
       return Promise.resolve({
         owned: [{ name: "main", owner: "u-dion-0001", public: false, members: ["u-ann-0002"],
-                  bindings: { mattermost: "main" } }],
+                  bindings: { mattermost: "main" },
+                  agents: {
+                    ask_mode: "coordinator",
+                    ask_mode_by: { by: "dion", at: "2026-12-08T09:00:00Z" },
+                    mandate: { home: "web-app", until: "2026-12-20", note: "ship the console", by: "dion",
+                               at: "2026-12-08T09:05:00Z" },
+                    debug: { categories: ["wake", "asks"], until: "2026-12-08T10:00:00Z", by: "dion",
+                             at: "2026-12-08T09:00:00Z" },
+                  } }],
         offered: [],
         names: { "u-dion-0001": "dion", "u-ann-0002": "ann" },
         join: { main: { url: "https://console.example/join?owner=dion", record: null, commands: [] } },
