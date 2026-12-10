@@ -126,7 +126,8 @@ mkdir -p "$SECRETS" "$(dirname "$CONF")"
 # volume: after a rename, `docker compose down -v` first).
 touch .env
 for v in DEV_MM_DB_PASSWORD KC_ADMIN_PASSWORD DEV_MM_ADMIN_PASSWORD DEV_MM_ALICE_PASSWORD \
-         DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD DEV_MM_BOB_PASSWORD DEV_KC_BOB_PASSWORD; do
+         DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD DEV_MM_BOB_PASSWORD DEV_KC_BOB_PASSWORD \
+         DEV_MM_CAROL_PASSWORD DEV_KC_CAROL_PASSWORD; do
     if ! grep -q "^$v=" .env; then
         # Mattermost's password rules want a capital, a digit and a symbol.
         printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 16)" >> .env
@@ -413,7 +414,13 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$gid" -r bus -n
-    say "Keycloak: client choirbus-console, group ops with alice and bob, device grants $life s"
+    # carol: no operator, member of nothing; she makes her own home on the Homes page (row 14)
+    if [ -z "$(kc get users -r bus -q username=carol --fields id | jq -r '.[0].id // empty')" ]; then
+        kc create users -r bus -s username=carol -s enabled=true -s emailVerified=true \
+            -s email=carol@example.test -s firstName=Carol -s lastName=Person >/dev/null
+        kc set-password -r bus --username carol --new-password "$DEV_KC_CAROL_PASSWORD"
+    fi
+    say "Keycloak: client choirbus-console, group ops with alice and bob, carol in no group, device grants $life s"
 }
 
 # kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.
@@ -423,10 +430,11 @@ kc_sub() { kc get users -r bus -q "username=$1" --fields id | jq -r '.[0].id'; }
 # proven to be the token's person, an OpenID account whose auth_data is the token's `sub`. The
 # stack's accounts are password accounts, so each person's is converted here, as an operator does
 # on a real server, and an agent of alice's then reads as a peer of her other agents. A second
-# operator, bob, has one too and is a member of nothing private.
+# operator, bob, has one too and is a member of nothing private; carol, no operator, too, so the
+# bridge adds her to the channel of the home she makes (row 14).
 seed_accounts() {
     local u sub id
-    for u in alice bob; do
+    for u in alice bob carol; do
         sub=$(kc_sub "$u")
         [ -n "$sub" ] && [ "$sub" != null ] || { say "no Keycloak user $u"; return 1; }
         id=$(api GET "/users/username/$u" | jq -r .id)
@@ -434,7 +442,7 @@ seed_accounts() {
             api PUT "/users/$id/auth" "{\"auth_data\":\"$sub\",\"auth_service\":\"openid\",\"password\":\"\"}" >/dev/null
         fi
     done
-    say "Mattermost: the accounts of alice and bob are OpenID accounts bound to their Keycloak ids"
+    say "Mattermost: the accounts of alice, bob and carol are OpenID accounts bound to their Keycloak ids"
 }
 
 # The bridge's buckets and push consumers (README): the commands of
@@ -495,13 +503,15 @@ seed_stack() {
         --password "$DEV_MM_ALICE_PASSWORD"
     quiet mm user create --email bob@example.test --username bob \
         --password "$DEV_MM_BOB_PASSWORD"
+    quiet mm user create --email carol@example.test --username carol \
+        --password "$DEV_MM_CAROL_PASSWORD"
     quiet mm team create --name "$TEAM" --display-name Agents
     stale "$SECRETS/mm-admin.token"
     keep "$SECRETS/mm-admin.token" mm token generate admin "local stack" --json
     quiet api POST /bots "{\"username\":\"$bridge_bot\",\"display_name\":\"agent bus bridge\"}"
     local bot_id
     bot_id=$(api GET "/users/username/$bridge_bot" | jq -r .id)
-    quiet mm team users add "$TEAM" admin alice bob "$bridge_bot"
+    quiet mm team users add "$TEAM" admin alice bob carol "$bridge_bot"
     for c in "${CHANNELS[@]}"; do
         quiet mm channel create --team "$TEAM" --name "$c" --display-name "$c"
         quiet mm channel users add "$TEAM:$c" admin alice "$bridge_bot"

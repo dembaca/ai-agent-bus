@@ -156,12 +156,21 @@ func (c *cl) operator(tok string, key nkeys.KeyPair) (*agent, error) {
 	return c.operatorAt(c.url, tok, key)
 }
 
+// operatorWait is how long a person's login may take here: above the lab server's
+// authorization timeout (3 s), so the server decides a slow login, not nats.go's
+// DefaultTimeout (2 s). A lab with the service's timeout at 2.8 s (JetStream is slow
+// under -race) may answer after 2 s, since a goals or askcards consumer that cannot be
+// made takes half the time left each (consumers.goalsSoft): seen as "i/o timeout" in
+// TestAPersonLoginWithoutAGoalsConsumerIsDeniedTheSubjectAndStillLogsIn, 2 of 20 under
+// -race locally and on #758's auth job.
+const operatorWait = 4 * time.Second
+
 // operatorAt is operator on another listener of the same server (the websocket one).
 func (c *cl) operatorAt(url, tok string, key nkeys.KeyPair) (*agent, error) {
 	c.t.Helper()
 	pub, _ := key.PublicKey()
 	a := &agent{name: "person-ann~k", errs: make(chan error, 16)}
-	nc, err := nats.Connect(url, nats.Nkey(pub, key.Sign), nats.Token(tok),
+	nc, err := nats.Connect(url, nats.Nkey(pub, key.Sign), nats.Token(tok), nats.Timeout(operatorWait),
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { a.errs <- err }), nats.MaxReconnects(0))
 	if err != nil {
 		return nil, err

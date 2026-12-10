@@ -74,16 +74,24 @@ DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up     # project choirbus-dev-b, eve
   follow it) and its console client are made for them. `seed.sh` refuses another name or
   offset until `./seed.sh --down`.
 
-People: Mattermost's `admin` (system admin), `alice` and `bob`; Keycloak's `alice` and
+People: Mattermost's `admin` (system admin), `alice`, `bob` and `carol`; Keycloak's `alice` and
 `mallory`, from the test realm (`mcp/tests/keycloak/realm.json`) with this stack's
-own passwords, and `bob`, made by `seed.sh` in the realm: it generates every password into
-`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD` among them,
-git-ignored) and renders the realm with them into `secrets/realm.json`, which Keycloak
+own passwords, and `bob` and `carol`, made by `seed.sh` in the realm: it generates every password into
+`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`
+among them, git-ignored) and renders the realm with them into `secrets/realm.json`, which Keycloak
 imports. alice is in `approvers` (approves devices, administers the directory) and `/ops`
 (operates the console); bob is in `/ops` only: a second operator. mallory has no Mattermost
-account and is no operator (row 5 needs her so).
+account and is no operator (row 5 needs her so). carol is no operator and a member of nothing:
+she makes her own homes on the console's Homes page (row 14).
 
-The Mattermost accounts of alice and bob are OpenID accounts bound to their Keycloak ids
+The Homes page is on (RT-6.50 step 10): the console calls the login service's admin API at
+`https://localhost:8443` in the loopback namespace they share (`CB_CONSOLE_DIRECTORY_API`, the
+stack's CA), and the login service offers Mattermost as a home's bridge (`CB_AUTH_HOMES_BRIDGES`),
+gives a new home the seeded homes' plan B pieces (`CB_AUTH_HOMES_PLANB`; without them its sessions
+would need a bot) and allows 50 homes per person (`CB_AUTH_HOMES_PER_PERSON`; each run of row 14
+retires one of carol's, which counts for the retired term).
+
+The Mattermost accounts of alice, bob and carol are OpenID accounts bound to their Keycloak ids
 (`seed_accounts`: `PUT /users/{id}/auth`, which Team Edition accepts): a login writes an
 account record (RT-6.42 step 3) only for such an account, and with the records an agent of
 alice's is a peer of her other agents, not `foreign`, and the bridge's history read answers.
@@ -193,7 +201,12 @@ settings or state), its device login answered as alice, every channel in
 | 11 | `CB_HOST` removed in 0.114.0 (RT-6.49, ADR-028): `CB_HOST=localhost` and `CB_HOST=https://localhost` each refuse the server's start in one line that names the join (`CB_JOIN_URL`, `choirbus join`), never the value | pass (2 checks) |
 | 12 | `wss://` through an HTTPS gateway (#660, RT-6.36 step 1): the gateway (`gateway.Caddyfile`) ends TLS with a certificate of the stack's CA and passes `/nats` to NATS's WebSocket listener (`nats:8080`, plain inside the network). An agent with `CB_NATS_URL=wss://localhost:9443/nats` logs in, gets on the bus and its post reaches Mattermost. A forging agent of the release (`forger.py`: choirbus's `Login` and `NatsBus`, the same `wss://` path, logged in as alice through the device flow) tries the sender suite's cases (`native_sender_test.go`): another agent's and the service subjects (JetStream, key-value, system, inbox, deliver, presence, attestations) with a victim's subject as the reply, the subscriptions it has no right to, and the trace headers that would copy its post elsewhere. Each must end in a permissions violation naming that subject: no error is no proof. The row asserts the number of cases (92, `forger.CASES`), so a list that shrank fails. The operator's stream counts show nothing stored on a victim's subject, and the forger's own subject holding exactly its own post and the three posts it sent with a victim's subject as the reply. The login service's `issued` lines show the gateway container's address as the client host of both logins (ADR-014's amendment of 2026-12-07, RISK-26). It prints `MEASURE forgeries_refused <refused> of <tried>` (`testrig/measurands.toml`). Two logins through the gateway, well under a limit per source; once the login service limits callout requests per source (#652), this row is where a case with many logins through the gateway belongs | pass (16 checks; 92 of 92 forgeries refused) |
 | 13 | the join path of 0.114.0 end to end (RT-6.51, ADR-028, #634), on the quick start profile only (otherwise not run). The console serves its settings over TLS without a login, and `console-settings-fingerprint` beside it prints the fingerprint the host computes. The join page `/join/web-app?owner=alice` shows the URL, the command and the TXT record's name `_choirbus.localhost`, never a fingerprint; a home the host's parser refuses answers 400. In the walker, `choirbus join` asks for the owner (taken from `?owner=`) and the typed `yes` at a terminal, and writes `join.json` (0600, in a 0700 directory) with the mark. A session started there gets on the bus as alice in `web-app` without a bot, its settings from the join URL's console, and its post reaches Mattermost: once with the fingerprint from the TXT record (`v=cb1 fp=…`, which walk.py's DNS stub answers for the operator's zone), once with it set by hand (`--fingerprint`). Without either it stays off, naming the record, and starts no login; a join answered `no` writes nothing | pass (38 checks) |
+| 14 | the manage page end to end (RT-6.50, RT-6.51; the release check of 0.114.0's goal, #318), on the quick start profile only (otherwise not run): carol, no operator, logs in at the console and makes a home bound to Mattermost on the Homes page (`POST /v1/homes/act`, as the page's own fetch); the bridge makes its private channel and the directory records its id; "Add agents" gives the join URL, `choirbus join` in the walker, and a session there gets on the bus in that home without a bot (the join's home joins `CB_NATS_HOMES`, #753) and its post reaches the channel; carol is in the channel within a minute of her agent's first login (#755; that proves it on a fresh stack only, since on a re-run her account record is there before the channel is made); a halt with a reason and its lift each get the bridge's line, a session after the lift posts, and the retirement gets its line and archives the channel | pass (22 checks) |
 | 15 | a session started while its home is halted (RT-6.50 step 8; the manage-page walk of #318): alice halts `web-app` with a reason (`authd dir halt`, `dir.sh`); a session of that home started then gets on the bus without a bot and without the home, never "did not start" again and again; `bus_info.closed_homes` names `~web-app` halted with the reason, and its warning says the home is halted and why; a post there is refused naming the halt. The home is lifted after | pass (8 checks) |
+
+Run on 2026-12-10, against `release/0.114.0` at `4afe3664` with #753 and #755 and row 14 (the Homes page on, carol),
+on a fresh stack with `./seed.sh --quickstart`: 192 checks passed, none failed, 2 not run (row 5's negative
+checks and row 6), no known failure. Row 14 alone: 22 checks.
 
 Run on 2026-12-10, against `release/0.114.0` at `4afe3664` with the fix for a session started during a halt
 (row 15), on the quick start stack: 177 checks passed, none failed, 2 not run (row 5's negative checks and row 6),

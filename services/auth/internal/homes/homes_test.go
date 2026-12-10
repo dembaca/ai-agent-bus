@@ -87,6 +87,12 @@ func (f *fakeSource) WatchChannels(context.Context) (<-chan directory.Channel, e
 
 func (f *fakeSource) ListChannels(context.Context) ([]directory.Channel, error) { return f.list, nil }
 
+func (f *fakeSource) watched() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.watches
+}
+
 type fakePub struct {
 	mu  sync.Mutex
 	got []string
@@ -152,8 +158,11 @@ func TestTheWatcherFollowsTheDirectory(t *testing.T) {
 	src.updates <- directory.Channel{Name: "dev", Bindings: bound, Halt: &directory.Halt{By: "sub-a"}}
 	src.updates <- directory.Channel{Name: "dev", Bindings: bound} // the lift
 	close(src.updates)                                             // the watch breaks: made again (refused here)
+	// Both: the four room steps, and the watch made again after Retry. The
+	// fourth step can come before the second watch, so waiting for the steps
+	// alone ended the test too early (the release suite's run on #758).
 	deadline := time.Now().Add(5 * time.Second)
-	for len(rooms.list()) < 4 && time.Now().Before(deadline) {
+	for (len(rooms.list()) < 4 || src.watched() < 2) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
