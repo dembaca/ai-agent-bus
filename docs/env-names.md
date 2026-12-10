@@ -661,12 +661,12 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 |---|---|---|---|---|
 | `BRIDGE_BUS_PREFIX` | `CB_BRIDGE_BUS_PREFIX` | no | `internal/config/config.go` | |
 | `BRIDGE_CA_FILE` | `CB_BRIDGE_CA_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | |
-| `BRIDGE_DELIVER` | `CB_BRIDGE_DELIVER` | no | `internal/config/config.go` | |
+| `BRIDGE_DELIVER` | `CB_BRIDGE_DELIVER` | no | `internal/config/config.go` | only `deliver.bridge` since 0.115.0: the callout grants no other (#318) |
 | `BRIDGE_REQ_PREFIX` | `CB_BRIDGE_REQ_PREFIX` | no | `internal/config/config.go` | the request subjects' prefix (ADR-014 phase 5), default `req` |
 | `BRIDGE_GOALS_PREFIX` | `CB_BRIDGE_GOALS_PREFIX` | no | `internal/config/config.go` | the goal records' subject prefix (RT-6.46), default `goals`; the login service's `CB_AUTH_GOALS_PREFIX` names the same |
 | `BRIDGE_HOMES` | `CB_BRIDGE_HOMES` | no | `internal/config/config.go` | the homes' names on both sides; optional since 0.114.0, unset the directory's records decide |
-| `BRIDGE_INBOX` | `CB_BRIDGE_INBOX` | no | `internal/config/config.go` | |
-| `BRIDGE_KV_BUCKET` | `CB_BRIDGE_KV_BUCKET` | no | `internal/config/config.go` | |
+| `BRIDGE_INBOX` | `CB_BRIDGE_INBOX` | no | `internal/config/config.go` | only `_INBOX_bridge` since 0.115.0: the callout grants no other (#318) |
+| `BRIDGE_KV_BUCKET` | `CB_BRIDGE_KV_BUCKET` | no | `internal/config/config.go` | only `BUS_BRIDGE` since 0.115.0: the callout grants no other (#318) |
 | `BRIDGE_LISTEN_ADDR` | `CB_BRIDGE_LISTEN_ADDR` | no | `internal/config/config.go` | |
 | `BRIDGE_MM_ALLOW_HTTP` | `CB_BRIDGE_MM_ALLOW_HTTP` | yes | `internal/config/config.go`, `cmd/bridged/main.go`, `internal/mmws/mmws.go`, `internal/registrar/mattermost/adapter.go` | |
 | `BRIDGE_MM_TEAM` | `CB_BRIDGE_MM_TEAM` | yes | `internal/config/config.go` | |
@@ -675,8 +675,8 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `BRIDGE_NATS_SEED_FILE` | `CB_BRIDGE_NATS_SEED_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | |
 | `BRIDGE_NATS_URL` | `CB_BRIDGE_NATS_URL` | no | `internal/config/config.go` | |
 | `BRIDGE_PROPS_PREFIX` | `CB_BRIDGE_PROPS_PREFIX` | no | `internal/config/config.go` | must equal the homes' `CB_PROPS_PREFIX` |
-| `BRIDGE_SEEN_BUCKET` | `CB_BRIDGE_SEEN_BUCKET` | no | `internal/config/config.go` | |
-| `BRIDGE_STREAM` | `CB_BRIDGE_STREAM` | no | `internal/config/config.go` | |
+| `BRIDGE_SEEN_BUCKET` | `CB_BRIDGE_SEEN_BUCKET` | no | `internal/config/config.go` | only `BUS_BRIDGE_SEEN` since 0.115.0: the callout grants no other (#318) |
+| `BRIDGE_STREAM` | `CB_BRIDGE_STREAM` | no | `internal/config/config.go` | only `BUS` since 0.115.0: the callout grants no other (#318) |
 | `BRIDGE_MM_ADMIN_TOKEN_FILE` | `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` | yes | `internal/config/config.go` | new with #166 |
 | `BRIDGE_BOT_PREFIX` | `CB_BRIDGE_MM_BOT_PREFIX` | yes | `internal/config/config.go` | new with #166; the Mattermost bots' username prefix (at least two characters, #274) |
 | `BRIDGE_HIDE_BOT_DM` | `CB_BRIDGE_MM_HIDE_BOT_DM` | yes | `internal/config/config.go` | new with #166; a Mattermost direct message |

@@ -33,21 +33,21 @@ import (
 // taken out of CB_AUTH_BRIDGE_NKEY still holds on a live connection.
 const BridgeLifetime = time.Hour
 
-// The bridge's own names, its defaults (services/bridge/internal/config): a
-// bridge with other buckets or another inbox prefix keeps the static user.
+// The bridge's own names, its defaults (services/bridge/internal/config): the
+// only ones its credential grants; since 0.115.0 the bridge refuses to start
+// with others, as no static user grants them any more.
 const (
 	BridgeInbox = "_INBOX_bridge"
 	bridgeName  = "bridge"
 )
 
-// bridgeBuckets are the bridge's key-value buckets: its state, the people's
-// events carried, and BUS_BRIDGE_RECORDS, the slash commands' records, which
-// the bridge no longer uses since 0.115.0 (ADR-029) and whose rights go in a
-// later release, with the example configuration's.
-var bridgeBuckets = []string{"BUS_BRIDGE", "BUS_BRIDGE_SEEN", "BUS_BRIDGE_RECORDS"}
+// bridgeBuckets are the bridge's key-value buckets: its state and the people's
+// events carried. BUS_BRIDGE_RECORDS, the slash commands' records, is no
+// longer the bridge's since 0.115.0 (ADR-029) and gets no right.
+var bridgeBuckets = []string{"BUS_BRIDGE", "BUS_BRIDGE_SEEN"}
 
 // Bridge is the bridge's path: its public user nkey; empty: no bridge logs in
-// through the callout (the static user of the example configuration).
+// (a bridge with its key and no token is then refused, like any such login).
 type Bridge struct {
 	Nkey string
 }
@@ -146,8 +146,8 @@ func (s *Service) bridgeHomes(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// bridgePermissions are the bridge's rights: the static user's of the example
-// configuration, with each home's rights named instead of its wildcards.
+// bridgePermissions are the bridge's rights: those of the static user of
+// 0.113.0, with each home's rights named instead of its wildcards.
 //
 // Fixed: its buckets, its presences consumer's acks, the pinned consumers it
 // makes on PRESENCE (crowns, accounts, plan B, memberships, attestations, the

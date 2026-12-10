@@ -134,7 +134,7 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 		"$JS.ACK.BUS.bridge_dev.>", "$JS.API.CONSUMER.INFO.BUS.bridge_dev",
 		"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1",
 		"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1",
-		"$KV.BUS_BRIDGE.>", "$KV.BUS_BRIDGE_SEEN.>", "$KV.BUS_BRIDGE_RECORDS.>",
+		"$KV.BUS_BRIDGE.>", "$KV.BUS_BRIDGE_SEEN.>",
 		"bridge.members.mattermost.*", "bridge.chatid.mattermost.*", "deliver.*.req.*"} {
 		if !slices.Contains(p.Pub.Allow, want) {
 			t.Errorf("no right %s: %v", want, p.Pub.Allow)

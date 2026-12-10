@@ -85,10 +85,14 @@ public keys and file paths only. A test starts a server from it, so it does not 
    `CB_AUTH_BRIDGE_NKEY` names that key; its credential carries the rights of each home
    the directory binds to Mattermost and keeps open, and the bridge connects again when
    its homes change ([the channel directory (RT-6.39)](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)
-   step 7). Only for 0.114.0 a static user is still possible (below the list).
+   step 7). The static user 0.114.0 still allowed is gone since 0.115.0: take it and its
+   `auth_users` entry out before you update. The bridge's own names stay its defaults
+   (buckets `BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, stream `BUS`, deliveries
+   `deliver.bridge`, inbox `_INBOX_bridge`): the credential grants no others, and the
+   bridge refuses to start with another.
 6. **The auth callout.** `auth_callout.issuer` is the public account key,
    `auth_callout.xkey` the public curve key, `auth_users` the three static users
-   above (four with the bridge's fallback user). Every other client is sent to the login service. Keep the
+   above. Every other client is sent to the login service. Keep the
    `authorization.timeout` (3 s in the example) above the login service's
    `CB_AUTH_REQUEST_TIMEOUT` (1.5 s by default).
 7. **Your own administration user** for the `nats` command line (buckets and
@@ -111,54 +115,6 @@ public keys and file paths only. A test starts a server from it, so it does not 
 
 The hosts reach NATS directly: open its port to the networks your people work from.
 
-**The bridge's static user, for one release** (0.114.0 only, #318). Before you set
-`CB_AUTH_BRIDGE_NKEY`, or with a bridge whose buckets or inbox prefix are not its
-defaults (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, `BUS_BRIDGE_RECORDS`, `_INBOX_bridge`), the
-bridge may keep the static user of 0.113.0 with the wildcards of 0.114.0: add this block
-to `BUS`'s users and its key to `auth_users`, and leave `CB_AUTH_BRIDGE_NKEY` unset. Its
-wildcards reach every home, closed or never bound ones too, and the info of every
-consumer on `BUS`, the agents' too: take it out once the login service of 0.114.0
-runs with `CB_AUTH_BRIDGE_NKEY`. 0.115.0 drops it.
-
-```
-      {
-        nkey: "<BRIDGE_USER_PUBLIC_NKEY>"
-        permissions: {
-          publish: [
-            "$JS.API.INFO"
-            "$JS.API.STREAM.INFO.KV_BUS_BRIDGE"
-            "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE"
-            "$KV.BUS_BRIDGE.>"
-            "$JS.ACK.BUS.*.>"
-            "$JS.API.CONSUMER.INFO.BUS.*"
-            "$JS.ACK.PRESENCE.bridge_presence.>"
-            "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN"
-            "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_SEEN"
-            "$KV.BUS_BRIDGE_SEEN.>"
-            "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_RECORDS"
-            "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_RECORDS"
-            "$KV.BUS_BRIDGE_RECORDS.>"
-            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*"
-            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>"
-            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1"
-            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*"
-            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1"
-            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1"
-            "bus.hu.*.*"
-            "bus.hu.dm.*.*"
-            "bus.relay.dm.*.*"
-            "presence.bridge.*.v1"
-            "goals.*.v1"
-            "deliver.*.req.*"
-            "presence.bot.*.v1"
-            "bridge.members.mattermost.*"
-            "bridge.chatid.mattermost.*"
-          ]
-          subscribe: [ "_INBOX_bridge.>", "deliver.bridge.>", "req.>" ]
-        }
-      }
-```
-
 **Before NATS faces the internet** (#652). Every connect that reaches NATS becomes a
 request to the login service, which exactly one instance answers. So:
 
@@ -166,8 +122,7 @@ request to the login service, which exactly one instance answers. So:
   and set `max_connections`, a small `max_control_line` and `authorization.timeout` on
   the listener that faces the internet.
 - Reach no static user from outside: the login service's and your own administration
-  user (and the bridge's fallback user, while you keep one) stay on an inner listener or
-  network, so the auth callout is the only way in.
+  user stay on an inner listener or network, so the auth callout is the only way in.
 - The login service limits its callout per source itself: 1 request a second and a
   burst of 30 per IPv4 address or IPv6 /64, a refused login counting ten
   (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`,
@@ -376,8 +331,7 @@ What it does, every setting and its NATS rights:
    `goals.<home>.v1`, `$JS.ACK.BUS.bridge_<home>.>`, `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`)
    come with the credential; a new home's come when the bridge connects again, a few
    seconds after its record, and meanwhile its people wait and are carried then. Each
-   such reconnect pauses the bridge's record readers for up to about 35 s. The static
-   user with wildcards is the fallback for 0.114.0 only (chapter 2). A home's halt
+   such reconnect pauses the bridge's record readers for up to about 35 s. A home's halt
    stops it at once; after the lift the catch-up carries the people's posts of the
    last 10 minutes (RT-6.42 step 1), so posts made in Mattermost in the last minutes of
    a halt reach the agents then. A new home's Mattermost channel is made by the bridge
@@ -394,9 +348,9 @@ What it does, every setting and its NATS rights:
    nats stream add --config services/bridge/internal/store/bucket.json
    nats stream add --config services/bridge/internal/store/seen_bucket.json
    nats stream add --config services/bridge/internal/store/records_bucket.json
-   # only before 0.114.0, or for a home CB_BRIDGE_HOMES pins that the directory does not
-   # bind to mattermost: from 0.114.0 the login service makes bridge_<home> for each
-   # home bound to mattermost (#318)
+   # only before 0.114.0: from 0.114.0 the login service makes bridge_<home> for each
+   # home bound to mattermost, and from 0.115.0 a home the directory does not bind to
+   # mattermost gets no rights in the bridge's credential (#318)
    nats consumer add BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
        --filter 'bus.ans.payments-dev.*' \
@@ -429,7 +383,7 @@ What it does, every setting and its NATS rights:
    answers that passed while the filter was missing are not noted after your edit: the
    consumer's position is past them, and the edit does not rewind it. The check reads the
    consumer's info with its credential's right `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`
-   (step 1; the fallback user's `"$JS.API.CONSUMER.INFO.BUS.*"`); a server configuration
+   (step 1); a server configuration
    without it only gets a warning naming that right (beside the connection's own error
    line `bridge: NATS refused` for the refused request, per home and hour), and the home
    is mirrored as before.

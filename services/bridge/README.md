@@ -57,14 +57,14 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | `CB_BRIDGE_MM_ALLOW_HTTP` | `true`: plain http to a Mattermost that is not loopback, the token in clear text; default false |
 | `CB_BRIDGE_LISTEN_ADDR` | the main listener: `/healthz` and the signed records; default `127.0.0.1:8095` |
 | `CB_BRIDGE_PROPS_PREFIX` | must equal the hosts' `CB_PROPS_PREFIX`; default `x_` |
-| `CB_BRIDGE_STREAM` | the bus's stream, default `BUS` |
+| `CB_BRIDGE_STREAM` | the bus's stream, `BUS` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
 | `CB_BRIDGE_BUS_PREFIX` | the bus's subject prefix, default `bus` |
 | `CB_BRIDGE_REQ_PREFIX` | the agents' request subjects, default `req` |
 | `CB_BRIDGE_GOALS_PREFIX` | the goal records' subjects, default `goals`; the same as the login service's `CB_AUTH_GOALS_PREFIX` |
-| `CB_BRIDGE_DELIVER` | the push consumers' delivery prefix, default `deliver.bridge` |
-| `CB_BRIDGE_INBOX` | its own reply inbox prefix, default `_INBOX_bridge`, matching its subscribe right |
-| `CB_BRIDGE_KV_BUCKET` | the bucket of post ids and positions, default `BUS_BRIDGE` |
-| `CB_BRIDGE_SEEN_BUCKET` | the keys of people's events it carried, default `BUS_BRIDGE_SEEN` |
+| `CB_BRIDGE_DELIVER` | the push consumers' delivery prefix, `deliver.bridge` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
+| `CB_BRIDGE_INBOX` | its own reply inbox prefix, `_INBOX_bridge` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
+| `CB_BRIDGE_KV_BUCKET` | the bucket of post ids and positions, `BUS_BRIDGE` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
+| `CB_BRIDGE_SEEN_BUCKET` | the keys of people's events it carried, `BUS_BRIDGE_SEEN` only; since 0.115.0 another refuses the start (the callout grants no other, #318) |
 
 **The agents' own bots**
 

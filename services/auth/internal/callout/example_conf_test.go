@@ -900,19 +900,19 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an agent cannot log in through the callout: %v (log: %s)", err, logs.String())
 	}
-	// The bridge's slash command records are the bridge's: an agent's credential
-	// holds no KV right (issue #151 step 3).
-	if err := agentNC.Publish("$KV.BUS_BRIDGE_RECORDS.modes", []byte("{}")); err != nil {
+	// The bridge's buckets are the bridge's: an agent's credential holds no KV
+	// right (issue #151).
+	if err := agentNC.Publish("$KV.BUS_BRIDGE.modes", []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
 	_ = agentNC.Flush()
 	select {
 	case err := <-agentDenied:
-		if want := `Permissions Violation for Publish to "$KV.BUS_BRIDGE_RECORDS.modes"`; !strings.Contains(err.Error(), want) {
+		if want := `Permissions Violation for Publish to "$KV.BUS_BRIDGE.modes"`; !strings.Contains(err.Error(), want) {
 			t.Errorf("agent publish: %v, want a permissions violation", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Error("an agent may write the bridge's records")
+		t.Error("an agent may write the bridge's bucket")
 	}
 	// The console's answers (issue 285, RT-6.42 step 14): only a person's
 	// credential may publish <bus>.ans.<home>.<anchor>; no agent, not the

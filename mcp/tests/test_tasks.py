@@ -609,7 +609,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.50 step 8: bus_info's docstring names closed_homes, whose why is data.
 # ADR-029 (#745): SKILL.md and coordinator.md say the home's owner sets the ask mode and the mandate in the
 # console, no slash command.
-_MODEL_TEXT_SHA256 = "16bf51e0821c8ea2ae787bf2e6886929f64a938a8b141c20fa1e7873f405bacc"
+# RT-6.38 step 4: coordinator's docstring says no_coordinator names why nobody may take a crown
+# (a foreign owner circle in the home), in place of "takes it on its own", at the same length.
+# Both of the above together (#761 merged with #763):
+_MODEL_TEXT_SHA256 = "51bdbf7799663babf19ffa6fc686aa36a67f3637c238b9b77ea6c69f1697421b"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

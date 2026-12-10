@@ -296,10 +296,14 @@ func Load(env *Env) (Config, error) {
 	return c, nil
 }
 
-// checkLast checks the release settings (checkRelease) and sets ConsoleURL from
-// CB_BRIDGE_CONSOLE_URL as set: its origin by netloc.ConsoleOrigin, or a start
-// error that names the setting and the rule, never the address.
+// checkLast checks the bridge's own names (checkCalloutNames) and the release
+// settings (checkRelease) and sets ConsoleURL from CB_BRIDGE_CONSOLE_URL as set:
+// its origin by netloc.ConsoleOrigin, or a start error that names the setting
+// and the rule, never the address.
 func (c *Config) checkLast(consoleURL string) error {
+	if err := c.checkCalloutNames(); err != nil {
+		return err
+	}
 	if err := c.checkRelease(); err != nil {
 		return err
 	}
@@ -311,6 +315,33 @@ func (c *Config) checkLast(consoleURL string) error {
 		return fmt.Errorf("CB_BRIDGE_CONSOLE_URL is no console address for the header's link: %w", err)
 	}
 	c.ConsoleURL = origin
+	return nil
+}
+
+// calloutNames are the bridge's own names the login service's callout grants
+// its credential (#318, RT-6.39 step 7), with the setting of each: the
+// callout knows only these defaults, and since 0.115.0 no static user grants
+// others, so a bridge with another would run without its rights.
+var calloutNames = [][2]string{
+	{"CB_BRIDGE_KV_BUCKET", "BUS_BRIDGE"},
+	{"CB_BRIDGE_SEEN_BUCKET", "BUS_BRIDGE_SEEN"},
+	{"CB_BRIDGE_STREAM", "BUS"},
+	{"CB_BRIDGE_DELIVER", "deliver.bridge"},
+	{"CB_BRIDGE_INBOX", "_INBOX_bridge"},
+}
+
+// checkCalloutNames refuses a bucket, stream, delivery or inbox name other
+// than the one the callout grants (RT-6.36 step 9).
+func (c Config) checkCalloutNames() error {
+	got := map[string]string{"CB_BRIDGE_KV_BUCKET": c.KVBucket, "CB_BRIDGE_SEEN_BUCKET": c.SeenBucket,
+		"CB_BRIDGE_STREAM":  c.NATSStream,
+		"CB_BRIDGE_DELIVER": c.Deliver, "CB_BRIDGE_INBOX": c.Inbox}
+	for _, n := range calloutNames {
+		if got[n[0]] != n[1] {
+			return fmt.Errorf("%s %q: the bridge's credential from the login service's callout grants only %q, "+
+				"and since 0.115.0 no static user grants another (#318, RT-6.36 step 9); unset it", n[0], got[n[0]], n[1])
+		}
+	}
 	return nil
 }
 

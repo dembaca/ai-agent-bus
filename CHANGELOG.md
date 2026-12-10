@@ -10,6 +10,8 @@ before 0.5.0 are described in the git history.
 For the release entry (`Needs:` lines go there, not here):
 `Needs: the bridge at 0.115.0 before the login service, hosts on 0.115.0 for the agent settings.`
 and `Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_LISTEN_ADDR on the bridge.`
+and `Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.`
+and `Needs: CB_BRIDGE_INBOX, CB_BRIDGE_STREAM, CB_BRIDGE_DELIVER and the bucket names of the bridge at their defaults.`
 
 - **The slash commands `/agent-ask-mode`, `/agent-mandate` and `/agent-debug` are gone; a home's
   owner sets the ask mode, the mandate and debug in the console** (ADR-029, #745, RT-6.25 step 8,
@@ -27,6 +29,17 @@ and `Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_
   is among them as `hu:<anchor>` only in a session over NATS whose attestation names them
   (RT-6.41); a host without a live NATS bus reads the console's settings as set by someone
   it does not trust.
+- **The bridge's static NATS user is gone; the bridge logs in only through the login
+  service's callout** (#318, RT-6.36 step 9, RT-6.39 step 7). 0.114.0 kept a static bridge
+  user with wildcards as a fallback for one release. From 0.115.0 the bridge's credential
+  comes only from the callout (`CB_AUTH_BRIDGE_NKEY`), with the rights of the homes it
+  carries. Before the update, set `CB_AUTH_BRIDGE_NKEY` and take the static user and its
+  `auth_users` entry out of the NATS configuration (operator guide, chapter 2). The bridge
+  now refuses to start with a bucket, stream, delivery or inbox name other than its default
+  (`CB_BRIDGE_KV_BUCKET`, `CB_BRIDGE_SEEN_BUCKET`, `CB_BRIDGE_STREAM`,
+  `CB_BRIDGE_DELIVER`, `CB_BRIDGE_INBOX`; `CB_BRIDGE_RECORDS_BUCKET` is gone with #745), and names the setting. The
+  callout grants only the defaults, so another name would run without its rights. A value
+  equal to the default still starts.
 
 ### Added
 
@@ -48,6 +61,14 @@ and `Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_
   Mattermost binding goes and when the home changes owner (ADR-023 point 6, ADR-029); a lift
   does not bring it back, and a halted home takes no new one. It names only a home the setter
   can see that is neither halted nor retired, and `until` lies from today to 30 days ahead.
+- **`coordinator("who")` and `roster` say why a home over NATS has no coordinator** (RT-6.6
+  step 2, RT-6.38 step 4). Where nobody holds the crown, both answers carry `no_coordinator`:
+  `nobody stands: <reason>`, `the NATS crown cannot be read now`, or the NATS side not
+  reachable. Where an agent of a foreign owner circle keeps everyone from the crown, the reason
+  names it by NATS name and owner, in `take`'s answer too. An agent no longer reports a crown
+  that nobody may hold as about to come back, as one did in a lab home with another owner's
+  agent. The `coordinator` tool's docstring says so in place of "takes it on its own", at the
+  same length.
 
 ## 0.114.0
 
