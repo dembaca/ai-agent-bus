@@ -105,6 +105,16 @@ func run(log *slog.Logger) error {
 	}
 	h := &health{}
 	var wg sync.WaitGroup
+	// The homes' rights (#318, RT-6.36): through the login service's callout the
+	// credential names each carried home, so the bridge connects again when the
+	// carried homes change.
+	homesChanged := set.Watch()
+	woke := &reconnects{} // a home's reader that stopped tries again at once
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		renewOnHomes(ctx, nc, set.List, set.CaughtUp, homesChanged, woke, log)
+	}()
 	permissionDMs := false // set once the permission handler is wired (plan B piece 10)
 	fileCopies := false    // set once the file handler is wired (plan B piece 8)
 	// Plan B piece 8 (RT-6.33, #411): the copies of the posts with files, written
@@ -277,7 +287,7 @@ func run(log *slog.Logger) error {
 		kv.WatchSize(ctx, log)
 	}()
 	// Each carried home's reader, started and stopped as the set changes (#318).
-	car := &carrier{set: set, log: log, stuck: h.stuckOn, unnoted: h.answersMissing, pipeline: func(home string) (*reader.Reader, *reader.FilterCheck) {
+	car := &carrier{set: set, log: log, stuck: h.stuckOn, unnoted: h.answersMissing, reconnected: woke, pipeline: func(home string) (*reader.Reader, *reader.FilterCheck) {
 		cid := func(ctx context.Context) (string, error) { return set.ChannelID(ctx, home) }
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
@@ -550,6 +560,11 @@ func connect(cfg config.Config) (*nats.Conn, error) {
 	// gets — the channel directory's raw values among them (RT-6.36 step 1).
 	opts := []nats.Option{nats.Name("bridge"), nats.MaxReconnects(-1),
 		nats.ReconnectWait(2 * time.Second), nats.CustomInboxPrefix(cfg.Inbox),
+		// Through the login service's callout a login is refused while the login
+		// service is down or its brake is on (#318, RT-6.36 step 9): the bridge
+		// keeps trying, where nats.go would close the connection for good after
+		// the same refusal twice.
+		nats.IgnoreAuthErrorAbort(),
 		// A refused publish or subscribe is logged with its subject; the inbound
 		// path also sees its own refusals as errors (inbound.Confirmed).
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {

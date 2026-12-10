@@ -247,9 +247,9 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (59)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (60)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The login service and authd (59)\"")
+		t.Fatal("docs/env-names.md has no section \"The login service and authd (60)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
@@ -261,11 +261,11 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 		}
 		want[m[2]] = []string{m[1]}
 	}
-	if len(want) != 59 {
-		t.Fatalf("the doc's login table has %d rows, want 59: %v", len(want), want)
+	if len(want) != 60 {
+		t.Fatalf("the doc's login table has %d rows, want 60 (+ CB_AUTH_BRIDGE_NKEY, #318): %v", len(want), want)
 	}
-	if n := len(Service()) + len(Authd()); n != 59 {
-		t.Fatalf("Service and Authd list %d names, want 59", n)
+	if n := len(Service()) + len(Authd()); n != 60 {
+		t.Fatalf("Service and Authd list %d names, want 60", n)
 	}
 	if !reflect.DeepEqual(renamed, want) {
 		t.Fatalf("the rename table is %v\nthe doc says %v", renamed, want)

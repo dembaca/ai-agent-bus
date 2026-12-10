@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -40,28 +41,23 @@ func (b *syncBuffer) count(s string) int {
 	return strings.Count(b.buf.String(), s)
 }
 
-// documentedBridgePublish is the bridge user's publish list from the example
-// server configuration, <HOME> as "home".
+// documentedBridgePublish is the bridge's publish list as the login service's
+// callout issues it, <HOME> as "home".
 func documentedBridgePublish(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile("../../../auth/nats-server.example.conf")
+	// The bridge's rights are its credential's from the login service's callout
+	// (#318, RT-6.39 step 7): the fixture its test writes, for the home <HOME>.
+	raw, err := os.ReadFile("../../../auth/internal/callout/testdata/bridge_rights.json")
 	if err != nil {
-		t.Fatalf("the example configuration: %v", err)
+		t.Fatalf("the bridge's rights (the login service's callout, #318): %v", err)
 	}
-	text := string(raw)
-	i := strings.Index(text, `nkey: "<BRIDGE_USER_PUBLIC_NKEY>"`)
-	if i < 0 {
-		t.Fatal("the example configuration has no bridge user")
+	var rights struct{ Publish, Subscribe []string }
+	if err := json.Unmarshal(raw, &rights); err != nil {
+		t.Fatalf("the bridge's rights: %v", err)
 	}
-	block := text[i:]
-	block = block[strings.Index(block, "publish:"):]
-	block = block[:strings.Index(block, "]")]
-	var out []string
-	for _, line := range strings.Split(block, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, `"`) {
-			out = append(out, strings.ReplaceAll(line, "<HOME>", "home"))
-		}
+	out := make([]string, 0, len(rights.Publish))
+	for _, r := range rights.Publish {
+		out = append(out, `"`+strings.ReplaceAll(r, "<HOME>", "home")+`"`) // as the server's conf takes it
 	}
 	return out
 }

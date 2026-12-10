@@ -25,10 +25,11 @@ const BridgeAckWait = 5 * time.Minute
 // bridgeMark is the metadata the service writes on a bridge consumer it made.
 const bridgeMark = "bridge-home"
 
-// bridgeDeliverTaken are the home names whose deliver.bridge.<home> is one of
+// BridgeReserved are the home names whose deliver.bridge.<home> is one of
 // the bridge's own deliver subjects (bridge_presence's deliver.bridge.presence):
-// such a home gets no consumer, since its deliveries would land there.
-var bridgeDeliverTaken = []string{"presence"}
+// such a home gets no consumer, since its deliveries would land there, and no
+// right of the bridge's credential (callout.bridgePermissions).
+var BridgeReserved = []string{"presence"}
 
 // BridgeConsumerName is a home's bridge consumer: bridge_<home>, the bridge's
 // reader.ConsumerName for every channel token.
@@ -54,7 +55,7 @@ func (m *Manager) EnsureBridgeHome(ctx context.Context, home string) error {
 	if !channelRE.MatchString(home) {
 		return fmt.Errorf("consumers: channel %q is not valid", home)
 	}
-	if slices.Contains(bridgeDeliverTaken, home) {
+	if slices.Contains(BridgeReserved, home) {
 		return fmt.Errorf("consumers: home %q: deliver.bridge.%s is the bridge's own subject; no bridge consumer", home, home)
 	}
 	want := m.bridgeHomeConfig(home)
