@@ -12,7 +12,7 @@ For the release entry (`Needs:` lines go there, not here):
 and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.`
 and `Needs: roles scope on the console client in keycloak, for the homes page.`
 and `Needs: new bridge rights in the nats config, and the login service at 0.114.0 before the bridge.`
-and `Needs: CB_AUTH_BRIDGE_NKEY on the login service, and the bridge out of the static users of the nats config.`
+and `Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the static users of the nats config, by 0.115.0.`
 
 - **`authd dir owner` is gone; a home's owner changes only by a handover or an offer** (ADR-023
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a

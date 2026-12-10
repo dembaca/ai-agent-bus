@@ -72,3 +72,41 @@ func TestTheBridgeConnectsAgainWhenItsHomesChange(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// #318, RT-6.36 step 9: the first list once the records are read is taken as
+// the first credential's, also when a home was bound in between (its record
+// came after the credential was issued): that home waits for the next change
+// of the carried homes, at the latest for the credential's hour; a reconnect
+// before the records are read takes nothing.
+func TestTheFirstListIsTakenAsTheFirstCredentials(t *testing.T) {
+	var mu sync.Mutex
+	homes, caught, reconnects := []string{"dev", "bound-meanwhile"}, false, 0
+	r := &renewer{
+		reconnect: func() error { mu.Lock(); reconnects++; mu.Unlock(); return nil },
+		list:      func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(homes) },
+		caughtUp:  func() bool { mu.Lock(); defer mu.Unlock(); return caught },
+		log:       slog.New(slog.DiscardHandler), debounce: time.Millisecond,
+	}
+	count := func() int { mu.Lock(); defer mu.Unlock(); return reconnects }
+
+	r.connected() // a reconnect before the records are read takes no list
+	r.check()
+	if count() != 0 {
+		t.Fatalf("a reconnect before the records were read: %d", count())
+	}
+	mu.Lock()
+	caught = true
+	mu.Unlock()
+	r.check() // the first list, the home bound meanwhile in it: taken, no reconnect
+	r.check()
+	if count() != 0 {
+		t.Fatalf("the first list reconnected: %d", count())
+	}
+	mu.Lock()
+	homes = []string{"dev", "bound-meanwhile", "ops"}
+	mu.Unlock()
+	r.check() // the next change brings every carried home's rights
+	if count() != 1 {
+		t.Fatalf("no reconnect at the next change: %d", count())
+	}
+}
