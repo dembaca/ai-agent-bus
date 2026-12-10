@@ -17,8 +17,7 @@ const renewDebounce = 5 * time.Second
 // renewer connects the bridge again when the homes it carries differ from
 // those at its last connect (#318, RT-6.36): through the login service's
 // callout its credential names each carried home's rights, so a new home gets
-// them and a closed one loses them. With the static user of the fallback the
-// reconnect changes nothing but costs a pause. Homes waiting for a chat id
+// them and a closed one loses them. Homes waiting for a chat id
 // are not carried (homes.Set.List), so the keeper's work on them never
 // reconnects.
 //
