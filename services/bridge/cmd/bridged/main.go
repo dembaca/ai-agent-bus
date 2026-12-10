@@ -79,7 +79,8 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	client := mm.New(cfg.MMURL, cfg.MMToken)
-	if _, err := client.Me(ctx); err != nil {
+	botID, err := client.Me(ctx)
+	if err != nil {
 		return fmt.Errorf("the bridge bot: %w", err)
 	}
 	// The homes carried (#318): the login service's records of the homes bound
@@ -419,6 +420,15 @@ func run(log *slog.Logger) error {
 				"(CB_BRIDGE_COMMANDS_ALLOW_HTTP); the command tokens and the records go in clear text")
 		}
 	}
+	// The Mattermost side of the directory's homes (#318, ADR-023 points 4 and
+	// 6): a new home's channel, a halt's and a lift's line, a retired home's
+	// channel archived, a mandate ended.
+	keeper := homeKeeper(cfg, set, client, botID, accounts, kv, nc, cmds, log)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		keeper.Run(ctx)
+	}()
 	// The goal record's writer (RT-6.46) needs the claims whatever piece 9's
 	// switches say: it is wired with the request prefix.
 	crowns, goals := cmds != nil, cfg.ReqPrefix != ""
@@ -617,4 +627,27 @@ func homeSet(cfg config.Config, client *mm.Client) *homes.Set {
 		return homes.Directory(byName)
 	}
 	return homes.Pinned(cfg.Homes, byName)
+}
+
+// homeKeeper carries out the directory's homes in Mattermost: with the admin
+// token it makes a new home's channel and archives a retired one; without it,
+// it only posts the lines and ends the mandates.
+func homeKeeper(cfg config.Config, set *homes.Set, client *mm.Client, botID string,
+	accounts *inbound.Accounts, kv *store.KV, nc *nats.Conn, cmds *commands.Server,
+	log *slog.Logger) *homes.Keeper {
+	k := &homes.Keeper{Set: set, Bot: client, BotID: botID, Dir: homes.NATSLogin{NC: nc},
+		Accounts: accounts, Notes: kv, Log: log}
+	if cfg.AdminToken != "" {
+		// the same configuration agentBots checked at the start
+		if adm, err := mattermost.New(mattermost.Config{URL: cfg.MMURL, AllowHTTP: cfg.MMAllowHTTP,
+			Token: cfg.AdminToken, Team: cfg.MMTeam}, log); err == nil {
+			k.Admin = adm
+		} else {
+			log.Error("bridge: no new home gets its channel: the admin token's client", "error", err)
+		}
+	}
+	if cmds != nil {
+		k.Mandates = cmds
+	}
+	return k
 }
