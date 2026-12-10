@@ -1481,9 +1481,62 @@ async def row14() -> None:
     fresh_walker_home()
 
 
+HALT_WHY = "smoke row 15: halted on purpose"
+
+
+def dir_cmd(*args: str) -> subprocess.CompletedProcess[str]:
+    """`authd dir` against this stack, its login answered as alice, an administrator (dir.sh)."""
+    return subprocess.run([str(HERE / "dir.sh"), *args], cwd=HERE, capture_output=True, text=True,
+                          check=False, timeout=300)
+
+
+async def row15() -> None:
+    """A session started while its home is halted (RT-6.50 step 8; the manage-page walk of #318,
+    n1:ai-agent-bus-dev:13263): the login service grants the home to no one and writes the home
+    state record, so the session's bus starts without the home, not again and again, and bus_info
+    names the halt with its reason, with no bot; a post there is refused naming it. Lifted after.
+    The home is web-app, the sessions' usual one: an error naming ops-private would be shown as its
+    type alone, since "private" is a secret's word to the server's error filter."""
+    row = "15"
+    say("\n== 15. a session started while its home is halted (RT-6.50 step 8)")
+    r = dir_cmd("halt", HOME_CH, "--why", HALT_WHY)
+    if not check(row, r.returncode == 0, f"alice halts ~{HOME_CH} (authd dir halt)",
+                 (r.returncode, r.stderr[-400:])):
+        return
+    try:
+        a = await logged_in("smoke-halted", row)
+        if a is None:
+            return
+        try:
+            info: Any = {}
+            for _ in range(90):
+                info = await a.call("bus_info")
+                if isinstance(info, dict) and info.get("closed_homes"):
+                    break
+                await asyncio.sleep(1)
+            closed = info.get("closed_homes") if isinstance(info, dict) else None
+            check(row, isinstance(closed, list) and any(
+                h.get("channel") == f"~{HOME_CH}" and h.get("state") == "halted" and h.get("why") == HALT_WHY
+                for h in closed), "bus_info.closed_homes names the halted home with its reason", info)
+            check(row, isinstance(info, dict) and info.get("on_bus") is True,
+                  "the session is on the bus without the home (the lobby and the guest over NATS)", info)
+            check(row, "did not start" not in a.log(), "the bus starts without the home, not again and again",
+                  a.log()[-800:])
+            warn = str(info.get("warning", "")) if isinstance(info, dict) else ""
+            check(row, "halted" in warn and HALT_WHY in warn, "bus_info's warning says the home is halted and why",
+                  warn[:500])
+            sent = await a.call("post_message", message="row 15: must not be sent")
+            check(row, "halted" in json.dumps(sent), "a post in the halted home is refused, naming the halt", sent)
+        finally:
+            await a.__aexit__()
+    finally:
+        r = dir_cmd("lift", HOME_CH)
+        check(row, r.returncode == 0, f"alice lifts ~{HOME_CH}", (r.returncode, r.stderr[-400:]))
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14}
+    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

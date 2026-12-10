@@ -132,14 +132,22 @@ def test_a_send_names_the_closed_home_and_the_membership_goes_on() -> None:
     assert "dev" in bus._memberships
 
 
-def test_bot_needed_names_the_halt_not_the_membership() -> None:
+def test_bot_needed_leaves_a_closed_home_out() -> None:
+    """A closed home decides nothing about a bot (a bot would not serve it either): the other
+    channels decide, and bus_info names the halt (the manage-page walk, n1:ai-agent-bus-dev:13263)."""
     bus = Bus()
     bus.granted = {"guest": "g" * 26, "lobby": "l" * 26}
     bus.closed_homes = lambda: (ClosedHome("home", "halted", "admin", "", 0),)  # type: ignore[attr-defined]
     port, _, _ = _port(bus)
-    assert port.bot_needed() == "~home is halted by an administrator"
+    assert port.bot_needed() == ""
     assert port.closed_homes() == [{"channel": "~home", "state": "halted", "by": "admin", "why": "",
                                     "since": None}]
+    bus.granted = {"lobby": "l" * 26}  # the guest not granted: that one still needs a bot
+    assert port.bot_needed() == ("~guest was not granted by the login service: this session's person is "
+                                 "no member of it in its directory")
+    bus.granted = {"guest": "g" * 26, "lobby": "l" * 26}
+    bus.closed_homes = lambda: ()  # type: ignore[attr-defined]
+    assert port.bot_needed().startswith("~home was not granted")  # not closed: the membership
 
 
 def test_the_port_lists_the_closed_homes_with_since() -> None:
@@ -177,3 +185,83 @@ def test_the_leases_note_for_the_home(monkeypatch: pytest.MonkeyPatch) -> None:
     assert lease.closed_homes() == [] and lease.closed_home_note() == ""
     monkeypatch.setattr(lease, "_nats_source", None)
     assert lease.closed_homes() == []
+
+
+async def test_a_session_started_during_a_halt_starts_without_the_home(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.50 step 8, the manage-page walk (n1:ai-agent-bus-dev:13263): a session started while
+    its home is halted gets a credential without the home, so no plan B switch of it comes, and
+    the home state record names it. Its bus starts without the home: no id is read for it (the
+    read through Mattermost needs a bot a session may not have), the start is not tried again,
+    and bus_info names the halt."""
+    import logging
+
+    from test_nats_port import ME, make
+    from test_natsbus import FakeLogin
+
+    from choirbus import nats_port
+    from choirbus.buserror import BusRuntimeError
+
+    starts: list[str] = []
+    halted = ClosedHome("home", "halted", "bob", "walk: halted on purpose", 1765300000)
+
+    class Halted:
+        def __init__(self, *a: Any, **kw: Any) -> None:
+            self.name, self.connected, self.synced = ME, True, True
+
+        def link_bot(self, bot_id: str, username: str = "") -> None: ...
+
+        async def member(self, channel: str) -> None: ...
+
+        async def start(self) -> None:
+            starts.append("start")
+
+        async def stop(self) -> None: ...
+
+        def closed_homes(self) -> tuple[ClosedHome, ...]:
+            return (halted,)
+
+        def channel_ids(self) -> dict[str, str]:
+            return {}  # the credential grants the lobby alone, which this session does not ask for
+
+    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
+    monkeypatch.setattr(nats_port, "NatsBus", Halted)
+    monkeypatch.setattr(nats_port, "START_RETRY_SEC", 0.01)
+    port, inner, _ = make(bus=False)
+    reads: list[str] = []
+
+    async def no_bot() -> str:
+        reads.append("work_channel_id")
+        raise BusRuntimeError("bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
+
+    inner.work_channel_id = no_bot  # type: ignore[method-assign]
+    with caplog.at_level(logging.WARNING):
+        await asyncio.wait_for(port.start(FakeLogin(), owner="alice"), 5)
+    try:
+        assert starts == ["start"] and "did not start" not in caplog.text  # started once, not again
+        assert port.failure is None and port.bus_connected
+        assert "home" not in await port.resolve()  # no id read for the closed home, not cached either
+        assert port.closed_homes() == [{"channel": "~home", "state": "halted", "by": "bob",
+                                        "why": "walk: halted on purpose", "since": "2025-12-09T17:06:40Z"}]
+    finally:
+        await port.stop()
+
+
+async def test_the_closed_homes_id_names_the_halt() -> None:
+    """A post in the closed home without a channel id looks the home's id up in the channel
+    record, which names none: the refusal names the halt, not a missing id (smoke row 15)."""
+    from choirbus.nats_port import NatsPortError
+
+    class Records(Bus):
+        async def wait_channel_ids(self, timeout: float) -> dict[str, str]:
+            return {"guest": "g" * 26}
+
+    bus = Records()
+    bus.closed_homes = lambda: (ClosedHome("home", "halted", "owner", "maintenance", 0),)  # type: ignore[attr-defined]
+    port, _, _ = _port(bus)
+    with pytest.raises(NatsPortError, match=r"^~home is halted by its owner: maintenance; the login service "
+                                             r"grants it to no one, nothing sent there \(RT-6.50 step 8\)$"):
+        await port._directory_id("home")
+    with pytest.raises(NatsPortError, match="holds no Mattermost id for ~other"):
+        await port._directory_id("other")
+    assert await port._directory_id("guest") == "g" * 26

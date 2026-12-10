@@ -134,7 +134,9 @@ and `Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the 
   file, the owner becomes the responsible human and always a trusted human; a hand-set
   `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs keeps the session off the bus. The login
   still keeps only that person's approval. The URL's home becomes the home where none is set
-  by hand, ahead of the console's default. The join URL's console comes before
+  by hand, ahead of the console's default, and runs over NATS: it joins `CB_NATS_HOMES` after
+  the served list, which a home made on the Homes page is not in. Only that home is added,
+  never a hand-set or project one. The join URL's console comes before
   `CB_SETTINGS_URL`. A recorded fingerprint counts as set by hand. `bus_info.settings.join`
   says where it all came from, and without a join URL the start line says where to get one.
   Where the mark lies or cannot be ruled out, `CB_SETTINGS_FINGERPRINT=tls-only` from the
@@ -222,6 +224,14 @@ and `Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the 
 
 ### Fixed
 
+- **A session started while its home is halted gets on the bus and says so** (RT-6.50 step 8, the
+  manage-page walk of #318). Its credential grants the home to no one, so no plan B switch of the
+  home came, and the start read the home's channel id through Mattermost. Without a bot that read
+  failed, and the bus tried to start again and again ("the home … did not start"). Now the start
+  reads no id for a closed home, and a closed home no longer makes the session need a bot. The
+  session gets on the bus without the home, `bus_info.closed_homes` and its warning name the halt,
+  and a post there is refused naming it. After the lift the home's id is read again at the next
+  credential. Smoke row 15 walks it.
 - **The stall alarm no longer lists resolved asks for good** (#730, RT-6.19). After a restart,
   a session without a bot no longer knows who sent an old NATS ask. The bridge's Mattermost
   copy of that ask then read as an ask of its own: listed open or expired with a Mattermost id
