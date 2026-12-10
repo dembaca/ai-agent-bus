@@ -199,7 +199,7 @@ func loginOf(key string) string { return strings.ToLower(key) }
 const AnswerToken = "ans"
 
 // RelayToken is the second token of the DM relay's replies,
-// <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's static user
+// <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's credential
 // publishes them, and every agent's credential denies them.
 const RelayToken = "relay"
 

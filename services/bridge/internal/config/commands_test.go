@@ -107,7 +107,9 @@ func TestTheCommandsSettings(t *testing.T) {
 	if strings.Join(c.ModeCommandTokens, "|") != "mod-a|mod-b" {
 		t.Fatalf("mode tokens: %v", c.ModeCommandTokens)
 	}
-	if c, err := load(with(map[string]string{"CB_BRIDGE_RECORDS_BUCKET": "MY_RECORDS"})); err != nil || c.RecordsBucket != "MY_RECORDS" {
+	// The records bucket is the callout's default (#318, RT-6.36 step 9): set
+	// to it, it starts; another one is refused (TestTheBridgeKeepsTheCalloutsNames).
+	if c, err := load(with(map[string]string{"CB_BRIDGE_RECORDS_BUCKET": "BUS_BRIDGE_RECORDS"})); err != nil || c.RecordsBucket != "BUS_BRIDGE_RECORDS" {
 		t.Fatalf("records bucket: %+v %v", c, err)
 	}
 }

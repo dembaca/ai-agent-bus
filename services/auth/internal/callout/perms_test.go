@@ -379,7 +379,7 @@ func TestAnAgentMaySendADirectMessageToAnyAgentAndReadOnlyItsOwn(t *testing.T) {
 }
 
 // #460, RT-6.47: the DM relay's replies come on <bus>.relay.dm.<agent>.<user id>,
-// which only the bridge's static user publishes. No agent right matches one,
+// which only the bridge's credential publishes. No agent right matches one,
 // under any owner, home, guest or agent name - "relay" and "dm" included - and
 // every credential denies <bus>.relay.> besides, so a later allow cannot open it.
 func TestNoAgentMayPublishARelayedReply(t *testing.T) {
