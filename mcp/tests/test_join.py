@@ -161,6 +161,74 @@ def test_a_hand_set_home_wins_over_the_urls(tmp_path):
     assert env["CB_MM_PROJECT_CHANNEL"] == "mine" and hostjoin.info()["home_used"] is False
 
 
+def serving(**extra: str) -> httpx.MockTransport:
+    """The console's answer with more served values (not fingerprinted: CB_NATS_HOMES)."""
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps({
+            "form": 1, "settings": {**ALL, **extra},
+            "pin": {"tag": f"v{release.VERSION}", "commit": "a" * 40}}).encode())
+    return httpx.MockTransport(handle)
+
+
+@pytest.mark.parametrize("served_homes,want", [
+    ("web-app,agents", "web-app,agents,payments-dev"),   # a home made on the Homes page
+    ("", "payments-dev"),                                 # none served
+    ("agents,~Payments-Dev", "agents,~Payments-Dev"),     # already listed, as compose reads it
+])
+def test_the_joins_home_runs_over_nats(tmp_path, served_homes, want):
+    """#318's walk: the console serves a fixed CB_NATS_HOMES, which a home made on the Homes
+    page is not in; the join's home is added after the served values (RT-6.51 step 6)."""
+    joined()
+    env: dict[str, str] = {}
+    extra = {"CB_NATS_HOMES": served_homes} if served_homes else {}
+    assert boot(env, tmp_path, transport=serving(**extra)).reason == ""
+    assert env["CB_NATS_HOMES"] == want
+    assert hostjoin.info()["home_added_to_nats"] is (want != served_homes)
+
+
+def test_the_environment_paths_home_runs_over_nats_too(tmp_path):
+    env = {"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}
+    boot(env, tmp_path, transport=serving(CB_NATS_HOMES="agents"))
+    assert env["CB_NATS_HOMES"] == "agents,payments-dev"
+
+
+@pytest.mark.parametrize("hand", [
+    {"CB_MM_PROJECT_CHANNEL": "mine"},                               # a project setting, with a join
+    {"CB_MM_PROJECT_CHANNEL": "mine", "CB_NATS_HOMES": "agents"},    # and a hand-set list
+])
+def test_a_project_setting_never_adds_a_nats_home(tmp_path, hand):
+    """Only the home the join file or CB_JOIN_URL set: a home from a project's settings (which
+    an agent may write) is never added to CB_NATS_HOMES, joined or not."""
+    for join in (True, False):
+        for p in joinfile.file_path().parent.glob("*"):
+            p.unlink()
+        if join:
+            joined()
+        env = dict(hand)
+        boot(env, tmp_path, transport=serving(CB_NATS_HOMES="web-app"))
+        assert "mine" not in env.get("CB_NATS_HOMES", "")
+        assert "payments-dev" not in env.get("CB_NATS_HOMES", "")
+        # the hand-set list, else the served one when joined (no console without a join)
+        want = hand.get("CB_NATS_HOMES", "web-app" if join else None)
+        assert env.get("CB_NATS_HOMES") == want and hostjoin.state().nats_home is False
+
+
+def test_without_a_nats_address_no_home_is_added(tmp_path):
+    joined()
+    env = {"CB_NATS_URL": " "}
+    hostjoin.start(env)
+    env.pop("CB_NATS_URL")
+    hostjoin.nats_home(env)  # no served settings read: no NATS address at all
+    assert "CB_NATS_HOMES" not in env and hostjoin.state().nats_home is False
+
+
+def test_a_closed_join_adds_no_home(tmp_path):
+    joined()
+    env = {"CB_RESPONSIBLE_HUMAN": "bob", "CB_NATS_URL": "tls://nats.example.org:4222"}
+    boot(env, tmp_path)
+    assert hostjoin.state().reason and "CB_NATS_HOMES" not in env
+
+
 def test_the_file_wins_over_the_environment_and_says_so(tmp_path):
     joined()
     env = {"CB_JOIN_URL": "https://elsewhere.example.org/join", "CB_RESPONSIBLE_HUMAN": "alice"}
