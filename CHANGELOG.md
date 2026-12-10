@@ -3,9 +3,220 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.114.0
+
+Needs: roles scope on the console client in keycloak, for the homes page.
+Needs: nats conf with the new rights of the example for the login service jetstream user.
+Needs: the login service at 0.114.0 before the bridge, for its new requests and records.
+Needs: CB_AUTH_BRIDGE_NKEY on the login service, or the fallback rights on the static bridge user until 0.115.0.
+Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.
+Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.
+
+**The release of a person's own homes and of joining with one URL:** every person under the bus's own login rule logs in to the console and makes, halts, retires and hands over homes of their own there, the login service deciding each act as them (RT-6.50); a halted or retired home is granted to no one, its consumers swept, and its agents' sessions say why (`bus_info.closed_homes`). `choirbus join <url>` at the person's own terminal, on macOS and Linux, sets the console and the home from one link and records the owner, the only person whose login is kept, and the console's Homes page hands out that link under "Add agents" (RT-6.51); the dev stack walks that path end to end (#634). The settings' fingerprint comes from the operator's DNS record `_choirbus.<console>`, so a rotation needs no person's step, or the operator chooses TLS only (RT-6.48). The bridge carries the homes of the channel directory with no restart: it makes a new home's Mattermost channel, says a halt there, archives a retired one, and logs in through the login service's callout with the rights of the homes it carries (#318). Breaking: `CB_HOST`, `MM_REGISTRAR_KEYS` and `CB_CONSOLE_SERVE_REGISTRAR_KEYS` refuse the start, and a home's owner changes only by an offer the person accepts. Deprecated: `CB_SETTINGS_URL` is read for the last time. Fixed: a session started while its home is halted gets on the bus and names the halt, the stall alarm no longer lists resolved asks through the bridge's copies (#730), a 👑 without the signed ask mode no longer writes its own default into the channel header (#728), the bridge links the post ids in an ask's card (#723), and the console's graph strip no longer pushes the Agents page's selectors aside (#739).
+
+### Breaking
+
+- **`authd dir owner` is gone; a home's owner changes only by a handover or an offer** (ADR-023
+  point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
+  create that names someone else as owner: no one becomes a home's owner without their own step.
+  An administrator offers a home that has no owner, or a new one, with `authd dir offer <home>
+  <name>`. The person accepts it with `authd dir accept <home>`, or on the console's Homes
+  page. The operator guide's chapter 7 says how.
+- **`CB_HOST` refuses the start** (ADR-028 point 1, RT-6.49). The single host name of 0.112.0
+  derived the NATS address outside the settings' fingerprint, and no agent used it. A host that
+  sets it, also empty, stops at the start in one line that names `choirbus join` and
+  `CB_JOIN_URL`. The NATS and records addresses come from the console under the fingerprint, or
+  by hand. Smoke row 11 checks the refusal.
+- **`MM_REGISTRAR_KEYS` and `CB_CONSOLE_SERVE_REGISTRAR_KEYS` are refused** (#671, as 0.113.0
+  announced). Set alone, each stops its start: `MM_REGISTRAR_KEYS is no longer read since
+  0.114.0; set CB_RECORD_SIGNERS instead`, and alike on the console. Set beside an equal new
+  name, they log once that they can go. The console still serves the keys under the form's
+  label `MM_REGISTRAR_KEYS`, so no fingerprint moves.
+
+### Added
+
+- **A new home appears in Mattermost; a halted or retired one stops there** (#318, ADR-023
+  points 4 and 6, RT-6.50 steps 2 and 8). With the admin token the bridge makes a new home's
+  private channel of the binding's name, joins its bot, adds the home's people whose account
+  record binds them with the binding's proof (in the team, active, no bot; again every 15
+  minutes and at once when an account becomes bound anew, so a person is in the channel
+  seconds after their first agent's login; never removing anyone) and reports the id to the
+  login service, which writes
+  `chat_ids`. It never takes
+  over a channel it did not make: the home waits with one warning. A halt gets one line in
+  the channel naming who halted it and why (the reason as inline code), a lift another; a retirement a line, and the
+  channel is archived. Each ends the home's mandate, as a dropped binding does. What the
+  bridge did per home is noted in `BUS_BRIDGE` (`h.<home>`), so a restart repeats nothing.
+- **The bridge carries the homes of the channel directory, with no restart** (#318, ADR-023 point
+  4). It reads the login service's record of each home (`presence.home.<home>.v1`) through its
+  own consumer `bridge_homes`, and carries every home bound to `mattermost` that is neither
+  halted nor retired and whose Mattermost channel id the directory holds. A home that joins
+  starts its reader, inbound path and signal; one that leaves stops them; a reader that fails
+  waits a minute and starts again, and the other homes go on (before, the bridge exited).
+  No home is carried until the records were read once, in either mode, so a start's
+  catch-up carries no halted home; a record is only ever replaced, never dropped, so a login
+  service down past PRESENCE's 24 hours ends no home. `CB_BRIDGE_HOMES` is optional: while set,
+  it pins the homes as before, and needs `bridge_homes` too, for the halts. Its rights come per
+  home from the login service's callout (next entry).
+- **The bridge logs in through the login service's callout, with rights per home** (#318,
+  RT-6.39 step 7, RT-6.36 step 9). With `CB_AUTH_BRIDGE_NKEY` set to the bridge's public key,
+  the bridge's connection (its own key, no token) gets a credential for an hour:
+  - its fixed rights: its buckets, its pinned consumers (`bridge_homes` among them), the DM
+    relay, the request answers, and the two requests `bridge.chatid.mattermost.*` and
+    `bridge.members.mattermost.*`;
+  - for each home the directory binds to Mattermost and keeps open: `bus.hu.<home>.*`,
+    `presence.bridge.<home>.v1`, `goals.<home>.v1` and its `bridge_<home>`'s acks and info.
+
+  The bridge connects again when its homes change, so a new home gets its rights and a closed
+  one loses them; each reconnect pauses its record readers for up to about 35 s. While the
+  login service is down or its brake is on, the bridge's login is refused and it keeps trying
+  every 2 s, back without a restart. Switch only after the directory import, once every
+  carried home is bound with its chat id. The example NATS configuration has no static bridge
+  user any more. For 0.114.0 only, a static user with wildcards for the per-home lines is the
+  fallback (operator guide, chapter 2).
+- **A person makes their own homes** (ADR-023 points 2 and 3, RT-6.50). After the import, any
+  person may make a home over the login service's admin API with their own token, from the
+  console's Homes page or the command line. On the command line a person accepts or declines a home offered
+  to them (`authd dir accept`, `decline`). They are its owner from the token, never from the request. The
+  owner can:
+  - bind it to a bridge the service offers;
+  - halt it and lift their own halt;
+  - retire it, which keeps its name for good;
+  - hand it over; the receiver accepts.
+
+  A person holds at most `CB_AUTH_HOMES_PER_PERSON` homes (default 3; `0` turns making them off,
+  not accepting an offer), counting a home
+  retired within `CB_AUTH_HOMES_RETIRED_TERM` (default 720h). A new home starts with the plan B
+  pieces of `CB_AUTH_HOMES_PLANB` and may be bound to the products in `CB_AUTH_HOMES_BRIDGES`.
+- **The admin API takes the console's token on a person's routes** (RT-6.40 step 2). Its groups
+  are dropped, and every administrator's route answers it 403, so a console that is taken over
+  holds no administrator's act.
+- **An administrator halts, retires and offers a home over the API**
+  (`/v1/admin/homes/<name>/…`, RT-6.50 step 7). An administrator's halt is lifted only by an
+  administrator: `authd dir halt`, `lift`, `retire --yes` and `orphaned`.
+- **The orphan check reads Keycloak's users** (ADR-023 point 5, RT-6.50 step 7). It needs a
+  confidential client with only `view-users`, set in `CB_AUTH_REALM_CLIENT_ID` and
+  `CB_AUTH_REALM_SECRET_FILE`. A home counts as orphaned only when the service can read its own
+  user and Keycloak answers 404 for the owner. Without the client the check answers 501.
+- **A halted or retired home is granted to no one** (ADR-023 point 5, RT-6.50 step 8). This takes
+  effect from the next credential, and covers members and public homes, a person's answer
+  right and the console's lists. Its consumers are deleted at once. The bridges' side, which
+  stops carrying and ends a mandate, comes with #318.
+- **The login service names a closed home to the agent and tells the bridge its homes**
+  (RT-6.50 steps 8 and 12, #318). A credential whose hello asked for a halted or retired home
+  the person reads writes the agent's home state record, `presence.homestate.<agent>.v1`: which
+  home, halted or retired, by its owner or an administrator, and why. For the bridge, which
+  holds no right on the directory, the service:
+  - publishes each channel's home record `presence.home.<channel>.v1` (state, bindings, chat
+    ids) at every write and hourly;
+  - makes the bridge's consumer `bridge_<home>` of every open home bound to Mattermost, again
+    after a lift, takes on one an operator made (its missing filters added), and removes one it
+    made or took on when the binding goes;
+  - answers the bridge's requests for a home's people (`bridge.members.mattermost.<home>`, as
+    anchors) and for recording the chat id of a channel it made
+    (`bridge.chatid.mattermost.<home>`, once).
+
+  The NATS server gives the login service's JetStream user and the bridge's user the new rights
+  of `services/auth/nats-server.example.conf`; without them the logins go on, with no record and
+  no answer.
+- **A session whose home is halted or retired says so** (RT-6.50 step 8). `bus_info.closed_homes`
+  names each closed home with its state, who closed it, why and since when, and its warning says
+  when the session's own home is closed. A send into a closed home is refused with that reason
+  instead of the server's bare permission refusal, and plan B's reason for a bot names the halt
+  instead of a missing membership. A host before 0.114.0 drops the record unread.
+- **Joining with one URL: `choirbus join`** (ADR-028 points 1, 3 and 4, RT-6.51). The console's
+  join URL, `https://<console>/join[/<home>][?owner=<username>]`, names the console and
+  optionally the home; it carries no secret and grants nothing. The person runs `choirbus join
+  <url> [--fingerprint <hash>|tls-only]` in their own shell on the host. It refuses inside a
+  sandbox and refuses a URL with a fragment. It shows the console and the home, asks for the
+  owner (pre-filled from `?owner=`), and takes its `yes` from `/dev/tty` only. It writes
+  `~/.config/choirbus/join.json` and, first, the mark "fingerprint required" (not under
+  `tls-only`, which removes an older mark); the URL is ASCII only, so the console shown is the
+  one fetched;
+  under corral the person grants that directory read-only. At the start the MCP server reads
+  the file first, else `CB_JOIN_URL`, which needs a responsible human set by hand. From the
+  file, the owner becomes the responsible human and always a trusted human; a hand-set
+  `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs keeps the session off the bus. The login
+  still keeps only that person's approval. The URL's home becomes the home where none is set
+  by hand, ahead of the console's default, and runs over NATS: it joins `CB_NATS_HOMES` after
+  the served list, which a home made on the Homes page is not in. Only that home is added,
+  never a hand-set or project one. The join URL's console comes before
+  `CB_SETTINGS_URL`. A recorded fingerprint counts as set by hand. `bus_info.settings.join`
+  says where it all came from, and without a join URL the start line says where to get one.
+  Where the mark lies or cannot be ruled out, `CB_SETTINGS_FINGERPRINT=tls-only` from the
+  environment is refused, since a file an agent writes can set it; other hand-set values still beat
+  served ones (RT-6.51 step 7 names that limit). Under corral, a join directory the sandbox can
+  write keeps the session off the bus. The package gets the script `choirbus`.
+- **Every person logs in to the console; its Homes page and "Add agents"** (ADR-023 point 8,
+  ADR-028 point 6, RT-6.43 step 1, RT-6.50 steps 10 and 11; the owner's decision, ask
+  n1:ai-agent-bus-dev:12489). Every person with a token of the console's client gets in. The
+  operators group (`CB_CONSOLE_OPERATOR_GROUP`, still required) keeps today's four views, their
+  reads of the bus and the NATS reader; everyone else sees the Homes page alone, and those
+  views' routes answer them 403. On the Homes page a person:
+  - makes a home, changes its members and bridges, halts and lifts, retires, hands it over or
+    withdraws the offer;
+  - accepts or declines a home offered to them;
+  - gets "Add agents": the home's join URL with their username as `?owner=`, the command
+    `choirbus join '<url>'` and the TXT record's name, never a fingerprint.
+
+  The console makes each call to the login service as the person, from a fixed table of acts
+  that never reaches an administrator's route. It needs the login service's address in
+  `CB_CONSOLE_DIRECTORY_API` (`https://`, or `http://` on loopback) and, for a certificate the
+  system does not trust, `CB_CONSOLE_DIRECTORY_CA_FILE`; without it the page is off.
+  `GET /join[/<home>]` on the console is a public page that says what a join URL is and how
+  to use it, under the served settings' rate bound.
+- **The login service takes a console token only under the bus's own login rule** (RT-6.50
+  step 1). The agents' live check of the chat account holds there too, so a deactivated or
+  guest account, or one bound to another identity, is out. So is a person the directory does
+  not know, or whose chat name no account record binds to their `sub` (an unconfirmed claim, a
+  name moving between identities), and everyone before the import. A token without the realm
+  role `offline_access` in `realm_access.roles` is refused too, as the agents' device flow needs
+  it: the console's Keycloak client needs Keycloak's `roles` client scope, or nobody reaches
+  the Homes page. Each gets 403 `not under the bus's login rule: <why>` on every route that
+  takes a console token. `GET /v1/homes` names the
+  people of the homes it lists (`names`), so the console shows usernames, never a `sub`.
+- **The settings' fingerprint from DNS, and TLS only as the operator's choice** (ADR-028 point 2,
+  RT-6.48 steps 18 and 19). Where the person sets no `CB_SETTINGS_FINGERPRINT`, the host reads it
+  from the TXT record `_choirbus.<the console's host>` (`v=cb1 fp=<fingerprint>`, up to two during
+  a change of one of the six), so a rotation needs no person's step. A fingerprint set by hand
+  still comes first, and the start says so where a record exists. A failed lookup is no
+  fingerprint. Under corral a fingerprint from the record reads no cache, so a console that does
+  not answer keeps such a session off the bus. Three records, one of the wrong form, or `tls-only` beside a fingerprint keep the
+  session off the bus. `v=cb1 tls-only`, or `CB_SETTINGS_FINGERPRINT=tls-only` on one host,
+  follows the console without a comparison and without a cache, with a notice at every start. A
+  `tls-only` from DNS is refused where the mark "fingerprint required" lies in
+  `~/.config/choirbus/`. `bus_info.settings` names the `fingerprint_source` and the lookup.
+  `console-settings-fingerprint` prints the record's line. The MCP server needs dnspython; under
+  corral the lookup needs no grant. The operator guide's hand-out has the record, the rule that
+  the console's host holds no credential for the zone, the migration from a fingerprint by hand,
+  and the TLS only choice with its risk.
+- **The dev stack walks the join path end to end** (#634, `dev/compose/`, RT-6.51).
+  `./seed.sh --quickstart` lays a profile over the stack. In it, the console serves its settings
+  and join page over TLS, Keycloak and Mattermost have https names, and device grants live 600 s,
+  so the quick start can be walked on one machine. Smoke row 13 runs `choirbus join` at a
+  pseudo-terminal in a throwaway host container, then starts a session there that gets on the
+  bus. It does that once with the fingerprint from the TXT record and once with one set by
+  hand, and checks that without either the session stays off. Walking it found that `choirbus
+  join` refused on every Linux host: it opened the terminal as a file it could seek, which a
+  Linux terminal is not. It now reads and writes the terminal without a seek.
+- **Several dev stacks on one machine** (`dev/compose/`). `DEV_STACK=<name>
+  DEV_PORT_OFFSET=<n> ./seed.sh --up` runs a stack of its own, as the Compose project
+  `choirbus-dev-<name>` with every published port moved by `n`, beside the default one. The
+  quick start profile's ports and Keycloak's issuer move too. `seed.sh` keeps both settings in
+  `.env`, where `smoke.py` and `dir.sh` read them, and refuses another name or offset on a
+  seeded stack. Smoke row 4 now waits for the second session's bus before it reads the
+  history; before, the read could come before the NATS connection.
 
 ### Changed
+
+- **The console's operators group no longer refuses a login** (RT-6.43 step 1). A person
+  outside it now gets a session for the Homes page; before, they got the error page. The
+  operator who wants the console closed to some people of the realm closes its Keycloak client
+  to them; the operator guide's console section says so.
+
+- **`CB_SETTINGS_URL` is read for the last time** (ADR-028 point 1). Set alone, it still names
+  the console, with a notice at every start that names `choirbus join` and `CB_JOIN_URL`; a join
+  URL beside it wins. 0.115.0 removes it.
 
 - **The console shows the state `bus` as "on the bus", not "working"** (ADR-015 point 5, RT-6.43
   step 11). An MCP server that renews its presence while its session is in no turn states `bus`,
@@ -17,12 +228,40 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A session started while its home is halted gets on the bus and says so** (RT-6.50 step 8, the
+  manage-page walk of #318). Its credential grants the home to no one, so no plan B switch of the
+  home came, and the start read the home's channel id through Mattermost. Without a bot that read
+  failed, and the bus tried to start again and again ("the home … did not start"). Now the start
+  reads no id for a closed home, and a closed home no longer makes the session need a bot. The
+  session gets on the bus without the home, `bus_info.closed_homes` and its warning name the halt,
+  and a post there is refused naming it. After the lift the home's id is read again at the next
+  credential. Smoke row 15 walks it.
+- **The stall alarm no longer lists resolved asks for good** (#730, RT-6.19). After a restart,
+  a session without a bot no longer knows who sent an old NATS ask. The bridge's Mattermost
+  copy of that ask then read as an ask of its own: listed open or expired with a Mattermost id
+  that `resolve_ask` refuses, and repeated every 20 minutes. So did the copies of the
+  `🙋 ask <id>` lines. A copy now never counts as an ask: the NATS original is listed and
+  closed by its own rule. An asker's own `resolve_ask` also closes its ask once the asker has
+  signed off; before, its owner could no longer be read, so its ✅ counted as foreign.
+- **A 👑 without the signed ask mode leaves the channel header alone** (#728, RT-6.6 step 7,
+  RT-6.25 step 8). With the record keys pinned, a holder whose read of the signed record failed,
+  was refused or found it set by someone it does not trust wrote its own default `direct` into
+  the header, over the home's mode. It now writes no line until a read answers (with
+  none set, only where its `CB_ASK_ROUTE` is `direct`, the reset), and `bus_info`'s `ask_mode`
+  says why (`unread`, with a `warning`). In the lab the cause was elsewhere:
+  `/agent-ask-mode` still went to the old registrar, while the hosts read the bridge's records,
+  which hold no mode for the home. Dropping the slash commands for the console is planned
+  separately.
 - **The bridge links the post ids in an ask's card, not only in its text** (#723, RT-6.15 step 7).
   An id an agent wrote in an ask's fields (Context, Recommendation, Decision, Where) stayed plain
   text in Mattermost, while the same id in a post's text became a permalink. The card's field
   values are now linked like the text, in one session with it, so a post's ten links and ten
   lookups count across both; the card's title, fallback and field titles stay text, and a card
   its links would push past its bound keeps its ids as text.
+- **The console's graph strip sits below the Agents page's selectors** (#739). On a window 900 px
+  wide or more the strip took the right column from the page's top, so it pushed the title,
+  the search, Group by and Scope aside; it now hangs below them, beside the agent cards. Below
+  900 px nothing changes.
 
 ## 0.113.0
 

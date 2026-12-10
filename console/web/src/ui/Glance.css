@@ -120,7 +120,24 @@
 .agents-page { display: grid; grid-template-columns: 300px minmax(0, 1fr) auto; gap: 14px; align-items: start; }
 .agents-page--rail { grid-template-columns: 44px minmax(0, 1fr) auto; }
 .agents-page__list { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-@media (max-width: 899px) {
+/* #739: on a wide window the list's head (the title, search, Group by and Scope)
+   spans the list and the strip, and the strip hangs below it beside the agents:
+   it pushes only the agents to the left, never the selectors. The list's three
+   parts become the page grid's own items; the last row takes the panel's extra
+   height, so the agents and their note stay together */
+@media (width >= 900px) {
+  .agents-page {
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "panel head head" "panel list strip" "panel note strip";
+  }
+  .agents-page > .glance { grid-area: panel; }
+  .agents-page__list { display: contents; }
+  .agents-page__list > .page-head { grid-area: head; min-width: 0; }
+  .agents-page__list > .agents { grid-area: list; min-width: 0; }
+  .agents-page__list > .agents__note { grid-area: note; min-width: 0; }
+  .agents-page > .graph-strip { grid-area: strip; }
+}
+@media (width < 900px) {
   .agents-page, .agents-page--rail { grid-template-columns: minmax(0, 1fr); }
   .glance--rail { width: auto; flex-direction: row; justify-content: flex-start; }
   .glance--rail .glance__fold { transform: rotate(90deg); }

@@ -447,6 +447,8 @@ def test_the_command_prints_the_six_values_the_fingerprint_and_what_they_prove(
     assert t.seen == ["https://console.example.org/settings/v1"]  # type: ignore[attr-defined]
     want = host_served.fingerprint(json.loads(body)["settings"])
     assert f"fingerprint: {want}" in out
+    # ADR-028 point 2: the record hosts read it from, for the host name without port or path
+    assert f'TXT record:  _choirbus.console.example.org. TXT "v=cb1 fp={want}"' in out
     for host_name in host_served.FINGERPRINTED:
         assert f"  {host_name}=" in out
     assert "CB_MM_TEAM" not in out
@@ -454,6 +456,15 @@ def test_the_command_prints_the_six_values_the_fingerprint_and_what_they_prove(
     assert "Compare each of the six with the services' own configuration" in out
     assert "by another way than the console" in out
     assert "pin: v0.110.0" in out
+
+
+def test_the_command_names_no_record_for_an_ip_literal() -> None:
+    """ADR-028 point 2: an IP literal has no name for a TXT record; its hosts need the
+    fingerprint by hand."""
+    answer = fingerprint.served.Answer({}, "", "", "no pin")
+    out = fingerprint.report("https://[2001:db8::1]:8443/settings/v1", answer)
+    assert ("TXT record:  none, the console's host has no name for one (an IP literal): hand the "
+            "fingerprint out") in out
 
 
 def test_the_commands_help_says_the_same(capsys: pytest.CaptureFixture[str]) -> None:
@@ -496,18 +507,15 @@ def test_the_command_prints_a_value_escaped_so_no_mark_turns_it() -> None:
     assert "‮" not in out and "CB_MM_CHAT_URL=https://chat.\\u202eelpmaxe.org" in out
 
 
-# --- #671: CB_CONSOLE_SERVE_RECORD_SIGNERS, the old name read until 0.114.0 ---------------
+# --- #671: CB_CONSOLE_SERVE_RECORD_SIGNERS, the old name refused since 0.114.0 -----------
 
-def test_the_old_keys_name_is_still_served_with_a_notice(monkeypatch: pytest.MonkeyPatch,
-                                                         caplog: pytest.LogCaptureFixture) -> None:
-    """#671: the console's old name alone still serves the keys, under the form's label
-    MM_REGISTRAR_KEYS (no fingerprint moves), with one notice naming the refusing release."""
-    monkeypatch.setattr(config, "_WARNED", set())
-    settings = find(monkeypatch, CB_CONSOLE_SERVE_REGISTRAR_KEYS=f"{KEY1},{KEY2}")
-    assert dict(settings.served) == {"MM_REGISTRAR_KEYS": f"{KEY1},{KEY2}"}
-    assert ("console: CB_CONSOLE_SERVE_REGISTRAR_KEYS is read only until 0.114.0, which refuses it:"
-            " set CB_CONSOLE_SERVE_RECORD_SIGNERS instead") in caplog.text
-    assert KEY1 not in caplog.text
+def test_the_old_keys_name_alone_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#671: the grace release is over; set alone (also empty) it refuses, naming no value."""
+    for given in (f"{KEY1},{KEY2}", ""):
+        with pytest.raises(config.ConfigError) as exc:
+            find(monkeypatch, CB_CONSOLE_SERVE_REGISTRAR_KEYS=given)
+        assert str(exc.value) == ("CB_CONSOLE_SERVE_REGISTRAR_KEYS is no longer read since 0.114.0;"
+                                  " set CB_CONSOLE_SERVE_RECORD_SIGNERS instead")
 
 
 def test_the_keys_under_both_console_names_differing_stop_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -517,6 +525,11 @@ def test_the_keys_under_both_console_names_differing_stop_the_start(monkeypatch:
     assert KEY1 not in str(exc.value) and KEY2 not in str(exc.value)
 
 
-def test_the_keys_under_both_console_names_equal_are_served_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_keys_under_both_console_names_equal_are_served_once(monkeypatch: pytest.MonkeyPatch,
+                                                                 caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(config, "_WARNED", set())
     settings = find(monkeypatch, CB_CONSOLE_SERVE_RECORD_SIGNERS=KEY1, CB_CONSOLE_SERVE_REGISTRAR_KEYS=KEY1)
     assert dict(settings.served) == {"MM_REGISTRAR_KEYS": KEY1}
+    assert ("console: CB_CONSOLE_SERVE_REGISTRAR_KEYS is no longer read since 0.114.0 and can go:"
+            " CB_CONSOLE_SERVE_RECORD_SIGNERS holds the same value") in caplog.text
+    assert KEY1 not in caplog.text

@@ -1,6 +1,6 @@
 [project]
 name = "choirbus"
-version = "0.113.0"
+version = "0.114.0"
 description = "Choirbus MCP server: an agent's session on the bus (NATS, people in Mattermost through a bridge) and its inbox"
 readme = "README.md"
 # The upper bound is what uv.lock has wheels for (#635): raise it once every compiled package
@@ -25,10 +25,17 @@ dependencies = [
   "nats-py==2.16.0",
   # nats-py's WebSocket transport (ws://, wss://, RT-6.36); imported only then
   "aiohttp>=3.14",
+  # the settings' fingerprint from a TXT record (ADR-028 point 2, dnsfp.py): the stub
+  # resolver only, no DNSSEC validation asked of it
+  "dnspython>=2.7",
+  # the console's host name in its ASCII form for that record (UTS 46, as browsers map it)
+  "idna>=3.7",
 ]
 
 [project.scripts]
 choirbus-mcp = "choirbus.entry:main"
+# the person's commands at the host's terminal (ADR-028 point 4): `choirbus join <url>`
+choirbus = "choirbus.joincmd:main"
 
 [build-system]
 requires = ["hatchling"]

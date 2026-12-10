@@ -169,6 +169,12 @@ func (r *rig) serveAPI(w http.ResponseWriter, req *http.Request) {
 	case strings.HasPrefix(p, "/v1/directory/channels/"):
 		w.Header().Set("ETag", `"5"`)
 		_, _ = io.WriteString(w, chJSON)
+	case p == "/v1/admin/homes/orphaned":
+		_, _ = io.WriteString(w, `{"orphaned":[`+chJSON+`]}`)
+	case strings.HasPrefix(p, "/v1/admin/homes/") && (strings.HasSuffix(p, "/offer") || strings.HasSuffix(p, "/halt") || strings.HasSuffix(p, "/retire")): // ADR-023 point 5
+		_, _ = io.WriteString(w, chJSON)
+	case strings.HasPrefix(p, "/v1/homes/") && ((req.Method == "POST" && strings.HasSuffix(p, "/accept")) || (req.Method == "DELETE" && strings.HasSuffix(p, "/offer"))):
+		_, _ = io.WriteString(w, chJSON)
 	case p == "/v1/directory/import":
 		_, _ = io.WriteString(w, `{"channels_created":["a","b"],"channels_updated":[],"channels_skipped":[{"name":"x","reason":"bad name"}],`+
 			`"identities":3,"members_added":4,"pending_added":1,"accounts_skipped":[{"username":"bob","reason":"password account"}],"next":"set CB_AUTH_DIRECTORY_IMPORTED=true and restart"}`)
@@ -348,8 +354,14 @@ func TestCommands(t *testing.T) {
 	}{
 		{"show", []string{"show", "dev team"}, "GET", "/v1/directory/channels/dev%20team", "", "", ""},
 		{"create", []string{"create", "a/b", "--owner", "u9", "--public"}, "PUT", "/v1/directory/channels/a%2Fb", "", "*", `{"owner":"u9","public":true,"bindings":null,"chat_ids":null}`},
-		{"owner", []string{"owner", "dev team", "u2"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u2","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
-		{"owner clear", []string{"owner", "dev team", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
+		{"offer", []string{"offer", "dev team", "bob"}, "POST", "/v1/admin/homes/dev%20team/offer", "", "", `{"to":"bob"}`},
+		{"halt", []string{"halt", "dev team"}, "POST", "/v1/admin/homes/dev%20team/halt", "", "", ""},
+		{"halt why", []string{"halt", "dev team", "--why", "spam run"}, "POST", "/v1/admin/homes/dev%20team/halt", "", "", `{"why":"spam run"}`},
+		{"lift", []string{"lift", "dev team"}, "DELETE", "/v1/admin/homes/dev%20team/halt", "", "", ""},
+		{"retire", []string{"retire", "dev team", "--yes"}, "POST", "/v1/admin/homes/dev%20team/retire", "", "", ""},
+		{"orphaned", []string{"orphaned"}, "GET", "/v1/admin/homes/orphaned", "", "", ""},
+		{"accept", []string{"accept", "dev team"}, "POST", "/v1/homes/dev%20team/accept", "", "", ""},
+		{"decline", []string{"decline", "dev team"}, "DELETE", "/v1/homes/dev%20team/offer", "", "", ""},
 		{"public", []string{"public", "dev team", "on"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":true,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		// plan B's switches (RT-6.39 step 5): the list sorted, "-" all off
 		{"planb", []string{"planb", "dev team", "6, 1,15"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[1,6,15],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
@@ -462,7 +474,7 @@ func TestConfirmUnknownName(t *testing.T) {
 
 func TestConflictAndErrors(t *testing.T) {
 	r := newRig(t)
-	code, _, errs := r.do("owner", "conflict", "u2")
+	code, _, errs := r.do("public", "conflict", "on")
 	if code != 1 || !strings.Contains(errs, "changed meanwhile; run again") {
 		t.Fatalf("exit %d: %q", code, errs)
 	}
@@ -474,7 +486,8 @@ func TestConflictAndErrors(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	r := newRig(t)
-	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "16"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"},
+	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "16"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"}, {"offer", "x"}, {"offer", "x", "Bob"}, {"accept"}, {"accept", "x", "y"}, {"decline"}, {"decline", "x", "y"}, {"owner", "x", "u2"},
+		{"retire", "x"}, {"retire"}, {"halt"}, {"lift"}, {"orphaned", "x"}, {"ls", "--why", "x"}, {"lift", "x", "--why", "y"}, {"halt", "x", "--yes"}, {"halt", "x", "y"},
 		// RT-6.40 step 5: a name breaks the lowercase ASCII rule (upper case, blank, empty, a control
 		// character, a Cyrillic look-alike); --sub without ids, twice, before the channel or elsewhere
 		{"members", "add", "x", "Bob"}, {"members", "add", "x", "bo b"}, {"members", "add", "x", ""}, {"members", "rm", "x", "bo\x01b"},
@@ -1085,4 +1098,16 @@ func TestStatsImportAll(t *testing.T) {
 func out0(r *rig, args ...string) string {
 	_, out, _ := r.do(args...)
 	return out
+}
+
+func TestOrphanedPrints(t *testing.T) {
+	r := newRig(t)
+	code, out, errs := r.do("orphaned")
+	if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(out, "members") {
+		t.Fatalf("exit %d: %q %q", code, out, errs)
+	}
+	code, out, _ = r.do("orphaned", "--json")
+	if code != 0 || !strings.HasPrefix(out, `{"orphaned":[`) {
+		t.Fatalf("json: %q", out)
+	}
 }

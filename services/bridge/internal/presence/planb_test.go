@@ -146,7 +146,8 @@ func TestAnOldPlanBRecordReadsAsOffAfterAFreshStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	only := &Switches{}
-	r2 := &PlanBReader{Log: r.Log, Deliver: "deliver.bridge.planb", Stream: "PRESENCE", Into: only}
+	r2 := &RecordReader{Log: r.Log, What: "plan B", Name: PlanBConsumer, Filter: PlanBFilter,
+		Deliver: "deliver.bridge.planb", Stream: "PRESENCE", Into: planBSink{only, r.Log}}
 	if err := r2.create(cctx2, nc, "deliver.bridge.planb.seed"); err != nil {
 		t.Fatal(err)
 	}

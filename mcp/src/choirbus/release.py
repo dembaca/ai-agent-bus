@@ -66,8 +66,8 @@ SKILL_FILE = _skill_file()
 # is no release notice. Later the setting serves the other signed records too;
 # only the release record is read here yet.
 RECORDS_ENV = "CB_RECORDS_URL"
-# The pinned keys are CB_RECORD_SIGNERS since 0.113.0 (#671; MM_REGISTRAR_KEYS read
-# until 0.114.0, config.GRACE), read through attest.keys_setting.
+# The pinned keys are CB_RECORD_SIGNERS since 0.113.0 (#671; MM_REGISTRAR_KEYS refused
+# since 0.114.0, config.REMOVED_SINCE), read through attest.keys_setting.
 RECORD_PATH = "/register/v1/release"
 RECORD_EVERY = 600.0      # the record is signed fresh per read; look again every ten minutes
 RECORD_HOUR = 3600        # a record's whole validity (services/bridge/internal/release)

@@ -413,6 +413,11 @@ class NatsSource(Protocol):
         hear now, the switch on and no fresh signal of the bridge; sorted."""
         ...
 
+    def closed_homes(self) -> list[dict[str, Any]]:
+        """This session's halted or retired homes (RT-6.50 step 8): dicts with channel (with ~),
+        state, by, why (cleaned, data) and since (ISO 8601 UTC or None)."""
+        ...
+
     def permission_unrelayed(self) -> bool:
         """Plan B piece 10 (RT-6.13 step 7): the switch on and no fresh signal of the bridge
         that relays permission prompts: they stay in the terminal."""
@@ -568,6 +573,33 @@ async def shown_as(client: ChatPort, user_ids: AbstractSet[str]) -> dict[str, st
     return {name: by_id[bot] for bot, name in links.items() if name in names and bot in by_id}
 
 
+def closed_homes() -> list[dict[str, Any]]:
+    """The halted or retired homes of this session (RT-6.50 step 8); [] without a NATS source,
+    and never raises."""
+    if _nats_source is None:
+        return []
+    try:
+        return list(_nats_source.closed_homes())
+    except Exception as exc:
+        log.info("closed homes unreadable: %s", exc)
+        return []
+
+
+def closed_home_note() -> str:
+    """bus_info's note when this session's own home is halted or retired (RT-6.50 step 8), else ''."""
+    mine = next((h for h in closed_homes() if h.get("channel") == f"~{_nats_home}"), None) if _nats_home else None
+    if mine is None:
+        return ""
+    by = "its owner" if mine.get("by") == "owner" else "an administrator"
+    why = f": {mine['why']}" if mine.get("why") else ""
+    if mine.get("state") == "retired":
+        return (f"your home ~{_nats_home} is retired by {by}{why}: the login service grants it to no one "
+                "for good (RT-6.50 step 8)")
+    return (f"your home ~{_nats_home} is halted by {by}{why}: the login service grants it to no one, so "
+            "nothing reaches you there and nothing you post there is sent until the halt is lifted "
+            "(RT-6.50 step 8)")
+
+
 def nats_notes() -> list[str]:
     """What bus_info says about the crown over NATS (RT-6.38 steps 7 and 8): the home that
     has no NATS side, a link tag that fits more than one fresh name; and the channels whose
@@ -597,6 +629,8 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
+    if note := closed_home_note():
+        out.append(note)
     return out
 
 
@@ -2785,27 +2819,32 @@ def console_link(home: str) -> str:
     and the deep link to `home`; '' without the setting, and for one the rule refuses,
     logged once per value."""
     global _link_logged
-    from . import served  # the console's address rule lives beside its settings URL
-    raw = config.env("CB_SETTINGS_URL").strip()
+    from . import hostsettings, served  # the console's address rule lives beside its settings URL
+    raw = hostsettings.console_address()  # the join URL's console, else CB_SETTINGS_URL (RT-6.51)
     if not raw:
         return ""
     origin = served.console_origin(raw)
     if origin is None:
         if _link_logged != raw:
             _link_logged = raw
-            log.warning("CB_SETTINGS_URL is no console address for the header's link (https://, "
-                        "a host, no path, user, query or fragment): the header has no link")
+            log.warning("the console's address (the join URL's or CB_SETTINGS_URL) is none for "
+                        "the header's link (https://, a host, no path, user, query or fragment): "
+                        "the header has no link")
         return ""
     return served.console_link(origin, home)
 
 
-async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str:
+async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str | None:
     """bus_line for the home as this server knows it now: the kept ask mode
     and the mandate, from what askroute and mandate read anyway (RT-6.25 step
     8, RT-6.26 step 1); an expired mandate is none. Over the bridge (piece 9) the
-    custom mark and no link: the bridge sets both from its own settings."""
+    custom mark and no link: the bridge sets both from its own settings. None while
+    the keys are pinned and this server has no signed ask mode to go by (#728): its
+    own default would overwrite the home's mode in the header."""
     from . import askroute, mandate  # both import this module
     found, _ = await askroute.mode(client, uid)
+    if not askroute.known(uid, await client.work_channel_id()):
+        return None
     m, _ = await mandate.current(client, now)
     facts = (found == askroute.COORDINATOR, (m.home, m.until_ms) if m else None)
     if _over_bridge(client):
@@ -2879,6 +2918,8 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
     global _header_logged
     try:
         line = line if line is not None else await _bus_line(client, uid, now)
+        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
+            return
         if _over_bridge(client):
             # Plan B piece 9: the bridge writes the line with this agent's bridge bot, only
             # while the claims say it holds the crown, and keeps the rest of the header; no
@@ -2926,6 +2967,8 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     try:
         cid = await client.work_channel_id()
         line = await _bus_line(client, uid, now)
+        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
+            return None
         at = time.time() if now is None else now
         resend = cid in _bridge_took and at - _bridge_took[cid] >= BRIDGE_RESEND_SEC
         if _header_line.get(cid) != line or resend:

@@ -6,8 +6,11 @@
 #   ./seed.sh                 # secrets + configs only
 #   ./seed.sh --up            # then docker compose up -d --build, and the
 #                             # second phase: Mattermost's accounts and tokens
+#   ./seed.sh --quickstart    # as --up, with the quick start profile laid over
+#                             # (compose.quickstart.yml, #634): the console's
+#                             # settings, Keycloak and Mattermost over TLS
 #   ./seed.sh --stack         # the second phase alone, on a running stack
-#   ./seed.sh --down          # the stack thrown away: containers, volumes,
+#   ./seed.sh --down         # the stack thrown away: containers, volumes,
 #                             # secrets/ and nats/nats.conf (.env stays: its
 #                             # passwords are read at an empty volume's start)
 #
@@ -19,8 +22,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
 
-# The home, and every channel the bridge serves (compose.yml's CB_BRIDGE_HOMES):
-# people's posts reach the agents in each, the guest channel and the lobby too.
+# The home and the channels people post in. The bridge carries every channel the
+# directory binds to mattermost (#318), the stats channel too; the list only fills
+# the <HOME> of the example configuration's comments.
 HOME_CHANNEL=web-app
 # ops-private is the one private channel: the directory lists alice alone as its member, so
 # row 10 can show a member reading its goals and an operator who is no member not.
@@ -30,9 +34,83 @@ SECRETS=secrets
 CONF=nats/nats.conf
 # The version services/auth/go.mod pins, so a run builds the same tool.
 NK_VERSION=v0.4.17
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-choirbus-dev}
-
 say() { printf '%s\n' "$*" >&2; }
+
+# --- the stack's name and ports -----------------------------------------------
+# Several stacks run side by side on one machine, one per checkout: DEV_STACK names the stack
+# (Compose project choirbus-dev-<name>; none: choirbus-dev, as before), DEV_PORT_OFFSET moves
+# every port it publishes (0: the ports below). Given once in the environment
+# (`DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up`), both are kept in .env with each port,
+# where docker compose, dir.sh and smoke.py read them. The port lines are written when the
+# offset is first set or changes; a line edited by hand stays until then.
+PORTS=(DEV_PORT_MM=8065 DEV_PORT_KC=8081 DEV_PORT_NATS=4222 DEV_PORT_NATS_MON=8222
+       DEV_PORT_GATEWAY=9443 DEV_AUTHD_PORT=8090 DEV_PORT_ADMIN=8443 DEV_PORT_CONSOLE=8747
+       DEV_PORT_BRIDGE=8095 DEV_PORT_COMMANDS=8096
+       DEV_PORT_QS_CONSOLE=9747 DEV_PORT_QS_KC=9081 DEV_PORT_QS_MM=9065)
+env_get() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
+env_set() {
+    grep -v "^$1=" .env > .env.new 2>/dev/null || true
+    printf '%s=%s\n' "$1" "$2" >> .env.new
+    mv .env.new .env
+}
+env_drop() {
+    grep -v "^$1=" .env > .env.new 2>/dev/null || true
+    mv .env.new .env
+}
+stack_settings() {
+    touch .env
+    local saved_stack saved_off stack off p
+    saved_stack=$(env_get DEV_STACK)
+    saved_off=$(env_get DEV_PORT_OFFSET)
+    stack=${DEV_STACK-$saved_stack}
+    off=${DEV_PORT_OFFSET-${saved_off:-0}}
+    if ! [[ $stack =~ ^([a-z0-9][a-z0-9-]{0,29})?$ ]]; then
+        say "DEV_STACK: lower-case letters, digits and hyphens, at most 30"; return 1
+    fi
+    if ! [[ $off =~ ^[0-9]{1,5}$ ]] || ((off > 50000)); then
+        say "DEV_PORT_OFFSET: a whole number from 0 to 50000"; return 1
+    fi
+    # A seeded stack keeps its name and ports: its volumes, its Keycloak issuer (the anchors
+    # follow it) and its client's addresses are made for them.
+    if [ -d "$SECRETS" ] && { [ "$stack" != "$saved_stack" ] || [ "$off" != "${saved_off:-0}" ]; }; then
+        say "this stack was seeded as '${saved_stack:-(none)}' with port offset ${saved_off:-0}; ./seed.sh --down first"
+        return 1
+    fi
+    if [ "$off" != "$saved_off" ]; then
+        for p in "${PORTS[@]}"; do env_set "${p%%=*}" $(( ${p#*=} + off )); done
+        env_set DEV_PORT_OFFSET "$off"
+    fi
+    # an empty name given (DEV_STACK=) is the default stack again: its line goes
+    if [ -n "$stack" ]; then env_set DEV_STACK "$stack"; else env_drop DEV_STACK; fi
+    env_set COMPOSE_PROJECT_NAME "choirbus-dev${stack:+-$stack}"
+}
+stack_settings
+# A name the caller sets wins, as it does for docker compose (an old stack's, README).
+COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-$(env_get COMPOSE_PROJECT_NAME)}
+export COMPOSE_PROJECT_NAME
+
+# The quick start profile is one line in .env, which docker compose reads wherever it runs
+# here (smoke.py, dir.sh): COMPOSE_FILE with compose.quickstart.yml laid over compose.yml.
+QUICKSTART_LINE="COMPOSE_FILE=compose.yml:compose.quickstart.yml"
+quickstart() { grep -qx "$QUICKSTART_LINE" .env 2>/dev/null; }
+# profile <on|off>: the line written or dropped; the rest of .env is kept as it is. A stack is
+# seeded under one profile for good: a person's anchor in the directory and the account records
+# follows the issuer, which the profile changes (http or https), so on the other profile alice is
+# no member of anything and her sessions get no plan B records. secrets/profile says which.
+profile() {
+    local want=plain
+    if [ "$1" = on ]; then want=quickstart; fi
+    if [ -s "$SECRETS/profile" ] && [ "$(cat "$SECRETS/profile")" != "$want" ]; then
+        say "this stack was seeded with the $(cat "$SECRETS/profile") profile; the anchors follow the issuer,"
+        say "so the $want profile needs a fresh stack: ./seed.sh --down first"
+        return 1
+    fi
+    printf '%s\n' "$want" > "$SECRETS/profile"
+    touch .env
+    grep -v '^COMPOSE_FILE=' .env > .env.new || true
+    if [ "$1" = on ]; then printf '%s\n' "$QUICKSTART_LINE" >> .env.new; fi
+    mv .env.new .env
+}
 
 if [ "${1:-}" = --down ]; then
     docker compose down -v --remove-orphans || say "docker compose down failed; removing the files anyway"
@@ -48,7 +126,8 @@ mkdir -p "$SECRETS" "$(dirname "$CONF")"
 # volume: after a rename, `docker compose down -v` first).
 touch .env
 for v in DEV_MM_DB_PASSWORD KC_ADMIN_PASSWORD DEV_MM_ADMIN_PASSWORD DEV_MM_ALICE_PASSWORD \
-         DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD DEV_MM_BOB_PASSWORD DEV_KC_BOB_PASSWORD; do
+         DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD DEV_MM_BOB_PASSWORD DEV_KC_BOB_PASSWORD \
+         DEV_MM_CAROL_PASSWORD DEV_KC_CAROL_PASSWORD; do
     if ! grep -q "^$v=" .env; then
         # Mattermost's password rules want a capital, a digit and a symbol.
         printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 16)" >> .env
@@ -98,6 +177,10 @@ ISSUER=$(key account "$SECRETS/issuer.seed")
 XKEY=$(key curve "$SECRETS/xkey.seed")
 JS_USER=$(key user "$SECRETS/js-user.seed")
 bridge_user_key=$(key user "$SECRETS/bridge-user.seed")
+# The bridge logs in through the login service's callout with this key (no static
+# user in nats.conf): the public key goes into .env, which compose gives the login
+# service as CB_AUTH_BRIDGE_NKEY. Rewritten at every run, since the seed may be new.
+env_set CB_AUTH_BRIDGE_NKEY "$bridge_user_key"
 console_metrics_key=$(key user "$SECRETS/console-metrics.seed")
 # The local stack's operator: a user of the tenant account without limits, for
 # the nats CLI's buckets and consumers below. A deployment has its own; the
@@ -224,7 +307,7 @@ TEAM=agents
 CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)  # the public ones; $PRIVATE_CHANNEL is made apart
 bridge_bot=choirbus-bridge
 
-mm_url=http://localhost:8065
+mm_url=http://localhost:${DEV_PORT_MM}
 
 mm() { docker compose exec -T mattermost mmctl --local "$@"; }
 quiet() { "$@" >/dev/null 2>&1 || true; }
@@ -289,10 +372,10 @@ seed_keycloak() {
   "directAccessGrantsEnabled": false,
   "implicitFlowEnabled": false,
   "serviceAccountsEnabled": false,
-  "redirectUris": ["http://localhost:8747/callback"],
+  "redirectUris": [],
   "attributes": {
     "pkce.code.challenge.method": "S256",
-    "post.logout.redirect.uris": "http://localhost:8747/",
+    "post.logout.redirect.uris": "",
     "oauth2.device.authorization.grant.enabled": "false"
   },
   "defaultClientScopes": ["basic", "roles"],
@@ -308,6 +391,17 @@ seed_keycloak() {
 }
 JSON
     fi
+    # The console's addresses on this stack's ports, plain and in the quick start profile
+    # (#634), set on every run, so a client made before either knows them.
+    local cid life=30 plain="http://localhost:$DEV_PORT_CONSOLE" tls="https://localhost:$DEV_PORT_QS_CONSOLE"
+    cid=$(kc get clients -r bus -q clientId=choirbus-console --fields id | jq -r '.[0].id')
+    kc update "clients/$cid" -r bus \
+        -s "redirectUris=[\"$plain/callback\",\"$tls/callback\"]" \
+        -s "attributes.\"post.logout.redirect.uris\"=$plain/##$tls/"
+    # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
+    # where a person approves from a chat message (#634).
+    if quickstart; then life=600; fi
+    kc update realms/bus -s "attributes.oauth2DeviceCodeLifespan=$life"
     local uid gid
     uid=$(kc get users -r bus -q username=alice --fields id | jq -r '.[0].id')
     gid=$(kc get groups -r bus -q search=ops --fields id,name | jq -r '.[] | select(.name == "ops") | .id')
@@ -320,7 +414,13 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$gid" -r bus -n
-    say "Keycloak: client choirbus-console, group ops with alice and bob"
+    # carol: no operator, member of nothing; she makes her own home on the Homes page (row 14)
+    if [ -z "$(kc get users -r bus -q username=carol --fields id | jq -r '.[0].id // empty')" ]; then
+        kc create users -r bus -s username=carol -s enabled=true -s emailVerified=true \
+            -s email=carol@example.test -s firstName=Carol -s lastName=Person >/dev/null
+        kc set-password -r bus --username carol --new-password "$DEV_KC_CAROL_PASSWORD"
+    fi
+    say "Keycloak: client choirbus-console, group ops with alice and bob, carol in no group, device grants $life s"
 }
 
 # kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.
@@ -330,10 +430,11 @@ kc_sub() { kc get users -r bus -q "username=$1" --fields id | jq -r '.[0].id'; }
 # proven to be the token's person, an OpenID account whose auth_data is the token's `sub`. The
 # stack's accounts are password accounts, so each person's is converted here, as an operator does
 # on a real server, and an agent of alice's then reads as a peer of her other agents. A second
-# operator, bob, has one too and is a member of nothing private.
+# operator, bob, has one too and is a member of nothing private; carol, no operator, too, so the
+# bridge adds her to the channel of the home she makes (row 14).
 seed_accounts() {
     local u sub id
-    for u in alice bob; do
+    for u in alice bob carol; do
         sub=$(kc_sub "$u")
         [ -n "$sub" ] && [ "$sub" != null ] || { say "no Keycloak user $u"; return 1; }
         id=$(api GET "/users/username/$u" | jq -r .id)
@@ -341,7 +442,7 @@ seed_accounts() {
             api PUT "/users/$id/auth" "{\"auth_data\":\"$sub\",\"auth_service\":\"openid\",\"password\":\"\"}" >/dev/null
         fi
     done
-    say "Mattermost: the accounts of alice and bob are OpenID accounts bound to their Keycloak ids"
+    say "Mattermost: the accounts of alice, bob and carol are OpenID accounts bound to their Keycloak ids"
 }
 
 # The bridge's buckets and push consumers (README): the commands of
@@ -355,17 +456,11 @@ seed_nats() {
     for b in bucket seen_bucket records_bucket; do
         quiet natsops stream add --config "/store/$b.json"
     done
-    local h
-    for h in "${BRIDGE_HOMES[@]}"; do
-        quiet natsops consumer add BUS "bridge_$h" \
-            --filter "bus.ch.$h.*" --filter "bus.hu.$h.*" \
-            --target "deliver.bridge.$h" --deliver new --ack explicit --wait 5m \
-            --heartbeat=-1 --defaults
-    done
+    # each home's bridge_<home> is the login service's to make (#318)
     quiet natsops consumer add PRESENCE bridge_presence --filter 'presence.*.*' \
         --target deliver.bridge.presence --deliver last_per_subject --ack none --defaults
     natsops stream ls -n | grep -q KV_BUS_BRIDGE_SEEN || { say "the bridge's buckets are missing"; return 1; }
-    say "NATS: the bridge's buckets and consumers for ${BRIDGE_HOMES[*]}"
+    say "NATS: the bridge's buckets and its presence consumer"
 }
 
 # The channel directory (README): the one import from Mattermost,
@@ -375,7 +470,7 @@ seed_nats() {
 # has had it.
 seed_directory() {
     for _ in $(seq 60); do
-        curl -sk -o /dev/null "https://localhost:8443/" && break
+        curl -sk -o /dev/null "https://localhost:${DEV_PORT_ADMIN}/" && break
         sleep 2
     done
     if [ "$(./dir.sh ls --json 2>/dev/null | jq 'length')" = 0 ]; then
@@ -408,13 +503,15 @@ seed_stack() {
         --password "$DEV_MM_ALICE_PASSWORD"
     quiet mm user create --email bob@example.test --username bob \
         --password "$DEV_MM_BOB_PASSWORD"
+    quiet mm user create --email carol@example.test --username carol \
+        --password "$DEV_MM_CAROL_PASSWORD"
     quiet mm team create --name "$TEAM" --display-name Agents
     stale "$SECRETS/mm-admin.token"
     keep "$SECRETS/mm-admin.token" mm token generate admin "local stack" --json
     quiet api POST /bots "{\"username\":\"$bridge_bot\",\"display_name\":\"agent bus bridge\"}"
     local bot_id
     bot_id=$(api GET "/users/username/$bridge_bot" | jq -r .id)
-    quiet mm team users add "$TEAM" admin alice bob "$bridge_bot"
+    quiet mm team users add "$TEAM" admin alice bob carol "$bridge_bot"
     for c in "${CHANNELS[@]}"; do
         quiet mm channel create --team "$TEAM" --name "$c" --display-name "$c"
         quiet mm channel users add "$TEAM:$c" admin alice "$bridge_bot"
@@ -437,7 +534,9 @@ seed_stack() {
 }
 
 case "${1:-}" in
-    --up) docker compose up -d --build && seed_stack ;;
+    --up) profile off && docker compose up -d --build && seed_stack ;;
+    --quickstart) profile on && docker compose up -d --build && docker compose build walker && seed_stack &&
+        say "quick start profile: the console's settings at https://localhost:${DEV_PORT_QS_CONSOLE}/settings/v1 (CA: $SECRETS/ca.pem)" ;;
     --stack) seed_stack ;;
     "") say "next: docker compose up -d --build && ./seed.sh --stack (or ./seed.sh --up)" ;;
 esac

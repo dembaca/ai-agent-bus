@@ -16,6 +16,7 @@ import { Glance } from "./ui/Glance"
 import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { Progress } from "./ui/Progress"
+import { Homes } from "./ui/Homes"
 import { isOpen, statsByAgent } from "./ui/agents"
 import { agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace,
   type Place } from "./nav"
@@ -64,18 +65,50 @@ function SignedOutNotice() {
 const SYNC_RETRY_MS = 3_000
 const SYNC_GIVE_UP_MS = 120_000
 
-export function App({ api }: { api: ConsoleApi }) {
+/** Only the operators group may use today's four views and their reads; a `/v1/me`
+ * without `operator` (an older server) is an operator. */
+export function isOperator(me: Operator): boolean { return me.operator !== false }
+
+/** Who the console is for once `/v1/me` answered (RT-6.43 step 1): an operator reads the
+ * bus (`readsOn`); a person outside the group gets the Homes page alone (`homesOnly`). The
+ * view shown: Homes for such a person whatever the address says, the Agents page until
+ * `/v1/me` answered. */
+export function roleOf(me: Operator | null, asked: View): { readsOn: boolean; homesOnly: boolean; view: View } {
+  if (me === null) return { readsOn: false, homesOnly: false, view: "agents" }
+  const readsOn = isOperator(me)
+  return { readsOn, homesOnly: !readsOn, view: readsOn ? asked : "homes" }
+}
+
+/** `effect` only while `on`: the operators' reads start once `/v1/me` says so. */
+function useWhile(on: boolean, effect: () => void | (() => void), deps: readonly unknown[]): void {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => (on ? effect() : undefined), [on, ...deps])
+}
+
+/** `load` now and every `ms` while `on`. */
+function usePolled(on: boolean, load: () => unknown, ms: number): void {
+  useWhile(on, () => {
+    void load()
+    const timer = setInterval(load, ms)
+    return () => { clearInterval(timer) }
+  }, [load, ms])
+}
+
+/** `initialMe`: null in the app; for tests, the person as if `/v1/me` had answered. */
+export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator | null }) {
   const [cards, setCards] = useState<AgentCard[]>([])
   const [asks, setAsks] = useState<Ask[]>([])
   // The theft notices about the operator's own login key (RT-6.34), read with the asks.
   const [notices, setNotices] = useState<TheftNotice[]>([])
   /** The fleet stream's first snapshot came: the cards are the whole fleet. */
   const [fleetSeen, setFleetSeen] = useState(false)
-  const [me, setMe] = useState<Operator | null>(null)
+  const [me, setMe] = useState<Operator | null>(initialMe)
   // where the console stands: the view and the open drawer's agent or ask,
   // also the address (nav.ts); the cards and asks are looked up live
   const [place, setPlace] = useState<Place>(loadedPlace)
-  const view: View = place.view
+  // The operator reads (fleet, asks, notices, stats, groups) start only once `me` says so;
+  // a person outside the operators group is on Homes whatever the address says.
+  const { readsOn, homesOnly, view } = roleOf(me, place.view)
   const [conn, setConn] = useState<ConnState>("connecting")
   const [notice, setNotice] = useState<string | null>(null)
   // bumped to reopen the stream and ask for the operator again after a 503
@@ -124,7 +157,7 @@ export function App({ api }: { api: ConsoleApi }) {
       if (!syncing(error)) setConn("error")
     })
   }, [api, syncing])
-  useEffect(() => api.watchFleet(onEvent, onState), [api, onEvent, onState, attempt])
+  useWhile(readsOn, () => api.watchFleet(onEvent, onState), [api, onEvent, onState, attempt])
 
   // The operator (GET /v1/me); the login itself is the server's — a failed
   // identity call is the one error a read-only console cannot wave away.
@@ -166,21 +199,13 @@ export function App({ api }: { api: ConsoleApi }) {
       if (mine === asksRead.current) fail("asks", error)
     }
   }, [api, fail])
-  useEffect(() => {
-    void loadAsks()
-    const timer = setInterval(loadAsks, 30_000)
-    return () => { clearInterval(timer) }
-  }, [loadAsks])
+  usePolled(readsOn, loadAsks, 30_000)
   const loadNotices = useCallback(async () => {
     try {
       setNotices(await api.notices())
     } catch { /* none shown until the next read; an older server has no /v1/notices */ }
   }, [api])
-  useEffect(() => {
-    void loadNotices()
-    const timer = setInterval(loadNotices, 30_000)
-    return () => { clearInterval(timer) }
-  }, [loadNotices])
+  usePolled(readsOn, loadNotices, 30_000)
   // The owner's "Seen" (RT-6.34): taken off the list at once, then read again; a refusal is
   // said and the next read shows the notice again.
   const seeNotice = useCallback(async (id: string) => {
@@ -209,11 +234,7 @@ export function App({ api }: { api: ConsoleApi }) {
       if (mine === statsRead.current) fail("agent stats", error)
     }
   }, [api, fail])
-  useEffect(() => {
-    void loadAgentStats()
-    const timer = setInterval(loadAgentStats, 30_000)
-    return () => { clearInterval(timer) }
-  }, [loadAgentStats])
+  usePolled(readsOn, loadAgentStats, 30_000)
   // An ask opens or closes between those reads: when an agent comes, goes or
   // states a different number of open asks, the asks are read again, 250 ms
   // later, so a burst of card changes costs one read.
@@ -339,12 +360,12 @@ export function App({ api }: { api: ConsoleApi }) {
       if (mine === groupsRead.current) fail("groups", error)
     }
   }, [api, fail, prefs.by, prefs.scope])
-  useEffect(() => {
+  useWhile(readsOn, () => {
     const timer = setInterval(loadGroups, 30_000)
     return () => { clearInterval(timer) }
   }, [loadGroups])
   const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
-  useEffect(() => {
+  useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)
     return () => { clearTimeout(timer) }
   }, [loadGroups, cardsMark, asks, me])
@@ -385,7 +406,7 @@ export function App({ api }: { api: ConsoleApi }) {
       <TopBar
         view={view} setView={setView}
         openAsks={open} forMe={forMe} warnings={warnings}
-        conn={conn} operator={me?.username ?? "…"}
+        conn={conn} operator={me?.username ?? "…"} homesOnly={homesOnly}
         theme={theme} onToggleTheme={toggle}
       />
       <main className="stage">
@@ -424,7 +445,7 @@ export function App({ api }: { api: ConsoleApi }) {
               notices={<Notices notices={notices} onSeen={seeNotice} />}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }} />}
-            <ProgressOrStats view={view} api={api} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
+            <ProgressOrStats view={view} api={api} me={me} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
           </div>
         </div>
       </main>
@@ -462,14 +483,16 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 }
 
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
-function ProgressOrStats({ view, api, prefs, onPrefs, onFail }: {
+function ProgressOrStats({ view, api, me, prefs, onPrefs, onFail }: {
   view: View
   api: ConsoleApi
+  me: Operator | null
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   onFail: (what: string, error: unknown) => void
 }) {
   if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
   if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
+  if (view === "homes") return <Homes api={api} me={me} />
   return null
 }

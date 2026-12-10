@@ -123,6 +123,21 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The served settings of this start (RT-6.48): none, the gate open, in every test.
     from choirbus import hostsettings as _hostsettings
 
+    # The fingerprint's TXT lookup and the host's join directory (ADR-028): no test reaches
+    # the real DNS or the real ~/.config/choirbus; a test that needs them hands in its own.
+    from choirbus import dnsfp as _dnsfp
+    from choirbus import joinfile as _joinfile
+
+    def _no_dns(name: str, timeout: float) -> list[bytes]:
+        raise _dnsfp.LookupFailed("no DNS in tests")
+
+    monkeypatch.setattr(_dnsfp, "_resolve", _no_dns)
+    monkeypatch.setattr(_joinfile, "_home", lambda: str(home))
+    # This start's join (RT-6.51): none, in every test.
+    from choirbus import hostjoin as _hostjoin
+
+    monkeypatch.setattr(_hostjoin, "_state", _hostjoin.State())
+
     monkeypatch.setattr(_hostsettings, "_state", _hostsettings.State())
     # The NATS link tag a started port registers for the status (RT-6.37).
     from choirbus import lease as _lease

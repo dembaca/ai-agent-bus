@@ -35,10 +35,11 @@ RENAMED: dict[str, str] = {old: "CB_" + old for old in (
 )}
 
 
-# Names renamed after the removal release, the old one still read until GRACE_UNTIL with a
-# notice (docs/env-names.md, "Renamed with a grace release"; #671): new -> old.
-GRACE: dict[str, str] = {"CB_CONSOLE_SERVE_RECORD_SIGNERS": "CB_CONSOLE_SERVE_REGISTRAR_KEYS"}
-GRACE_UNTIL = "0.114.0"
+# Names renamed after the removal release (#671): old -> (new, the release that stopped reading
+# the old one; it had one grace release, 0.113.0). Refused like those above.
+RENAMED_LATER: dict[str, tuple[str, str]] = {
+    "CB_CONSOLE_SERVE_REGISTRAR_KEYS": ("CB_CONSOLE_SERVE_RECORD_SIGNERS", "0.114.0"),
+}
 
 
 class ConfigError(Exception):
@@ -51,11 +52,12 @@ def _old_names() -> None:
     and names both; both set with different values refuse as before (compared
     as given, unstripped; empty counts as set); equal values pass with one
     warning per process that the old name can go. Names only, never a value."""
-    for old, new in RENAMED.items():
+    olds = {**{old: (new, REMOVAL) for old, new in RENAMED.items()}, **RENAMED_LATER}
+    for old, (new, since) in olds.items():
         if old not in os.environ:
             continue
         if new not in os.environ:
-            raise ConfigError(f"{old} is no longer read since {REMOVAL};"
+            raise ConfigError(f"{old} is no longer read since {since};"
                               f" set {new} instead")
         if os.environ[new] != os.environ[old]:
             raise ConfigError(f"{new} and {old} are both set and"
@@ -63,28 +65,7 @@ def _old_names() -> None:
         if old not in _WARNED:
             _WARNED.add(old)                  # once per process
             log.warning("console: %s is no longer read since %s and can go:"
-                        " %s holds the same value", old, REMOVAL, new)
-    _grace_names()
-
-
-def _with_grace(given: Callable[[str], str]) -> Callable[[str], str]:
-    """`given`, a GRACE name falling back to its old one (#671; _grace_names checked both)."""
-    return lambda name: given(name) or (given(GRACE[name]) if name in GRACE else "")
-
-
-def _grace_names() -> None:
-    """GRACE (#671): the old name is still read until GRACE_UNTIL, with one warning per
-    process; both set with different values refuse the start, as above. Names only."""
-    for new, old in GRACE.items():
-        if old not in os.environ:
-            continue
-        if new in os.environ and os.environ[new] != os.environ[old]:
-            raise ConfigError(f"{new} and {old} are both set and"
-                              " differ (values are never shown)")
-        if old not in _WARNED:
-            _WARNED.add(old)
-            log.warning("console: %s is read only until %s, which refuses it: %s", old, GRACE_UNTIL,
-                        f"remove it, {new} holds the same value" if new in os.environ else f"set {new} instead")
+                        " %s holds the same value", old, since, new)
 
 
 def _url(value: str, name: str) -> str:
@@ -163,6 +144,12 @@ class Settings:
     # repository its entry names, "" for none, and the marketplace's name
     marketplace_repo: str = ""
     marketplace_name: str = "choirbus"
+    # the login service's admin API (its CB_AUTH_ADMIN_LISTEN_ADDR, as `authd dir`'s
+    # CB_AUTHD_DIR_API): the Homes page's calls go there as the person (RT-6.50);
+    # "" turns the page off. Its CA when the listener's certificate is not one the
+    # system trusts
+    directory_api: str = ""
+    directory_ca_file: str = ""
 
 
 def find() -> Settings:
@@ -235,7 +222,7 @@ def find() -> Settings:
         metrics_token_file=given("CB_CONSOLE_METRICS_TOKEN_FILE"),
         metrics_listen_host=mhost,
         metrics_listen_port=mport,
-        served=served_settings(_with_grace(given)),
+        served=served_settings(given),
         trusted_proxies=proxies(given("CB_CONSOLE_TRUSTED_PROXIES")),
         pin_tag=given("CB_CONSOLE_PIN_TAG"),
         pin_commit=given("CB_CONSOLE_PIN_COMMIT").lower(),
@@ -243,6 +230,8 @@ def find() -> Settings:
         release_signers_file=given("CB_CONSOLE_RELEASE_SIGNERS_FILE"),
         marketplace_repo=market_repo,
         marketplace_name=market_name,
+        directory_api=given("CB_CONSOLE_DIRECTORY_API").rstrip("/"),
+        directory_ca_file=given("CB_CONSOLE_DIRECTORY_CA_FILE"),
     )
     check_pin(settings)
     if bool(settings.metrics_nkey_file) != bool(settings.metrics_token_file):
@@ -432,10 +421,11 @@ def _check(s: Settings) -> None:
         raise ConfigError("CB_CONSOLE_ISSUER and CB_CONSOLE_CLIENT_ID are required"
                           " (or CB_CONSOLE_LOGIN_OFF=1 for tests)")
     if not s.login_off and not s.operator_group:
-        # fail closed (the reviews' blocker): an unset group would admit
-        # every user of the realm
+        # fail closed (the reviews' blocker): every person may log in for their
+        # own homes, and today's views would otherwise have no group to stay with
         raise ConfigError("CB_CONSOLE_OPERATOR_GROUP is required: only its"
-                          " members may log in")
+                          " members see the bus's views")
+    _check_directory(s)
     if s.login_off and s.listen_host not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_LOGIN_OFF=1 refuses a non-loopback"
                           " CB_CONSOLE_ADDR: it would serve without a login")
@@ -451,6 +441,25 @@ def _check(s: Settings) -> None:
         raise ConfigError("CB_CONSOLE_NATS_URL: nats:// only to a loopback host"
                           " (a token to anywhere else would go in the clear); use tls://")
     _check_subjects(s)
+
+
+def _check_directory(s: Settings) -> None:
+    """CB_CONSOLE_DIRECTORY_API: https://, or http:// to a loopback host only (a person's
+    token goes there with every call, RT-6.50), with no user, query or fragment; its CA
+    file only beside it."""
+    if s.directory_ca_file and not s.directory_api:
+        raise ConfigError("CB_CONSOLE_DIRECTORY_CA_FILE without CB_CONSOLE_DIRECTORY_API")
+    if not s.directory_api:
+        return
+    _plain_url(s.directory_api, "CB_CONSOLE_DIRECTORY_API", ("https", "http"))
+    parts = urlsplit(s.directory_api)
+    if parts.scheme == "http" and parts.hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise ConfigError("CB_CONSOLE_DIRECTORY_API: http:// only to a loopback host"
+                          " (a person's token to anywhere else would go in the clear);"
+                          " use https://")
+    if parts.path not in ("", "/"):
+        raise ConfigError("CB_CONSOLE_DIRECTORY_API: the login service's address alone,"
+                          " without a path")
 
 
 def _check_subjects(s: Settings) -> None:

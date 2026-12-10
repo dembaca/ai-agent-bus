@@ -1,0 +1,228 @@
+"""Joining with one URL, on the host's side at the MCP server's start (ADR-028 points 1, 3
+and 4; RT-6.51).
+
+Once per start, in ``entry.main`` before the console's settings (``hostsettings``): the join
+URL from the join file (``joinfile``, the person's command at the host's terminal), else from
+``CB_JOIN_URL`` in the environment the server was started with; no tool, hook route or post
+sets it. From it:
+
+- the console's address, everything before ``/join``: ``hostsettings`` fetches its settings
+  and compares the fingerprint (set by hand, the file's, or the TXT record);
+- the home, where none is set by hand: ``CB_MM_PROJECT_CHANNEL``, ahead of the default
+  home the console serves; once the console's settings are applied, that home also runs over
+  NATS (``nats_home``): it joins ``CB_NATS_HOMES``, which the console serves as a fixed list
+  that a home made on the Homes page is not in (#318's walk). Only a home this join set: a
+  hand-set or project home never does, and the login service still grants it only to the
+  directory's members;
+- from the file, the expected owner: the responsible human (``CB_RESPONSIBLE_HUMAN``) and
+  always a trusted human (``CB_TRUSTED_HUMANS``, which a hand-set list adds to, never
+  replaces). A hand-set responsible human or owner (``CB_OWNER``) that differs keeps the
+  session off the bus. The login's check against the responsible human (RT-6.34 step 5)
+  stays as it is, so a login approved by anyone else is refused and revoked.
+
+On the environment path there is no recorded owner: ``CB_JOIN_URL`` needs the responsible
+human set by hand beside it (``CB_RESPONSIBLE_HUMAN``, or today's fallback through the trusted
+humans and ``CB_OWNER``, RT-6.8 step 1), and its ``?owner=`` decides nothing.
+"""
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Mapping, MutableMapping
+from dataclasses import dataclass
+from typing import Any
+
+from . import config, joinfile, served
+
+RESPONSIBLE = "CB_RESPONSIBLE_HUMAN"
+TRUSTED = "CB_TRUSTED_HUMANS"
+OWNER = "CB_OWNER"
+HOME = "CB_MM_PROJECT_CHANNEL"
+NATS_HOMES = "CB_NATS_HOMES"
+NATS_URL = "CB_NATS_URL"
+# where the person gets a join URL, in every line that says none is set
+WHERE = ("your human gets a join URL from the console's manage page (\"Add agents\") and runs "
+         "`choirbus join <url>` in their own shell on this host; an agent never sets it (ADR-028)")
+
+
+@dataclass
+class State:
+    """This start's join: where the URL came from and why the gate is closed."""
+
+    source: str = "none"                   # file, env, none
+    url: joinfile.JoinURL | None = None
+    owner: str = ""                        # the recorded expected owner (the file only)
+    fingerprint: str = ""                  # a fingerprint the command recorded (the file only)
+    file: str = ""                         # the join file's path
+    unreadable: str = ""                   # why the file's place could not be looked at
+    home_applied: bool = False             # the URL's home became CB_MM_PROJECT_CHANNEL
+    nats_home: bool = False                # and nats_home added it to CB_NATS_HOMES
+    notices: tuple[str, ...] = ()
+    reason: str = ""                       # not empty: the gate is closed
+
+
+_state = State()
+
+
+def state() -> State:
+    return _state
+
+
+def _names(text: str) -> list[str]:
+    return [n.strip().lstrip("@") for n in text.split(",") if n.strip().lstrip("@")]
+
+
+def _same(a: str, b: str) -> bool:
+    """Two usernames as the login compares them: ignoring case (RT-6.34 step 5)."""
+    return a.casefold() == b.casefold()
+
+
+def _apply_owner(owner: str, env: MutableMapping[str, str]) -> None:
+    """The recorded owner as the responsible human and a trusted human; Refused when a
+    hand-set responsible human or owner differs (both names in the reason)."""
+    hand = config.env(RESPONSIBLE, environ=env).strip().lstrip("@")
+    if hand and not _same(hand, owner):
+        raise served.Refused(f"the join file's owner is {owner}, but {RESPONSIBLE} is set by hand to "
+                             f"{hand}: remove {RESPONSIBLE} or run choirbus join again with the right "
+                             "owner")
+    hand_owner = next(iter(_names(config.env(OWNER, environ=env))), "")  # its first name
+    if hand_owner and not _same(hand_owner, owner):
+        raise served.Refused(f"the join file's owner is {owner}, but {OWNER} is set by hand to "
+                             f"{hand_owner}: remove {OWNER} or run choirbus join again with the "
+                             "right owner")
+    config.put(RESPONSIBLE, owner, env)
+    # read as owners._trusted_names reads it: CB_TRUSTED_HUMANS, else CB_OWNER's list
+    trusted = _names(config.env(TRUSTED, environ=env) or config.env(OWNER, environ=env))
+    names = trusted if any(_same(n, owner) for n in trusted) else [owner, *trusted]
+    if names != _names(config.env(TRUSTED, environ=env)):
+        config.put(TRUSTED, ",".join(names), env)
+
+
+def _hand_responsible(env: Mapping[str, str]) -> str:
+    """The responsible human set by hand, as owners.responsible_human reads it."""
+    hand = config.env(RESPONSIBLE, environ=env).strip().lstrip("@")
+    trusted = _names(config.env(TRUSTED, environ=env) or config.env(OWNER, environ=env))
+    return hand or (trusted[0] if trusted else "")
+
+
+def _from_file(state: State, env: MutableMapping[str, str]) -> bool:
+    """The join file, when there is one; False without. Refused for a bad file."""
+    try:
+        state.file = str(joinfile.file_path())
+        recorded = joinfile.read()
+    except joinfile.Unreadable as exc:
+        state.unreadable = (f"the join file {state.file} cannot be read ({exc}); under corral, "
+                            "grant ~/.config/choirbus read-only (providers.paths.ro)")
+        return False
+    except OSError as exc:  # no home for this user
+        state.unreadable = f"the join file's place is not known ({exc.strerror or exc})"
+        return False
+    if recorded is None:
+        return False
+    if sandboxed(env) and (os.access(recorded.path.parent, os.W_OK) or os.access(recorded.path, os.W_OK)):
+        # corral answers access() by its grants: one that lets this sandbox write the join
+        # directory lets an agent here change the console and the owner (the cross-review of #734)
+        raise served.Refused(f"the join directory {recorded.path.parent} is writable from this sandbox, "
+                             "so an agent here could change the join: grant ~/.config/choirbus "
+                             "read-only (providers.paths.ro), never rw, and no rw grant of ~/.config "
+                             "or ~")
+    state.source, state.url = "file", recorded.url
+    state.owner, state.fingerprint = recorded.owner, recorded.fingerprint
+    raw = config.env(joinfile.ENV, environ=env).strip()
+    if raw and raw != recorded.url.url:
+        state.notices += (f"{joinfile.ENV} differs from the join file {state.file}: the file wins",)
+    _apply_owner(recorded.owner, env)
+    return True
+
+
+def _from_env(state: State, env: MutableMapping[str, str]) -> None:
+    raw = config.env(joinfile.ENV, environ=env)
+    if not raw.strip():
+        return
+    try:
+        state.url = joinfile.parse_url(raw)
+    except served.Refused as exc:
+        raise served.Refused(f"{joinfile.ENV}: {exc}") from None
+    state.source = "env"
+    if not _hand_responsible(env):
+        raise served.Refused(f"{joinfile.ENV} is set without a responsible human: set "
+                             f"{RESPONSIBLE} beside it in your own shell profile, or join with "
+                             "choirbus join <url>, which records the owner")
+
+
+def _start(env: MutableMapping[str, str]) -> State:
+    state = State()
+    try:
+        if not _from_file(state, env):
+            _from_env(state, env)
+        if state.url is not None and state.url.home and not config.env(HOME, environ=env):
+            config.put(HOME, state.url.home, env)
+            state.home_applied = True
+    except served.Refused as exc:
+        state.reason = str(exc)
+    except Exception as exc:  # noqa: BLE001 — fail closed, never a traceback at the start
+        state.reason = f"the join settings were not read ({type(exc).__name__})"
+    return state
+
+
+def start(environ: MutableMapping[str, str] | None = None) -> State:
+    """Once per process start (entry.main), before hostsettings.start; never during a
+    session. Its reason, when set, closes the gate (hostsettings.gate)."""
+    global _state
+    _state = _start(os.environ if environ is None else environ)
+    return _state
+
+
+def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
+    """After the console's settings are applied (``hostsettings.start``): the home this join
+    set runs over NATS. The console serves ``CB_NATS_HOMES`` as a fixed list, which a home made
+    on the Homes page is not in, so its session would stay on Mattermost and start no NATS
+    login (RT-6.51 step 6). Only the home that came from the join file or ``CB_JOIN_URL``
+    (``home_applied``), never a hand-set or project home, and only with a NATS address. The
+    list is a pre-filter: the login service grants the home only to the directory's members."""
+    env = os.environ if environ is None else environ
+    s = _state
+    if s.reason or not s.home_applied or s.url is None or not s.url.home:
+        return
+    if not config.env(NATS_URL, environ=env).strip():
+        return
+    listed = [n for n in re.split(r"[,\s]+", config.env(NATS_HOMES, environ=env)) if n.lstrip("~")]
+    if s.url.home in {n.lstrip("~").lower() for n in listed}:
+        return
+    config.put(NATS_HOMES, ",".join([*listed, s.url.home]), env)
+    s.nats_home = True
+
+
+def sandboxed(environ: Mapping[str, str] | None = None) -> bool:
+    return bool((os.environ if environ is None else environ).get("CORRAL_SANDBOX", "").strip())
+
+
+def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """bus_info's `settings.join` (RT-6.51): where the join URL came from, the console, the
+    home and the recorded owner; without one, where to get one; without a sandbox, that the
+    agent could run the command itself."""
+    s = _state
+    out: dict[str, Any] = {"source": s.source}
+    if s.url is not None:
+        out |= {"url": served.shown(s.url.url), "console": served.shown(s.url.console),
+                "home": s.url.home or None,
+                "home_used": s.home_applied, "home_added_to_nats": s.nats_home}
+    if s.source == "file":
+        out |= {"owner": s.owner, "file": s.file,
+                "fingerprint": "tls-only" if s.fingerprint.lower() == "tls-only"
+                else ("recorded" if s.fingerprint else None)}
+    elif s.source == "env":
+        out["owner"] = None
+    if s.unreadable:
+        out["unreadable"] = s.unreadable
+    if s.reason:
+        out["reason"] = s.reason
+    if s.notices:
+        out["notices"] = list(s.notices)
+    if s.source == "none":
+        out["note"] = f"no join URL is set: {WHERE}"
+    if not sandboxed(environ):
+        out["sandbox"] = ("none: the agent runs as the person and could run choirbus join or write "
+                          "the join file itself; only the harness's permission prompt stands in "
+                          "between (ADR-028 point 4)")
+    return out

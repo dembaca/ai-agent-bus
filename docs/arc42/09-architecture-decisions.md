@@ -33,12 +33,12 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Proposed 2026-12-08; the rule itself decided as binding by the owner on 2026-12-06; nothing built | no-remote-control |
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Proposed 2026-12-08; nothing built | no-remote-control |
-| ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Proposed 2026-12-08; nothing built | no-remote-control, #318 |
+| ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; the login service's routes for a person's own homes built for 0.114.0 (RT-6.50) | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner pins their own passkey at each host with a one-time code; the agent's owner signs an invitation, the person accepts with their own key and proves a code passed outside the bus without sending it, and the owner confirms at the host; on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
-| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; nothing built | manage-page |
+| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51), `CB_HOST` refused (RT-6.49) | manage-page |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -9725,7 +9725,25 @@ the host is Design 4b's.
 
 **Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 4a of the goal *no-remote-control*
 (ADR-020, its consequences), in the order the owner confirmed (bus ask
-n1:ai-agent-bus-dev:12105). Nothing built. It starts from ADR-020 point 4,
+n1:ai-agent-bus-dev:12105). Built for 0.114.0 so far: the login service's
+routes of points 2, 3 and 5 and `putChannel` narrowed (RT-6.50); the receiver
+accepts under their own login, in the console or with `authd dir accept`, a
+step of their own on either path; the effects
+of a halt and a retirement in the login service, no grant and the consumers
+swept (RT-6.50 step 8); the administrator's acts on the command line and the
+orphan check with its read-only Keycloak client (RT-6.50 step 7); the console's
+pages for a person's own homes (point 8, RT-6.50 steps 10 and 11), open to
+every person under the bus's own login rule, which the login service checks on
+every route that takes the console's token (RT-6.50 step 1: the agents' chat
+check, the realm role `offline_access`, the directory's binding), while the
+operators group keeps today's views (RT-6.43 step 1; the owner's decision, ask
+n1:ai-agent-bus-dev:12489); the bridge's side of point 4 and of a halt, a
+retirement and a mandate's end (point 6): its homes from the directory's
+records with no restart, a new home's private channel made with the admin token,
+its people added and its id reported to the login service, which writes
+`chat_ids` (#318, RT-6.50 step 8; its rights per home through the callout
+follow in 0.115.0, wildcards until then); the host's notice of the reason
+follows. It starts from ADR-020 point 4,
 which allows administering rooms only under two conditions, from the input
 record's section 7.4 ("Was ein Administrator danach darf", "Was für einen
 Administrator noch fehlt"), its question 4 in section 7.8 and its build task 15
@@ -9749,9 +9767,12 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
   channel; nothing halts one; a person who leaves leaves homes without an
   owner, and no one can then change their members (RT-6.40 step 5: a channel
   without an owner has no member changes).
-- **A new home needs an operator's hand three times** (issue #318): a NATS
+- **A new home needed an operator's hand three times** (issue #318): a NATS
   configuration change for the bridge's publish rights, a restart of the bridge
-  for `CB_BRIDGE_HOMES`, and the bridge's consumer made by hand. The owner's
+  for `CB_BRIDGE_HOMES`, and the bridge's consumer made by hand. Since 0.114.0
+  the bridge takes its homes from the login service's home records at runtime,
+  with wildcard rights until the callout issues them per home (0.115.0, the
+  owner's decision of 2026-12-09), and the login service makes `bridge_<home>`. The owner's
   word of 2026-11-28: adding a channel becomes a function of the console, with
   no restart; the bridge bot makes the Mattermost side; `CB_NATS_HOMES` stays
   the person's own setting at the host.
@@ -9913,6 +9934,20 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
      home has no owner and no members, and counts against no one, until that
      person accepts it in the console. Then it is theirs, with point 3's
      rights. So no one becomes a home's owner without their own step.
+   - **A home that has no owner at all** is offered the same way (added with
+     the build on 2026-12-09, from the cross-review n1:ai-agent-bus-dev:12600).
+     The import leaves such homes where a channel's creator was no longer a
+     member, and `authd dir owner`, which set one by hand, ends with this
+     design. Such a home is orphaned from the start, with no owner to ask, so
+     the Keycloak check is not needed. It keeps its members, and they are told
+     as for an orphan's new owner. The receiver gets point 3's rights over a
+     room that already has members: halting, retiring, bridges and handing
+     over. An administrator could already do all of that, so no trust is
+     widened.
+   - **The receiver of an offer reads the home's record before accepting**,
+     its members included: a deliberate exception to ADR-016 point 4, since
+     the offer comes from the owner's or an administrator's own act and the
+     receiver has to see what they take over (RT-6.50 step 4).
    - **What stays the administrator's as today:** switching `public`, binding a
      bridge to a chat channel by its id, the one-time import, and reading every
      home (RT-6.40 steps 3, 4 and 6).
@@ -11710,7 +11745,25 @@ No code is designed here; the build tasks are named.
 
 ## ADR-028: Joining with one URL: the console's address in a join URL, its settings' fingerprint in DNS
 
-**Status:** Proposed 2026-12-09; the goal *manage-page*. Nothing built. It
+**Status:** Proposed 2026-12-09; the goal *manage-page*. Built in part for
+0.114.0: the fingerprint from DNS and TLS only (point 2; RT-6.48 steps 18 and
+19), with one tightening the build's cross-review found: under corral a
+fingerprint from DNS reads no cache, since a steered agent could rewrite it in
+the sandbox's home to match a record forged on the host's resolver, which point
+9 says needs a console breach too (RT-6.48 step 12); outside corral the cache is
+still read, so there point 9's claim holds only against an attacker who cannot
+also steer the agent, which runs as the person and could set the fingerprint
+itself; and the join URL, the join file and `choirbus join` with the owner it
+records (points 1, 3 and 4; RT-6.51), with a second tightening from that build's
+cross-review: where the mark lies, a `tls-only` from the environment is refused
+too, since the environment can come from a file an agent writes; and the removals
+of point 1: `CB_HOST` refused (RT-6.49), `CB_SETTINGS_URL` read for the last time
+with a notice; and the console's part of point 6: "Add agents" on its Homes
+page with the join URL, `?owner=`, the command and the record's name, and a
+public page of its own at `/join[/<home>]`, each URL read back with the host's
+parser and never a fingerprint (RT-6.50 step 11, RT-6.51 step 11). The login's
+link and code outside the model (point 5) and `console-settings-fingerprint`'s
+part beyond the record's line are not built yet. It
 writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator
@@ -11864,7 +11917,7 @@ build tasks are named.
    - **No DNSSEC validation** is asked of a host. Where its resolver
      validates, so much the better; the decision does not rest on it.
    - **The login's issuer and client never come from DNS**, as they are never
-     derived from a name today (RT-6.49 step 5): a name would then pick the
+     derived from a name today (RT-6.49): a name would then pick the
      identity provider. DNS carries the fingerprint only; the values come from
      the console.
    - **Why not TLS alone** (the owner asked; the reasoning, recorded). TLS
@@ -12155,7 +12208,7 @@ build tasks are named.
   leaves room for it: its own tag, `v=cb2 key=…`, which a `v=cb1` reader
   skips (point 2).
 - **The login's issuer and client from DNS.** Rejected: a name would pick the
-  identity provider (RT-6.49 step 5).
+  identity provider (RT-6.49).
 - **A fingerprint in the join URL** (its fragment). Rejected: a taken-over
   console's manage page would hand out URLs with its own fingerprint (point
   2).

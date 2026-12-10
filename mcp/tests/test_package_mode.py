@@ -320,7 +320,7 @@ def test_rt_6_20_the_check_runs_before_any_third_party_import():
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]", out
     source = (SRC / "entry.py").read_text()
-    assert source.index("pins.check()") < source.index("from . import bushost, config, hostsettings, sandbox")
+    assert source.index("pins.check()") < source.index("from . import config, hostjoin, hostsettings, sandbox")
 
 
 def test_rt_6_20_the_entry_point_refuses_the_start_with_the_reason_first(monkeypatch, capsys):

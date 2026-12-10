@@ -238,18 +238,18 @@ func TestCheckReportsEveryDisagreement(t *testing.T) {
 }
 
 // The rename table is the login service's table of docs/env-names.md, row
-// for row: 52 new names, each with the one old name the doc gives it (#168
+// for row: each new name with the one old name the doc gives it (#168
 // carried CB_AUTH_CONSOLE_METRICS in), or none for a name new since the
 // rename, whose row gives it as its own old name (the LDAP id claim, #266,
-// and the callout's limit per source, #652).
+// the callout's limit per source, #652, and a person's own homes, ADR-023).
 func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	doc, err := os.ReadFile("../../../../docs/env-names.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (53)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (60)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The login service and authd (53)\"")
+		t.Fatal("docs/env-names.md has no section \"The login service and authd (60)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
@@ -261,11 +261,11 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 		}
 		want[m[2]] = []string{m[1]}
 	}
-	if len(want) != 53 {
-		t.Fatalf("the doc's login table has %d rows, want 53: %v", len(want), want)
+	if len(want) != 60 {
+		t.Fatalf("the doc's login table has %d rows, want 60 (+ CB_AUTH_BRIDGE_NKEY, #318): %v", len(want), want)
 	}
-	if n := len(Service()) + len(Authd()); n != 53 {
-		t.Fatalf("Service and Authd list %d names, want 53", n)
+	if n := len(Service()) + len(Authd()); n != 60 {
+		t.Fatalf("Service and Authd list %d names, want 60", n)
 	}
 	if !reflect.DeepEqual(renamed, want) {
 		t.Fatalf("the rename table is %v\nthe doc says %v", renamed, want)

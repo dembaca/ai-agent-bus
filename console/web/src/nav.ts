@@ -13,7 +13,7 @@ import type { View } from "./ui/TopBar"
 
 export type Place = { view: View; agent?: string; ask?: string }
 
-const VIEWS: readonly string[] = ["agents", "asks", "progress", "stats"]
+const VIEWS: readonly string[] = ["agents", "asks", "progress", "stats", "homes"]
 
 /** A place from history.state, or null for anything else (another app's
  * state, a page loaded fresh). */

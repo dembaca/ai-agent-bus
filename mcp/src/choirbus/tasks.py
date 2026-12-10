@@ -13,7 +13,7 @@ import time
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
-from . import a2a, asks, session_file
+from . import a2a, asks, ids, session_file
 from .model import Mark, Post, Reaction, RosterEntry
 
 WINDOW_DAYS = 14
@@ -218,12 +218,15 @@ def ask_answered(ask: Post, thread: Collection[Post],
 
 
 def resolved(reactions: Collection[Reaction], names: Mapping[str, str],
-             foreign: Collection[str] = ()) -> bool:
+             foreign: Collection[str] = (), asker: str = "") -> bool:
     """An agent closed the ask with resolve_ask: its ✅ (RT-6.11). Any peer bus
     agent may, also one that did not ask: a successor session closes its
     predecessor's asks. A foreign agent's ✅ (ids in `foreign`, ADR-001)
-    closes nothing. It answers nothing: no approval comes of it, and the
-    reminders (RT-6.19) stop only with the asker's own resolve_ask."""
+    closes nothing, but the asker's own ✅ always closes its ask: an agent whose
+    owner can no longer be read (it signed off, its records lapsed) counts as
+    foreign, and its own resolve_ask kept its ask open in the scan (#730). It
+    answers nothing: no approval comes of it, and the reminders (RT-6.19) stop
+    only with the asker's own resolve_ask."""
     from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
 
     prefix = session_file.agent_prefix()
@@ -232,8 +235,24 @@ def resolved(reactions: Collection[Reaction], names: Mapping[str, str],
         # A bus agent by the registrar's prefix, or by its NATS name, which has none since
         # #274 (#651, as gate.py's #599): a person's ✅ (`hu:<anchor>` over NATS) is no close.
         return names.get(uid, "").startswith(prefix) or is_nats_user(uid)
-    return any(a2a.is_done(r.emoji_name) and r.user_id not in foreign and agent(r.user_id)
-               for r in reactions)
+    return any(a2a.is_done(r.emoji_name) and (r.user_id not in foreign or (bool(asker) and r.user_id == asker))
+               and agent(r.user_id) for r in reactions)
+
+
+def mirrored(p: Post) -> bool:
+    """A Mattermost post that names the NATS post it mirrors (`<props prefix>nats_id`): the
+    bridge's copy of a NATS post (RT-6.36 step 4), never an ask of its own (#730). The NATS
+    original is the ask, judged by its own answer and close. The reads keep a copy whose
+    sender a session no longer knows after a restart (nats_port._bridge_author), so the open
+    asks drop it by the prop alone, whoever wrote it: a post that only claims to be a copy
+    hides itself from the scan and nothing else."""
+    if p.id.startswith("n1:"):
+        return False  # a NATS post is the original
+    try:
+        key = a2a.user_prefix() + ids.MIRROR_PROP
+    except ValueError:  # a bad prefix stops the server's start; nothing to read here
+        return False
+    return bool(ids.NATS_POST.fullmatch(str(p.props.get(key, ""))))
 
 
 def ask_closers(posts: Sequence[Post]) -> set[str]:
@@ -241,6 +260,18 @@ def ask_closers(posts: Sequence[Post]) -> set[str]:
     (owners.foreign) before open_asks."""
     return {r.user_id for p in posts if p.kind == a2a.ASK
             for r in p.reactions if a2a.is_done(r.emoji_name) and r.user_id}
+
+
+def _closed(p: Post, order: Sequence[Post], names: Mapping[str, str], human: str, question: bool,
+            trusted: Collection[str], foreign: Collection[str],
+            unapproved: Collection[tuple[str, ...]]) -> bool:
+    """An ask that waits no more: answered by its human or a trusted one (ask_answered),
+    closed by a peer's or its asker's ✅ (resolved), or, a question to the 👑, answered by a
+    trusted human's reply in its thread."""
+    return (ask_answered(p, order, p.reactions, names, human, trusted, unapproved)
+            or resolved(p.reactions, names, foreign, asker=p.user_id)
+            or (question and any(q.thread == p.id and q.create_at > p.create_at
+                                 and not q.delete_at and q.user_id in trusted for q in order)))
 
 
 def open_asks(posts: Sequence[Post], names: Mapping[str, str],
@@ -253,17 +284,13 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
     order = _live(posts)
     out = []
     for p in order:
-        if p.kind != a2a.ASK:
+        if p.kind != a2a.ASK or mirrored(p):
             continue
         msg = p.message
         # ❓ @<agent>: a question to the home's 👑 (RT-6.25), which answers it.
         human = a2a.ask_head(msg)
         question = human is not None and human[0] == "question"
-        if (ask_answered(p, order, p.reactions, names, human[1] if human else "", trusted, unapproved)
-                or resolved(p.reactions, names, foreign)
-                # A trusted human's reply answers a question to the 👑 as well.
-                or (question and any(q.thread == p.id and q.create_at > p.create_at
-                                     and not q.delete_at and q.user_id in trusted for q in order))):
+        if _closed(p, order, names, human[1] if human else "", question, trusted, foreign, unapproved):
             continue
         row = {"ask": p.id, "by": names.get(p.user_id, ""),
                "human": human[1] if human else None,

@@ -12,18 +12,32 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-BIN=secrets/.bin/authd
-if [ ! -x "$BIN" ] || [ "${DIR_REBUILD:-}" = 1 ]; then
-    mkdir -p secrets/.bin
-    (cd ../../services/auth && go build -o "$OLDPWD/$BIN" ./cmd/authd)
-fi
+# This stack's ports (seed.sh keeps them in .env; the defaults without them).
+port() { local v; v=$(sed -n "s/^$1=//p" .env 2>/dev/null | tail -1); printf '%s' "${v:-$2}"; }
 
 err=$(mktemp "${TMPDIR:-/tmp}/dir-err.XXXXXX")
 trap 'rm -f "$err"' EXIT
-"$BIN" dir --api "https://localhost:8443" \
-    --issuer http://127.0.0.1:8081/realms/bus --client-id agent-bus \
-    --ca-file secrets/ca.pem "$@" 2>"$err" &
-pid=$!
+if grep -qx 'COMPOSE_FILE=compose.yml:compose.quickstart.yml' .env 2>/dev/null; then
+    # The quick start profile (seed.sh --quickstart, #634): the issuer is https, and Go on
+    # macOS takes no extra CA from the environment for it. So the command runs in the login
+    # service's own container, where localhost:<9081> is Keycloak over TLS as on the machine
+    # and SSL_CERT_FILE names the stack's CA (compose.quickstart.yml).
+    docker compose exec -T authd /usr/local/bin/authd dir --api "https://localhost:8443" \
+        --issuer "https://localhost:$(port DEV_PORT_QS_KC 9081)/realms/bus" --client-id agent-bus \
+        --ca-file /run/secrets/ca.pem "$@" 2>"$err" &
+    pid=$!
+    export SSL_CERT_FILE="$PWD/secrets/ca.pem"   # approve.py's https to Keycloak
+else
+    BIN=secrets/.bin/authd
+    if [ ! -x "$BIN" ] || [ "${DIR_REBUILD:-}" = 1 ]; then
+        mkdir -p secrets/.bin
+        (cd ../../services/auth && go build -o "$OLDPWD/$BIN" ./cmd/authd)
+    fi
+    "$BIN" dir --api "https://localhost:$(port DEV_PORT_ADMIN 8443)" \
+        --issuer "http://127.0.0.1:$(port DEV_PORT_KC 8081)/realms/bus" --client-id agent-bus \
+        --ca-file secrets/ca.pem "$@" 2>"$err" &
+    pid=$!
+fi
 
 # The link comes first on stderr; answer it as alice, then wait for the command.
 link=""

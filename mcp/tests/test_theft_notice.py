@@ -317,7 +317,8 @@ async def test_notice_shown_needs_the_key_and_no_client(api: Any) -> None:
             bad = await anon.post("/v1/notice/shown", json={"keys": "nope"},
                                   headers={"Authorization": f"Bearer {a.key}"})
             assert bad.status_code == 400 and bad.json() == {"error": "key: a string, keys: a list of strings"}
-            assert (await anon.get("/v1/login", headers={"Authorization": f"Bearer {a.key}"})).json() == {}
+            got = (await anon.get("/v1/login", headers={"Authorization": f"Bearer {a.key}"})).json()
+            assert {k: v for k, v in got.items() if k != "notes"} == {}  # RT-6.51's note aside
     finally:
         await a.close()
 

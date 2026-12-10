@@ -82,7 +82,9 @@ def test_without_the_address_everything_is_as_today(store):
     state = run(env, store, never())
     assert state == hostsettings.State() and hostsettings.gate() == ""
     assert env == {"CB_SETTINGS_FINGERPRINT": FP}
-    assert hostsettings.info() == {"source": "hand"}
+    info = hostsettings.info()
+    assert info["source"] == "hand" and info["fingerprint_source"] == "none"
+    assert info["join"]["source"] == "none" and info["join"]["note"].startswith("no join URL is set")
     assert not store.directory.exists()
 
 
@@ -303,7 +305,8 @@ def test_the_reason_shows_both_and_says_where_a_fingerprint_comes_from(store):
     other = "b" * 64
     state = run(given(other), store, answering())
     assert f"computed {FP}, given {other}" in state.reason
-    assert "only from your operator, by another way than the console" in state.reason
+    assert "only from your operator: the TXT record they publish at _choirbus." in state.reason
+    assert "or by another way than the console" in state.reason
     assert "must never be copied into CB_SETTINGS_FINGERPRINT" in state.reason
     assert "RT-6.48" in state.reason
     assert "tells its human" in hostsettings.HOW and "never the computed value" in hostsettings.HOW
@@ -443,7 +446,7 @@ def test_the_instructions_name_the_rule_only_where_a_console_serves(monkeypatch)
     assert "CB_SETTINGS_FINGERPRINT" not in server._instructions()
     monkeypatch.setenv("CB_SETTINGS_URL", URL)
     text = server._instructions()
-    assert "propose no change to CB_SETTINGS_FINGERPRINT" in text and "tell your human (RT-6.48)" in text
+    assert "propose no change to CB_SETTINGS_FINGERPRINT" in text and "tell your human (RT-6.48, RT-6.51)" in text
 
 
 # --- #671: the label MM_REGISTRAR_KEYS fills the host's CB_RECORD_SIGNERS ----------------
@@ -464,10 +467,9 @@ def test_the_served_keys_fill_the_new_host_name_and_the_fingerprint_stays(tmp_pa
     assert env["CB_RECORD_SIGNERS"] == KEY and "MM_REGISTRAR_KEYS" not in env
 
 
-@pytest.mark.parametrize("by_hand", ["CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS"])
-def test_keys_set_by_hand_under_either_name_win(monkeypatch, caplog, by_hand):
-    """#671: a value the person set wins over the served one, under the new name or the old
-    one (read until 0.114.0)."""
+@pytest.mark.parametrize("by_hand", ["CB_RECORD_SIGNERS"])
+def test_keys_set_by_hand_win(monkeypatch, caplog, by_hand):
+    """#671: a value the person set wins over the served one (the old name is refused since 0.114.0)."""
     from choirbus import config
 
     monkeypatch.setattr(config, "_warned", set())

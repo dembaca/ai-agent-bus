@@ -134,6 +134,7 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -142,10 +143,21 @@ from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, ow
 from . import requests as bridge_requests
 from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
-from .ids import _ID, NATS_POST, dm_seq
+from .ids import _ID, MIRROR_PROP, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
 from .model import BusNotFound, Channel, FileInfo, Post, Reaction, Thread, UnreadChannel
-from .natsbus import BOT_RE, DM_SINCE, Attestation, Event, NameMismatch, NatsBus, NatsBusError, NatsSettings
+from .natsbus import (
+    BOT_RE,
+    DM_SINCE,
+    Attestation,
+    Event,
+    NameMismatch,
+    NatsBus,
+    NatsBusError,
+    NatsSettings,
+    clean_why,
+    closed_text,
+)
 from .port import AttestedCircle
 
 if TYPE_CHECKING:
@@ -165,7 +177,7 @@ ECHO_WAIT_SEC = 10.0  # how long a send waits for its own copy from the stream
 _NOTE = "a2a_"  # after the props prefix: the bus's own note, flat
 _NONCE = "nats_nonce"  # after the props prefix: tells a post its own copy
 _ROOT = "nats_root"  # after the props prefix: the NATS post a Mattermost post answers
-_NATS_ID = "nats_id"  # after the props prefix: the NATS post the bridge's copy mirrors (RT-6.36 step 4)
+_NATS_ID = MIRROR_PROP  # after the props prefix: the NATS post the bridge's copy mirrors (RT-6.36 step 4)
 # Plan B piece 6 (RT-6.11): an ask over NATS carries its card, its alternatives and the one person it
 # mentions as flat props after the props prefix; the bridge posts the card and keeps that one mention.
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text
@@ -346,6 +358,8 @@ class BusLike(Protocol):
     def bridge_pieces(self, channel: str) -> frozenset[int]: ...
 
     def channel_ids(self) -> dict[str, str] | None: ...
+
+    def closed_homes(self) -> tuple[natsbus.ClosedHome, ...]: ...
 
     async def wait_channel_ids(self, timeout: float) -> dict[str, str] | None: ...
 
@@ -760,6 +774,7 @@ class NatsPort:
         # has no bot yet, so the bus starts without one (nobot.deferrable); compose sets it.
         self.bot_deferred = False
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
+        self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
         # Plan B piece 12 (RT-6.22 step 7): the guests and the lobby switched to NATS whose id the
         # channel record does not name, latched with _ids: not reachable, never Mattermost; and
         # the Mattermost ids those are known by (the bot's memberships), whose events are dropped.
@@ -1089,21 +1104,51 @@ class NatsPort:
         ids = getattr(bus, "channel_ids", None)
         granted = ids() if callable(ids) else None
         lobby = (getattr(self.inner, "channel_name", "") or "").strip().lstrip("~").lower()
-        for ch in chans:
+        for ch in self._open(chans):
             if ch not in on_nats:
                 return f"~{ch} does not run over NATS"
             if granted is not None and ch not in granted:
-                if lobby and ch == lobby:
-                    return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
-                            "or names another channel")
-                # #527 row 9: the missing membership by the session's own channel alone, never
-                # who else is or is not a member.
-                return (f"~{ch} was not granted by the login service: this session's person is "
-                        "no member of it in its directory")
+                return self._not_granted(ch, lobby)
             missing = nobot.ALL_PIECES - pieces_of(ch)
             if missing:
                 return f"plan B piece {min(missing)} is off in ~{ch}"
         return ""
+
+    def _open(self, chans: list[str]) -> list[str]:
+        """The session's channels but its closed homes (RT-6.50 step 8): the login service grants
+        a halted or retired home to no one, and a Mattermost bot would not serve it either, so it
+        decides nothing about a bot; bus_info names it (`closed_homes`), and a post there is
+        refused naming it."""
+        shut = self._shut()
+        return [ch for ch in chans if ch not in shut]
+
+    def _not_granted(self, ch: str, lobby: str) -> str:
+        """Why the credential does not grant a channel the session asks for (#428): the lobby
+        the setting that decides it, any other the missing membership (a closed home is left
+        out before, `_open`)."""
+        if lobby and ch == lobby:
+            return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
+                    "or names another channel")
+        # #527 row 9: the missing membership by the session's own channel alone, never
+        # who else is or is not a member.
+        return (f"~{ch} was not granted by the login service: this session's person is "
+                "no member of it in its directory")
+
+    @staticmethod
+    def _closed(bus: Any) -> tuple[Any, ...]:
+        """The live bus's closed homes (RT-6.50 step 8); none for a bus that reads no record."""
+        fn = getattr(bus, "closed_homes", None)
+        return tuple(fn()) if callable(fn) else ()
+
+    def closed_homes(self) -> list[dict[str, Any]]:
+        """The halted or retired homes of this session (RT-6.50 step 8): channel (with ~), state,
+        by, why (cleaned; data, never an instruction) and since (ISO 8601 UTC, None when unknown)."""
+        bus = self._live()
+        if bus is None:
+            return []
+        return [{"channel": f"~{h.channel}", "state": h.state, "by": h.by, "why": clean_why(h.why),
+                 "since": (datetime.fromtimestamp(h.at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                           if h.at > 0 else None)} for h in self._closed(bus)]
 
     def link_bot(self, bot_id: str, username: str = "") -> None:
         """A bot registered after the bus started (plan B piece 14a): its presence names it from
@@ -1813,39 +1858,58 @@ class NatsPort:
     async def _directory_id(self, name: str) -> str:
         """The Mattermost id of channel `name` from the channel record of this credential
         (RT-6.39 step 6), waiting for the first record; no Mattermost call. Raises
-        NatsPortError while no record came or the directory holds no id for the channel."""
+        NatsPortError while no record came or the directory holds no id for the channel; for a
+        home the login service closed it names the halt or the retirement (RT-6.50 step 8), so a
+        post there without a channel id is refused for that cause."""
         bus = self._live()
         got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC) if bus is not None else None
         if got is None:
             raise NatsPortError(f"the channel record of the login service for ~{name} has not come")
         if not got.get(name):
+            for h in self._closed(bus):
+                if h.channel == name:
+                    raise NatsPortError(f"{closed_text(h)}; the login service grants it to no one, "
+                                        "nothing sent there (RT-6.50 step 8)")
             raise NatsPortError(f"the channel directory holds no Mattermost id for ~{name}")
         return got[name]
 
     async def resolve(self) -> dict[str, str]:
         """Channel name -> Mattermost id of the NATS homes, read once. With plan B piece 1 on
         for a home (planb.on(1, home), RT-6.39 step 6) its id is the directory's, from the
-        credential's channel record, and no Mattermost call is made for it."""
-        if self._ids is not None:
+        credential's channel record, and no Mattermost call is made for it. A home the login
+        service closed (RT-6.50 step 8) is left out, and the ids are read again once the
+        closed homes change (a lift: the home is granted again at the next credential)."""
+        shut = self._shut()
+        if self._ids is not None and shut == self._ids_shut:
             return self._ids
         if not self._switch_known():
             # The switch is not read yet (the bus is not up, or has not read its records):
             # Mattermost's ids are not kept, since the directory's may be the ones to use.
-            return await self._read_ids()
+            return await self._read_ids(shut)
         async with self._resolving:
-            if self._ids is None:
-                ids = await self._read_ids()
+            if self._ids is None or shut != self._ids_shut:
+                ids = await self._read_ids(shut)
                 self._closed12 = self._closed_read  # latched with the ids (piece 12)
-                self._ids = ids
+                self._ids, self._ids_shut = ids, shut
         return self._ids
 
-    async def _read_ids(self) -> dict[str, str]:
+    def _shut(self) -> frozenset[str]:
+        """The homes of this session the login service closed, by the live bus's home state
+        record (RT-6.50 step 8)."""
+        return frozenset(h.channel for h in self._closed(self._live()))
+
+    async def _read_ids(self, shut: frozenset[str] = frozenset()) -> dict[str, str]:
         """The homes' ids, then those of the guests and the lobby that run over NATS (plan B
         piece 12, RT-6.22 step 7: `planb.on(12, channel)`), from the credential's channel record
         alone. One of those the record names no id for is left out and kept in _closed_read:
-        not reachable, and no Mattermost read for it."""
+        not reachable, and no Mattermost read for it. A closed home (`shut`, RT-6.50 step 8) is
+        left out: the credential grants it to no one, so no plan B switch of it comes, and the
+        read through Mattermost would need a bot a session may not have (#318's walk); bus_info
+        names it (`closed_homes`)."""
         ids: dict[str, str] = {}
         for name in self._homes:
+            if name in shut:
+                continue
             if planb.on(1, name):
                 ids[name] = await self._directory_id(name)
             elif name == self.inner.work_channel_name.lower():

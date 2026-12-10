@@ -22,28 +22,30 @@ def main(argv: list[str] | None = None) -> None:
     # start (RT-6.20 and RT-6.27 step 1; a checkout's `uv run --locked` holds them already).
     if why := pins.check():
         sys.exit(fail(why))
-    from . import bushost, config, hostsettings, sandbox  # their imports bring httpx and the rest
+    from . import config, hostjoin, hostsettings, sandbox  # their imports bring httpx and the rest
 
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] == ["--host"]:
         sys.exit(fail("--host is gone with the cutover: old corral host hooks still start "
                       "this server on the host; " + sandbox.OLD_HOST_FIX))
-    try:  # two names of one setting that disagree refuse the start (docs/env-names.md)
+    try:  # two names that disagree, an old or a removed name refuse the start (docs/env-names.md)
         config.check()
     except config.EnvConflict as exc:
         sys.exit(fail(str(exc)))
     if line := sandbox.guard_old_host():
         print(f"choirbus: {line}", file=sys.stderr, flush=True)
-    try:  # CB_HOST is a bare host name or the start is refused (RT-6.49 step 1)
-        bushost.start()
-    except bushost.Refused as exc:
-        sys.exit(fail(str(exc)))
     # The console's served settings, once per start and before the server module reads any
     # setting (RT-6.48 step 8): a closed gate keeps the session off the bus, never silent.
-    if why := hostsettings.start().reason:
-        print(f"choirbus: settings: {why}", file=sys.stderr, flush=True)
-    # Then CB_HOST fills the bus's addresses still unset: hand, console, host (RT-6.49 step 2).
-    bushost.fill(console=hostsettings.console_source(), served=hostsettings.served_source())
+    # The join URL and its owner (RT-6.51): from the person's join file, else CB_JOIN_URL;
+    # before the console's settings, which follow the console it names.
+    joined = hostjoin.start()
+    for line in (*joined.notices, *([joined.unreadable] if joined.unreadable else [])):
+        print(f"choirbus: join: {line}", file=sys.stderr, flush=True)
+    settings = hostsettings.start()
+    if settings.reason:
+        print(f"choirbus: settings: {settings.reason}", file=sys.stderr, flush=True)
+    for line in settings.notices:  # tls-only, a hand-set fingerprint beside a record (ADR-028)
+        print(f"choirbus: settings: {line}", file=sys.stderr, flush=True)
     serve()
 
 

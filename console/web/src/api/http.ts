@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, HomesAnswer, JoinInfo, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent,
 } from "./types"
 import { AnswerRefused } from "./types"
@@ -78,6 +78,10 @@ export interface WireMe {
   login_fresh_sec?: number
   /** The path of a fresh login; absent from an older server. */
   fresh_login?: string
+  /** In the operators group; absent from an older server (then true). */
+  operator?: boolean
+  homes?: boolean
+  join?: JoinInfo | null
 }
 
 interface WireThread {
@@ -211,6 +215,13 @@ function askOf(row: WireAsk): Ask {
   }
 }
 
+/** The server's `{"error": "..."}` text of a refused call, else the status line. */
+async function errorText(res: Response, path: string): Promise<string> {
+  const body = await res.json().catch(() => null) as { error?: unknown } | null
+  return typeof body?.error === "string" && body.error !== ""
+    ? body.error : `${path}: ${res.status} ${res.statusText}`
+}
+
 export function httpApi(base: string): ConsoleApi {
   const strip = base.endsWith("/") ? base.slice(0, -1) : base
   return {
@@ -226,6 +237,9 @@ export function httpApi(base: string): ConsoleApi {
         // a path on this origin only: no `//host` or `/\host`, which a browser reads as another
         ...(typeof me.fresh_login === "string" && /^\/(?![/\\])/.test(me.fresh_login)
           ? { freshLogin: me.fresh_login } : {}),
+        ...(typeof me.operator === "boolean" ? { operator: me.operator } : {}),
+        ...(typeof me.homes === "boolean" ? { homes: me.homes } : {}),
+        ...(me.join === undefined ? {} : { join: me.join }),
       }
     },
     watchFleet(onEvent: (event: FleetEvent) => void,
@@ -309,6 +323,24 @@ export function httpApi(base: string): ConsoleApi {
       const query = next ? `?next=${encodeURIComponent(next)}` : ""
       const page = await json<WireThread>(strip, `/v1/threads/${encodeURIComponent(rootId)}${query}`)
       return { rootId, posts: page.posts, next: page.next ?? null }
+    },
+    async homes(): Promise<HomesAnswer> {
+      const path = "/v1/homes"
+      const res = await call(`${strip}${path}`, { credentials: "same-origin" })
+      if (res.status === 503) throw new Unavailable(path)
+      if (!res.ok) throw new Error(await errorText(res, path))
+      const body = await res.json() as Partial<HomesAnswer>
+      return { owned: body.owned ?? [], offered: body.offered ?? [], names: body.names ?? {}, join: body.join ?? {} }
+    },
+    async homesAct(body: HomeAct): Promise<void> {
+      const path = "/v1/homes/act"
+      const res = await call(`${strip}${path}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+      if (res.status === 503) throw new Unavailable(path)
+      if (!res.ok) throw new Error(await errorText(res, path))
     },
   }
 }

@@ -38,7 +38,7 @@
 .graph-strip--folded .graph-strip__toggle:focus-visible { background: var(--surface-2); color: var(--ink); opacity: 1; }
 
 /* a narrow window stacks the page: the strip goes under the list, full width */
-@media (max-width: 899px) {
+@media (width < 900px) {
   .graph-strip { width: auto; }
   .graph-strip--folded { width: auto; align-items: flex-end; }
 }

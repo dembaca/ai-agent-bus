@@ -15,6 +15,10 @@
 #
 #   ./seed.sh && docker compose up -d --build
 #
+# Several stacks run side by side, one per checkout: seed.sh's DEV_STACK names the Compose
+# project and DEV_PORT_OFFSET moves every published port (the DEV_PORT_* lines it keeps in
+# .env; without them the ports below).
+#
 # Every pulled image is pinned by tag and digest (the first run's versions);
 # the bus's own three are built from this checkout. No registrar: sessions with a
 # Mattermost bot are not part of this stack (README, row 6).
@@ -51,7 +55,7 @@ services:
       MM_SQLSETTINGS_DRIVERNAME: postgres
       MM_SQLSETTINGS_DATASOURCE: "postgres://mmuser:${DEV_MM_DB_PASSWORD}@mm-db:5432/mattermost?sslmode=disable&connect_timeout=10"
       # Fixed: never a value from the caller's shell, which may hold a real chat address.
-      MM_SERVICESETTINGS_SITEURL: "http://localhost:8065"
+      MM_SERVICESETTINGS_SITEURL: "http://localhost:${DEV_PORT_MM:-8065}"
       # mmctl inside the container, and the seeding's admin token (README).
       MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
       # The bus registers bots and posts as them: both switches are needed.
@@ -63,7 +67,7 @@ services:
       MM_TEAMSETTINGS_MAXUSERSPERTEAM: "5000"
       MM_FILESETTINGS_DIRECTORY: /mattermost/data
     ports:
-      - "127.0.0.1:8065:8065"
+      - "127.0.0.1:${DEV_PORT_MM:-8065}:8065"
     volumes:
       - mm-data:/mattermost/data
     healthcheck:
@@ -85,7 +89,7 @@ services:
       # One issuer for every caller (README): tokens always say
       # http://127.0.0.1:8081/realms/bus, the address the hosts' device login uses,
       # while services in the network fetch keys over keycloak:8080.
-      KC_HOSTNAME: "http://127.0.0.1:8081"
+      KC_HOSTNAME: "http://127.0.0.1:${DEV_PORT_KC:-8081}"
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HTTP_ENABLED: "true"
     volumes:
@@ -94,7 +98,7 @@ services:
       # own generated passwords (seed.sh renders it into secrets/).
       - ./secrets/realm.json:/opt/keycloak/data/import/realm.json:ro
     ports:
-      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:${DEV_PORT_KC:-8081}:8080"
 
   # --- NATS, with the auth callout and JetStream ----------------------------
   nats:
@@ -109,8 +113,8 @@ services:
       - ./secrets/server-key.pem:/run/secrets/server-key.pem:ro
       - nats-js:/data
     ports:
-      - "127.0.0.1:4222:4222"
-      - "127.0.0.1:8222:8222"
+      - "127.0.0.1:${DEV_PORT_NATS:-4222}:4222"
+      - "127.0.0.1:${DEV_PORT_NATS_MON:-8222}:8222"
 
   # The HTTPS gateway in front of NATS's WebSocket listener (gateway.Caddyfile, smoke
   # row 12, #660): TLS ends here, /nats goes on to nats:8080, as a cloud agent's wss://.
@@ -126,7 +130,7 @@ services:
       nats:
         condition: service_started
     ports:
-      - "127.0.0.1:9443:9443"
+      - "127.0.0.1:${DEV_PORT_GATEWAY:-9443}:9443"
 
   # --- The bus's own services ----------------------------------------------
   # The network namespace the login service and the console share: they accept
@@ -137,13 +141,16 @@ services:
     image: caddy:2.11.4-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
     restart: unless-stopped
     command: ["caddy", "run", "--adapter", "caddyfile", "--config", "/etc/caddy/Caddyfile"]
+    environment:
+      # Keycloak's issuer port, the same in this namespace as on the machine (loopback.Caddyfile)
+      DEV_PORT_KC: ${DEV_PORT_KC:-8081}
     volumes:
       - ./loopback.Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       # 8080 on the host is often taken (a local nginx, another dev server).
       - "127.0.0.1:${DEV_AUTHD_PORT:-8090}:8080"   # authd
-      - "127.0.0.1:8443:8443"                         # authd's admin API (authd dir)
-      - "127.0.0.1:8747:8747"                         # console
+      - "127.0.0.1:${DEV_PORT_ADMIN:-8443}:8443"        # authd's admin API (authd dir)
+      - "127.0.0.1:${DEV_PORT_CONSOLE:-8747}:8747"      # console
 
   authd:
     build:
@@ -170,6 +177,7 @@ services:
       CB_AUTH_JS_SEED_FILE: /run/secrets/js-user.seed
       CB_AUTH_ACCOUNT: BUS
       CB_AUTH_LOBBY: agents
+      CB_AUTH_BRIDGE_NKEY: ${CB_AUTH_BRIDGE_NKEY:?run ./seed.sh first}   # the bridge's public key (seed.sh); its login is through the callout
       # CB_AUTH_DIRECTORY_IMPORTED stays false here: the import's own mark
       # (seed.sh --stack) already switches membership to the directory; true
       # would only forbid making a lost directory anew, which a throwaway
@@ -177,14 +185,22 @@ services:
       CB_AUTH_SUBJECT_PREFIX: bus
       CB_AUTH_PRESENCE_PREFIX: presence
       CB_AUTH_STATS_PREFIX: stats
-      CB_AUTH_KEYCLOAK_ISSUER: "http://127.0.0.1:8081/realms/bus"
-      CB_AUTH_KEYCLOAK_JWKS_URL: "http://127.0.0.1:8081/realms/bus/protocol/openid-connect/certs"
+      CB_AUTH_KEYCLOAK_ISSUER: "http://127.0.0.1:${DEV_PORT_KC:-8081}/realms/bus"
+      CB_AUTH_KEYCLOAK_JWKS_URL: "http://127.0.0.1:${DEV_PORT_KC:-8081}/realms/bus/protocol/openid-connect/certs"
       CB_AUTH_KEYCLOAK_CLIENT_ID: agent-bus
       CB_AUTH_APPROVER_GROUP: approvers
       CB_AUTH_MM_URL: "http://localhost:8065"
       CB_AUTH_MM_TEAM: agents
       CB_AUTH_MM_TOKEN_FILE: /run/secrets/mm-admin.token
       CB_AUTH_CONSOLE_CLIENT_ID: choirbus-console
+      # A person's own homes (RT-6.50) may be bound to Mattermost, whose channel the
+      # bridge makes (smoke row 14: the Homes page end to end)
+      CB_AUTH_HOMES_BRIDGES: mattermost
+      # and start with the seeded homes' plan B pieces (seed.sh), or its sessions would need
+      # a bot (the operator guide's table)
+      CB_AUTH_HOMES_PLANB: "1,2,3,4,5,6,7,8,9,10,11,12,13,15"
+      # each run of row 14 retires one home of carol's, which counts for the retired term
+      CB_AUTH_HOMES_PER_PERSON: "50"
       # A full path: the console client's group mapper writes it so (seed.sh
       # makes the group and the client in the realm).
       CB_AUTH_OPERATOR_GROUP: /ops
@@ -225,10 +241,11 @@ services:
       # and answers the slash commands' lookups (a bot cannot create bots).
       CB_BRIDGE_MM_TOKEN_FILE: /run/secrets/bridge-mm.token
       CB_BRIDGE_MM_ADMIN_TOKEN_FILE: /run/secrets/mm-admin.token
-      CB_BRIDGE_MM_BOT_PREFIX: agent-
-      # Every channel people post in, so their posts in the guest channel and the
-      # lobby reach the agents too (seed.sh grants the bridge each one's subjects).
-      CB_BRIDGE_HOMES: web-app,core-infra,agents,ops-private
+      # The suggested prefix, chat-neutral and apart from the old registrar's `agent-` (#736).
+      CB_BRIDGE_MM_BOT_PREFIX: cb-
+      # No CB_BRIDGE_HOMES (#318): the bridge carries every channel the directory binds
+      # to mattermost, which the import does for each one, from the login service's home
+      # records, and the login service makes each one's bridge_<home> consumer.
       CB_BRIDGE_LISTEN_ADDR: ":8095"
       # The slash commands (/agent-*) need Mattermost's command tokens
       # (CB_BRIDGE_*_COMMAND_TOKEN_FILE); no smoke row uses them, so their
@@ -243,8 +260,8 @@ services:
       - ./secrets/mm-admin.token:/run/secrets/mm-admin.token:ro
       - ./secrets/bridge-signing.key:/run/secrets/bridge-signing.key:ro
     ports:
-      - "127.0.0.1:8095:8095"
-      - "127.0.0.1:8096:8096"
+      - "127.0.0.1:${DEV_PORT_BRIDGE:-8095}:8095"
+      - "127.0.0.1:${DEV_PORT_COMMANDS:-8096}:8096"
 
   console:
     build:
@@ -264,12 +281,16 @@ services:
         condition: service_started
     environment:
       CB_CONSOLE_ADDR: "0.0.0.0:8747"
-      CB_CONSOLE_PUBLIC_URL: "http://localhost:8747"
+      CB_CONSOLE_PUBLIC_URL: "http://localhost:${DEV_PORT_CONSOLE:-8747}"
       CB_CONSOLE_NATS_URL: "tls://nats:4222"
       CB_CONSOLE_NATS_CA_FILE: /run/secrets/ca.pem
-      CB_CONSOLE_ISSUER: "http://127.0.0.1:8081/realms/bus"
+      CB_CONSOLE_ISSUER: "http://127.0.0.1:${DEV_PORT_KC:-8081}/realms/bus"
       CB_CONSOLE_CLIENT_ID: choirbus-console
       CB_CONSOLE_OPERATOR_GROUP: /ops   # the group claim is the full path (seed.sh), as CB_AUTH_OPERATOR_GROUP
+      # The Homes page (RT-6.50): the login service's admin API, called as the person, in
+      # the loopback namespace both share
+      CB_CONSOLE_DIRECTORY_API: "https://localhost:8443"
+      CB_CONSOLE_DIRECTORY_CA_FILE: /run/secrets/ca.pem
       # The unattended metrics page (CB_CONSOLE_METRICS_*) needs a scrape token
       # beside the nkey seed: off until a row needs it (README).
     volumes:

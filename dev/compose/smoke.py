@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import html
 import json
 import os
 import re
@@ -43,8 +44,42 @@ RUN = SECRETS / "run"
 SERVER = REPO / "mcp" / ".venv" / "bin" / "choirbus-mcp"
 
 HOME_CH = "web-app"
-MM = "http://localhost:8065"
-ISSUER = "http://127.0.0.1:8081/realms/bus"
+
+
+def _dotenv() -> dict[str, str]:
+    """The stack's .env (seed.sh): its profile, its Compose project and its ports."""
+    try:
+        lines = (HERE / ".env").read_text().splitlines()
+    except OSError:
+        return {}
+    return dict(ln.split("=", 1) for ln in lines if "=" in ln and not ln.startswith("#"))
+
+
+DOTENV = _dotenv()
+
+
+def port(name: str, default: int) -> int:
+    """One of the stack's ports (seed.sh's DEV_PORT_* lines, moved by DEV_PORT_OFFSET)."""
+    try:
+        return int(DOTENV.get(name, default))
+    except ValueError:
+        return default
+
+
+# The quick start profile (seed.sh --quickstart, compose.quickstart.yml, #634): the line in
+# .env that lays its file over compose.yml.
+QUICKSTART = DOTENV.get("COMPOSE_FILE") == "compose.yml:compose.quickstart.yml"
+PROJECT = os.environ.get("COMPOSE_PROJECT_NAME") or DOTENV.get("COMPOSE_PROJECT_NAME") or "choirbus-dev"
+MM = f"http://localhost:{port('DEV_PORT_MM', 8065)}"
+NATS_URL = f"tls://localhost:{port('DEV_PORT_NATS', 4222)}"
+# Keycloak's one issuer, and the console's address: https in the quick start profile, where
+# every caller (this process, approve.py, the agents) trusts the stack's CA by SSL_CERT_FILE.
+ISSUER = (f"https://localhost:{port('DEV_PORT_QS_KC', 9081)}/realms/bus" if QUICKSTART
+          else f"http://127.0.0.1:{port('DEV_PORT_KC', 8081)}/realms/bus")
+CONSOLE = (f"https://localhost:{port('DEV_PORT_QS_CONSOLE', 9747)}" if QUICKSTART
+           else f"http://localhost:{port('DEV_PORT_CONSOLE', 8747)}")
+if QUICKSTART:
+    os.environ["SSL_CERT_FILE"] = str(SECRETS / "ca.pem")
 LINK = re.compile(r"open (http\S+), log in as yourself and type the code (\S+) shown here")
 
 results: list[tuple[str, str, str]] = []
@@ -163,7 +198,7 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_MM_CHANNEL": "agents",
         "CB_MM_PROJECT_CHANNEL": f"{HOME_CH},core-infra",
         "CB_MM_BRIDGE_BOT": "choirbus-bridge",
-        "CB_NATS_URL": "tls://localhost:4222",
+        "CB_NATS_URL": NATS_URL,
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
         # Every channel the session is in, the lobby included: only then may it
         # run without a Mattermost bot (piece 14a). The STATS go on NATS alone (#542).
@@ -172,6 +207,8 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_LOGIN_CLIENT_ID": "agent-bus",
         "CB_TRUSTED_HUMANS": "alice",
     }
+    if QUICKSTART:
+        env["SSL_CERT_FILE"] = str(SECRETS / "ca.pem")  # the issuer over TLS
     env.update(extra)
     return env
 
@@ -179,9 +216,13 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
 class Agent:
     """One MCP server in a session of its own; `call` returns the tool's JSON."""
 
-    def __init__(self, name: str, approver: str | None = "alice", **env: str) -> None:
+    def __init__(self, name: str, approver: str | None = "alice", command: list[str] | None = None,
+                 **env: str) -> None:
         self.name = name
         self.approver = approver
+        # Another command than this checkout's server on the machine: row 13's walker, whose
+        # environment is the container's own (compose.quickstart.yml), not agent_env's.
+        self.command = command
         self.home = RUN / name
         self.env_extra = env
         self.session: ClientSession | None = None
@@ -197,8 +238,12 @@ class Agent:
         # endpoint file is keyed on it).
         (self.home / "work").mkdir()
         self._log = self.log_path.open("w")
-        params = StdioServerParameters(command=str(SERVER), args=[], env=agent_env(self.home, **self.env_extra),
-                                       cwd=str(self.home / "work"))
+        if self.command:
+            params = StdioServerParameters(command=self.command[0], args=self.command[1:], env=dict(os.environ),
+                                           cwd=str(HERE))
+        else:
+            params = StdioServerParameters(command=str(SERVER), args=[],
+                                           env=agent_env(self.home, **self.env_extra), cwd=str(self.home / "work"))
         read, write = await self._stack.enter_async_context(stdio_client(params, errlog=self._log))
         self.session = await self._stack.enter_async_context(ClientSession(read, write))
         await self.session.initialize()
@@ -426,6 +471,9 @@ async def row4() -> None:
         h = await logged_in("smoke-4h", row)
         if h is not None:
             try:
+                # "login: ready" comes before the NATS connection is up: wait for the bus, as
+                # the other rows do, or the history read answers "the bus is not connected"
+                await h.on_bus()
                 got = await h.call("get_thread", post_id=posted["id"], raw=True)
                 back = next((p for p in _posts(got) if p.get("id") == posted["id"]), {})
                 check(row, fid in (back.get("file_ids") or []),
@@ -756,12 +804,10 @@ async def row9() -> None:
         await a.__aexit__()
 
 
-def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, Any]:
-    """The console's `/v1/goals?by=home&scope=everyone` for `user`, who logs in at the console as a
-    browser would (Keycloak's form), polled until a goal shows (the goal `want`, when named) or the time ends;
-    (status, JSON or text)."""
+def console_browser(user: str) -> Any:
+    """A browser logged in at the console as `user` (Keycloak's form, as a person logs in)."""
     browser = approve._Browser()  # noqa: SLF001 - the stack's own helper, as the device login uses it
-    status, url, page = browser.go("GET", "http://localhost:8747/login")
+    status, url, page = browser.go("GET", f"{CONSOLE}/login")
     for _ in range(4):
         parser = approve._Form()  # noqa: SLF001
         parser.feed(page)
@@ -775,10 +821,45 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
             data.update({k: v for k, v in form["buttons"].items() if k.lower() in ("accept", "login", "yes")})
         action = urllib.parse.urljoin(url, form["action"])
         status, url, page = browser.go("POST", action, data)
+    return browser
+
+
+def homes_list(browser: Any) -> tuple[int, Any]:
+    """The Homes page's `GET /v1/homes` (RT-6.50 step 4): (status, JSON or text)."""
+    status, _url, text = browser.go("GET", f"{CONSOLE}/v1/homes")
+    try:
+        return status, json.loads(text)
+    except ValueError:
+        return status, text[:300]
+
+
+def homes_act(browser: Any, act: dict) -> tuple[int, Any]:
+    """One act of the Homes page (`POST /v1/homes/act`, RT-6.50 step 10), as the page's own fetch."""
+    req = urllib.request.Request(f"{CONSOLE}/v1/homes/act", data=json.dumps(act).encode(), method="POST")
+    for k, v in (("Content-Type", "application/json"), ("Origin", CONSOLE), ("Sec-Fetch-Site", "same-origin"),
+                 ("Cookie", "; ".join(f"{k}={v}" for k, v in browser.cookies.items()))):
+        req.add_header(k, v)
+    try:
+        resp = browser.opener.open(req, timeout=30)
+        status = resp.status
+    except urllib.error.HTTPError as e:
+        resp, status = e, e.code
+    text = resp.read().decode("utf-8", "replace")
+    try:
+        return status, json.loads(text)
+    except ValueError:
+        return status, text[:300]
+
+
+def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, Any]:
+    """The console's `/v1/goals?by=home&scope=everyone` for `user`, who logs in at the console as a
+    browser would (Keycloak's form), polled until a goal shows (the goal `want`, when named) or the time ends;
+    (status, JSON or text)."""
+    browser = console_browser(user)
     end = time.monotonic() + timeout
     status, body = 0, None
     while time.monotonic() < end:
-        status, _url, text = browser.go("GET", "http://localhost:8747/v1/goals?by=home&scope=everyone")
+        status, _url, text = browser.go("GET", f"{CONSOLE}/v1/goals?by=home&scope=everyone")
         try:
             body = json.loads(text)
         except ValueError:
@@ -917,50 +998,22 @@ async def row10() -> None:
 
 
 async def row11() -> None:
-    """CB_HOST in place of the bus's addresses (RT-6.49, #653): the NATS address from the name,
-    the derived console address not fetched without a fingerprint, and a bad name refused."""
+    """CB_HOST removed in 0.114.0 (RT-6.49, ADR-028): set, also to a plain name, it refuses
+    the server's start in one line that names the join, never its value."""
     row = "11"
-    say("\n== 11. one host name for the bus's addresses (CB_HOST, RT-6.49)")
-    # Empty counts as unset (config.env): CB_HOST alone gives the NATS address.
-    a = await logged_in("smoke-host", row, CB_NATS_URL="", CB_HOST="localhost")
-    if a is not None:
-        try:
-            info = await a.on_bus()
-            check(row, info.get("on_bus") is True, "on the bus with CB_HOST=localhost and no CB_NATS_URL", info)
-            settings = info.get("settings") or {}
-            host = settings.get("host") or {}
-            check(row, host.get("name") == "localhost" and host.get("CB_NATS_URL") == "host",
-                  "settings.host: the NATS address came from the name", host)
-            # The records address is derived too (https://localhost, where the stack serves no
-            # records route): this row proves the start and the source, not a records read.
-            check(row, host.get("CB_RECORDS_URL") == "host", "settings.host: the records address came from the name",
-                  host)
-            check(row, host.get("CB_SETTINGS_URL") == "host, not used" and settings.get("source") == "hand"
-                  and not settings.get("reason"),
-                  "no fingerprint: the derived console address is not fetched and the gate stays open", settings)
-            token = f"smoke-11-{int(time.time())}"
-            since = int(time.time() * 1000) - 1000
-            sent = await a.call("post_message", message=f"row 11 {token}")
-            check(row, isinstance(sent, dict) and "_error" not in sent, "post_message in the home", sent)
-            copy = None
-            for _ in range(30):
-                copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
-                if copy:
-                    break
-                await asyncio.sleep(1)
-            check(row, copy is not None, "the bridge copied the post into Mattermost's home channel")
-        finally:
-            await a.__aexit__()
-    home = RUN / "smoke-host-bad"
-    shutil.rmtree(home, ignore_errors=True)
-    (home / "tmp").mkdir(parents=True)
-    r = subprocess.run([str(SERVER)], env=agent_env(home, CB_HOST="https://localhost"), cwd=home,
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
-    check(row, r.returncode == 1 and "CB_HOST is a bare host name" in r.stderr and r.stderr.count("\n") == 1,
-          "CB_HOST=https://localhost refuses the start in one line", (r.returncode, r.stderr[-300:]))
+    say("\n== 11. CB_HOST refuses the start (RT-6.49, removed in 0.114.0)")
+    for value in ("localhost", "https://localhost"):
+        home = RUN / "smoke-host-removed"
+        shutil.rmtree(home, ignore_errors=True)
+        (home / "tmp").mkdir(parents=True)
+        r = subprocess.run([str(SERVER)], env=agent_env(home, CB_HOST=value), cwd=home,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
+        check(row, r.returncode == 1 and "CB_HOST is removed since 0.114.0" in r.stderr
+              and "CB_JOIN_URL" in r.stderr and r.stderr.count("\n") == 1,
+              f"CB_HOST={value} refuses the start in one line naming the join", (r.returncode, r.stderr[-300:]))
 
 
-GATEWAY_URL = "wss://localhost:9443/nats"  # gateway.Caddyfile: TLS ends there, /nats to nats:8080
+GATEWAY_URL = f"wss://localhost:{port('DEV_PORT_GATEWAY', 9443)}/nats"  # gateway.Caddyfile: TLS ends there, /nats to nats:8080
 # The forgery cases forger.py tries (its CASES: 68 publishes, 20 subscriptions, 4 trace
 # headers): a list that shrank fails row 12 instead of passing as "N of N".
 FORGERY_CASES = 92
@@ -974,7 +1027,7 @@ async def stream_counts(subjects: list[str]) -> dict[str, int]:
     import nats
 
     ctx = ssl.create_default_context(cafile=str(SECRETS / "ca.pem"))
-    nc = await nats.connect("tls://localhost:4222", tls=ctx, tls_handshake_first=True,
+    nc = await nats.connect(NATS_URL, tls=ctx, tls_handshake_first=True,
                             nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
     try:
         js = nc.jetstream()
@@ -1068,7 +1121,7 @@ async def row12() -> None:
                      (r.returncode, r.stderr[-600:])):
             return
         res = json.loads(out.read_text())
-        check(row, str(res.get("url", "")).startswith("wss://localhost:9443"),
+        check(row, str(res.get("url", "")).startswith(GATEWAY_URL.removesuffix("/nats")),
               "the forger's connection is the gateway's wss://", res.get("url"))
         check(row, res.get("name") not in ("", victim), "the forger is another agent than its victim",
               {"forger": res.get("name"), "victim": victim})
@@ -1109,9 +1162,381 @@ async def row12() -> None:
         await a.__aexit__()
 
 
+# --- row 13: the join path (RT-6.51), on the quick start profile ---------------
+
+JOIN_URL = f"{CONSOLE}/join/{HOME_CH}?owner=alice"
+TXT_NAME = "_choirbus.localhost"
+WALK_HOME = "walk-home"  # compose.quickstart.yml's volume: the walker's home, made anew per walk
+
+
+def https_get(url: str) -> tuple[int, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=20) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
+def operator_fingerprint() -> str:
+    """The operator's command (console-settings-fingerprint, RT-6.48 step 7), run where an
+    operator runs it: beside the console, against its https address."""
+    r = subprocess.run(["docker", "compose", "exec", "-T", "console", "python3", "-c",
+                        "import sys; from console_server.fingerprint import main; sys.exit(main(sys.argv[1:]))",
+                        CONSOLE], cwd=HERE, capture_output=True, text=True, timeout=60, check=False)
+    m = re.search(r"^fingerprint: ([0-9a-f]{64})$", r.stdout, re.M)
+    return m.group(1) if m else ""
+
+
+def fresh_walker_home() -> None:
+    """The walker's home removed, so the next walk starts without a join file or a login."""
+    project = PROJECT
+    # `docker compose run` names its containers walker-run-<id>: every one of the project's
+    # walkers goes, one left over would hold the volume and walk.py's NATS port
+    ids = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={project}",
+                          "--filter", "label=com.docker.compose.service=walker"],
+                         capture_output=True, text=True, check=False).stdout.split()
+    if ids:
+        subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, check=False)
+    subprocess.run(["docker", "volume", "rm", "-f", f"{project}_{WALK_HOME}"], capture_output=True, check=False)
+
+
+def walk_join(*args: str) -> dict:
+    """`choirbus join` in the walker (walk.py join): its one JSON line."""
+    r = subprocess.run(["docker", "compose", "run", "--rm", "-T", "walker", "join", *args], cwd=HERE,
+                       capture_output=True, text=True, timeout=180, check=False)
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
+    try:
+        return json.loads(lines[-1])
+    except (IndexError, ValueError):
+        return {"rc": None, "error": (r.stdout + r.stderr)[-600:]}
+
+
+def walker(name: str, txt: str = "", approver: str | None = "alice") -> Agent:
+    """The MCP server in the walker, over stdio, as a host's harness starts it; its device
+    login answered as alice from this machine, through Keycloak's https address."""
+    extra = ["-e", f"WALK_TXT={txt}"] if txt else []
+    return Agent(name, approver, command=["docker", "compose", "run", "--rm", "-T", *extra, "walker", "serve"])
+
+
+def _check_join(row: str, j: dict, fingerprint: str) -> None:
+    f = j.get("file") or {}
+    check(row, j.get("rc") == 0 and j.get("asked_owner") and j.get("asked_yes"),
+          "choirbus join asks for the owner and the yes at the terminal and exits 0", j)
+    shown = j.get("shown", "")
+    check(row, f"Console:     {CONSOLE}" in shown and f"Home:        {HOME_CH}" in shown,
+          "it shows the console and the home before it asks", shown[-500:])
+    where = "the one you give here" if fingerprint else f"the TXT record {TXT_NAME}"
+    check(row, where in shown, f"it says the fingerprint comes from {where}", shown[-500:])
+    check(row, f.get("url") == JOIN_URL and f.get("owner") == "alice" and f.get("form") == 1,
+          "join.json holds the URL and alice, confirmed from ?owner=", f)
+    check(row, f.get("fingerprint", "") == fingerprint,
+          "join.json holds the fingerprint given, and none without --fingerprint", f.get("fingerprint"))
+    check(row, j.get("file_mode") == "0o600" and j.get("dir_mode") == "0o700" and j.get("mark") is True,
+          "join.json is 0600 in a 0700 directory, with the mark beside it", j)
+
+
+async def _joined_on_bus(row: str, a: Agent, source: str, fingerprint: str) -> None:
+    if not check(row, await a.approve(), f"{a.name}: the login link is on stderr and alice approves it",
+                 a.log()[-600:]):
+        return
+    info = await a.on_bus()
+    s = info.get("settings") or {}
+    join = s.get("join") or {}
+    check(row, info.get("on_bus") is True, f"{a.name}: on the bus", {k: info.get(k) for k in ("on_bus", "warning")})
+    check(row, info.get("home") == HOME_CH, f"{a.name}: the home is the URL's, {HOME_CH}", info.get("home"))
+    check(row, info.get("bot") in (None, ""), f"{a.name}: no bot (every channel over NATS, as served)", info.get("bot"))
+    check(row, s.get("source") == "console" and s.get("console") == f"{CONSOLE}/settings/v1",
+          f"{a.name}: the settings come from the join URL's console", s)
+    check(row, s.get("fingerprint_source") == source and s.get("computed") == fingerprint
+          and fingerprint in (s.get("given") or []),
+          f"{a.name}: the fingerprint comes from {source} and matches the served settings", s)
+    check(row, join.get("source") == "file" and join.get("owner") == "alice" and join.get("home") == HOME_CH
+          and join.get("home_used") is True,
+          f"{a.name}: settings.join: the file, alice the owner, its home used", join)
+    token = f"smoke-join-{a.name}-{int(time.time())}"
+    since = int(time.time() * 1000) - 2000
+    sent = await a.call("post_message", message=f"{token} joined with one URL")
+    check(row, isinstance(sent, dict) and "id" in sent, f"{a.name}: post_message", sent)
+    copy = None
+    for _ in range(30):
+        copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
+        if copy:
+            break
+        await asyncio.sleep(1)
+    check(row, copy is not None, f"{a.name}: its post reaches Mattermost through the bridge")
+
+
+async def row13() -> None:
+    """The join path of 0.114.0 end to end (RT-6.51, ADR-028; #634): the console serves its
+    settings and the join page over TLS, `choirbus join` at a terminal writes the join file in
+    a host's own home (the walker container), and a session started there takes the console,
+    the home and the owner from it and gets on the bus: with the fingerprint from the TXT record
+    `_choirbus.localhost`, with one set by hand, and kept off without either."""
+    row = "13"
+    say("\n== 13. the join path end to end (RT-6.51), on the quick start profile")
+    if not QUICKSTART:
+        skip(row, "needs the quick start profile: ./seed.sh --quickstart (compose.quickstart.yml)")
+        return
+    from choirbus import served
+
+    # The console: its settings over TLS, and the join page beside them, public.
+    status, body = https_get(f"{CONSOLE}/settings/v1")
+    try:
+        values = json.loads(body)["settings"]
+    except (ValueError, KeyError, TypeError):
+        values = {}
+    check(row, status == 200 and values.get("CB_LOGIN_ISSUER") == ISSUER
+          and values.get("CB_NATS_URL") == NATS_URL and values.get("CB_MM_CHAT_URL", "").startswith("https://"),
+          "the console serves the issuer, NATS and the chat address over TLS, without a login", (status, body[:300]))
+    fp = served.fingerprint(values) if values else ""
+    check(row, bool(fp) and operator_fingerprint() == fp,
+          "console-settings-fingerprint beside the console prints the fingerprint the host computes", fp)
+    status, page = https_get(JOIN_URL)
+    check(row, status == 200 and "choirbus join" in page and JOIN_URL in html.unescape(page)
+          and TXT_NAME in page, "the join page shows the URL, the command and the TXT record's name", (status, page[:300]))
+    check(row, not fp or fp not in page, "the join page shows no fingerprint")
+    status, _ = https_get(f"{CONSOLE}/join/Web_App")
+    check(row, status == 400, "a home the host's parser refuses answers 400", status)
+
+    # With the TXT record: the operator publishes `v=cb1 fp=<fingerprint>` (the walker's DNS stub).
+    fresh_walker_home()
+    j = walk_join(JOIN_URL)
+    _check_join(row, j, "")
+    if j.get("rc") == 0 and fp:
+        a = walker("smoke-join-dns", txt=f"v=cb1 fp={fp}")
+        await a.__aenter__()
+        try:
+            await _joined_on_bus(row, a, "dns", fp)
+        finally:
+            await a.__aexit__()
+
+    # The fingerprint set by hand at the terminal (`--fingerprint`); no TXT record is published.
+    fresh_walker_home()
+    j = walk_join(JOIN_URL, "--fingerprint", fp)
+    _check_join(row, j, fp)
+    if j.get("rc") == 0 and fp:
+        a = walker("smoke-join-hand")
+        await a.__aenter__()
+        try:
+            await _joined_on_bus(row, a, "hand", fp)
+        finally:
+            await a.__aexit__()
+
+    # Neither: no record and none given keeps the session off, naming the record (a failed or
+    # empty lookup is no fingerprint, RT-6.48 step 18).
+    fresh_walker_home()
+    j = walk_join(JOIN_URL)
+    if j.get("rc") == 0:
+        a = walker("smoke-join-none", approver=None)
+        await a.__aenter__()
+        try:
+            info = await a.call("bus_info")
+            for _ in range(20):
+                if isinstance(info, dict) and (info.get("settings") or {}).get("reason"):
+                    break
+                await asyncio.sleep(1)
+                info = await a.call("bus_info")
+            s = (info.get("settings") or {}) if isinstance(info, dict) else {}
+            check(row, isinstance(info, dict) and not info.get("on_bus") and TXT_NAME in str(s.get("reason", "")),
+                  "without a record or a fingerprint the session stays off, naming the record", s)
+            check(row, not LINK.search(a.log()), "and starts no login")
+        finally:
+            await a.__aexit__()
+
+    # The same URL answered "no" at the terminal writes nothing.
+    fresh_walker_home()
+    j = walk_join(JOIN_URL, "--confirm", "no")
+    check(row, j.get("rc") == 1 and not j.get("file") and j.get("mark") is False,
+          "a join not confirmed with yes writes nothing", j)
+    fresh_walker_home()
+
+
+WALK_PERSON = "carol"  # no operator, a Mattermost account bound to her Keycloak id (seed.sh)
+
+
+async def _until(get: Callable[[], Any], timeout: float, step: float = 1) -> Any:
+    """`get()` polled until it gives something true or the time ends; an error counts as nothing."""
+    end = time.monotonic() + timeout
+    got: Any = None
+    while time.monotonic() < end:
+        try:
+            got = get()
+        except (urllib.error.URLError, KeyError, ValueError):
+            got = None
+        if got:
+            return got
+        await asyncio.sleep(step)
+    return got
+
+
+def _mm_channel(name: str) -> dict | None:
+    try:
+        return mm("GET", f"/teams/name/agents/channels/name/{name}")
+    except urllib.error.HTTPError:
+        return None
+
+
+def _channel_posts(cid: str, since_ms: int) -> list[str]:
+    got = mm("GET", f"/channels/{cid}/posts?since={since_ms}")
+    return [got["posts"][i].get("message", "") for i in got.get("order", [])]
+
+
+def _members(cid: str) -> list[str]:
+    return [mm("GET", f"/users/{m['user_id']}")["username"] for m in mm("GET", f"/channels/{cid}/members")]
+
+
+def _owned(browser: Any, home: str) -> dict:
+    _status, body = homes_list(browser)
+    owned = body.get("owned", []) if isinstance(body, dict) else []
+    return next((h for h in owned if h.get("name") == home), {})
+
+
+async def _walk_session(row: str, name: str, cid: str, since: int, first: bool) -> None:
+    """A session of the walker in the joined home: on the bus without a bot, a post that reaches
+    Mattermost; `first`: also the join's NATS home and its approval."""
+    a = walker(name, approver=WALK_PERSON)
+    await a.__aenter__()
+    try:
+        approved = await a.approve(timeout=60 if first else 20)
+        if first and not check(row, approved, f"{name}: carol approves the session's login", a.log()[-400:]):
+            return
+        info = await a.on_bus()
+        check(row, info.get("on_bus") is True and not info.get("bot"),
+              f"{name}: on the bus in the new home, without a bot",
+              {k: info.get(k) for k in ("on_bus", "home", "bot", "reason")})
+        if first:
+            join = (info.get("settings") or {}).get("join") or {}
+            check(row, join.get("home_added_to_nats") is True,
+                  f"{name}: the join's home joined CB_NATS_HOMES, not served by the console (RT-6.51 step 6)", join)
+        token = f"smoke-walk-{name}-{int(time.time())}"
+        sent = await a.call("post_message", message=f"{token} from carol's agent")
+        check(row, isinstance(sent, dict) and "id" in sent, f"{name}: post_message", sent)
+        copy = await _until(lambda: any(token in m for m in _channel_posts(cid, since)), 30)
+        check(row, bool(copy), f"{name}: its post reaches the home's Mattermost channel")
+    finally:
+        await a.__aexit__()
+
+
+async def row14() -> None:
+    """The manage page end to end (RT-6.50, RT-6.51; the release check of 0.114.0's goal, #318):
+    carol, no operator, makes a home on the console's Homes page; the bridge makes its private
+    Mattermost channel and the directory records its id; "Add agents" gives the join URL, and a
+    session joined with it gets on the bus in that home without a bot and its post reaches
+    Mattermost, carol in the channel once her agent logged in; a halt and its lift get their
+    lines, a session after the lift posts, and the retirement archives the channel."""
+    row = "14"
+    say("\n== 14. the manage page end to end (RT-6.50, RT-6.51), on the quick start profile")
+    if not QUICKSTART:
+        skip(row, "needs the quick start profile: ./seed.sh --quickstart (compose.quickstart.yml)")
+        return
+    home = f"walk-{int(time.time())}"
+    since = int(time.time() * 1000) - 2000
+    b = console_browser(WALK_PERSON)
+    status, body = homes_list(b)
+    check(row, status == 200 and isinstance(body, dict), "carol (no operator) logs in at the console; the Homes page answers",
+          (status, str(body)[:200]))
+    status, body = homes_act(b, {"act": "create", "name": home, "bridges": ["mattermost"]})
+    if not check(row, status == 201 and isinstance(body, dict) and body.get("bindings") == {"mattermost": home},
+                 f"carol makes ~{home} bound to Mattermost", (status, body)):
+        return
+    ch = await _until(lambda: _mm_channel(home), 60)
+    if not check(row, bool(ch) and ch.get("type") == "P" and home in ch.get("purpose", ""),
+                 "the bridge makes the home's private Mattermost channel", ch):
+        return
+    cid = ch["id"]
+    rec = await _until(lambda: (_owned(b, home).get("chat_ids") or {}).get("mattermost") == cid, 60)
+    check(row, bool(rec), "the directory records the channel's id (chat_ids)", _owned(b, home))
+    _status, body = homes_list(b)
+    url = ((body.get("join") or {}).get(home) or {}).get("url", "") if isinstance(body, dict) else ""
+    check(row, url == f"{CONSOLE}/join/{home}?owner={WALK_PERSON}", "\"Add agents\" gives the home's join URL", url)
+
+    fingerprint = operator_fingerprint()
+    fresh_walker_home()
+    j = walk_join(url, "--fingerprint", fingerprint)
+    if not check(row, j.get("rc") == 0, "choirbus join writes the join file", j):
+        return
+    await _walk_session(row, "smoke-walk-1", cid, since, first=True)
+    joined = await _until(lambda: WALK_PERSON in _members(cid), 60, step=2)
+    # proves #755 on a fresh stack only: on a re-run her account record is there before the channel
+    check(row, bool(joined), "carol is in the channel within a minute of her agent's first login", _members(cid))
+
+    why = "smoke row 14: halted on purpose"
+    status, _ = homes_act(b, {"act": "halt", "home": home, "why": why})
+    check(row, status == 200, "carol halts the home on the Homes page", status)
+    line = await _until(lambda: next((m for m in _channel_posts(cid, since) if "halted by its owner" in m), ""), 30)
+    check(row, f"`{why}`" in (line or ""), "the bridge's line names the halt, its reason as inline code", line)
+    status, _ = homes_act(b, {"act": "lift", "home": home})
+    check(row, status == 200, "carol lifts the halt", status)
+    # its own line's start: the halt's line ends with "until the halt is lifted." (#756's review)
+    lifted = await _until(lambda: any(m.startswith("The halt is lifted:") for m in _channel_posts(cid, since)), 30)
+    check(row, bool(lifted), "the bridge's line says the halt is lifted")
+    await _walk_session(row, "smoke-walk-2", cid, since, first=False)
+
+    status, _ = homes_act(b, {"act": "retire", "home": home})
+    check(row, status == 200, "carol retires the home", status)
+    retired = await _until(lambda: any("is retired by its owner" in m for m in _channel_posts(cid, since)), 30)
+    check(row, bool(retired), "the bridge's line says the home is retired")
+    archived = await _until(lambda: mm("GET", f"/channels/{cid}").get("delete_at", 0) > 0, 30)
+    check(row, bool(archived), "the bridge archives the retired home's channel")
+    fresh_walker_home()
+
+
+HALT_WHY = "smoke row 15: halted on purpose"
+
+
+def dir_cmd(*args: str) -> subprocess.CompletedProcess[str]:
+    """`authd dir` against this stack, its login answered as alice, an administrator (dir.sh)."""
+    return subprocess.run([str(HERE / "dir.sh"), *args], cwd=HERE, capture_output=True, text=True,
+                          check=False, timeout=300)
+
+
+async def row15() -> None:
+    """A session started while its home is halted (RT-6.50 step 8; the manage-page walk of #318,
+    n1:ai-agent-bus-dev:13263): the login service grants the home to no one and writes the home
+    state record, so the session's bus starts without the home, not again and again, and bus_info
+    names the halt with its reason, with no bot; a post there is refused naming it. Lifted after.
+    The home is web-app, the sessions' usual one: an error naming ops-private would be shown as its
+    type alone, since "private" is a secret's word to the server's error filter."""
+    row = "15"
+    say("\n== 15. a session started while its home is halted (RT-6.50 step 8)")
+    r = dir_cmd("halt", HOME_CH, "--why", HALT_WHY)
+    if not check(row, r.returncode == 0, f"alice halts ~{HOME_CH} (authd dir halt)",
+                 (r.returncode, r.stderr[-400:])):
+        return
+    try:
+        a = await logged_in("smoke-halted", row)
+        if a is None:
+            return
+        try:
+            info: Any = {}
+            for _ in range(90):
+                info = await a.call("bus_info")
+                if isinstance(info, dict) and info.get("closed_homes"):
+                    break
+                await asyncio.sleep(1)
+            closed = info.get("closed_homes") if isinstance(info, dict) else None
+            check(row, isinstance(closed, list) and any(
+                h.get("channel") == f"~{HOME_CH}" and h.get("state") == "halted" and h.get("why") == HALT_WHY
+                for h in closed), "bus_info.closed_homes names the halted home with its reason", info)
+            check(row, isinstance(info, dict) and info.get("on_bus") is True,
+                  "the session is on the bus without the home (the lobby and the guest over NATS)", info)
+            check(row, "did not start" not in a.log(), "the bus starts without the home, not again and again",
+                  a.log()[-800:])
+            warn = str(info.get("warning", "")) if isinstance(info, dict) else ""
+            check(row, "halted" in warn and HALT_WHY in warn, "bus_info's warning says the home is halted and why",
+                  warn[:500])
+            sent = await a.call("post_message", message="row 15: must not be sent")
+            check(row, "halted" in json.dumps(sent), "a post in the halted home is refused, naming the halt", sent)
+        finally:
+            await a.__aexit__()
+    finally:
+        r = dir_cmd("lift", HOME_CH)
+        check(row, r.returncode == 0, f"alice lifts ~{HOME_CH}", (r.returncode, r.stderr[-400:]))
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12}
+    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

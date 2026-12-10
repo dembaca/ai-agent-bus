@@ -5,17 +5,21 @@ import { toggleLabel, type Theme } from "../theme"
 import { Logo, MoonIcon, SunIcon } from "./icons"
 import "./TopBar.css"
 
-export type View = "agents" | "asks" | "progress" | "stats"
+export type View = "agents" | "asks" | "progress" | "stats" | "homes"
 
 export const VIEW_LABEL: Record<View, string> = {
   agents: "Agents",
   asks: "Asks",
   progress: "Progress",
   stats: "Stats",
+  homes: "Homes",
 }
 
 // #283: the agents list is the start page; #326: Progress between Asks and Stats
-const NAV: readonly View[] = ["agents", "asks", "progress", "stats"]
+const NAV: readonly View[] = ["agents", "asks", "progress", "stats", "homes"]
+
+/** What a person outside the operators group sees: the Homes page alone. */
+const HOMES_ONLY: readonly View[] = ["homes"]
 
 /** The top bar (the agreed design, 2026-11-25; #283): the Choirbus logo and
  * wordmark, which leads to the agents list, the four views Agents (the start page),
@@ -41,7 +45,7 @@ function useBarHeight() {
   return bar
 }
 
-export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme }: {
+export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme, homesOnly = false }: {
   view: View
   setView: (view: View) => void
   openAsks: number
@@ -52,18 +56,20 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
   operator: string
   theme: Theme
   onToggleTheme: () => void
+  /** A person who is not an operator: only Homes, no Asks badge, no flock-stream state. */
+  homesOnly?: boolean
 }) {
   const barHeight = useBarHeight()
   return (
     <header className="topbar" ref={barHeight}>
       <div className="topbar__inner">
-        <button type="button" className="topbar__brand" onClick={() => setView("agents")}
-          aria-label="Choirbus, the agents">
+        <button type="button" className="topbar__brand" onClick={() => setView(homesOnly ? "homes" : "agents")}
+          aria-label={homesOnly ? "Choirbus, the homes" : "Choirbus, the agents"}>
           <Logo />
           <span>Choirbus</span>
         </button>
         <nav className="topbar__nav" aria-label="Views">
-          {NAV.map((id) => (
+          {(homesOnly ? HOMES_ONLY : NAV).map((id) => (
             <button
               key={id}
               type="button"
@@ -86,9 +92,11 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
           ))}
         </nav>
         <div className="topbar__end">
-          <span className={"topbar__conn topbar__conn--" + conn} title={"flock stream: " + conn}>
-            <i aria-hidden="true" />{conn === "syncing" ? "syncing…" : conn}
-          </span>
+          {!homesOnly && (
+            <span className={"topbar__conn topbar__conn--" + conn} title={"flock stream: " + conn}>
+              <i aria-hidden="true" />{conn === "syncing" ? "syncing…" : conn}
+            </span>
+          )}
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />
           <span className="topbar__who" title={`signed in as ${operator}`}>
             <span className="topbar__avatar" aria-hidden="true">{initials(operator)}</span>

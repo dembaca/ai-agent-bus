@@ -10,12 +10,13 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
 	"github.com/dembaca/choirbus/services/bridge/internal/config"
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
 func TestPiece9NeedsTheAgentsOwnBots(t *testing.T) {
-	p := newPiece9(config.Config{Homes: []string{"home"}}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	p := newPiece9(config.Config{}, homes.Fixed("home"), slog.New(slog.NewTextHandler(io.Discard, nil)),
 		mm.New("http://127.0.0.1:1", "x"), nil, presence.New(), &presence.Switches{}, &presence.Claims{})
 	if p != nil || len(p.handlers()) != 0 || p.shownStore() != nil {
 		t.Fatal("piece 9 runs without the agents' own bots")
@@ -49,7 +50,7 @@ func TestPiece9HandlersAcceptOtherPiecesWithoutBots(t *testing.T) {
 // nothing; it ends with its context (RT-6.38 step 1).
 func TestTheClaimsReaderWaitsForPiece9(t *testing.T) {
 	sw := &presence.Switches{}
-	p := newPiece9(config.Config{Homes: []string{"home", "other"}, Deliver: "deliver.bridge"},
+	p := newPiece9(config.Config{Deliver: "deliver.bridge"}, homes.Fixed("home", "other"),
 		slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
 		&agentbots.Bots{}, presence.New(), sw, &presence.Claims{})
 	if p == nil || p.handlers()["header"] == nil || p.shownStore() == nil {
@@ -92,7 +93,8 @@ func TestTheCrownsMembershipIsWired(t *testing.T) {
 	snap.Observed("a", "o", "", presence.Online, now)
 	snap.Observed("b", "o", "", presence.Online, now)
 	snap.ObservedMember("home", "b", now, 1)
-	cfg := config.Config{Homes: []string{"home"}, CrownBeat: 30 * time.Second}
+	cfg := config.Config{CrownBeat: 30 * time.Second}
+	set := homes.Fixed("home")
 	claims := newClaims(cfg, snap)
 	if claims.Presence == nil || claims.Member == nil || claims.MembersRead == nil || claims.PresencesRead == nil ||
 		claims.Beat != 30*time.Second {
@@ -104,9 +106,9 @@ func TestTheCrownsMembershipIsWired(t *testing.T) {
 	claims.Observed("home", "b", 2, now.Add(-time.Hour))
 	claims.Seed(now)
 	claims.Commit()
-	p := newPiece9(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
+	p := newPiece9(cfg, set, slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
 		&agentbots.Bots{}, snap, &presence.Switches{}, claims)
-	gw := goalWriter(cfg, claims, snap, nil)
+	gw := goalWriter(set, cfg, claims, snap, nil)
 	for what, read := range map[string]func() bool{
 		"claims": claims.MembersRead, "status": p.mirror.MembersRead, "header": p.writer.MembersRead, "goal": gw.MembersRead,
 	} {

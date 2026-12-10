@@ -268,7 +268,7 @@ async def test_a_fleet_stream_counts_per_session() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dion", display="d",
+        token = c.sessions.issue(auth.Operator(operator=True, username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         # four open tabs: each holds its stream (a closed one would free
@@ -323,7 +323,7 @@ async def test_a_closed_tab_frees_its_stream_slot_at_once() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dion", display="d",
+        token = c.sessions.issue(auth.Operator(operator=True, username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         tabs = [await _open_stream(c, cookie) for _ in range(4)]
@@ -539,7 +539,7 @@ async def test_the_login_flow_sets_the_cookie(tmp_path) -> None:
         state = parse_qs(urlsplit(where).query)["state"][0]
         assert state in c._pending
 
-        verified = auth.Operator(username="dion", display="D", groups=("operators",))
+        verified = auth.Operator(operator=True, username="dion", display="D", groups=("operators",))
         import unittest.mock as mock
 
         async def fake_exchange(*args, **kwargs):
@@ -689,7 +689,7 @@ class Realm:
         async def verify(*a, **k):
             if self.person:
                 raise self.person
-            return auth.Operator(username="dion", display="D", groups=("operators",))
+            return auth.Operator(operator=True, username="dion", display="D", groups=("operators",))
         self._patches = [mock.patch.object(auth, "exchange", exchange),
                          mock.patch.object(auth, "verify", verify)]
         for p in self._patches:
@@ -784,14 +784,14 @@ async def test_a_refused_code_shows_the_error_page_without_restart(kc: Console) 
     assert expired and "Max-Age=0" in expired[0] and "Path=/callback" in expired[0]
 
 
-async def test_no_operators_group_is_a_403_without_restart(kc: Console) -> None:
+async def test_a_refused_token_is_a_403_without_restart(kc: Console) -> None:
     b = Browser()
     state = await b.login(kc)
-    with Realm(person=auth.Refused("not in the operators group")):
+    with Realm(person=auth.Refused("token without a sub")):
         status, headers, body = await b.go(kc, f"/callback?code={CODE}&state={state}")
     assert status == 403
     _error_page(status, headers, body)
-    assert b"operators group" in body
+    assert b"could not accept this login" in body
     assert b.names("choirbus_flow_") == []
 
 
@@ -967,7 +967,7 @@ async def test_a_busy_stream_ends_with_its_session() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dion", display="d",
+        token = c.sessions.issue(auth.Operator(operator=True, username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         reader, writer = await asyncio.open_connection(
@@ -1006,7 +1006,7 @@ async def test_a_cross_site_page_cannot_log_the_operator_out() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dion", display="d",
+        token = c.sessions.issue(auth.Operator(operator=True, username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         status, _h, _b = await get(c, "/logout", cookie=cookie,
@@ -1200,7 +1200,7 @@ async def test_an_aged_card_reaches_the_stream_on_the_beat() -> None:
         c.fleet._presence_seq["agent-a"] = (1, 2000.0)
         c.fleet.last_server_now_wall = (2000.0, _t.monotonic() - 85.0)
         c.fleet.synced = True
-        token = c.sessions.issue(auth.Operator(username="d", display="d",
+        token = c.sessions.issue(auth.Operator(operator=True, username="d", display="d",
                                                groups=()), 3600)
         cookie = f"choirbus_session={token}"
 
@@ -1253,7 +1253,7 @@ async def test_a_logout_before_discovery_ends_the_console_session() -> None:
     await c.start(discover=never)
     try:
         assert c.endpoints is None
-        token = c.sessions.issue(auth.Operator(username="dion", display="d",
+        token = c.sessions.issue(auth.Operator(operator=True, username="dion", display="d",
                                                groups=("operators",)), 3600,
                                  id_token=ID_TOKEN)
         status, headers, body = await get(c, "/logout", cookie=f"{COOKIE}={token}",

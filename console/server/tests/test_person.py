@@ -691,7 +691,7 @@ async def test_the_session_end_ends_the_reader() -> None:
 
 # --- the app: a reader per login, logout, refusal → /login, no static reader ---------
 
-VERIFIED = auth.Operator(username="dion", display="D", groups=("operators",),
+VERIFIED = auth.Operator(operator=True, username="dion", display="D", groups=("operators",),
                          sub="sub-dion")
 
 
@@ -867,7 +867,7 @@ async def test_the_services_refusal_shows_after_the_credential(console: Console)
     secret."""
     dialer = Dialer(*["authz"] * 50)
 
-    async def renew(sub: str, refresh: str) -> auth.Tokens:
+    async def renew(sub: str, refresh: str, in_group: bool = True) -> auth.Tokens:
         return auth.Tokens("x", "y")
     console._renew = renew  # type: ignore[method-assign]
 
@@ -920,7 +920,7 @@ async def test_a_refused_renewal_sends_the_browser_to_login(console: Console) ->
     cookie = await logged_in(console, dialer)
     view = console.sessions.views()[0]
 
-    async def refused(sub: str, refresh: str) -> auth.Tokens:
+    async def refused(sub: str, refresh: str, in_group: bool = True) -> auth.Tokens:
         assert (sub, refresh) == ("sub-dion", "login-refresh")
         raise auth.Refused("token endpoint refused the refresh")
     console._renew = refused  # type: ignore[method-assign]
@@ -942,7 +942,7 @@ async def test_the_renewal_checks_the_group_and_the_sub_again(console: Console) 
         raise auth.Refused("not a member of the operators group")
 
     async def same_name_other_sub(*a: Any, **k: Any) -> auth.Operator:
-        return auth.Operator(username="dion", display="d", groups=("operators",),
+        return auth.Operator(operator=True, username="dion", display="d", groups=("operators",),
                              sub="someone-else")
     with mock.patch.object(auth, "refresh", fresh), \
             mock.patch.object(auth, "verify", no_group):

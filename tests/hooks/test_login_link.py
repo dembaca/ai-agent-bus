@@ -14,7 +14,16 @@ def test_no_login_waits_no_line(mm, run):
     """Without a waiting approval the hook prints nothing: the login is off in the
     test server, and a session's start must not carry an empty notice."""
     r = run(LINK)
-    assert r.code == 0 and r.stdout.strip() == ""
+    assert r.code == 0 and _beside_the_join_note(r.stdout) == ""
+
+
+def _beside_the_join_note(out: str) -> str:
+    """The output without the start's note that no join URL is set (RT-6.51), which a host
+    configured by hand, as these tests' are, shows at every start."""
+    out = out.strip()
+    if out and "no join URL is set" in json.loads(out).get("systemMessage", ""):
+        return ""
+    return out
 
 
 def test_a_missing_server_prints_nothing_and_exits_0(run, monkeypatch):
@@ -24,7 +33,7 @@ def test_a_missing_server_prints_nothing_and_exits_0(run, monkeypatch):
     monkeypatch.delenv("MM_BUS_ENDPOINT", raising=False)
     monkeypatch.delenv("MM_BUS_KEY", raising=False)
     r = run(LINK)
-    assert r.code == 0 and r.stdout.strip() == ""
+    assert r.code == 0 and _beside_the_join_note(r.stdout) == ""
 
 
 def test_the_hook_runs_at_a_sessions_start():

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
@@ -78,7 +79,7 @@ func newEnv(t *testing.T) *env {
 	e.snap.Observed("a", "o", "", presence.Online, now.Add(-10*time.Second))
 	e.shown.Observed("a", &presence.Shown{Home: "home", Emoji: "hammer_and_wrench", Text: "working · ~home",
 		Until: now.Add(10 * time.Minute)}, now)
-	e.m = &Mirror{Homes: []string{"home"}, Presence: e.snap, Shown: e.shown, Claims: e.claims,
+	e.m = &Mirror{Homes: homes.Fixed("home"), Presence: e.snap, Shown: e.shown, Claims: e.claims,
 		Switches: e.sw, Bots: e.bots, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	return e
 }
@@ -282,7 +283,7 @@ func TestWithHead(t *testing.T) {
 func TestAStatusIsShownOnlyInTheHomeItNames(t *testing.T) {
 	e := newEnv(t)
 	e.sw["other"] = true
-	e.m.Homes = []string{"other", "home"}
+	e.m.Homes = homes.Fixed("other", "home")
 	e.claims.Begin()
 	e.claims.Observed("home", "a", 2, now.Add(-time.Hour))
 	e.claims.Observed("other", "a", 1, now.Add(-2*time.Hour))

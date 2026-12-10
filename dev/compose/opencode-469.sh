@@ -38,7 +38,10 @@ REPO="$(cd "$HERE/../.." && pwd -P)"
 PORT="${OC_PORT:-4597}"
 URL="http://127.0.0.1:$PORT"
 MODEL="${OC_MODEL:-}"
-ISSUER=http://127.0.0.1:8081/realms/bus
+# This stack's ports (seed.sh keeps them in .env; the defaults without them).
+port() { local v; v=$(sed -n "s/^$1=//p" "$HERE/.env" 2>/dev/null | tail -1); printf '%s' "${v:-$2}"; }
+KC_PORT=$(port DEV_PORT_KC 8081)
+ISSUER="http://127.0.0.1:$KC_PORT/realms/bus"
 FAILED=0
 
 die() { FAILED=1; echo "opencode-469: $*" >&2; exit 2; }
@@ -56,7 +59,7 @@ done
 [[ "$(opencode --version 2>&1)" =~ ^v?2\. ]] || die "OpenCode 2.x needed, found: $(opencode --version 2>&1)"
 [[ -f "$HERE/secrets/ca.pem" && -f "$HERE/.env" ]] || die "no stack seeded in $HERE (secrets/ca.pem, .env): run ./seed.sh --up first"
 [[ -f "$REPO/opencode/server.ts" ]] || die "no OpenCode plugin in $REPO/opencode"
-curl -fsS -o /dev/null "$ISSUER" || die "Keycloak of the stack does not answer on :8081"
+curl -fsS -o /dev/null "$ISSUER" || die "Keycloak of the stack does not answer on :$KC_PORT"
 if curl -s -o /dev/null --max-time 2 "$URL"; then
   die "something already answers on $URL: set OC_PORT to a free port"
 fi
@@ -119,9 +122,9 @@ OCENV=(
   "HOME=$OCHOME" "XDG_CONFIG_HOME=$OCHOME/.config" "XDG_DATA_HOME=$OCHOME/.local/share"
   "XDG_STATE_HOME=$STATE" "XDG_CACHE_HOME=$OCHOME/.cache" "TMPDIR=$OCHOME/tmp"
   "CB_AGENT_BUS_ROOT=$REPO"
-  "CB_MM_CHAT_URL=http://localhost:8065" "CB_MM_TEAM=agents" "CB_MM_CHANNEL=agents"
+  "CB_MM_CHAT_URL=http://localhost:$(port DEV_PORT_MM 8065)" "CB_MM_TEAM=agents" "CB_MM_CHANNEL=agents"
   "CB_MM_PROJECT_CHANNEL=web-app,core-infra" "CB_MM_BRIDGE_BOT=choirbus-bridge"
-  "CB_NATS_URL=tls://localhost:4222" "CB_NATS_CA_FILE=$HERE/secrets/ca.pem"
+  "CB_NATS_URL=tls://localhost:$(port DEV_PORT_NATS 4222)" "CB_NATS_CA_FILE=$HERE/secrets/ca.pem"
   "CB_NATS_HOMES=web-app,core-infra,agents"
   "CB_LOGIN_ISSUER=$ISSUER" "CB_LOGIN_CLIENT_ID=agent-bus" "CB_TRUSTED_HUMANS=alice"
 )
@@ -172,7 +175,7 @@ for _ in $(seq 60); do
   sleep 1
 done
 if [[ -n "$LINK" ]]; then
-  [[ "$LINK" == "$ISSUER"/* || "$LINK" == http://127.0.0.1:8081/* || "$LINK" == http://localhost:8081/* ]] ||
+  [[ "$LINK" == "$ISSUER"/* || "$LINK" == "http://127.0.0.1:$KC_PORT/"* || "$LINK" == "http://localhost:$KC_PORT/"* ]] ||
     die "the login link is not the local Keycloak's, so it is not approved: ${LINK%%\?*}"
   python3 "$HERE/approve.py" "$LINK" alice --code "$CODE" >"$WORK/approve.out" 2>&1
 fi

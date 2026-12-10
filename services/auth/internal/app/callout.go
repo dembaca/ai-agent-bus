@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,8 +28,10 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/homes"
 	"github.com/dembaca/choirbus/services/auth/internal/mattermost"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/realm"
 	"github.com/dembaca/choirbus/services/auth/internal/theft"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
@@ -83,6 +86,17 @@ type Settings struct {
 	// CB_MM_STATS_CHANNEL as the MCP server reads it: default agents-stats,
 	// off, none, 0, false or empty: no import).
 	StatsChannel string
+	// A person's own homes (ADR-023): CB_AUTH_HOMES_PER_PERSON (default 3, 0:
+	// off), CB_AUTH_HOMES_RETIRED_TERM (default 720h), CB_AUTH_HOMES_PLANB and
+	// CB_AUTH_HOMES_BRIDGES.
+	HomesPerPerson   int
+	HomesRetiredTerm time.Duration
+	HomesPlanB       []int
+	HomesBridges     []string
+	// The realm's read right (ADR-023 point 5): CB_AUTH_REALM_CLIENT_ID and
+	// CB_AUTH_REALM_SECRET_FILE, both or neither; neither: no orphan check.
+	RealmClientID   string
+	RealmSecretFile string
 }
 
 // LoadSettings reads the callout's settings by their CB_AUTH_ names; an old
@@ -146,6 +160,8 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			AskCards: get("CB_AUTH_ASKCARDS_PREFIX"),
 			Req:      get("CB_AUTH_REQ_PREFIX"),
 		},
+		// The central bridge's key: it logs in through the callout (#318).
+		Bridge: callout.Bridge{Nkey: get("CB_AUTH_BRIDGE_NKEY")},
 	}
 	s.Token = token.Config{
 		Issuer:        get("CB_AUTH_KEYCLOAK_ISSUER"),
@@ -176,7 +192,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.DirectoryAdminGroup = get("CB_AUTH_DIRECTORY_ADMIN_GROUP")
 	s.StatsChannel = statsChannel(env)
 	// The admin API's settings, and the callout's limit per source (#652).
-	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit)); err != nil {
+	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
 		return Settings{}, true, err
 	}
 	if s.DirectoryBucket != "" && !bucketRE.MatchString(s.DirectoryBucket) {
@@ -262,6 +278,101 @@ func calloutLimit(get func(string) string, l *callout.Limit) error {
 		return fmt.Errorf("%w: CB_AUTH_CALLOUT_GATEWAYS: %v", ErrConfig, err)
 	}
 	l.Gateways = gw
+	return nil
+}
+
+// withPerson lets the admin API take the console's token. Person is set only
+// for a verifier that exists: a nil *token.Verifier in the interface is not nil.
+func withPerson(c *admin.Config, pv *token.Verifier, client string) {
+	if pv != nil {
+		c.Person, c.PersonClient = pv, client
+	}
+}
+
+// realmSettings reads the realm's read right: both names or neither.
+func realmSettings(get func(string) string, s *Settings) error {
+	s.RealmClientID, s.RealmSecretFile = get("CB_AUTH_REALM_CLIENT_ID"), get("CB_AUTH_REALM_SECRET_FILE")
+	if (s.RealmClientID == "") != (s.RealmSecretFile == "") {
+		return fmt.Errorf("%w: CB_AUTH_REALM_CLIENT_ID and CB_AUTH_REALM_SECRET_FILE: set both or neither", ErrConfig)
+	}
+	return nil
+}
+
+// withRealm sets the orphan check when a client is configured; c is a
+// *realm.Client only if it exists (no typed nil in the interface).
+func withRealm(c *admin.Config, rc *realm.Client) {
+	if rc != nil {
+		c.Realm = rc
+	}
+}
+
+// newAdmin builds the admin handler, with the orphan check when configured.
+func newAdmin(acfg admin.Config, s Settings, v admin.Verifier, dir *directory.Store, mm admin.Source) (http.Handler, error) {
+	rc, err := newRealm(s)
+	if err != nil {
+		return nil, err
+	}
+	withRealm(&acfg, rc)
+	return admin.New(acfg, v, dir, mm)
+}
+
+// newRealm builds the realm client when the read right is configured.
+func newRealm(s Settings) (*realm.Client, error) {
+	if s.RealmClientID == "" {
+		return nil, nil
+	}
+	sec, err := secret(s.RealmSecretFile, "CB_AUTH_REALM_SECRET_FILE")
+	if err != nil {
+		return nil, err
+	}
+	rc, err := realm.New(realm.Config{Issuer: s.Token.Issuer, ClientID: s.RealmClientID, Secret: sec})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrConfig, err)
+	}
+	return rc, nil
+}
+
+// homesSettings reads the settings of a person's own homes (ADR-023); a bad
+// value refuses the start and names its variable.
+func homesSettings(get func(string) string, s *Settings) error {
+	s.HomesPerPerson, s.HomesRetiredTerm = 3, 720*time.Hour
+	if v := get("CB_AUTH_HOMES_PER_PERSON"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("%w: CB_AUTH_HOMES_PER_PERSON: a whole number from 0 (off), got %q", ErrConfig, v)
+		}
+		s.HomesPerPerson = n
+	}
+	if v := get("CB_AUTH_HOMES_RETIRED_TERM"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			return fmt.Errorf("%w: CB_AUTH_HOMES_RETIRED_TERM: a duration from 0, such as 720h, got %q", ErrConfig, v)
+		}
+		s.HomesRetiredTerm = d
+	}
+	if v := get("CB_AUTH_HOMES_PLANB"); v != "" {
+		var pieces []int
+		for _, f := range strings.Split(v, ",") {
+			n, err := strconv.Atoi(strings.TrimSpace(f))
+			if err != nil {
+				return fmt.Errorf("%w: CB_AUTH_HOMES_PLANB: plan B pieces (1 to 15) separated by commas, got %q", ErrConfig, v)
+			}
+			pieces = append(pieces, n)
+		}
+		p, err := directory.NormalPieces(pieces)
+		if err != nil {
+			return fmt.Errorf("%w: CB_AUTH_HOMES_PLANB: %v", ErrConfig, err)
+		}
+		s.HomesPlanB = p
+	}
+	if v := get("CB_AUTH_HOMES_BRIDGES"); v != "" {
+		for _, f := range strings.Split(v, ",") {
+			if f = strings.TrimSpace(f); f != "mattermost" || slices.Contains(s.HomesBridges, f) {
+				return fmt.Errorf("%w: CB_AUTH_HOMES_BRIDGES: only mattermost, once, got %q", ErrConfig, v)
+			}
+			s.HomesBridges = append(s.HomesBridges, f)
+		}
+	}
 	return nil
 }
 
@@ -539,17 +650,24 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		svc.SweepBindings(runCtx, mm, callout.BindingSweepEvery)
 	}()
 	defer func() { stop(); <-bound }()
+	// The homes for the bridge and the bridge's requests (#318, RT-6.50 step 12).
+	defer startHomes(runCtx, stop, func() (*nats.Conn, error) { return connect(s.JSURL, "authd-homes", jsUser) },
+		jsnc, dir, mgr, s.Callout.Subjects.Presence, log)()
 	var adminErr <-chan error
 	if s.AdminListenAddr != "" {
 		binding := s.Binding
 		if binding == "" {
 			binding = "open"
 		}
-		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, NameBinding: binding, Log: log}
+		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, NameBinding: binding, Log: log,
+			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
+			HomesPlanB: s.HomesPlanB, HomesBridges: s.HomesBridges,
+			Rooms: mgr} // mgr is never nil here, so no typed nil in the interface
+		withPerson(&acfg, pv, s.Callout.Console.ClientID)
 		if s.StatsChannel != "" { // the STATS import (RT-6.45)
 			acfg.Stats = &admin.StatsImport{Channel: s.StatsChannel, Source: mm, Store: stats}
 		}
-		h, err := admin.New(acfg, v, dir, mm)
+		h, err := newAdmin(acfg, s, v, dir, mm)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrConfig, err)
 		}
@@ -573,6 +691,38 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		return errors.New("the directory admin API stopped")
 	}
 	return err
+}
+
+// startHomes follows the directory for the bridge (#318, RT-6.50 step 12): each
+// channel's home record and the bridge's consumer of every open home bound to
+// Mattermost, following the directory and again every hour, published on pub;
+// and the bridge's two requests (its people, the chat id), on a connection of
+// their own, the JetStream user's rights. Without those rights (a server not
+// updated yet) the logins go on; the records and answers then fail with the
+// server's permission errors in the log, and so does a connection that cannot
+// be made. It returns the wait for its goroutines, which end with ctx (stop
+// ends it).
+func startHomes(ctx context.Context, stop func(), connect func() (*nats.Conn, error), pub *nats.Conn,
+	dir *directory.Store, mgr *consumers.Manager, presence string, log *slog.Logger) (wait func()) {
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		(&homes.Watcher{Source: dir, Pub: callout.NATSPlanB{NC: pub}, Rooms: mgr, Presence: presence, Log: log}).Run(ctx)
+	}()
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		nc, err := connect()
+		if err != nil {
+			log.Warn("homes", "event", "the bridge's requests not served", "reason", "NATS (homes): "+err.Error())
+			return
+		}
+		defer nc.Close()
+		if err := (&homes.Server{Dir: dir, Log: log}).Serve(ctx, nc); err != nil {
+			log.Warn("homes", "event", "the bridge's requests not served", "reason", err.Error())
+		}
+	}()
+	return func() { stop(); <-watched; <-asked }
 }
 
 // connectOptions: one NATS connection of the login service (RT-6.35). To a

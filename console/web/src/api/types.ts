@@ -64,7 +64,59 @@ export interface Operator {
   loginFreshUntil?: number
   /** The path of a fresh login (`/login?fresh=1`), where Keycloak asks for the password. */
   freshLogin?: string
+  /** In the operators group: only they may use the four operator views. Absent (an
+   * older server, an old test's shape) is true: today's behaviour. */
+  operator?: boolean
+  /** Whether the Homes page is on (`GET /v1/homes` answers 501 when not). */
+  homes?: boolean
+  /** "Add agents" for the console's default home, or null/absent. */
+  join?: JoinInfo | null
 }
+
+/** What the person needs to add agents to a home: the join URL, the DNS TXT record's
+ * name (`_choirbus.<host>`, null for none) and shell commands to show verbatim. */
+export interface JoinEntry {
+  url: string
+  record: string | null
+  commands: string[]
+}
+
+/** The console's default home's join: `GET /v1/me`'s `join`. */
+export interface JoinInfo extends JoinEntry {
+  base: string
+  owner: string
+}
+
+/** A home record as `GET /v1/homes` lists it; people are subs (see `HomesAnswer.names`). */
+export interface HomeRecord {
+  name: string
+  owner: string
+  public: boolean
+  members?: string[]
+  bindings?: Record<string, string>
+  planb?: unknown
+  chat_ids?: unknown
+  halt?: { by: string; admin: boolean; at: number | string; why?: string }
+  retired?: { by: string; admin: boolean; at: number | string }
+  offer?: { to: string; by: string; at: number | string }
+}
+
+/** `GET /v1/homes`. */
+export interface HomesAnswer {
+  owned: HomeRecord[]
+  offered: HomeRecord[]
+  names: Record<string, string>
+  join: Record<string, JoinEntry>
+}
+
+/** The body of `POST /v1/homes/act`. */
+export type HomeAct =
+  | { act: "create"; name: string; bridges?: string[] }
+  | { act: "bridges"; home: string; bridges: string[] }
+  | { act: "halt"; home: string; why?: string }
+  | { act: "lift" | "retire" | "withdraw" | "accept" | "decline"; home: string }
+  | { act: "handover"; home: string; to: string }
+  | { act: "members"; home: string; add_names?: string[]; remove_names?: string[] }
 
 /** The console's release version and source commit, written at image build
  * (#182); null when the server has none (a development run). */
@@ -596,6 +648,10 @@ export interface ConsoleApi {
   stats(range: RangeKey): Promise<Report[]>
   agentStats(): Promise<AgentStatsRow[]>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
+  /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
+  homes(): Promise<HomesAnswer>
+  /** `POST /v1/homes/act`; throws an Error with the server's `error` text when refused. */
+  homesAct(body: HomeAct): Promise<void>
 }
 
 /** A NATS post id, `n1:<channel>:<n>` (the shape of `ids.NATS_POST` in the MCP

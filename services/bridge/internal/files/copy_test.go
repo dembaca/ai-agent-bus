@@ -12,6 +12,7 @@ import (
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
@@ -66,7 +67,7 @@ func TestAStalledStoreHoldsACopyWithoutAWaitForTheShortDeadlineOnly(t *testing.T
 func copyRig(t *testing.T, pieces ...int) (*rig, *mirror.Copies, *positions) {
 	r := newRig(t, pieces...)
 	c, pos := &mirror.Copies{}, &positions{pos: map[string]uint64{}}
-	r.h.Copies, r.h.Positions, r.h.Homes = c, pos, []string{channel}
+	r.h.Copies, r.h.Positions, r.h.Homes = c, pos, homes.Fixed(channel)
 	r.h.CopyWait = 300 * time.Millisecond
 	return r, c, pos
 }
@@ -111,7 +112,7 @@ func TestTheCopyOfAnythingElseIsNotAMessageOfThatAgent(t *testing.T) {
 	if _, err := r.ask(t, copyReq(4)); err == nil || err.Error() != "not a message of that agent" {
 		t.Errorf("another agent's: %v", err)
 	}
-	r.h.Homes = []string{"other"}
+	r.h.Homes = homes.Fixed("other")
 	c.Record(channel, 7, mirror.Copy{Sender: agent, PostID: postID})
 	if _, err := r.ask(t, copyReq(7)); err == nil || err.Error() != "not a message of that agent" {
 		t.Errorf("not mirrored: %v", err)

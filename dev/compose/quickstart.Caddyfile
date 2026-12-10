@@ -1,0 +1,33 @@
+# The loopback proxy of the quick start profile (compose.quickstart.yml, #634): the plain
+# loopback.Caddyfile's two sites, for the login service and the console, plus TLS for the
+# console, Keycloak and Mattermost, with the stack CA's certificate for localhost. In the
+# loopback namespace and on the machine, localhost:9747, :9081 and :9065 name the same
+# services, so the issuer and the console's address are one URL for every caller. The ports
+# follow the stack's offset (DEV_PORT_*, seed.sh).
+{
+	auto_https off
+	admin off
+}
+
+http://:8065 {
+	reverse_proxy mattermost:8065
+}
+
+http://:{$DEV_PORT_KC:8081} {
+	reverse_proxy keycloak:8080
+}
+
+https://:{$DEV_PORT_QS_CONSOLE:9747} {
+	tls /run/secrets/front.pem /run/secrets/front-key.pem
+	reverse_proxy 127.0.0.1:8747
+}
+
+https://:{$DEV_PORT_QS_KC:9081} {
+	tls /run/secrets/front.pem /run/secrets/front-key.pem
+	reverse_proxy keycloak:8080
+}
+
+https://:{$DEV_PORT_QS_MM:9065} {
+	tls /run/secrets/front.pem /run/secrets/front-key.pem
+	reverse_proxy mattermost:8065
+}

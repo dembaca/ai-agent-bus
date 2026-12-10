@@ -163,13 +163,12 @@ func TestAuthMatrix(t *testing.T) {
 func TestChannelPreconditions(t *testing.T) {
 	e := setup(t, Config{Burst: 100})
 	const path = "/v1/directory/channels/town"
-	code, body, h := e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol","public":true,"bindings":{"mattermost":"town"}}`, "If-None-Match", "*")
-	want(t, "create", code, 201, body)
+	h := seed(t, e, directory.Channel{Name: "town", Owner: "sub-carol", Public: true, Bindings: map[string]string{"mattermost": "town"}})
 	tag := h.Get("ETag")
 	if tag == "" {
 		t.Fatal("no ETag")
 	}
-	code, body, _ = e.do(t, "PUT", path, e.admin, `{}`, "If-None-Match", "*")
+	code, body, _ := e.do(t, "PUT", path, e.admin, `{}`, "If-None-Match", "*")
 	want(t, "create twice", code, 409, body)
 	code, body, _ = e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol"}`)
 	want(t, "no precondition", code, 428, body)
@@ -197,7 +196,7 @@ func TestChannelPreconditions(t *testing.T) {
 func TestMembersOnlyByTheOwner(t *testing.T) {
 	e := setup(t, Config{Burst: 100})
 	const path = "/v1/directory/channels/home"
-	_, _, h := e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol"}`, "If-None-Match", "*")
+	h := seed(t, e, directory.Channel{Name: "home", Owner: "sub-carol"})
 	tag := h.Get("ETag")
 	code, body, _ := e.do(t, "PATCH", path+"/members", e.admin, `{"add":["sub-bob"]}`, "If-Match", tag)
 	want(t, "admin, not owner", code, 403, body)
@@ -260,13 +259,8 @@ func TestRateLimit(t *testing.T) {
 // not in; an admin reads every channel. A private channel looks missing.
 func TestReadingShowsOnlyWhatOneMaySee(t *testing.T) {
 	e := setup(t, Config{Burst: 100})
-	for path, body := range map[string]string{
-		"/v1/directory/channels/secret": `{"owner":"sub-carol"}`,
-		"/v1/directory/channels/town":   `{"owner":"sub-carol","public":true}`,
-	} {
-		code, b, _ := e.do(t, "PUT", path, e.admin, body, "If-None-Match", "*")
-		want(t, "create "+path, code, 201, b)
-	}
+	seed(t, e, directory.Channel{Name: "secret", Owner: "sub-carol"})
+	seed(t, e, directory.Channel{Name: "town", Owner: "sub-carol", Public: true})
 	names := func(tok string) string {
 		t.Helper()
 		code, body, _ := e.do(t, "GET", "/v1/directory/channels", tok, "")
@@ -296,7 +290,7 @@ func TestReadingShowsOnlyWhatOneMaySee(t *testing.T) {
 
 func TestPatchDoesNotRevealAPrivateChannel(t *testing.T) {
 	e := setup(t, Config{Burst: 100})
-	_, _, h := e.do(t, "PUT", "/v1/directory/channels/secret", e.admin, `{"owner":"sub-carol","public":false}`, "If-None-Match", "*")
+	h := seed(t, e, directory.Channel{Name: "secret", Owner: "sub-carol"})
 	tag := h.Get("ETag")
 	_, _, _ = e.do(t, "PATCH", "/v1/directory/channels/secret/members", e.carol, `{"add":["sub-bob"]}`, "If-Match", tag)
 	_, _, h = e.do(t, "GET", "/v1/directory/channels/secret", e.carol, "")
@@ -396,7 +390,7 @@ func TestTheAdminGroupMatchIsExact(t *testing.T) {
 
 func TestAMemberReadsAPrivateChannel(t *testing.T) {
 	e := setup(t, Config{Burst: 100})
-	_, _, h := e.do(t, "PUT", "/v1/directory/channels/secret", e.admin, `{"owner":"sub-carol","public":false}`, "If-None-Match", "*")
+	h := seed(t, e, directory.Channel{Name: "secret", Owner: "sub-carol"})
 	code, body, _ := e.do(t, "PATCH", "/v1/directory/channels/secret/members", e.carol, `{"add":["sub-bob"]}`, "If-Match", h.Get("ETag"))
 	want(t, "add", code, 200, body)
 	code, body, _ = e.do(t, "GET", "/v1/directory/channels/secret", e.bob, "")
@@ -568,4 +562,16 @@ func TestAnAdminWriteLogsTheUnfinishedMoveItFinishes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seed writes a channel straight into the store, as the import does: an
+// administrator no longer creates a home for another person over the API
+// (that is an offer, ADR-023 point 5). It returns the ETag as a header.
+func seed(t *testing.T, e *env, c directory.Channel) http.Header {
+	t.Helper()
+	rev, err := e.store.PutChannel(ctx(t), c, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return http.Header{"Etag": []string{etag(rev)}}
 }

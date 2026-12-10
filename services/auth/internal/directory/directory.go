@@ -35,6 +35,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -99,6 +100,34 @@ type Channel struct {
 	// by it (ADR-014 phase 5 piece 1, RT-6.39 step 6): the session takes the id
 	// from here, from its credential's channel record, instead of asking the chat.
 	ChatIDs map[string]string `json:"chat_ids,omitempty"`
+	// Halt, Retired and Offer are a person's own home's state (ADR-023); all
+	// nil on a record that is none of that, as every older record is.
+	Halt    *Halt    `json:"halt,omitempty"`
+	Retired *Retired `json:"retired,omitempty"`
+	Offer   *Offer   `json:"offer,omitempty"`
+}
+
+// Halt stops a home's traffic: By is the `sub` that did it, Admin whether as
+// an administrator (then only an administrator lifts it).
+type Halt struct {
+	By    string    `json:"by"`
+	Admin bool      `json:"admin"`
+	At    time.Time `json:"at"`
+	Why   string    `json:"why,omitempty"`
+}
+
+// Retired closes a home for writes; the name stays taken.
+type Retired struct {
+	By    string    `json:"by"`
+	Admin bool      `json:"admin"`
+	At    time.Time `json:"at"`
+}
+
+// Offer hands a home over: To (a `sub`) may accept it, By offered it.
+type Offer struct {
+	To string    `json:"to"`
+	By string    `json:"by"`
+	At time.Time `json:"at"`
 }
 
 // Identity is a human on the bus: a Keycloak identity.
@@ -176,6 +205,12 @@ func checkKey(s string) error {
 	}
 	return nil
 }
+
+// ValidKey reports whether s is a safe key token for a `sub`.
+func ValidKey(s string) bool { return keyRE.MatchString(s) }
+
+// ValidChannel reports whether s is a channel name the directory accepts.
+func ValidChannel(s string) bool { return channelRE.MatchString(s) }
 
 func checkChannel(s string) error {
 	if !channelRE.MatchString(s) {
@@ -343,6 +378,21 @@ var chatIDRe = regexp.MustCompile(`^[a-z0-9]{26}$`)
 // ValidChatID reports whether id is a Mattermost id (26 characters, a-z0-9).
 func ValidChatID(id string) bool { return chatIDRe.MatchString(id) }
 
+// stateKeys are the `sub`s the home's state names, to check as keys.
+func (c Channel) stateKeys() []string {
+	var out []string
+	if c.Halt != nil {
+		out = append(out, c.Halt.By)
+	}
+	if c.Retired != nil {
+		out = append(out, c.Retired.By)
+	}
+	if c.Offer != nil {
+		out = append(out, c.Offer.To, c.Offer.By)
+	}
+	return out
+}
+
 // PutChannel writes a channel over revision rev (0: a new one).
 func (s *Store) PutChannel(ctx context.Context, c Channel, rev uint64) (uint64, error) {
 	if err := checkChannel(c.Name); err != nil {
@@ -350,6 +400,11 @@ func (s *Store) PutChannel(ctx context.Context, c Channel, rev uint64) (uint64, 
 	}
 	if c.Owner != "" {
 		if err := checkKey(c.Owner); err != nil {
+			return 0, err
+		}
+	}
+	for _, k := range c.stateKeys() {
+		if err := checkKey(k); err != nil {
 			return 0, err
 		}
 	}
@@ -391,7 +446,94 @@ func (s *Store) Memberships(ctx context.Context, sub string, channels []string) 
 		if err != nil {
 			return nil, err
 		}
-		out[name] = ok && (c.Public || slices.Contains(c.Members, sub))
+		// A halted or retired home grants nothing to anyone, public or not, from
+		// the next credential (ADR-023 point 5, RT-6.50 step 8).
+		out[name] = ok && c.Halt == nil && c.Retired == nil && (c.Public || slices.Contains(c.Members, sub))
+	}
+	return out, nil
+}
+
+// ClosedHome is a halted or retired channel (RT-6.50 step 8): what the
+// agent's home state record and the bridge's home record name.
+type ClosedHome struct {
+	Channel string
+	// Retired: the home is retired; else it is halted.
+	Retired bool
+	// Admin: an administrator halted or retired it, not its owner.
+	Admin bool
+	// Why is a halt's reason ("" for none, and for a retirement).
+	Why string
+	At  time.Time
+}
+
+// Closed is the channel's closed state, false while it is open; a
+// retirement wins over a halt.
+func (c Channel) Closed() (ClosedHome, bool) {
+	switch {
+	case c.Retired != nil:
+		return ClosedHome{Channel: c.Name, Retired: true, Admin: c.Retired.Admin, At: c.Retired.At}, true
+	case c.Halt != nil:
+		return ClosedHome{Channel: c.Name, Admin: c.Halt.Admin, Why: c.Halt.Why, At: c.Halt.At}, true
+	}
+	return ClosedHome{}, false
+}
+
+// MaxWhy is the longest halt reason the records carry, in characters: the
+// admin API's limit, which a host's strict reader holds them to.
+const MaxWhy = 200
+
+// ClampedWhy is the halt's reason cut to MaxWhy characters, so a longer one
+// written past the admin API never makes a host drop the whole record.
+func (h ClosedHome) ClampedWhy() string {
+	if utf8.RuneCountInString(h.Why) <= MaxWhy {
+		return h.Why
+	}
+	return string([]rune(h.Why)[:MaxWhy])
+}
+
+// Words are the closed home as the records name it (the agent's home state
+// record, the bridge's home record): "halted" or "retired", who closed it
+// ("owner" or "admin") and the act's time in Unix seconds, 0 when it holds
+// none.
+func (h ClosedHome) Words() (state, by string, at int64) {
+	state, by = "halted", "owner"
+	if h.Retired {
+		state = "retired"
+	}
+	if h.Admin {
+		by = "admin"
+	}
+	if !h.At.IsZero() && h.At.Unix() > 0 {
+		at = h.At.Unix()
+	}
+	return state, by, at
+}
+
+// ClosedHomes are, of channels, those the identity `sub` would read (a
+// member, or the channel is public) that are halted or retired, in the order
+// asked; a retirement wins over a halt. A channel the directory does not
+// know, or one the identity would not read, is left out, so no reason of a
+// home reaches one who is no member of it. A read that fails is an error.
+func (s *Store) ClosedHomes(ctx context.Context, sub string, channels []string) ([]ClosedHome, error) {
+	if err := checkKey(sub); err != nil {
+		return nil, err
+	}
+	var out []ClosedHome
+	for _, name := range channels {
+		if checkChannel(name) != nil {
+			continue
+		}
+		c, _, ok, err := s.Channel(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || !(c.Public || slices.Contains(c.Members, sub)) {
+			continue
+		}
+		if closed, ok := c.Closed(); ok {
+			closed.Channel = name
+			out = append(out, closed)
+		}
 	}
 	return out, nil
 }

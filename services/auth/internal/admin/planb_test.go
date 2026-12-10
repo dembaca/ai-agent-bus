@@ -23,27 +23,27 @@ func TestAnAdministratorSwitchesPlanBPiecesPerChannel(t *testing.T) {
 		}
 		return c.PlanB
 	}
-	code, body, h := e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol","planb":[6,1]}`, "If-None-Match", "*")
+	code, body, h := e.do(t, "PUT", path, e.admin, `{"planb":[6,1]}`, "If-None-Match", "*")
 	want(t, "create", code, 201, body)
 	if got := pieces(body); !slices.Equal(got, []int{1, 6}) {
 		t.Fatalf("created with %v", got)
 	}
-	code, body, h = e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol","public":true}`, "If-Match", h.Get("ETag"))
+	code, body, h = e.do(t, "PUT", path, e.admin, `{"public":true}`, "If-Match", h.Get("ETag"))
 	want(t, "update without planb", code, 200, body)
 	if got := pieces(body); !slices.Equal(got, []int{1, 6}) {
 		t.Fatalf("an update without the key changed them: %v", got)
 	}
 	for _, bad := range []string{`[0]`, `[16]`, `[2,2]`, `["1"]`, `[1.5]`} {
-		code, body, _ = e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol","planb":`+bad+`}`, "If-Match", h.Get("ETag"))
+		code, body, _ = e.do(t, "PUT", path, e.admin, `{"planb":`+bad+`}`, "If-Match", h.Get("ETag"))
 		if code != 400 {
 			t.Errorf("%s: HTTP %d %s", bad, code, body)
 		}
 	}
-	code, body, _ = e.do(t, "PUT", path, e.carol, `{"owner":"sub-carol","planb":[3]}`, "If-Match", h.Get("ETag"))
+	code, body, _ = e.do(t, "PUT", path, e.carol, `{"planb":[3]}`, "If-Match", h.Get("ETag"))
 	if code != 403 {
 		t.Errorf("the owner set switches: HTTP %d %s", code, body)
 	}
-	code, body, _ = e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol","public":true,"planb":[]}`, "If-Match", h.Get("ETag"))
+	code, body, _ = e.do(t, "PUT", path, e.admin, `{"public":true,"planb":[]}`, "If-Match", h.Get("ETag"))
 	want(t, "off", code, 200, body)
 	if got := pieces(body); got != nil {
 		t.Fatalf("[] left %v", got)
@@ -68,16 +68,16 @@ func TestAnUpdateWithoutChatIDsKeepsThem(t *testing.T) {
 		}
 		return c.ChatIDs
 	}
-	code, body, h := e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol","chat_ids":{"mattermost":"`+id+`"}}`, "If-None-Match", "*")
+	code, body, h := e.do(t, "PUT", path, e.admin, `{"chat_ids":{"mattermost":"`+id+`"}}`, "If-None-Match", "*")
 	want(t, "create", code, 201, body)
-	for _, update := range []string{`{"owner":"sub-carol","planb":[1]}`, `{"owner":"sub-carol","chat_ids":null}`} {
+	for _, update := range []string{`{"planb":[1]}`, `{"chat_ids":null}`} {
 		code, body, h = e.do(t, "PUT", path, e.admin, update, "If-Match", h.Get("ETag"))
 		want(t, update, code, 200, body)
 		if got := chatIDs(body); got["mattermost"] != id {
 			t.Fatalf("%s dropped the chat ids: %v", update, got)
 		}
 	}
-	code, body, _ = e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol","chat_ids":{}}`, "If-Match", h.Get("ETag"))
+	code, body, _ = e.do(t, "PUT", path, e.admin, `{"chat_ids":{}}`, "If-Match", h.Get("ETag"))
 	want(t, "clear", code, 200, body)
 	if c, _, _, err := e.store.Channel(ctx(t), "town"); err != nil || len(c.ChatIDs) != 0 {
 		t.Fatalf("{} kept %+v, %v", c.ChatIDs, err)

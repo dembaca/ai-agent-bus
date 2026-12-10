@@ -54,7 +54,9 @@ public keys and file paths only. A test starts a server from it, so it does not 
    [the login service's README](../services/auth/README.md#keys-making-the-static-nats-keys)
    shows: the login service's four (its callout user, the account key that signs the
    agents' credentials, the curve key of the callout and its JetStream user), the
-   bridge's user, and the console's metrics user if you want the console's unattended
+   bridge's key (its seed is the bridge's `CB_BRIDGE_NATS_SEED_FILE`, its public key
+   goes into the login service's `CB_AUTH_BRIDGE_NKEY`, not into this configuration),
+   and the console's metrics user if you want the console's unattended
    metrics page (otherwise remove its user block and its `auth_users` entry from the
    example: a placeholder left in stops the server's start). **The seed goes straight into your secret store and is never
    printed;** only the public key goes into the configuration. A seed that reached a
@@ -75,14 +77,18 @@ public keys and file paths only. A test starts a server from it, so it does not 
    service starts with the ask cards off and makes the stream once a reload grants
    them.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
-   else; `BUS` is where the agents land, with the login service's JetStream user, the
-   bridge's user and the console's metrics user. Copy their permission blocks as they
-   are: each is the minimum a test pins.
-5. **The bridge's lines per home.** Every line with `<HOME>` in the bridge's
-   permissions is repeated once for each channel the bridge carries (chapter 6).
+   else; `BUS` is where the agents land, with the login service's JetStream user and
+   the console's metrics user. Copy their permission blocks as they are: each is the
+   minimum a test pins.
+5. **The bridge has no static user** (since 0.114.0, #318). Like an agent it logs in
+   through the auth callout, with its own key and no token, once the login service's
+   `CB_AUTH_BRIDGE_NKEY` names that key; its credential carries the rights of each home
+   the directory binds to Mattermost and keeps open, and the bridge connects again when
+   its homes change ([the channel directory (RT-6.39)](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)
+   step 7). Only for 0.114.0 a static user is still possible (below the list).
 6. **The auth callout.** `auth_callout.issuer` is the public account key,
-   `auth_callout.xkey` the public curve key, `auth_users` the four static users
-   above. Every other client is sent to the login service. Keep the
+   `auth_callout.xkey` the public curve key, `auth_users` the three static users
+   above (four with the bridge's fallback user). Every other client is sent to the login service. Keep the
    `authorization.timeout` (3 s in the example) above the login service's
    `CB_AUTH_REQUEST_TIMEOUT` (1.5 s by default).
 7. **Your own administration user** for the `nats` command line (buckets and
@@ -105,15 +111,63 @@ public keys and file paths only. A test starts a server from it, so it does not 
 
 The hosts reach NATS directly: open its port to the networks your people work from.
 
+**The bridge's static user, for one release** (0.114.0 only, #318). Before you set
+`CB_AUTH_BRIDGE_NKEY`, or with a bridge whose buckets or inbox prefix are not its
+defaults (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, `BUS_BRIDGE_RECORDS`, `_INBOX_bridge`), the
+bridge may keep the static user of 0.113.0 with the wildcards of 0.114.0: add this block
+to `BUS`'s users and its key to `auth_users`, and leave `CB_AUTH_BRIDGE_NKEY` unset. Its
+wildcards reach every home, closed or never bound ones too, and the info of every
+consumer on `BUS`, the agents' too: take it out once the login service of 0.114.0
+runs with `CB_AUTH_BRIDGE_NKEY`. 0.115.0 drops it.
+
+```
+      {
+        nkey: "<BRIDGE_USER_PUBLIC_NKEY>"
+        permissions: {
+          publish: [
+            "$JS.API.INFO"
+            "$JS.API.STREAM.INFO.KV_BUS_BRIDGE"
+            "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE"
+            "$KV.BUS_BRIDGE.>"
+            "$JS.ACK.BUS.*.>"
+            "$JS.API.CONSUMER.INFO.BUS.*"
+            "$JS.ACK.PRESENCE.bridge_presence.>"
+            "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN"
+            "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_SEEN"
+            "$KV.BUS_BRIDGE_SEEN.>"
+            "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_RECORDS"
+            "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_RECORDS"
+            "$KV.BUS_BRIDGE_RECORDS.>"
+            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*"
+            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>"
+            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1"
+            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*"
+            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1"
+            "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1"
+            "bus.hu.*.*"
+            "bus.hu.dm.*.*"
+            "bus.relay.dm.*.*"
+            "presence.bridge.*.v1"
+            "goals.*.v1"
+            "deliver.*.req.*"
+            "presence.bot.*.v1"
+            "bridge.members.mattermost.*"
+            "bridge.chatid.mattermost.*"
+          ]
+          subscribe: [ "_INBOX_bridge.>", "deliver.bridge.>", "req.>" ]
+        }
+      }
+```
+
 **Before NATS faces the internet** (#652). Every connect that reaches NATS becomes a
 request to the login service, which exactly one instance answers. So:
 
 - Limit connections per source address in front of NATS (a firewall or load balancer),
   and set `max_connections`, a small `max_control_line` and `authorization.timeout` on
   the listener that faces the internet.
-- Reach no static user from outside: the login service's, the bridge's and your own
-  administration user stay on an inner listener or network, so the auth callout is the
-  only way in.
+- Reach no static user from outside: the login service's and your own administration
+  user (and the bridge's fallback user, while you keep one) stay on an inner listener or
+  network, so the auth callout is the only way in.
 - The login service limits its callout per source itself: 1 request a second and a
   burst of 30 per IPv4 address or IPv6 /64, a refused login counting ten
   (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`,
@@ -183,7 +237,7 @@ and the directory's command line log in with it.
 |---|---|---|
 | Approvers | people whose yes may approve an agent's login and action; with the switch that takes all trust from the login service (plan B piece 4) on, as in every channel since 0.106.0, an agent's trusted humans approve without it | `CB_AUTH_APPROVER_GROUP` |
 | Directory administrators | people who import the channel directory, create channels and switch their functions to NATS (chapter 7) | `CB_AUTH_DIRECTORY_ADMIN_GROUP` |
-| Console operators | people who may log in to the console (chapter 8) | `CB_AUTH_OPERATOR_GROUP` and `CB_CONSOLE_OPERATOR_GROUP`, as a full path such as `/ops` |
+| Console operators | people who see the console's views of the bus; every person of the realm logs in for their own homes (chapter 8) | `CB_AUTH_OPERATOR_GROUP` and `CB_CONSOLE_OPERATOR_GROUP`, as a full path such as `/ops` |
 
 How a group's name has to be written, with or without the leading `/`, depends on the
 mapper's *full group path* switch; the rules are under `CB_AUTH_CONSOLE_CLIENT_ID` in
@@ -268,7 +322,9 @@ setting stops it at the start with a message naming the variable.
    (not a bot: Mattermost lets no bot create bots) with the `system_admin` role, used
    by nobody interactively, with MFA, its personal access token a file for
    `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, beside it the prefix of the bots it makes,
-   `CB_BRIDGE_MM_BOT_PREFIX` (required with it; the development stack uses `agent-`).
+   `CB_BRIDGE_MM_BOT_PREFIX` (required with it; `cb-` is the suggested one, chat-neutral and
+   apart from the old registrar's default `agent-`, and the development stack uses it; a
+   running deployment keeps its prefix, since a new one makes new bots for every agent).
    The bridge's slash commands need it too (chapter 6). With it, every agent posts as a
    bot of its own
    instead of the bridge's bot, and people's posts in a home that checks the account
@@ -302,14 +358,33 @@ setting stops it at the start with a message naming the variable.
 What it does, every setting and its NATS rights:
 [`services/bridge/README.md`](../services/bridge/README.md). The steps:
 
-1. **Its homes.** `CB_BRIDGE_HOMES` names every channel whose traffic people should see
-   in Mattermost: the homes, the guest channels and the lobby. The permission lines of
-   chapter 2, step 5 are repeated for each, among them, since 0.111.0, the right to
-   read its own consumer's info, which the bridge checks for the third filter (step 2):
-
-   ```
-   "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"
-   ```
+1. **Its homes.** Since 0.114.0 the bridge carries every home the channel directory
+   binds to `mattermost` (`authd dir` or the console's Homes page), unless halted or
+   retired, once the directory holds its Mattermost channel's id (`chat_ids`; an
+   existing home needs `authd dir chat-id <home> mattermost <id>` once if it has none).
+   It reads the login service's home records and needs no restart for a new home
+   (#318). `CB_BRIDGE_HOMES`, while set, pins the homes instead, as before: unset it once
+   the login service of 0.114.0 runs. Its rights come from the login service's
+   callout (chapter 2, step 5): set `CB_AUTH_BRIDGE_NKEY` to the bridge's public key and
+   take the bridge's static user and its `auth_users` entry out of the NATS configuration.
+   Switch only after the directory import, once every home the bridge carries is bound
+   to `mattermost` with its chat id: before, its credential holds the fixed rights alone,
+   and a home pinned by `CB_BRIDGE_HOMES` that is not bound and open gets none, so no home
+   would be carried. While the login service is down or its brake is on, the bridge's
+   login is refused and it keeps trying every 2 s; it is back without a restart.
+   Each carried home's lines (`bus.hu.<home>.*`, `presence.bridge.<home>.v1`,
+   `goals.<home>.v1`, `$JS.ACK.BUS.bridge_<home>.>`, `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`)
+   come with the credential; a new home's come when the bridge connects again, a few
+   seconds after its record, and meanwhile its people wait and are carried then. Each
+   such reconnect pauses the bridge's record readers for up to about 35 s. The static
+   user with wildcards is the fallback for 0.114.0 only (chapter 2). A home's halt
+   stops it at once; after the lift the catch-up carries the people's posts of the
+   last 10 minutes (RT-6.42 step 1), so posts made in Mattermost in the last minutes of
+   a halt reach the agents then. A new home's Mattermost channel is made by the bridge
+   with the admin token (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`): a private channel of the
+   binding's name (the home's own unless an administrator bound another), its people added. If a channel of that name already exists that the bridge did not make, the
+   home waits and the bridge's log names it once: set its id with `authd dir chat-id`
+   if it is the home's, or rename it.
 
    The stats channel needs no place there: the statistics go over NATS.
 2. **Its buckets and consumers**, made once by you with the `nats` command line (the
@@ -319,7 +394,9 @@ What it does, every setting and its NATS rights:
    nats stream add --config services/bridge/internal/store/bucket.json
    nats stream add --config services/bridge/internal/store/seen_bucket.json
    nats stream add --config services/bridge/internal/store/records_bucket.json
-   # for each home of CB_BRIDGE_HOMES:
+   # only before 0.114.0, or for a home CB_BRIDGE_HOMES pins that the directory does not
+   # bind to mattermost: from 0.114.0 the login service makes bridge_<home> for each
+   # home bound to mattermost (#318)
    nats consumer add BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
        --filter 'bus.ans.payments-dev.*' \
@@ -351,8 +428,8 @@ What it does, every setting and its NATS rights:
    alert on that error line in the log or on the body line `answers not noted:`. The
    answers that passed while the filter was missing are not noted after your edit: the
    consumer's position is past them, and the edit does not rewind it. The check reads the
-   consumer's info with the bridge user's line
-   `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (step 1); a server configuration
+   consumer's info with its credential's right `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`
+   (step 1; the fallback user's `"$JS.API.CONSUMER.INFO.BUS.*"`); a server configuration
    without it only gets a warning naming that right (beside the connection's own error
    line `bridge: NATS refused` for the refused request, per home and hour), and the home
    is mirrored as before.
@@ -434,7 +511,7 @@ directory, not from Mattermost
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
-the administration commands (channels, `owner`, `public`, `planb`, the import, the
+the administration commands (channels, `offer`, `public`, `planb`, the import, the
 claims, the account index and the stats import) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
@@ -471,30 +548,84 @@ administrators' group to let them keep members. Point it at the admin listener w
    ([people's posts onto NATS (RT-6.42)](arc42/06-runtime-view.md#642-peoples-posts-onto-nats));
    the development stack switches it on too. Piece 14 has no switch. `authd dir show
    <channel>` names what is on.
-3. **Password accounts.** A person whose Mattermost account logs in with a password
+3. **A person's own homes.** After the import every person may make homes of their own
+   ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
+   on the console's Homes page (chapter 8) or over the admin API with their own token,
+   and keep their members, halt, retire and hand them over; no administrator is needed.
+   A console token counts only for a person under the bus's own login rule: one the
+   directory knows, whose chat name it binds to them. Set the limits on the login
+   service:
+
+   | Setting | Default | What it is |
+   |---|---|---|
+   | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off, accepting an offer stays |
+   | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner |
+   | `CB_AUTH_HOMES_PLANB` | none | the plan B pieces a new home starts with: give the same list as step 2, or a person's home needs a bot |
+   | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
+
+   With `CB_AUTH_CONSOLE_CLIENT_ID` set the admin API takes the console's token on a
+   person's routes and never on an administrator's. An administrator halts, lifts and
+   retires any home on the command line (`authd dir halt <home> --why <text>`,
+   `lift <home>`, `retire <home> --yes`); the console offers none of these acts.
+
+   **The orphan check** finds homes whose owner Keycloak no longer knows
+   (`authd dir orphaned`) and lets an administrator offer one to a new owner. It needs
+   a Keycloak client of its own that may read the realm's users and nothing else:
+
+   1. In the realm, make a confidential client (client authentication on, only
+      *Service accounts roles* as its flow), for example `choirbus-realm-read`.
+   2. On its *Service accounts roles* tab, assign the client role `view-users` of
+      `realm-management`, and no other role.
+   3. Put its secret into a file only the login service reads, and set
+      `CB_AUTH_REALM_CLIENT_ID=choirbus-realm-read` and
+      `CB_AUTH_REALM_SECRET_FILE=<file>`. Set both or neither.
+
+   Without them the check answers 501, and only a home with no owner at all can be
+   offered. A user that is disabled, or a lookup that fails, never counts as gone. In a
+   realm with user federation (LDAP), some Keycloak versions answer "no such user" for a
+   federated user while its provider is down: check the provider before an orphan offer. An administrator no longer sets a
+   home's owner: `authd dir owner` is gone. A home without an owner (the import leaves
+   some), and a new one made for a person, is offered instead, and becomes theirs when
+   they accept it:
+
+   ```bash
+   authd dir offer payments-dev alice     # an administrator
+   authd dir accept payments-dev          # alice, logged in as herself, or in the console
+   ```
+
+4. **Password accounts.** A person whose Mattermost account logs in with a password
    proves nothing by their name alone: their first login leaves a claim, which a
    directory administrator confirms (`authd dir pending`, `authd dir confirm <name>`).
 
 ## 8. The console (optional)
 
-A read-only view for the operators, logged in through the console's own Keycloak
-client; every operator reads NATS with a credential of their own from the login
-service ([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
+The console, logged in through its own Keycloak client. **Every person** of the realm
+logs in and gets the Homes page for their own homes, with "Add agents" for the join
+URL ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
+steps 10 and 11). The login service decides each of their acts and takes them only
+from a person under the bus's own login rule. **The operators group** keeps the views of
+the bus (Agents, Asks, Progress, Stats): every operator reads NATS with a credential
+of their own from the login service
+([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
 [the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console)).
+The console's Keycloak client needs the `roles` client scope among its default scopes: the login service takes a person's Homes calls only with the realm role `offline_access` in their token, which the agents need too, and without the scope no token carries it. To keep some people of the realm out of the console entirely, close its Keycloak client
+to them (a client role or an authentication flow that requires one); the console itself
+no longer refuses a login outside the group.
 
 | Setting | What it is |
 |---|---|
 | `CB_CONSOLE_ADDR` | where it listens |
 | `CB_CONSOLE_PUBLIC_URL` | `https://console.example.test`, required; the client's redirect address follows from it |
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | the realm and the console's client |
-| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: nobody else logs in |
+| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus |
 | `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE` | the NATS server and your CA |
+| `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Homes page's calls go there as the person; unset, the page is off |
 
 The login service needs `CB_AUTH_CONSOLE_CLIENT_ID` and `CB_AUTH_OPERATOR_GROUP` for
 it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
 refuses its start. The unattended metrics page is extra: the metrics user of chapter 2
 and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
-`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-39)).
+`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-42)).
 A home's channel header links to the console's Agents page,
 `<console>/?group=home&open=<home>`: the list grouped by home with that home unfolded.
 The bridge builds the link from `CB_BRIDGE_CONSOLE_URL` (chapter 6, step 6), a session
@@ -506,11 +637,12 @@ The settings it serves to a person's host and the version pin are in chapter 10
 ## 9. Adding a person
 
 1. **A Keycloak account** in the realm, in the approvers' group if they approve, in
-   the operators' group if they use the console.
+   the operators' group if they use the console's views of the bus (their own homes need
+   no group).
 2. **A Mattermost account of exactly the same username**, active, neither a bot nor a
    guest. Best, the account logs in to Mattermost through the same Keycloak (OpenID
    Connect), which proves it is theirs; a password account needs the confirmation of
-   chapter 7, step 3.
+   chapter 7, step 4.
 3. **Membership** of their home and of the lobby in the channel directory, for a
    private channel: a public one admits every identity of the realm (`authd dir
    public <channel> on|off`; the import makes an open Mattermost channel public).
@@ -520,10 +652,11 @@ The settings it serves to a person's host and the version pin are in chapter 10
    also finds it with `authd dir account show <name>` once they have logged in). Where
    `authd dir show <channel>` names no owner (the import sets one only when the
    channel's creator is still a member with an OpenID login), a directory
-   administrator sets one first:
+   administrator offers it to a person, who accepts it in the console or with
+   `authd dir accept <channel>` (chapter 7, step 3):
 
    ```bash
-   authd dir owner payments-dev <owner's sub>      # an administrator, once
+   authd dir offer payments-dev carol              # an administrator, once
    authd dir members add payments-dev alice        # the owner, by username
    authd dir members add payments-dev --sub <sub>  # or by Keycloak id
    ```
@@ -571,21 +704,28 @@ authd dir members rm payments-dev --sub <sub>         # someone who left, by id
 
 ## 10. What you hand to a person
 
-Where a console serves the settings (the next section), two values: the console's
-address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
-`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a bundle of
+Where a console serves the settings (the next section), from 0.114.0 one join URL,
+`https://console.example.test/join/payments-dev?owner=<their username>`: the console's
+address, the person's home and, to pre-fill it, their username. It is no secret and holds
+no token. A person who logs in to the console gets it themselves, for each of their own
+homes and the default home, under "Add agents" on the Homes page (chapter 8), and a
+browser that opens it gets a page that says how to use it. The person runs `choirbus join <url>` in their own shell on the host, never
+through an agent, confirms there that they are the owner, and grants `~/.config/choirbus`
+read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
+The fingerprint comes from your TXT record (the next section, step 5); where you publish
+none, hand it out too, and they add `--fingerprint <it>`. Before 0.114.0, two values
+instead: the console's address as `CB_SETTINGS_URL` and the fingerprint as
+`CB_SETTINGS_FINGERPRINT`. Either way, plus `CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a bundle of
 the system's CAs plus your private CA, never the private CA alone: the variable reaches
 everything the session starts, so uv fetching packages reads it too, and with only
 the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
 console's certificate comes from a private CA, the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
-the installation's default. From 0.112.0, where one name serves NATS on port 4222 and
-the console with the records route on HTTPS (chapter 1's endpoints), hand out that name as
-`CB_HOST` instead of the console's address: it gives `CB_NATS_URL`, `CB_RECORDS_URL` and
-`CB_SETTINGS_URL`, and the console's address is fetched only beside the fingerprint
-([a host's addresses from one name (RT-6.49)](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
-Without a console, twelve values, by hand, out of band (with `CB_HOST`, ten: it
-replaces `CB_NATS_URL` and `CB_RECORDS_URL`):
+the installation's default. `CB_HOST`, which 0.112.0 and 0.113.0 took in place of the
+addresses, refuses the start since 0.114.0: a person who set it removes it and joins
+([RT-6.49](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
+`CB_SETTINGS_URL` is read in 0.114.0 for the last time, with a notice at every start;
+0.115.0 removes it. Without a console, twelve values, by hand, out of band:
 
 | Setting | Value in this guide's example |
 |---|---|
@@ -606,9 +746,10 @@ Plus `CB_NATS_CA_FILE`, the CA file, when your NATS certificate needs one. The k
 `CB_RECORD_SIGNERS` decide which records a host believes: hand them over by a way you
 trust, never from the same place a stranger could change.
 
-Until 0.113.0 that setting was `MM_REGISTRAR_KEYS` (#671). A host that still sets the old
-name keeps working until 0.114.0, with a notice at each start; rename it, and where corral
-passes it into the sandbox by name, rename its grant too. Both names set to different values
+Until 0.113.0 that setting was `MM_REGISTRAR_KEYS` (#671). From 0.114.0 a host that still
+sets the old name alone is refused at its start; rename it, and where corral passes it into
+the sandbox by name, rename its grant too. The console's `CB_CONSOLE_SERVE_REGISTRAR_KEYS`
+is refused alike: rename it `CB_CONSOLE_SERVE_RECORD_SIGNERS`. Both names set to different values
 refuse the start. A host that takes the keys from the console's served settings needs no
 change: the console serves them under the same label, so its fingerprint stays.
 
@@ -618,12 +759,13 @@ From 0.110.0 the console serves the values of the table above that hold no secre
 at `GET /settings/v1`, without a login ([the console serves a person's settings
 (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
 The MCP server of a person's host fetches them at every start and uses them only when
-the fingerprint the person was given matches; a value the person sets by hand wins.
+the fingerprint matches: the one the person set by hand, else, from 0.114.0, the one
+in the TXT record you publish (step 5); a value the person sets by hand wins.
 On a mismatch, with no fingerprint, or when the console does not answer and no cache
 holds its settings, the session stays off the bus and `bus_info` says why (steps 8 to
-14 of that scenario). This section is the hand-out: the person gets the console's
-address and the fingerprint from you, and nothing else of the table above but what
-the console leaves out.
+14 and 18 of that scenario). This section is the hand-out: the person gets the
+console's address from you, the fingerprint from your record or from you, and nothing
+else of the table above but what the console leaves out.
 
 1. **Set what the console serves.** One setting per value, never the console's own
    issuer, client or NATS address; leave out any you would rather hand over yourself:
@@ -661,7 +803,7 @@ the console leaves out.
 
    It prints the six values under the fingerprint (the issuer, the client id, the NATS
    address, the records address, the chat's address and the bridge's keys), the
-   fingerprint, 64 hex characters, and the pin. For a console whose certificate comes
+   fingerprint, 64 hex characters, the TXT record that carries it (step 5) and the pin. For a console whose certificate comes
    from a private CA the command needs `SSL_CERT_FILE` set to a bundle of the system's
    CAs plus that CA (on macOS the system bundle is `/etc/ssl/cert.pem`, on Debian and
    Ubuntu `/etc/ssl/certs/ca-certificates.crt`; append the private CA's PEM to a copy);
@@ -673,8 +815,37 @@ the console leaves out.
    the public key `bridge-keygen` printed (chapter 6), the Mattermost address. The
    values came from the console and prove nothing alone: a console changed before
    your first hand-out would otherwise be vouched for by you.
-5. **Hand out the console's address and the fingerprint by another way than the
-   console**: this guide's hand-out, a chat message to the person. Never copy the
+5. **Publish the fingerprint in DNS** (from 0.114.0, ADR-028 point 2): the TXT record
+   the command printed, at `_choirbus.<the console's host name>`, for this guide's example
+
+   ```text
+   _choirbus.console.example.test. 300 IN TXT "v=cb1 fp=<the 64 hex characters>"
+   ```
+
+   A host of 0.114.0 or newer reads the fingerprint there when its person sets none by
+   hand ([the fingerprint's source (RT-6.48 step 18)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+   The name is the console's host name alone: a port or a path prefix is not part of
+   it, so two consoles on one host name share one record. A console at an IP address
+   has no record; hand its fingerprint out as in step 6. Two rules for the zone:
+   - **The console's host holds no credential that writes the zone**, or only one
+     delegated to the `_acme-challenge` name of its own certificate. A console with a
+     DNS-challenge token for the whole zone reaches the record, and the anchor is the
+     console again.
+   - **The zone's accounts are what you guard now** (the registrar and the DNS
+     provider): whoever controls the zone can point the console's name at a server
+     of their own, get a public certificate for it by DNS validation and publish
+     that server's fingerprint. A CAA record narrows who may issue for the name, and
+     watching Certificate Transparency for it shows a misissue; neither helps where
+     the console's certificate comes from a private CA. Where a host's resolver
+     validates DNSSEC, so much the better; no host requires it.
+
+   Hosts look the record up with the resolvers in their `/etc/resolv.conf`, over UDP
+   and TCP port 53; under corral that needs no grant. On macOS a VPN's scoped
+   resolvers are not read: a console name that only such a resolver knows needs the
+   fingerprint by hand on those hosts.
+6. **Hand out the console's address, and the fingerprint where you publish no
+   record, by another way than the console**: this guide's hand-out, a chat message
+   to the person. Never copy the
    fingerprint from a page the console shows; it shows none. The person sets them as
    `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` (under corral both as grants, with
    `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` (the
@@ -683,16 +854,51 @@ the console leaves out.
    it computed beside the one it was given: that value is what the console serves, so
    a person must never copy it into `CB_SETTINGS_FINGERPRINT`; when it differs, they
    come back to you.
-6. **At a change of one of the six** (a key rotation, a moved login service), every
-   host needs the new fingerprint: compute it on the changed console, compare again,
-   and announce it with the change. A host accepts the current and the next one for
-   the time of the change (decided point 1 of the install decision): the person sets
-   `CB_SETTINGS_FINGERPRINT` to both, comma-separated, before the change and to the
-   new one alone after it. A host whose console does not answer at a start uses its
-   cache only while the given fingerprint still matches it, so a rotation never leaves
-   a host on the old values from its cache. Under corral that cache holds only the
-   six values under the fingerprint; the five others (team, lobby, default home, the
-   homes over NATS, the bridge bot) then come only from a fresh answer or by hand.
+7. **At a change of one of the six** (a key rotation, a moved login service), every
+   host needs the new fingerprint: compute it on the changed console, compare again.
+   A host accepts the current and the next one for the time of the change (decided
+   point 1 of the install decision):
+   - **by DNS:** publish the next record beside the current one, change the service,
+     then remove the old record. No person changes a setting. At most two `v=cb1`
+     records at a time: a third keeps every host that reads the record off the bus;
+   - **by hand,** for the hosts that set `CB_SETTINGS_FINGERPRINT`: announce it with
+     the change; the person sets it to both, comma-separated, before the change and
+     to the new one alone after it. A fingerprint set by hand wins over the record, so
+     such a host follows only its person's value.
+
+   A host whose console does not answer at a start uses its cache only while the
+   fingerprint read at that start still matches it, so a rotation never leaves a host
+   on the old values from its cache; under corral only with a fingerprint set by hand,
+   never one from the record, so there a session whose console does not answer stays
+   off the bus. Under corral that cache holds only the six
+   values under the fingerprint; the five others (team, lobby, default home, the homes
+   over NATS, the bridge bot) then come only from a fresh answer or by hand.
+8. **From a fingerprint by hand to the record** (the migration, from 0.114.0). Publish
+   the record (step 5) with the fingerprint your people hold. Each host that still
+   sets `CB_SETTINGS_FINGERPRINT` says at its start that a record exists and the
+   hand-set value wins; once the record is published, the person first makes sure the
+   mark "fingerprint required" lies on the host (`choirbus join` writes it; by hand:
+   `mkdir -p ~/.config/choirbus && touch ~/.config/choirbus/join.fingerprint-required`,
+   granted read-only under corral), then removes the setting and restarts, and
+   `bus_info.settings.fingerprint_source` says `dns`. Without the mark a host that
+   reads its fingerprint from DNS follows a forged `v=cb1 tls-only` (step 9); a
+   fingerprint set by hand has no such exposure. Until then a rotation still needs their
+   new value by hand.
+9. **TLS only, as your explicit choice.** An installation may follow its console
+   without a fingerprint: publish `v=cb1 tls-only` as the only `v=cb1` record (beside
+   an `fp` record it keeps every host off the bus), or a person sets
+   `CB_SETTINGS_FINGERPRINT=tls-only` on one host. The host then follows what the
+   console serves with no comparison, reads no cache, so it stays off the bus while
+   the console does not answer, and says so at every start. **The accepted risk:** a
+   console breach then reaches every such host, with a new bridge record key (which
+   decides whose records a host believes) and a new login. A host joined with a
+   fingerprint required refuses a `tls-only` from DNS and from the environment; its person
+   runs `choirbus join <url> --fingerprint tls-only` if you chose it. Only a host with the
+   mark has that guard: one that ran `choirbus join` or whose person created the mark
+   (step 8). Under corral a host follows a `tls-only` record only where
+   `~/.config/choirbus` exists on the host and is granted read-only into the sandbox
+   without the mark in it; elsewhere its person sets `tls-only` by hand or with `choirbus join`. Never set
+   `tls-only` on an agent's word.
 
 ## 11. Checking it works
 

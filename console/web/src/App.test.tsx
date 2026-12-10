@@ -7,7 +7,7 @@ import { TopBar } from "./ui/TopBar"
 
 describe("the shell", () => {
   it("renders the top bar with three views, the Agents first as the start page, and the footer (#283)", () => {
-    const html = renderToStaticMarkup(<App api={mockApi()} />)
+    const html = renderToStaticMarkup(<App api={mockApi()} initialMe={null} />)
     expect(html).toContain('class="topbar"')
     expect(html).toContain('aria-label="Views"')
     expect(html).toMatch(/aria-current="page"><span class="topbar__label"><span>Agents<\/span>/)
