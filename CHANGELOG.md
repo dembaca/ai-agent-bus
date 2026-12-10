@@ -3,15 +3,24 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.115.0
+
+Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.
+Needs: CB_BRIDGE_INBOX, CB_BRIDGE_STREAM, CB_BRIDGE_DELIVER and the bucket names of the bridge at their defaults.
+Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_LISTEN_ADDR on the bridge.
+Needs: the bridge at 0.115.0 before the login service, hosts on 0.115.0 for the agent settings.
+
+**The release of a home's agent settings in the console and of the bridge on the callout alone:**
+a home's owner sets the ask mode, the mandate and debug on the console's Homes page, the login
+service keeps them in the directory and the bridge signs them from the home record (ADR-029,
+#745); the slash commands `/agent-ask-mode`, `/agent-mandate` and `/agent-debug` and the bridge's
+command listener are gone. The bridge has no static NATS user any more: it logs in only through
+the login service's callout, with the rights of the homes it carries, and keeps the names that
+credential grants (#318). `coordinator("who")` and `roster` say why a home over NATS has no
+coordinator. Breaking: the slash commands, the static bridge user, the records' setter as
+`hu:<anchor>`, which hosts before 0.115.0 refuse, and the bridge before the login service.
 
 ### Breaking
-
-For the release entry (`Needs:` lines go there, not here):
-`Needs: the bridge at 0.115.0 before the login service, hosts on 0.115.0 for the agent settings.`
-and `Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_LISTEN_ADDR on the bridge.`
-and `Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.`
-and `Needs: CB_BRIDGE_INBOX, CB_BRIDGE_STREAM, CB_BRIDGE_DELIVER and the bucket names of the bridge at their defaults.`
 
 - **The slash commands `/agent-ask-mode`, `/agent-mandate` and `/agent-debug` are gone; a home's
   owner sets the ask mode, the mandate and debug in the console** (ADR-029, #745, RT-6.25 step 8,
