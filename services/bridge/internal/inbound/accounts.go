@@ -84,6 +84,31 @@ type Accounts struct {
 	proofs   map[string]Proof   // accounts with a proof that decodes
 	sproofs  map[string]Proof   // a new consumer's proofs until it caught up
 	caughtUp bool
+	read     bool // caught up once since the start (caughtUp goes false at each new consumer)
+	watch    []chan struct{}
+}
+
+// Watch is told when an account may have become bound anew: the records read
+// to their end, a record whose anchor is new or changed, or a proof whose
+// binding is new or changed. A record or proof renewed as it was (each login
+// writes them again) tells nothing. The home keeper adds a person to their
+// homes' channels then, not only every 15 minutes (#318).
+func (a *Accounts) Watch() <-chan struct{} {
+	c := make(chan struct{}, 1)
+	a.mu.Lock()
+	a.watch = append(a.watch, c)
+	a.mu.Unlock()
+	return c
+}
+
+// changed tells every watcher, without waiting; a.mu is held.
+func (a *Accounts) changed() {
+	for _, c := range a.watch {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // Bound is the anchor a post of the Mattermost account userID goes out
@@ -323,16 +348,38 @@ const errConsumerExists = 10148
 var errStale = errors.New("accounts: a consumer of an earlier start")
 
 // caught commits the new consumer's records over the old ones, once it caught
-// up.
+// up. Watch is told at the first catch-up, and at a later one (a new consumer,
+// as after a reconnect) only when an account's binding is new or changed.
 func (a *Accounts) caught() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	anew := !a.read
 	if a.staging != nil {
+		anew = anew || boundAnew(a.records, a.staging, a.proofs, a.sproofs)
 		a.records, a.staging = a.staging, nil
 		a.proofs, a.sproofs = a.sproofs, nil
 		a.Log.Info("accounts: the account records are read", "accounts", len(a.records), "proofs", len(a.proofs))
 	}
-	a.caughtUp = true
+	a.caughtUp, a.read = true, true
+	if anew {
+		a.changed()
+	}
+}
+
+// boundAnew: an account of the new records has an anchor the old ones did not
+// give it, or a proof binding the old ones did not hold.
+func boundAnew(oldRecs, newRecs map[string]Account, oldProofs, newProofs map[string]Proof) bool {
+	for uid, r := range newRecs {
+		if o, ok := oldRecs[uid]; r.Anchor != "" && (!ok || o.Anchor != r.Anchor) {
+			return true
+		}
+	}
+	for uid, p := range newProofs {
+		if o, ok := oldProofs[uid]; !ok || o.AuthService != p.AuthService || o.AuthData != p.AuthData {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Accounts) one(subject string, data []byte) {
@@ -377,7 +424,11 @@ func (a *Accounts) set(uid string, rec Account, err error) {
 	if a.records == nil {
 		a.records = map[string]Account{}
 	}
+	old, had := a.records[uid]
 	a.records[uid] = rec
+	if a.caughtUp && rec.Anchor != "" && (!had || old.Anchor != rec.Anchor) {
+		a.changed()
+	}
 }
 
 // setProof records an account's proof; one that does not decode is no proof
@@ -395,7 +446,11 @@ func (a *Accounts) setProof(uid string, p Proof, err error) {
 		delete(proofs, uid)
 		return
 	}
+	old, had := proofs[uid]
 	proofs[uid] = p
+	if a.sproofs == nil && a.caughtUp && (!had || old.AuthService != p.AuthService || old.AuthData != p.AuthData) {
+		a.changed()
+	}
 }
 
 // proofSubject is the user id of presence.account.mattermost.<id>.auth.v1.
