@@ -3,16 +3,18 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.114.0
+
+Needs: roles scope on the console client in keycloak, for the homes page.
+Needs: nats conf with the new rights of the example for the login service jetstream user.
+Needs: the login service at 0.114.0 before the bridge, for its new requests and records.
+Needs: CB_AUTH_BRIDGE_NKEY on the login service, or the fallback rights on the static bridge user until 0.115.0.
+Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.
+Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.
+
+**The release of a person's own homes and of joining with one URL:** every person under the bus's own login rule logs in to the console and makes, halts, retires and hands over homes of their own there, the login service deciding each act as them (RT-6.50); a halted or retired home is granted to no one, its consumers swept, and its agents' sessions say why (`bus_info.closed_homes`). `choirbus join <url>` at the person's own terminal, on macOS and Linux, sets the console and the home from one link and records the owner, the only person whose login is kept, and the console's Homes page hands out that link under "Add agents" (RT-6.51); the dev stack walks that path end to end (#634). The settings' fingerprint comes from the operator's DNS record `_choirbus.<console>`, so a rotation needs no person's step, or the operator chooses TLS only (RT-6.48). The bridge carries the homes of the channel directory with no restart: it makes a new home's Mattermost channel, says a halt there, archives a retired one, and logs in through the login service's callout with the rights of the homes it carries (#318). Breaking: `CB_HOST`, `MM_REGISTRAR_KEYS` and `CB_CONSOLE_SERVE_REGISTRAR_KEYS` refuse the start, and a home's owner changes only by an offer the person accepts. Deprecated: `CB_SETTINGS_URL` is read for the last time. Fixed: a session started while its home is halted gets on the bus and names the halt, the stall alarm no longer lists resolved asks through the bridge's copies (#730), a 👑 without the signed ask mode no longer writes its own default into the channel header (#728), the bridge links the post ids in an ask's card (#723), and the console's graph strip no longer pushes the Agents page's selectors aside (#739).
 
 ### Breaking
-
-For the release entry (`Needs:` lines go there, not here):
-`Needs: CB_HOST removed and CB_RECORD_SIGNERS set instead of MM_REGISTRAR_KEYS on every host.`
-and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.`
-and `Needs: roles scope on the console client in keycloak, for the homes page.`
-and `Needs: new bridge rights in the nats config, and the login service at 0.114.0 before the bridge.`
-and `Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the static users of the nats config, by 0.115.0.`
 
 - **`authd dir owner` is gone; a home's owner changes only by a handover or an offer** (ADR-023
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
@@ -256,6 +258,10 @@ and `Needs: CB_AUTH_BRIDGE_NKEY on the login service once the bridge leaves the 
   values are now linked like the text, in one session with it, so a post's ten links and ten
   lookups count across both; the card's title, fallback and field titles stay text, and a card
   its links would push past its bound keeps its ids as text.
+- **The console's graph strip sits below the Agents page's selectors** (#739). On a window 900 px
+  wide or more the strip took the right column from the page's top, so it pushed the title,
+  the search, Group by and Scope aside; it now hangs below them, beside the agent cards. Below
+  900 px nothing changes.
 
 ## 0.113.0
 
