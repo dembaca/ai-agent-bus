@@ -832,8 +832,19 @@ func TestAPostRefusedUntilTheHomesRightComesIsCarriedAfterwards(t *testing.T) {
 	if _, got := r.next(t); got["mm"] != pid(1) {
 		t.Fatalf("carried %v after the right came, want the refused post", got["mm"])
 	}
-	if done, _ := r.seen.Post(context.Background(), pid(1)); !done {
-		t.Fatal("the post is not marked carried once it went out")
+	// The mark is written after the publish returns (Bridge.post: publish, then
+	// Seen.MarkPost), so the test can read the post before the mark is there:
+	// it waits for the mark, as the release suite's run showed (bridge run
+	// 48508556926, also seen without -race).
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if done, _ := r.seen.Post(context.Background(), pid(1)); done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the post is not marked carried once it went out")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
