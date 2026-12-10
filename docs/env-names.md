@@ -663,7 +663,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `BRIDGE_DELIVER` | `CB_BRIDGE_DELIVER` | no | `internal/config/config.go` | |
 | `BRIDGE_REQ_PREFIX` | `CB_BRIDGE_REQ_PREFIX` | no | `internal/config/config.go` | the request subjects' prefix (ADR-014 phase 5), default `req` |
 | `BRIDGE_GOALS_PREFIX` | `CB_BRIDGE_GOALS_PREFIX` | no | `internal/config/config.go` | the goal records' subject prefix (RT-6.46), default `goals`; the login service's `CB_AUTH_GOALS_PREFIX` names the same |
-| `BRIDGE_HOMES` | `CB_BRIDGE_HOMES` | no | `internal/config/config.go` | the homes' names on both sides |
+| `BRIDGE_HOMES` | `CB_BRIDGE_HOMES` | no | `internal/config/config.go` | the homes' names on both sides; optional since 0.114.0, unset the directory's records decide |
 | `BRIDGE_INBOX` | `CB_BRIDGE_INBOX` | no | `internal/config/config.go` | |
 | `BRIDGE_KV_BUCKET` | `CB_BRIDGE_KV_BUCKET` | no | `internal/config/config.go` | |
 | `BRIDGE_LISTEN_ADDR` | `CB_BRIDGE_LISTEN_ADDR` | no | `internal/config/config.go` | |

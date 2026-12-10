@@ -71,6 +71,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
@@ -193,7 +194,7 @@ type Handler struct {
 	// the homes this bridge mirrors; CopyWait overrides copyWait in tests.
 	Copies    CopyTable
 	Positions Positions
-	Homes     []string
+	Homes     *homes.Set
 	CopyWait  time.Duration
 
 	mu    sync.Mutex
@@ -350,7 +351,7 @@ func (h *Handler) firstPart(brief, ctx context.Context, agent string, p payload)
 	if err != nil {
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
-	cid, err := bot.ChannelIDByName(brief, h.Team, p.Channel)
+	cid, err := bot.ChannelIDByName(brief, h.Team, h.Homes.ChatName(p.Channel))
 	if err != nil {
 		return nil, fmt.Errorf("the channel ~%s: %w", p.Channel, err)
 	}
@@ -525,7 +526,7 @@ func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.
 	if err != nil {
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
-	cid, err := bot.ChannelIDByName(ctx, h.Team, p.Channel)
+	cid, err := bot.ChannelIDByName(ctx, h.Team, h.Homes.ChatName(p.Channel))
 	if err != nil {
 		return nil, fmt.Errorf("the channel ~%s: %w", p.Channel, err)
 	}

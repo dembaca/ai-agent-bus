@@ -41,12 +41,12 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
@@ -138,7 +138,7 @@ type Publisher interface {
 // Handler answers the permission requests and carries the answers.
 type Handler struct {
 	Log       *slog.Logger
-	Homes     []string
+	Homes     *homes.Set
 	Switches  Switches
 	Accounts  Accounts
 	Users     Users // nil: no proof can be checked, so no home with piece 4 on
@@ -218,7 +218,7 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		return nil, errors.New(`a permission request's payload is {"op":"prompt","channel","id","to","name","text"}` +
 			` or {"op":"note","channel","id","text","close"}`)
 	}
-	if !slices.Contains(h.Homes, p.Channel) {
+	if !h.Homes.Has(p.Channel) {
 		return nil, fmt.Errorf("the bridge serves no home %q", p.Channel)
 	}
 	if !h.Switches.On(Piece, p.Channel) {

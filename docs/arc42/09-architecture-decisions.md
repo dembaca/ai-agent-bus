@@ -9762,9 +9762,12 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
   channel; nothing halts one; a person who leaves leaves homes without an
   owner, and no one can then change their members (RT-6.40 step 5: a channel
   without an owner has no member changes).
-- **A new home needs an operator's hand three times** (issue #318): a NATS
+- **A new home needed an operator's hand three times** (issue #318): a NATS
   configuration change for the bridge's publish rights, a restart of the bridge
-  for `CB_BRIDGE_HOMES`, and the bridge's consumer made by hand. The owner's
+  for `CB_BRIDGE_HOMES`, and the bridge's consumer made by hand. Since 0.114.0
+  the bridge takes its homes from the login service's home records at runtime,
+  with wildcard rights until the callout issues them per home (0.115.0, the
+  owner's decision of 2026-12-09), and the login service makes `bridge_<home>`. The owner's
   word of 2026-11-28: adding a channel becomes a function of the console, with
   no restart; the bridge bot makes the Mattermost side; `CB_NATS_HOMES` stays
   the person's own setting at the host.

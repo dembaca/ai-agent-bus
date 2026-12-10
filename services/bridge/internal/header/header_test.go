@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
@@ -124,7 +125,7 @@ func newEnv(t *testing.T) *env {
 	e.claims.Commit()
 	snap := presence.New()
 	snap.Observed("agent-a", "o", "", presence.Online, now.Add(-5*time.Second))
-	e.w = &Writer{Homes: []string{"home"}, Claims: e.claims, Presence: snap, Switches: e.sw,
+	e.w = &Writer{Homes: homes.Fixed("home"), Claims: e.claims, Presence: snap, Switches: e.sw,
 		Bots: fakeBots{e.bot},
 		ChannelID: func(context.Context, string) (string, error) {
 			return strings.Repeat("c", 26), nil
@@ -189,7 +190,7 @@ func TestRefusals(t *testing.T) {
 		}},
 		{name: "another served home without a claim", payload: map[string]any{"channel": "other", "line": OldBusHeader},
 			change: func(e *env) {
-				e.w.Homes = append(e.w.Homes, "other")
+				e.w.Homes = homes.Fixed("home", "other")
 				e.sw["other"] = true
 			}},
 		{name: "claims not read", payload: line(OldBusHeader), change: func(e *env) {

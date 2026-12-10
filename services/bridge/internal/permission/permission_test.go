@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
@@ -181,7 +182,7 @@ func newRig(t *testing.T) *rig {
 	}
 	r.att = &fakeAttest{att: &presence.Attestation{Owner: "alice", Trusted: []string{"bob"}, Home: "home", HasHome: true}}
 	r.pres = fakePresence{not: map[string]bool{}}
-	r.h = &Handler{Log: quiet, Attest: r.att, Presence: r.pres, Homes: []string{"home"}, Switches: r.sw, Accounts: r.acc, Users: r.users,
+	r.h = &Handler{Log: quiet, Attest: r.att, Presence: r.pres, Homes: homes.Fixed("home"), Switches: r.sw, Accounts: r.acc, Users: r.users,
 		Bridge: r.bridge, Publisher: r.pub, BusPrefix: "bus", Now: func() time.Time { return r.now }}
 	return r
 }

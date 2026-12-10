@@ -29,7 +29,7 @@ type Config struct {
 	MMToken     string   // CB_BRIDGE_MM_TOKEN_FILE
 	MMTeam      string   // CB_BRIDGE_MM_TEAM
 	ConsoleURL  string   // CB_BRIDGE_CONSOLE_URL as its origin (netloc.ConsoleOrigin): the header's link (RT-6.6 step 7); "" none
-	Homes       []string // CB_BRIDGE_HOMES, the home channel names to mirror
+	Homes       []string // CB_BRIDGE_HOMES: pins the homes to carry (the changeover, #318); empty: the directory's records decide
 	Prefix      string   // CB_BRIDGE_PROPS_PREFIX, the homes' MM_PROPS_PREFIX (CB_PROPS_PREFIX from 0.103.0)
 	KVBucket    string   // CB_BRIDGE_KV_BUCKET, default BUS_BRIDGE
 	SeenBucket  string   // CB_BRIDGE_SEEN_BUCKET, default BUS_BRIDGE_SEEN: the keys of people's events carried (RT-6.42)
@@ -265,9 +265,6 @@ func Load(env *Env) (Config, error) {
 		return Config{}, fmt.Errorf("CB_BRIDGE_MM_TOKEN_FILE is required")
 	case c.MMTeam == "":
 		return Config{}, fmt.Errorf("CB_BRIDGE_MM_TEAM is required")
-	case len(c.Homes) == 0:
-		return Config{}, fmt.Errorf("CB_BRIDGE_HOMES is required: at least one home channel name")
-
 	}
 	switch {
 	case c.AdminToken != "" && c.BotPrefix == "":
