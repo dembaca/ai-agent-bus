@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -349,5 +352,42 @@ func TestTheNoteGoesAfterTheReason(t *testing.T) {
 	}
 	if r.Agents.Mandate.Note == "" {
 		t.Fatal("the caller's record was changed")
+	}
+}
+
+// updateHomeRecord rewrites the bridge's fixture of a home record with agent
+// settings from this test, the one way it changes.
+var updateHomeRecord = flag.Bool("update-home-record", false,
+	"rewrite services/bridge/internal/homes/testdata/home_record_agents.json")
+
+// ADR-029: the bridge reads the record exactly as this service writes it; its
+// test (services/bridge/internal/homes) decodes the same file.
+func TestTheHomeRecordWithAgentsIsTheBridgesFixture(t *testing.T) {
+	set := directory.Setter{By: "carol", ByAnchor: "carol.x", At: at}
+	c := directory.Channel{Name: "web-app", Bindings: map[string]string{"mattermost": "web-app"},
+		ChatIDs: map[string]string{"mattermost": "abcdefghij0123456789abcdef"},
+		Agents: &directory.Agents{AskMode: "coordinator", AskModeBy: &set,
+			Mandate: &directory.Mandate{Home: "ops", Until: "2026-12-31", Note: "ship it", Setter: set},
+			Debug:   &directory.Debug{Categories: []string{"wake", "crown"}, Until: at.Add(time.Hour), Setter: set}}}
+	body, err := encodeRecord(RecordOf(c, at))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join("..", "..", "..", "bridge", "internal", "homes", "testdata", "home_record_agents.json")
+	if *updateHomeRecord {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(body, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (go test ./internal/homes -run TestTheHomeRecordWithAgentsIsTheBridgesFixture -update-home-record)", err)
+	}
+	if got := strings.TrimSpace(string(want)); got != string(body) {
+		t.Fatalf("the bridge's fixture differs:\n this service %s\n the fixture  %s", body, got)
 	}
 }

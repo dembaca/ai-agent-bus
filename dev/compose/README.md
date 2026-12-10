@@ -259,8 +259,9 @@ Still open:
 1. **Negative checks not yet rows:** the emergency brake (`CB_AUTH_BRAKE_FILE`), a
    channel outside the credential's membership, a home not in `CB_NATS_HOMES`. An agent
    publishing on another agent's subject, and the other forgery cases, run in row 12.
-2. **The bridge's slash commands** (`/agent-*`): their listener is off until a row
-   needs it; they need Mattermost's command tokens.
+2. **A home's agent settings** (ADR-029): no row yet sets a home's ask mode, mandate
+   or debug (`authd dir agents`, or the console's Homes page once it has them) and
+   reads the bridge's signed record in a session.
 3. **The stats channel import and the console's unattended metrics page**: the
    channel is there with every piece on; the import and the scrape token are not
    seeded.

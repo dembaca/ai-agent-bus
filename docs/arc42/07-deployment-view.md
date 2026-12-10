@@ -59,9 +59,9 @@ rules instead:
   no service account token.
 - **Network rules by pod label.** The namespace denies by default. From outside, only the
   console (HTTPS) and NATS (TLS) are reachable; the login service's admin API only from
-  the VPN. The reverse proxy on 443 also reaches the bridge's two listeners for the
+  the VPN. The reverse proxy on 443 also reaches the bridge's main listener for the
   `/register/v1/` paths (see the endpoints below): the policy allows proxy to bridge main
-  listener and proxy to bridge command listener. Inside, the login service, the bridge and the console reach NATS, the bridge
+  listener (the command listener is gone since 0.115.0, ADR-029). Inside, the login service, the bridge and the console reach NATS, the bridge
   reaches Mattermost, and the login service and the console reach Keycloak.
 
 **Endpoints** (the owner's decision on the endpoints, #355): one host name for both, the
@@ -79,16 +79,15 @@ the chat and Keycloak are, so a machine with agents needs no VPN; before it is, 
 deployment limits connections in total and per account and slows failed logins. TLS
 still ends at the NATS server, and the hosts' CA pinning (`CB_NATS_CA_FILE`) stays. A
 firewall that lets only port 443 out blocks NATS. Keycloak and Mattermost keep their own
-addresses. The bridge's signed records and its slash-command routes go behind the same
-host name, on 443 under their own paths (the owner's answer of 2026-12-06, bus ask
-n1:ai-agent-bus-dev:9709), so the one-host rule holds; the reverse proxy in front of 443
-matches method and path (`POST /register/v1/debug` goes to the command listener,
-`GET /register/v1/debug/<channel id>` to the main listener):
+addresses. The bridge's signed records go behind the same host name, on 443 under their own paths
+(the owner's answer of 2026-12-06, bus ask n1:ai-agent-bus-dev:9709), so the one-host rule
+holds; the reverse proxy in front of 443 sends `GET /register/v1/…` to the bridge's main
+listener. The slash commands' `POST` routes and their listener are gone since 0.115.0
+(ADR-029): a home's owner sets the ask mode, mandate and debug in the console.
 
 | Path on `https://<host name>` | Routed to | Read by |
 |---|---|---|
 | `GET /register/v1/release`, `GET /register/v1/modes/<channel id>`, `/mandates/<channel id>`, `/debug/<channel id>`, `/crowns/<channel id>` | the bridge's main listener (`CB_BRIDGE_LISTEN_ADDR`): its signed records | the hosts, `CB_RECORDS_URL` = `https://<host name>` |
-| `POST /register/v1/mode`, `/mandate`, `/debug` | the bridge's command listener (`CB_BRIDGE_COMMANDS_LISTEN_ADDR`): the `/agent-*` slash commands | Mattermost, the slash commands' request URLs |
 | every other path | the operator console | browsers and the hosts' `CB_SETTINGS_URL` |
 
 Nothing else comes in from outside: the bridge's `/healthz`, the login service's admin API
@@ -96,8 +95,7 @@ and its health answer stay inside (the admin API from the VPN only), and no rout
 console lies under `/register/`. Behind the proxy the bridge sees the proxy as every
 client on the main listener: `CB_BRIDGE_TRUSTED_PROXIES` names the proxy's address, so the
 read buckets (the records and the release) take the client from `X-Forwarded-For`; unset,
-every host shares the proxy's bucket. The command listener is bucketed by Mattermost user
-and channel, so the proxy does not merge its callers.
+every host shares the proxy's bucket.
 
 The names of the NATS streams, buckets and subjects, the Keycloak realm and client ids
 and the signed records' types (`mm-agent-*+jwt`) keep their names in this release. The

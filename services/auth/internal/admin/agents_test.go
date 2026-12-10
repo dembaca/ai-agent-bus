@@ -159,3 +159,25 @@ func TestAnAdministratorsChannelUpdateKeepsTheAgentSettings(t *testing.T) {
 		t.Fatalf("agents %+v", a)
 	}
 }
+
+// A halt and a retirement end the mandate (ADR-023 point 6) and keep the
+// other settings; a lift brings the mandate not back.
+func TestAgentsAHaltEndsTheMandate(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "PUT", agentsPath, e.carol, `{"ask_mode":"coordinator","mandate":{"home":"ops"}}`, 200)
+	e.send(t, "POST", "/v1/homes/mine/halt", e.carol, `{}`, 200)
+	if a := e.home(t, "mine").Agents; a == nil || a.Mandate != nil || a.AskMode != "coordinator" {
+		t.Fatalf("agents %+v", a)
+	}
+	e.send(t, "DELETE", "/v1/homes/mine/halt", e.carol, "", 200)
+	if a := e.home(t, "mine").Agents; a == nil || a.Mandate != nil {
+		t.Fatalf("agents %+v", a)
+	}
+	// a mandate alone leaves no settings behind
+	e.send(t, "PUT", agentsPath, e.carol, `{"ask_mode":"","mandate":{"home":"ops"}}`, 200)
+	e.send(t, "POST", "/v1/homes/mine/retire", e.carol, "", 200)
+	if a := e.home(t, "mine").Agents; a != nil {
+		t.Fatalf("agents %+v", a)
+	}
+}

@@ -466,7 +466,7 @@ def test_static_budget():
     skill = _SKILL
     # + RT-6.16: posts not trusted; + RT-6.19: stall; + RT-6.21: departed, not here;
     # + RT-6.6: crown per home; + RT-6.25: questions to the 👑, escalated, never approved;
-    # + RT-6.25 step 8: the mode set with /agent-ask-mode once keys are pinned
+    # + RT-6.25 step 8: the mode set in the console once keys are pinned
     # + RT-6.14 step 9: scope="all" across homes (#141); + RT-6.26: a mandate's TASKs
     # + ADR-008: the line on ctx and limits in the roster (the other lines shortened first)
     # + "skills" and the full risk list restored (the follow-up of #157 that missed its merge)
@@ -480,7 +480,7 @@ def test_static_budget():
     # + 1,050: the goal record and its update rule (RT-6.46)
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
-    assert len((skill / "coordinator.md").read_text()) <= 10_340  # + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 10_340  # + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -607,7 +607,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.51: SKILL.md and the instructions say an agent never sets or changes a join URL.
 # RT-6.49 (removed in 0.114.0): SKILL.md's console bullet says `CB_HOST` is refused.
 # RT-6.50 step 8: bus_info's docstring names closed_homes, whose why is data.
-_MODEL_TEXT_SHA256 = "d8e648901a2e3aac454d1f585601eb8c3a42e690cad35c5e9d6d3e8ed9c17e10"
+# ADR-029 (#745): SKILL.md says the home's owner sets the ask mode in the console, no slash command.
+_MODEL_TEXT_SHA256 = "16bf51e0821c8ea2ae787bf2e6886929f64a938a8b141c20fa1e7873f405bacc"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

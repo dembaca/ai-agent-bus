@@ -32,8 +32,7 @@ func (s *Server) SetCrowns(c CrownSource) { s.crowns = c }
 // for a channel the bridge does not bridge over NATS, 503 before the claims
 // were read and while NATS is down.
 func (s *Server) handleCrown(w http.ResponseWriter, r *http.Request) {
-	s.record(w, r, s.crownRate, func(id string) (string, error) { return s.CrownRecord(r.Context(), id) },
-		core.ErrNoCrown, "no crown record", "sign crown record")
+	s.record(w, r, s.crownRate, s.CrownRecord, core.ErrNoCrown, "no crown record", "sign crown record")
 }
 
 // CrownRecord is the signed crown record of the home whose channel id is id.
@@ -41,7 +40,7 @@ func (s *Server) CrownRecord(ctx context.Context, id string) (string, error) {
 	if !core.ValidChannelID(id) {
 		return "", fmt.Errorf("%w: invalid channel id", core.ErrBadRequest)
 	}
-	if s.crowns == nil || s.svc.Attestor == nil {
+	if s.crowns == nil {
 		return "", core.ErrNoCrown
 	}
 	c, ok, err := s.crowns.Of(ctx, id)
@@ -60,6 +59,5 @@ func (s *Server) CrownRecord(ctx context.Context, id string) (string, error) {
 		claims.Candidates = append(claims.Candidates,
 			core.CrownCandidate{Name: k.Name, Owner: k.Owner, SinceMs: k.Since.UnixMilli()})
 	}
-	now := s.svc.Now
-	return s.svc.Attestor.SignCrown(claims, now())
+	return s.att.SignCrown(claims, s.now())
 }

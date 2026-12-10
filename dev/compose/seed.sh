@@ -45,7 +45,7 @@ say() { printf '%s\n' "$*" >&2; }
 # offset is first set or changes; a line edited by hand stays until then.
 PORTS=(DEV_PORT_MM=8065 DEV_PORT_KC=8081 DEV_PORT_NATS=4222 DEV_PORT_NATS_MON=8222
        DEV_PORT_GATEWAY=9443 DEV_AUTHD_PORT=8090 DEV_PORT_ADMIN=8443 DEV_PORT_CONSOLE=8747
-       DEV_PORT_BRIDGE=8095 DEV_PORT_COMMANDS=8096
+       DEV_PORT_BRIDGE=8095
        DEV_PORT_QS_CONSOLE=9747 DEV_PORT_QS_KC=9081 DEV_PORT_QS_MM=9065)
 env_get() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
 env_set() {

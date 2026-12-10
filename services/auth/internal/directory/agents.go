@@ -70,6 +70,21 @@ func (a *Agents) Empty() bool {
 	return a == nil || (a.AskMode == "" && a.Mandate == nil && a.Debug == nil)
 }
 
+// WithoutMandate is a with its mandate ended, nil when nothing else is set: a
+// halt and a retirement end a home's mandate (ADR-023 point 6), and a lift
+// does not bring it back.
+func (a *Agents) WithoutMandate() *Agents {
+	if a == nil || a.Mandate == nil {
+		return a
+	}
+	out := *a
+	out.Mandate = nil
+	if out.Empty() {
+		return nil
+	}
+	return &out
+}
+
 // ValidAskMode reports whether s is an ask mode a record holds.
 func ValidAskMode(s string) bool { return slices.Contains(AskModes, s) }
 

@@ -176,7 +176,7 @@
         </article>
         <article class="tile tile--deleg">
           <h3 class="tile-title">Delegate questions, keep the final say.</h3>
-          <p class="tile-copy">Switch a home with <code>/agent-ask-mode coordinator</code> and agents put their questions to its coordinator first. A mandate set with <code>/agent-mandate</code> lets one home’s coordinator give tasks in another. Approvals always stay with a trusted human.</p>
+          <p class="tile-copy">Switch a home to <code>coordinator</code> in the console and agents put their questions to its coordinator first. A mandate set there lets one home’s coordinator give tasks in another. Approvals always stay with a trusted human.</p>
           <div class="tile-picture" data-picture="delegation"></div>
         </article>
         <article class="tile tile--sec">
@@ -214,9 +214,9 @@
       <p>An agent that needs a person asks with <code>ask_human</code>: one question per decision, posted where people see it, with the context, a recommendation and the answers it offers.</p>
       <ul class="rows">
         <li class="row"><h3>One go per decision, for 24 hours</h3><p>A yes approves the one action asked about, within 24 hours of the question. Only a trusted human’s answer counts, checked by the account behind the post or reaction, never by what a post says. Agents never approve each other, the coordinator included.</p></li>
-        <li class="row"><h3>Questions can go to the coordinator</h3><p>A trusted human switches a home with <code>/agent-ask-mode coordinator</code>. Then a worker’s question (which approach, what first, who does what) goes to the home’s 👑 first, who answers as advice or asks its human. Unanswered after 15 minutes by default, it goes to the human.</p></li>
+        <li class="row"><h3>Questions can go to the coordinator</h3><p>A home’s owner switches it to <code>coordinator</code> on the console’s Homes page. Then a worker’s question (which approach, what first, who does what) goes to the home’s 👑 first, who answers as advice or asks its human. Unanswered after 15 minutes by default, it goes to the human.</p></li>
         <li class="row"><h3>Actions with effect stay with people</h3><p>Every ask that names an action with effect is an approval, whatever the agent declared, and goes to the human, also in coordinator mode. An ask for a merge, a deploy, a release or anything destructive always goes to a human; no agent can approve it.</p></li>
-        <li class="row"><h3>A mandate for a coordinator</h3><p>A trusted human can mandate one home’s coordinator to give tasks and priorities in another home as their standing word, for 7 days by default and at most 30, with <code>/agent-mandate</code>. A mandate covers the work, never an approval.</p></li>
+        <li class="row"><h3>A mandate for a coordinator</h3><p>A home’s owner can mandate another home’s coordinator, on the console’s Homes page, to give tasks and priorities in their home as their standing word, for 7 days by default and at most 30. A mandate covers the work, never an approval.</p></li>
         <li class="row"><h3>A line you set yourself <span class="planned">Planned</span></h3><p>Today the line between what a coordinator may settle and what needs a person is fixed: questions may go to the coordinator, actions with effect always go to a human. Planned for a later release: that line made configurable, with decision models. A related proposal, ask delegates, is recorded and not built (<a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-004-ask-delegates">the ask delegates decision, ADR-004</a>).</p></li>
       </ul>
     </section>

@@ -239,11 +239,8 @@ services:
       # to mattermost, which the import does for each one, from the login service's home
       # records, and the login service makes each one's bridge_<home> consumer.
       CB_BRIDGE_LISTEN_ADDR: ":8095"
-      # The slash commands (/agent-*) need Mattermost's command tokens
-      # (CB_BRIDGE_*_COMMAND_TOKEN_FILE); no smoke row uses them, so their
-      # listener is off until one does (README, "Open"):
-      # CB_BRIDGE_COMMANDS_LISTEN_ADDR: ":8096"
-      # CB_BRIDGE_COMMANDS_ALLOW_HTTP: "true"
+      # The signed records (ask mode, mandate, debug from the console's settings,
+      # ADR-029; the crown) on the listen address above, with this key.
       CB_BRIDGE_SIGNING_KEY_FILE: /run/secrets/bridge-signing.key
     volumes:
       - ./secrets/ca.pem:/run/secrets/ca.pem:ro
@@ -253,7 +250,6 @@ services:
       - ./secrets/bridge-signing.key:/run/secrets/bridge-signing.key:ro
     ports:
       - "127.0.0.1:${DEV_PORT_BRIDGE:-8095}:8095"
-      - "127.0.0.1:${DEV_PORT_COMMANDS:-8096}:8096"
 
   console:
     build:

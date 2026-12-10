@@ -177,7 +177,7 @@ async def test_a_record_by_a_trusted_human_turns_debug_on_and_bus_info_says_so(c
 
 
 @pytest.mark.parametrize("given,why", [
-    (None, "none set with /agent-debug"),
+    (None, "none set in the console"),
     (NoDebugEndpoint("registrar has no debug endpoint"), "no debug endpoint"),
     (httpx.ConnectError("down"), "not read"),
     ("bad", "refused: malformed"),

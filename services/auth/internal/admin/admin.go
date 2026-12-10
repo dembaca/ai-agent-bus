@@ -543,7 +543,7 @@ func (h *handler) overCurrent(w http.ResponseWriter, r *http.Request, b putBody,
 	}
 	c.Members = cur.Members
 	c.Halt, c.Retired, c.Offer = cur.Halt, cur.Retired, cur.Offer // not the body's to change
-	c.Agents = cur.Agents // nor the agent settings: their own route sets them (ADR-029)
+	c.Agents = cur.Agents                                         // nor the agent settings: their own route sets them (ADR-029)
 	if b.PlanB == nil {                                           // a client that knows no switches changes none
 		c.PlanB = cur.PlanB
 	}

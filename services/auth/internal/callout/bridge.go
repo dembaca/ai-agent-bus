@@ -41,7 +41,9 @@ const (
 )
 
 // bridgeBuckets are the bridge's key-value buckets: its state, the people's
-// events carried, its slash command records.
+// events carried, and BUS_BRIDGE_RECORDS, the slash commands' records, which
+// the bridge no longer uses since 0.115.0 (ADR-029) and whose rights go in a
+// later release, with the example configuration's.
 var bridgeBuckets = []string{"BUS_BRIDGE", "BUS_BRIDGE_SEEN", "BUS_BRIDGE_RECORDS"}
 
 // Bridge is the bridge's path: its public user nkey; empty: no bridge logs in

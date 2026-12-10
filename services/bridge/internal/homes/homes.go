@@ -61,6 +61,11 @@ type Record struct {
 	Bindings map[string]string `json:"bindings"` // product -> the chat channel's name
 	ChatIDs  map[string]string `json:"chat_ids"` // product -> the chat channel's id
 	IAT      int64             `json:"iat"`
+	// Agents are the home's agent settings (ADR-029), nil while none is set
+	// or while they do not decode; AgentsErr says why they did not. Settings
+	// that do not decode take only themselves away, never the home.
+	Agents    *Agents `json:"-"`
+	AgentsErr error   `json:"-"`
 }
 
 // Bound says the record binds this bridge's product.
@@ -83,7 +88,7 @@ func Subject(subject string) (channel string, ok bool) {
 }
 
 // recordKeys are the record's keys, exactly as the login service writes them.
-var recordKeys = []string{"v", "channel", "state", "by", "why", "at", "public", "bindings", "chat_ids", "iat"}
+var recordKeys = []string{"v", "channel", "state", "by", "why", "at", "public", "bindings", "chat_ids", "iat", "agents"}
 
 // maxWhy is the longest reason the login service writes, in characters.
 const maxWhy = 200
@@ -91,7 +96,8 @@ const maxWhy = 200
 // Decode reads a record of this channel strictly: only its keys, in their
 // case, v 1, a known state, `by` owner or admin (or none), a reason of at
 // most 200 characters, a time not before 1970, and a chat id of Mattermost's
-// form where one is set.
+// form where one is set. Its agents are read apart (decodeAgents): ones that
+// do not decode leave Agents nil and say why in AgentsErr.
 func Decode(data []byte, channel string) (Record, error) {
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err != nil {
@@ -105,6 +111,9 @@ func Decode(data []byte, channel string) (Record, error) {
 	var r Record
 	if err := json.Unmarshal(data, &r); err != nil {
 		return Record{}, errors.New("home record: a key of the wrong type")
+	}
+	if raw, ok := keys["agents"]; ok {
+		r.Agents, r.AgentsErr = decodeAgents(raw)
 	}
 	return r, r.check(channel)
 }
@@ -345,6 +354,36 @@ func (s *Set) verifyID(ctx context.Context, name string, rec Record) (string, er
 	return id, nil
 }
 
+// AgentsOf is the agent settings of the carried home whose Mattermost channel
+// is chatID (ADR-029), and that home's name. A home that is halted, retired or
+// not carried has none (its mandate ends, ADR-023 point 6), and so does a
+// channel no carried home has: nil, nil. The channel is the one ChannelID
+// gives, checked as it checks it, so a mistyped id in the directory signs
+// nothing for another channel; a check that fails, with no home found, is the
+// error, so the caller answers "not yet".
+func (s *Set) AgentsOf(ctx context.Context, chatID string) (string, *Agents, error) {
+	if s == nil {
+		return "", nil, nil
+	}
+	var firstErr error
+	for name, rec := range s.Records() {
+		if rec.Agents == nil || !s.Has(name) {
+			continue
+		}
+		id, err := s.ChannelID(ctx, name)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if id == chatID {
+			return name, rec.Agents, nil
+		}
+	}
+	return "", nil, firstErr
+}
+
 // KnownChannel is the home's Mattermost channel id whether it is carried or
 // not (a halted or retired home's, for its line and its archiving): the
 // directory's, checked as ChannelID checks it (verifyID: a mistyped id must
@@ -494,6 +533,10 @@ func (k Sink) Take(subject string, data []byte, _ time.Time) {
 			"subject", subject, "error", err)
 		k.forget(channel)
 		return
+	}
+	if rec.AgentsErr != nil {
+		k.Log.Warn("homes: the home's agent settings do not decode; it is carried without them",
+			"home", channel, "error", rec.AgentsErr)
 	}
 	if slices.Contains(Reserved, channel) && rec.Bound() && k.firstReserved(channel) {
 		k.Log.Warn("homes: a home of a reserved name is not carried; its delivery subject is the bridge's own",

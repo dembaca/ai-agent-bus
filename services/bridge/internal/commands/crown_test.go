@@ -25,7 +25,7 @@ import (
 // 503 before the claims were read.
 func TestTheCrownRecordOverHTTP(t *testing.T) {
 	now := testNow
-	s := newTestServer(t, nil, &now, nil, nil, nil)
+	s := newTestServer(t, nil, &now, nil)
 	read := reads(s)
 	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusNotFound ||
 		!strings.Contains(rr.Body.String(), `"no crown record"`) {

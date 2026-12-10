@@ -43,8 +43,6 @@ type fakes struct {
 
 	notes    map[string]Note
 	failMade bool // the next write of a note that sets Made fails
-	ended    []string
-	endErr   error
 }
 
 func newFakes() *fakes {
@@ -184,19 +182,6 @@ func (n fNotes) SetHomeNote(_ context.Context, home string, v Note) error {
 	return nil
 }
 
-type fMandates struct{ f *fakes }
-
-func (m fMandates) EndMandate(ch string) error {
-	m.f.mu.Lock()
-	defer m.f.mu.Unlock()
-	m.f.ev("end")
-	if m.f.endErr != nil {
-		return m.f.endErr
-	}
-	m.f.ended = append(m.f.ended, ch)
-	return nil
-}
-
 func (f *fakes) keeper(set *Set, logBuf *bytes.Buffer) *Keeper {
 	var out = &bytes.Buffer{}
 	if logBuf != nil {
@@ -204,7 +189,7 @@ func (f *fakes) keeper(set *Set, logBuf *bytes.Buffer) *Keeper {
 	}
 	return &Keeper{
 		Set: set, Admin: fAdmin{f}, Bot: fPoster{f}, BotID: "botid", Dir: fLogin{f},
-		Accounts: fAccounts{f}, Notes: fNotes{f}, Mandates: fMandates{f},
+		Accounts: fAccounts{f}, Notes: fNotes{f},
 		Log: slog.New(slog.NewTextHandler(out, nil)), Every: time.Hour,
 	}
 }
@@ -335,8 +320,8 @@ func TestKeeperNotesAnExistingHomeWithoutALine(t *testing.T) {
 	f := newFakes()
 	k := f.keeper(caught(bound("a", Active, mmID)), nil)
 	k.Once(context.Background())
-	if len(f.lines)+len(f.created)+len(f.ended) != 0 {
-		t.Fatalf("lines %v created %v ended %v", f.lines, f.created, f.ended)
+	if len(f.lines)+len(f.created) != 0 {
+		t.Fatalf("lines %v created %v", f.lines, f.created)
 	}
 	if f.notes["a"].State != Active {
 		t.Fatalf("note %+v", f.notes["a"])
@@ -362,15 +347,12 @@ func TestKeeperHaltLiftAndRehalt(t *testing.T) {
 		!strings.HasPrefix(f.lines[0], mmID+"|") {
 		t.Fatalf("lines %v", f.lines)
 	}
-	if !reflect.DeepEqual(f.ended, []string{mmID}) {
-		t.Fatalf("ended %v", f.ended)
-	}
 	if n := f.notes["a"]; n.State != Halted || n.At != 100 {
 		t.Fatalf("note %+v", n)
 	}
 	k.Once(ctx)
-	if len(f.lines) != 1 || len(f.ended) != 1 {
-		t.Fatalf("second Once repeated: %v %v", f.lines, f.ended)
+	if len(f.lines) != 1 {
+		t.Fatalf("second Once repeated: %v", f.lines)
 	}
 
 	s.Observe(halted("a", "admin", "", 200))
@@ -379,14 +361,10 @@ func TestKeeperHaltLiftAndRehalt(t *testing.T) {
 		t.Fatalf("lines %v", f.lines)
 	}
 
-	ended := len(f.ended)
 	s.Observe(bound("a", Active, mmID))
 	k.Once(ctx)
 	if len(f.lines) != 3 || !strings.Contains(f.lines[2], "lifted") {
 		t.Fatalf("lines %v", f.lines)
-	}
-	if len(f.ended) != ended {
-		t.Fatal("a lift ended a mandate")
 	}
 }
 
@@ -405,8 +383,8 @@ func TestKeeperRetires(t *testing.T) {
 	k.Once(ctx)
 	s.Observe(retired("a", 5))
 	k.Once(ctx)
-	if !reflect.DeepEqual(f.ended, []string{mmID}) || len(f.lines) != 1 || !strings.Contains(f.lines[0], "retired") {
-		t.Fatalf("ended %v lines %v", f.ended, f.lines)
+	if len(f.lines) != 1 || !strings.HasPrefix(f.lines[0], mmID+"|") || !strings.Contains(f.lines[0], "retired") {
+		t.Fatalf("lines %v", f.lines)
 	}
 	if !reflect.DeepEqual(f.archived, []string{mmID}) || !f.notes["a"].Archived {
 		t.Fatalf("archived %v note %+v", f.archived, f.notes["a"])
@@ -435,7 +413,7 @@ func TestKeeperRetriesAFailedArchive(t *testing.T) {
 	}
 }
 
-func TestKeeperUnboundEndsTheMandateWithoutALine(t *testing.T) {
+func TestKeeperUnboundPostsNoLine(t *testing.T) {
 	f := newFakes()
 	s := caught(bound("a", Active, mmID))
 	k := f.keeper(s, nil)
@@ -444,18 +422,8 @@ func TestKeeperUnboundEndsTheMandateWithoutALine(t *testing.T) {
 	r := rec("a", Active, false, mmID) // bindings {}
 	s.Observe(r)
 	k.Once(ctx)
-	if !reflect.DeepEqual(f.ended, []string{mmID}) || len(f.lines) != 0 {
-		t.Fatalf("ended %v lines %v", f.ended, f.lines)
-	}
-}
-
-func TestKeeperWithoutMandatesDoesNotPanic(t *testing.T) {
-	f := newFakes()
-	k := f.keeper(caught(halted("a", "owner", "x", 1), retired("b", 1)), nil)
-	k.Mandates = nil
-	k.Once(context.Background())
-	if len(f.lines) != 2 {
-		t.Fatalf("lines %v", f.lines)
+	if len(f.lines) != 0 || f.notes["a"].State != unbound {
+		t.Fatalf("lines %v note %+v", f.lines, f.notes["a"])
 	}
 }
 
@@ -465,8 +433,8 @@ func TestKeeperAFailingLineStopsNothing(t *testing.T) {
 	var buf bytes.Buffer
 	k := f.keeper(caught(halted("a", "owner", "x", 1)), &buf)
 	k.Once(context.Background())
-	if !reflect.DeepEqual(f.ended, []string{mmID}) || f.notes["a"].State != Halted {
-		t.Fatalf("ended %v note %+v", f.ended, f.notes["a"])
+	if f.notes["a"].State != Halted {
+		t.Fatalf("note %+v", f.notes["a"])
 	}
 	if !strings.Contains(buf.String(), "post refused") {
 		t.Fatalf("log %s", buf.String())
@@ -506,9 +474,9 @@ func TestKeeperLeavesANATSOnlyHomeAlone(t *testing.T) {
 	f := newFakes()
 	k := f.keeper(caught(rec("nats-only", Active, false, ""), rec("nats-halted", Halted, false, "")), nil)
 	k.Once(context.Background())
-	if len(f.notes)+len(f.created)+len(f.lines)+len(f.ended) != 0 {
-		t.Fatalf("acted on a home never bound: notes %v created %v lines %v ended %v",
-			f.notes, f.created, f.lines, f.ended)
+	if len(f.notes)+len(f.created)+len(f.lines) != 0 {
+		t.Fatalf("acted on a home never bound: notes %v created %v lines %v",
+			f.notes, f.created, f.lines)
 	}
 }
 
@@ -533,15 +501,14 @@ func TestKeeperInPinnedModeMakesNoChannel(t *testing.T) {
 	set.Observe(Record{V: 1, Channel: "pinned", State: Halted, By: "admin", At: 7,
 		Bindings: map[string]string{Product: "pinned"}, ChatIDs: map[string]string{}})
 	k.Once(context.Background())
-	if len(f.lines) != 1 || !strings.HasPrefix(f.lines[0], "foundbyname0123456789abcde|") ||
-		!reflect.DeepEqual(f.ended, []string{"foundbyname0123456789abcde"}) {
-		t.Fatalf("lines %v ended %v", f.lines, f.ended)
+	if len(f.lines) != 1 || !strings.HasPrefix(f.lines[0], "foundbyname0123456789abcde|") {
+		t.Fatalf("lines %v", f.lines)
 	}
 }
 
 func at(t0 time.Time, d time.Duration) func() time.Time { return func() time.Time { return t0.Add(d) } }
 
-func TestKeeperDroppedBindingOfAForeignHomeEndsItsMandate(t *testing.T) {
+func TestKeeperDroppedBindingOfAForeignHomeIsNoted(t *testing.T) {
 	f := newFakes()
 	s := caught(bound("a", Active, mmID))
 	k := f.keeper(s, nil)
@@ -552,8 +519,8 @@ func TestKeeperDroppedBindingOfAForeignHomeEndsItsMandate(t *testing.T) {
 	}
 	s.Observe(rec("a", Active, false, "")) // bindings {} and chat_ids {}
 	k.Once(ctx)
-	if !reflect.DeepEqual(f.ended, []string{mmID}) || len(f.lines) != 0 {
-		t.Fatalf("ended %v lines %v", f.ended, f.lines)
+	if len(f.lines) != 0 {
+		t.Fatalf("lines %v", f.lines)
 	}
 	if f.notes["a"].State != unbound {
 		t.Fatalf("note %+v", f.notes["a"])
@@ -590,16 +557,16 @@ func TestKeeperPinnedHaltWaitsForAFailedLookup(t *testing.T) {
 	set.Observe(Record{V: 1, Channel: "pinned", State: Halted, By: "owner", At: 7,
 		Bindings: map[string]string{Product: "pinned"}, ChatIDs: map[string]string{}})
 	k.Once(ctx)
-	if len(f.lines) != 0 || len(f.ended) != 0 || f.notes["pinned"].State != "" {
-		t.Fatalf("lines %v ended %v note %+v", f.lines, f.ended, f.notes["pinned"])
+	if len(f.lines) != 0 || f.notes["pinned"].State != "" {
+		t.Fatalf("lines %v note %+v", f.lines, f.notes["pinned"])
 	}
 	if !strings.Contains(buf.String(), "mm unreachable") {
 		t.Fatalf("no warning: %s", buf.String())
 	}
 	failing = false
 	k.Once(ctx)
-	if len(f.lines) != 1 || !strings.HasPrefix(f.lines[0], found+"|") || !reflect.DeepEqual(f.ended, []string{found}) {
-		t.Fatalf("lines %v ended %v", f.lines, f.ended)
+	if len(f.lines) != 1 || !strings.HasPrefix(f.lines[0], found+"|") {
+		t.Fatalf("lines %v", f.lines)
 	}
 	if f.notes["pinned"].State != Halted {
 		t.Fatalf("note %+v", f.notes["pinned"])
@@ -764,33 +731,6 @@ func TestKeeperAnAdminsHaltInTheSameSecondPostsANewLine(t *testing.T) {
 	}
 }
 
-func TestKeeperEndsTheMandateBeforeTheLine(t *testing.T) {
-	f := newFakes()
-	k := f.keeper(caught(halted("a", "owner", "x", 1)), nil)
-	k.Once(context.Background())
-	e, l := f.index("end"), f.index("line")
-	if e < 0 || l < 0 || e > l {
-		t.Fatalf("events %v", f.events)
-	}
-}
-
-func TestKeeperAFailedMandateEndPostsNoLineAndIsRetried(t *testing.T) {
-	f := newFakes()
-	f.endErr = errors.New("kv down")
-	k := f.keeper(caught(halted("a", "owner", "x", 1)), nil)
-	ctx := context.Background()
-	k.Once(ctx)
-	if len(f.lines) != 0 || f.notes["a"].State == Halted {
-		t.Fatalf("lines %v note %+v", f.lines, f.notes["a"])
-	}
-	f.endErr = nil
-	k.Once(ctx)
-	k.Once(ctx)
-	if len(f.lines) != 1 || !reflect.DeepEqual(f.ended, []string{mmID}) || f.notes["a"].State != Halted {
-		t.Fatalf("lines %v ended %v note %+v", f.lines, f.ended, f.notes["a"])
-	}
-}
-
 func TestKeeperRetirementWithoutTheAdminTokenSaysNothingOfArchiving(t *testing.T) {
 	f := newFakes()
 	k := f.keeper(caught(retired("a", 5)), nil)
@@ -879,8 +819,8 @@ func TestKeeperChecksTheDirectorysIDBeforeActingOnIt(t *testing.T) {
 	var buf bytes.Buffer
 	k := f.keeper(set, &buf)
 	k.Once(context.Background())
-	if len(f.lines)+len(f.ended)+len(f.added) != 0 {
-		t.Fatalf("acted on an id that is not the team's channel: lines %v ended %v added %v", f.lines, f.ended, f.added)
+	if len(f.lines)+len(f.added) != 0 {
+		t.Fatalf("acted on an id that is not the team's channel: lines %v added %v", f.lines, f.added)
 	}
 	if !strings.Contains(buf.String(), "is not the team's channel") {
 		t.Fatalf("no warning: %s", buf.String())

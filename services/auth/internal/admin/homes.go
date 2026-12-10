@@ -408,6 +408,7 @@ func (h *handler) haltHome(w http.ResponseWriter, r *http.Request, id token.Iden
 			return &deny{http.StatusConflict, "already halted"}, nil
 		}
 		c.Halt = &directory.Halt{By: id.Subject, At: h.cfg.Now(), Why: why}
+		c.Agents = c.Agents.WithoutMandate() // a halt ends the mandate (ADR-023 point 6)
 		return nil, nil
 	}), true)
 }
@@ -428,6 +429,7 @@ func (h *handler) liftHalt(w http.ResponseWriter, r *http.Request, id token.Iden
 func (h *handler) retireHome(w http.ResponseWriter, r *http.Request, id token.Identity) {
 	h.writeHomeSweeping(w, r, id, r.PathValue("name"), "home retired", nil, h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
 		c.Retired = &directory.Retired{By: id.Subject, At: h.cfg.Now()}
+		c.Agents = c.Agents.WithoutMandate()
 		c.Offer = nil
 		return nil, nil
 	}), true)
