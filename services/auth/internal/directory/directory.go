@@ -105,6 +105,9 @@ type Channel struct {
 	Halt    *Halt    `json:"halt,omitempty"`
 	Retired *Retired `json:"retired,omitempty"`
 	Offer   *Offer   `json:"offer,omitempty"`
+	// Agents are the home's agent settings a person set (ADR-029); nil on every
+	// record without any, as every older record is.
+	Agents *Agents `json:"agents,omitempty"`
 }
 
 // Halt stops a home's traffic: By is the `sub` that did it, Admin whether as

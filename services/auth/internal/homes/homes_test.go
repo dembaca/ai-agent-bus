@@ -291,3 +291,63 @@ func TestTheHomeRecordFitsItsReaders(t *testing.T) {
 		t.Fatalf("an oversized record: %v", err)
 	}
 }
+
+// ADR-029: the settings are in the record with who set them, in the units the
+// bridge reads (Unix milliseconds), and a record with all three at their
+// maximum fits PRESENCE's 4096 bytes whole.
+func TestRecordCarriesTheAgentSettings(t *testing.T) {
+	if r := RecordOf(directory.Channel{Name: "dev"}, at); r.Agents != nil {
+		t.Fatalf("agents without any: %+v", r.Agents)
+	}
+	if b, _ := json.Marshal(RecordOf(directory.Channel{Name: "dev", Agents: &directory.Agents{}}, at)); strings.Contains(string(b), "agents") {
+		t.Fatalf("an empty set is written: %s", b)
+	}
+	set := directory.Setter{By: "carol", ByAnchor: "carol-anchor", At: at}
+	until := at.Add(time.Hour)
+	c := directory.Channel{Name: "dev", Agents: &directory.Agents{AskMode: "coordinator", AskModeBy: &set,
+		Mandate: &directory.Mandate{Home: "ops", Until: "2026-12-31", Note: "n", Setter: set},
+		Debug:   &directory.Debug{Categories: []string{"wake", "crown"}, Until: until, Setter: set}}}
+	a := RecordOf(c, at).Agents
+	if a == nil || a.AskMode.Mode != "coordinator" || a.AskMode.By != "carol" || a.AskMode.ByAnchor != "carol-anchor" || a.AskMode.At != at.UnixMilli() ||
+		a.Mandate.Home != "ops" || a.Mandate.Until != "2026-12-31" || a.Mandate.Note != "n" || a.Mandate.At != at.UnixMilli() ||
+		a.Debug.UntilMs != until.UnixMilli() || a.Debug.At != at.UnixMilli() || a.Debug.By != "carol" || len(a.Debug.Categories) != 2 {
+		t.Fatalf("agents %+v", a)
+	}
+}
+
+func TestARecordWithAllAgentSettingsAtTheirMaximumFits(t *testing.T) {
+	name, user := strings.Repeat("h", 64), strings.Repeat("u", 64)
+	for _, note := range []string{strings.Repeat("<", directory.MaxNote), strings.Repeat("\U0001F451", directory.MaxNote)} {
+		set := directory.Setter{By: user, ByAnchor: user, At: at}
+		c := directory.Channel{Name: name, Public: true,
+			Bindings: map[string]string{"mattermost": name}, ChatIDs: map[string]string{"mattermost": "abcdefghijklmnopqrstuvwxyz"},
+			Halt: &directory.Halt{By: "sub-a", At: at, Why: strings.Repeat("<", directory.MaxWhy)},
+			Agents: &directory.Agents{AskMode: "coordinator", AskModeBy: &set,
+				Mandate: &directory.Mandate{Home: name, Until: "2026-12-31", Note: note, Setter: set},
+				Debug:   &directory.Debug{Categories: directory.DebugCategories, Until: at.Add(24 * time.Hour), Setter: set}}}
+		body, err := encodeRecord(RecordOf(c, at))
+		if err != nil || len(body) > MaxRecord {
+			t.Fatalf("%d bytes, %v", len(body), err)
+		}
+		wantNote, _ := json.Marshal(note)
+		// the reason (also at its maximum) may go first; the note stays
+		if !strings.Contains(string(body), `"note":`+string(wantNote)) {
+			t.Fatalf("the note was dropped at %d bytes", len(body))
+		}
+	}
+}
+
+// When even that is too large the note goes after the reason, and the rest of
+// the settings stay.
+func TestTheNoteGoesAfterTheReason(t *testing.T) {
+	set := directory.Setter{By: "carol", ByAnchor: "carol", At: at}
+	r := RecordOf(directory.Channel{Name: "dev", Bindings: map[string]string{"mattermost": strings.Repeat("b", 3700)},
+		Agents: &directory.Agents{Mandate: &directory.Mandate{Home: "ops", Note: strings.Repeat("n", 200), Setter: set}}}, at)
+	body, err := encodeRecord(r)
+	if err != nil || len(body) > MaxRecord || strings.Contains(string(body), "nnn") || !strings.Contains(string(body), `"home":"ops"`) {
+		t.Fatalf("%d bytes, %v", len(body), err)
+	}
+	if r.Agents.Mandate.Note == "" {
+		t.Fatal("the caller's record was changed")
+	}
+}

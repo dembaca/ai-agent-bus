@@ -40,6 +40,66 @@ type Record struct {
 	Bindings map[string]string `json:"bindings"`
 	ChatIDs  map[string]string `json:"chat_ids"`
 	IAT      int64             `json:"iat"`
+	// Agents are the home's agent settings a person set (ADR-029), omitted
+	// while none is set; the bridge signs its records from them.
+	Agents *RecordAgents `json:"agents,omitempty"`
+}
+
+// RecordAgents are the three settings with who set each: By the person's
+// username, ByAnchor their anchor (the bridge's `hu:<anchor>`), At the act's
+// time in Unix milliseconds.
+type RecordAgents struct {
+	AskMode *RecordAskMode `json:"ask_mode,omitempty"`
+	Mandate *RecordMandate `json:"mandate,omitempty"`
+	Debug   *RecordDebug   `json:"debug,omitempty"`
+}
+
+// RecordAskMode is "direct" or "coordinator".
+type RecordAskMode struct {
+	Mode     string `json:"mode"`
+	By       string `json:"by"`
+	ByAnchor string `json:"by_anchor"`
+	At       int64  `json:"at"`
+}
+
+// RecordMandate: Home is the channel whose 👑 holds it, Until "" or
+// YYYY-MM-DD as written, Note at most 200 characters.
+type RecordMandate struct {
+	Home     string `json:"home"`
+	Until    string `json:"until"`
+	Note     string `json:"note"`
+	By       string `json:"by"`
+	ByAnchor string `json:"by_anchor"`
+	At       int64  `json:"at"`
+}
+
+// RecordDebug: Categories in canonical order, UntilMs when it ends in Unix
+// milliseconds.
+type RecordDebug struct {
+	Categories []string `json:"categories"`
+	UntilMs    int64    `json:"until_ms"`
+	By         string   `json:"by"`
+	ByAnchor   string   `json:"by_anchor"`
+	At         int64    `json:"at"`
+}
+
+// agentsOf is the record's settings; nil while the channel has none.
+func agentsOf(a *directory.Agents) *RecordAgents {
+	if a.Empty() {
+		return nil
+	}
+	out := &RecordAgents{}
+	if a.AskMode != "" && a.AskModeBy != nil {
+		s := a.AskModeBy
+		out.AskMode = &RecordAskMode{Mode: a.AskMode, By: s.By, ByAnchor: s.ByAnchor, At: s.At.UnixMilli()}
+	}
+	if m := a.Mandate; m != nil {
+		out.Mandate = &RecordMandate{Home: m.Home, Until: m.Until, Note: m.Note, By: m.By, ByAnchor: m.ByAnchor, At: m.At.UnixMilli()}
+	}
+	if d := a.Debug; d != nil {
+		out.Debug = &RecordDebug{Categories: d.Categories, UntilMs: d.Until.UnixMilli(), By: d.By, ByAnchor: d.ByAnchor, At: d.At.UnixMilli()}
+	}
+	return out
 }
 
 // State is a channel's state as both records name it (the bridge's home
@@ -60,6 +120,7 @@ func RecordOf(c directory.Channel, now time.Time) Record {
 	r := Record{V: 1, Channel: c.Name, Public: c.Public, Bindings: map[string]string{}, ChatIDs: map[string]string{},
 		IAT: now.Unix()}
 	r.State, r.By, r.Why, r.At = State(c)
+	r.Agents = agentsOf(c.Agents)
 	for k, v := range c.Bindings {
 		r.Bindings[k] = v
 	}
@@ -222,8 +283,8 @@ const MaxRecord = 4096
 // errTooLarge: the record does not fit PRESENCE even without its reason.
 var errTooLarge = errors.New("the home record is larger than PRESENCE's 4096 bytes")
 
-// encodeRecord is the record's body within MaxRecord: the reason goes first;
-// one still too large (bindings past the directory's own limits) is an error.
+// encodeRecord is the record's body within MaxRecord: the reason goes first,
+// then a mandate's note; one still too large (bindings past the directory's own limits) is an error.
 func encodeRecord(r Record) ([]byte, error) {
 	body, err := json.Marshal(r)
 	if err != nil || len(body) <= MaxRecord {
@@ -232,6 +293,14 @@ func encodeRecord(r Record) ([]byte, error) {
 	r.Why = ""
 	if body, err = json.Marshal(r); err != nil || len(body) <= MaxRecord {
 		return body, err
+	}
+	if r.Agents != nil && r.Agents.Mandate != nil {
+		m := *r.Agents.Mandate
+		a := *r.Agents
+		m.Note, a.Mandate, r.Agents = "", &m, &a
+		if body, err = json.Marshal(r); err != nil || len(body) <= MaxRecord {
+			return body, err
+		}
 	}
 	return nil, errTooLarge
 }

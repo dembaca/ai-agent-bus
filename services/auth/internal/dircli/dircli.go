@@ -51,6 +51,14 @@ commands:
                                       accept it in the console (ADR-023)
   halt <channel> [--why <text>]       stop a home: no one reads or writes, its consumers go (an administrator's)
   lift <channel>                      lift a halt
+  agents <channel> [--ask-mode direct|coordinator|none]
+                   [--mandate <home> [--until YYYY-MM-DD] [--note <text>]] [--mandate-off]
+                   [--debug <cat,cat,...> [--for <duration>]] [--debug-off]
+                                      set a home's agent settings (ADR-029; its owner's, or
+                                      an administrator's, in the bus client's login); at least one
+                                      setting; the others stay; none, --mandate-off and
+                                      --debug-off clear one; --for 1m to 24h, default 1h;
+                                      categories: wake,identity,sig,asks,calls,props,crown
   retire <channel> --yes              retire a home for good; it cannot be undone
   orphaned                            list the homes whose owner Keycloak no longer knows
   accept <channel>                    take over a home offered to you (as yourself; RT-6.50 step 6)
@@ -118,6 +126,9 @@ type settings struct {
 	why                           string
 	yes                           bool
 	revSet                        bool
+	// agents: the flags of `agents`
+	askMode, mandate, until, note, debug, forText string
+	mandateOff, debugOff                          bool
 }
 
 type cli struct {
@@ -187,8 +198,10 @@ func parseArgs(args []string, env func(string) string) (s settings, pos []string
 	s = settings{api: env("CB_AUTHD_DIR_API"), issuer: env("CB_AUTH_KEYCLOAK_ISSUER"),
 		clientID: env("CB_AUTH_KEYCLOAK_CLIENT_ID"), caFile: env("CB_AUTHD_DIR_CA_FILE")}
 	strs := map[string]*string{"api": &s.api, "issuer": &s.issuer, "client-id": &s.clientID,
-		"ca-file": &s.caFile, "owner": &s.owner, "rev": &s.revText, "why": &s.why}
-	bools := map[string]*bool{"json": &s.json, "public": &s.public, "all": &s.all, "yes": &s.yes}
+		"ca-file": &s.caFile, "owner": &s.owner, "rev": &s.revText, "why": &s.why,
+		"ask-mode": &s.askMode, "mandate": &s.mandate, "until": &s.until, "note": &s.note, "debug": &s.debug, "for": &s.forText}
+	bools := map[string]*bool{"json": &s.json, "public": &s.public, "all": &s.all, "yes": &s.yes,
+		"mandate-off": &s.mandateOff, "debug-off": &s.debugOff}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -254,7 +267,7 @@ func (c *cli) check(pos []string) error {
 		return need(1, true)
 	case "offer":
 		return checkOffer(pos, need)
-	case "halt", "lift", "retire", "orphaned":
+	case "halt", "lift", "retire", "orphaned", "agents":
 		return c.checkHomeAdmin(pos, need)
 	case "chat-id":
 		return need(3, true)
@@ -297,6 +310,9 @@ func (c *cli) checkFlags(pos []string) error {
 	if pos[0] != "members" && slices.Contains(pos, "--sub") {
 		return usageError("--sub belongs to members add and members rm")
 	}
+	if pos[0] != "agents" && c.s.agentFlags() {
+		return usageError("--ask-mode, --mandate, --mandate-off, --until, --note, --debug, --debug-off and --for belong to agents")
+	}
 	return c.checkHomeFlags(pos)
 }
 
@@ -311,13 +327,17 @@ func (c *cli) checkHomeFlags(pos []string) error {
 	return nil
 }
 
-// checkHomeAdmin: halt, lift and retire take a channel, orphaned nothing;
-// retire cannot be undone and wants --yes.
+// checkHomeAdmin: halt, lift, retire and agents take a channel, orphaned
+// nothing; retire cannot be undone and wants --yes, agents a setting.
 func (c *cli) checkHomeAdmin(pos []string, need func(int, bool) error) error {
 	if pos[0] == "orphaned" {
 		return need(0, true)
 	}
 	if err := need(1, true); err != nil {
+		return err
+	}
+	if pos[0] == "agents" {
+		_, err := c.agentsBody()
 		return err
 	}
 	if pos[0] == "retire" && !c.s.yes {
@@ -340,6 +360,9 @@ func checkOffer(pos []string, need func(int, bool) error) error {
 // homeCall is halt, lift, retire and orphaned (an administrator's too), offer (an administrator's), or accept and decline (a person's own
 // step over a home offered to them); each answers with the channel.
 func (c *cli) homeCall(pos []string) error {
+	if pos[0] == "agents" {
+		return c.agentsCall(pos)
+	}
 	method, path, body := "POST", "", any(nil)
 	if len(pos) > 1 {
 		path = "/v1/homes/" + esc(pos[1]) + "/accept"
@@ -872,7 +895,7 @@ func (c *cli) command(pos []string) error {
 			return err
 		}
 		return c.printChannel(r)
-	case "offer", "accept", "decline", "halt", "lift", "retire", "orphaned":
+	case "offer", "accept", "decline", "halt", "lift", "retire", "orphaned", "agents":
 		return c.homeCall(pos)
 	case "public", "chat-id":
 		path := "/v1/directory/channels/" + esc(pos[1])

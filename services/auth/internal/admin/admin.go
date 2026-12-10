@@ -514,8 +514,8 @@ func (h *handler) putChannel(w http.ResponseWriter, r *http.Request, id token.Id
 
 // overCurrent is putChannel's update: the revision read must be If-Match's,
 // the owner stays (it changes only by a handover or the orphan offer), and
-// what the body does not carry is kept: members, the halt, the retirement and
-// the offer always, the plan B pieces and chat ids when the body leaves them
+// what the body does not carry is kept: members, the halt, the retirement, the
+// offer and the agent settings always, the plan B pieces and chat ids when it leaves them
 // out. It answers and returns false on a refusal.
 func (h *handler) overCurrent(w http.ResponseWriter, r *http.Request, b putBody, c *directory.Channel, ifMatch string) (uint64, bool) {
 	want, ok := parseRev(ifMatch)
@@ -543,6 +543,7 @@ func (h *handler) overCurrent(w http.ResponseWriter, r *http.Request, b putBody,
 	}
 	c.Members = cur.Members
 	c.Halt, c.Retired, c.Offer = cur.Halt, cur.Retired, cur.Offer // not the body's to change
+	c.Agents = cur.Agents // nor the agent settings: their own route sets them (ADR-029)
 	if b.PlanB == nil {                                           // a client that knows no switches changes none
 		c.PlanB = cur.PlanB
 	}

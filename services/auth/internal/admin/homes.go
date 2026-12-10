@@ -37,6 +37,7 @@ func (h *handler) homeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/homes", h.auth(anyPerson, h.createHome))
 	mux.HandleFunc("GET /v1/homes", h.auth(anyPerson, h.listHomes))
 	mux.HandleFunc("PUT /v1/homes/{name}/bridges", h.auth(anyPerson, h.homeBridges))
+	mux.HandleFunc("PUT /v1/homes/{name}/agents", h.auth(anyPerson, h.homeAgents))
 	mux.HandleFunc("POST /v1/homes/{name}/halt", h.auth(anyPerson, h.haltHome))
 	mux.HandleFunc("DELETE /v1/homes/{name}/halt", h.auth(anyPerson, h.liftHalt))
 	mux.HandleFunc("POST /v1/homes/{name}/retire", h.auth(anyPerson, h.retireHome))
