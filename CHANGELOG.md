@@ -12,6 +12,7 @@ For the release entry (`Needs:` lines go there, not here):
 and `Needs: CB_CONSOLE_SERVE_RECORD_SIGNERS in place of CB_CONSOLE_SERVE_REGISTRAR_KEYS on the console.`
 and `Needs: roles scope on the console client in keycloak, for the homes page.`
 and `Needs: new bridge rights in the nats config, and the login service at 0.114.0 before the bridge.`
+and `Needs: CB_AUTH_BRIDGE_NKEY on the login service, and the bridge out of the static users of the nats config.`
 
 - **`authd dir owner` is gone; a home's owner changes only by a handover or an offer** (ADR-023
   point 5, RT-6.40 step 4). The admin API refuses an update that names another owner (409), and a
@@ -51,12 +52,21 @@ and `Needs: new bridge rights in the nats config, and the login service at 0.114
   No home is carried until the records were read once, in either mode, so a start's
   catch-up carries no halted home; a record is only ever replaced, never dropped, so a login
   service down past PRESENCE's 24 hours ends no home. `CB_BRIDGE_HOMES` is optional: while set,
-  it pins the homes as before, and needs `bridge_homes` too, for the halts. The bridge user's
-  per-home rights are wildcards until the callout issues them per home (0.115.0, the owner's
-  decision of 2026-12-09): `bus.hu.*.*`, `presence.bridge.*.v1`, `goals.*.v1`,
-  `$JS.ACK.BUS.*.>`, `$JS.API.CONSUMER.INFO.BUS.*`; new beside them the create of
-  `bridge_homes` and the requests `bridge.chatid.mattermost.*` and
-  `bridge.members.mattermost.*` (`services/auth/nats-server.example.conf`).
+  it pins the homes as before, and needs `bridge_homes` too, for the halts. Its rights come per
+  home from the login service's callout (next entry).
+- **The bridge logs in through the login service's callout, with rights per home** (#318,
+  RT-6.39 step 7, RT-6.36 step 9). With `CB_AUTH_BRIDGE_NKEY` set to the bridge's public key,
+  the bridge's connection (its own key, no token) gets a credential for an hour:
+  - its fixed rights: its buckets, its pinned consumers (`bridge_homes` among them), the DM
+    relay, the request answers, and the two requests `bridge.chatid.mattermost.*` and
+    `bridge.members.mattermost.*`;
+  - for each home the directory binds to Mattermost and keeps open: `bus.hu.<home>.*`,
+    `presence.bridge.<home>.v1`, `goals.<home>.v1` and its `bridge_<home>`'s acks and info.
+
+  The bridge connects again when its homes change, so a new home gets its rights and a closed
+  one loses them; each reconnect pauses its record readers for up to about 35 s. The example
+  NATS configuration has no static bridge user any more. For 0.114.0 only, a static user with
+  wildcards for the per-home lines is the fallback (operator guide, chapter 2).
 - **A person makes their own homes** (ADR-023 points 2 and 3, RT-6.50). After the import, any
   person may make a home over the login service's admin API with their own token, from the
   console's Homes page or the command line. On the command line a person accepts or declines a home offered
