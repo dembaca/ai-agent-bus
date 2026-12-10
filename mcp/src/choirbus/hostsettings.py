@@ -477,7 +477,10 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     during a session. Returns this start's state; its reason, when set, closes the gate.
     `resolve`: the TXT lookup (dnsfp._resolve by default; tests hand in their own)."""
     global _state
-    _state = _start(os.environ if environ is None else environ, store, transport, resolve)
+    env = os.environ if environ is None else environ
+    _state = _start(env, store, transport, resolve)
+    # the join's home runs over NATS too, once the served CB_NATS_HOMES is in (RT-6.51 step 6)
+    hostjoin.nats_home(env)
     if _state.reason:
         log.warning("served settings: %s", _state.reason)
     for line in _state.notices:
