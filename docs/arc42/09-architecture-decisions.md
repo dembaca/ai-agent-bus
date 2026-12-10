@@ -12346,8 +12346,18 @@ the way to ADR-025, which it does not change.
   record holds `agents`), hosts on 0.115.0 for the settings to count, the three slash
   commands removed in Mattermost. **`### Breaking`:** the commands and the listener's
   settings refused at the bridge's start.
-- **A halt and a retirement end the mandate in the directory** (ADR-023 point 6): the
-  login service drops it with the act, and a lift brings it not back; the bridge serves
-  no record for a home it does not carry.
+- **A mandate ends in the directory** (ADR-023 point 6, as amended for ADR-029): with a
+  halt or retirement of the home, when its Mattermost binding goes, and when the home
+  changes owner. Only the owner or an administrator sets one, so ADR-023's "its setter is
+  no longer a member" becomes the owner change. A lift brings none back, and a halted
+  home takes no new mandate until the lift. The bridge serves no record for a home it
+  does not carry, and names only a home it carries.
+- **The named home** must be one the setter can see (public, theirs, or one they are a
+  member of), neither halted nor retired: the bridge's open record hands out its chat
+  id. The old command checked the setter's membership alike. `until` lies from today to
+  30 days ahead, the hosts' own bound.
+- **Only a session over NATS follows these records:** its trusted humans hold the person
+  as `hu:<anchor>` only from its attestation (RT-6.41); a host without a live NATS bus
+  reads them as set by someone it does not trust.
 - **Docs:** RT-6.25 step 8, RT-6.26 step 8 and RT-6.31 name the console as the setter,
   the operator guide's chapter 6 goes, `docs/env-names.md` drops the listener's names.

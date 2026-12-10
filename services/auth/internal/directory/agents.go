@@ -28,6 +28,9 @@ const (
 	DebugDefault = time.Hour
 	DebugMax     = 24 * time.Hour
 	DebugMin     = time.Minute
+	// MandateMaxDays is how far ahead a mandate's until may lie; the hosts
+	// end a mandate after 30 days whatever it says (RT-6.26 step 3).
+	MandateMaxDays = 30
 )
 
 // Setter says who set one setting and when. By is the person's username
@@ -92,6 +95,17 @@ func ValidAskMode(s string) bool { return slices.Contains(AskModes, s) }
 // no control character.
 func ValidNote(s string) bool {
 	return utf8.RuneCountInString(s) <= MaxNote && !slices.ContainsFunc([]rune(s), unicode.IsControl)
+}
+
+// UntilInRange reports whether the day s (YYYY-MM-DD, valid) lies from
+// today to MandateMaxDays after it, in UTC.
+func UntilInRange(s string, now time.Time) bool {
+	day, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return false
+	}
+	today := now.UTC().Truncate(24 * time.Hour)
+	return !day.Before(today) && !day.After(today.AddDate(0, 0, MandateMaxDays))
 }
 
 // ValidUntilDay reports whether s is "" or a day as YYYY-MM-DD.

@@ -41,6 +41,7 @@ var setter = homes.Setter{By: "Dembaca", ByAnchor: "dembaca", At: testNow.UnixMi
 type fakeSettings struct {
 	agents   *homes.Agents
 	channels map[string]string
+	gone     map[string]bool // known, but not carried
 	down     error
 }
 
@@ -53,6 +54,8 @@ func (f *fakeSettings) AgentsOf(_ context.Context, chatID string) (string, *home
 	}
 	return "project", f.agents, nil
 }
+
+func (f *fakeSettings) Has(name string) bool { _, ok := f.channels[name]; return ok && !f.gone[name] }
 
 func (f *fakeSettings) KnownChannel(_ context.Context, name string) (string, error) {
 	if f.down != nil {
@@ -190,6 +193,11 @@ func TestTheMandateRecordOverHTTP(t *testing.T) {
 	if err != nil || c != want {
 		t.Fatalf("claims: %+v %v", c, err)
 	}
+	set.gone = map[string]bool{"home": true}
+	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound || body(rr) != `{"error":"no mandate set"}` {
+		t.Fatalf("the home not carried: %d %s", rr.Code, rr.Body.String())
+	}
+	set.gone = nil
 	delete(set.channels, "home")
 	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound || body(rr) != `{"error":"no mandate set"}` {
 		t.Fatalf("the home's channel unknown: %d %s", rr.Code, rr.Body.String())

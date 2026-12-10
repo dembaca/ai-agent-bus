@@ -37,7 +37,7 @@ export const DEBUG_DURATIONS: readonly { sec: number; label: string }[] = [
   { sec: 900, label: "15 min" }, { sec: 3600, label: "1 h" }, { sec: 14400, label: "4 h" }, { sec: 86400, label: "24 h" },
 ]
 export const AGENTS_BIND_TEXT =
-  "These settings bind only the agents that trust this home's owner, and only sessions on 0.115.0 or later read them."
+  "These settings bind only the agents that trust this home's owner, and only their sessions over NATS on 0.115.0 or later read them."
 export const MANDATE_TEXT =
   "A halt or a retirement of this home ends a mandate. It holds 7 days by default, at most 30."
 

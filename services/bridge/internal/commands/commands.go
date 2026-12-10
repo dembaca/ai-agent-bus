@@ -36,6 +36,8 @@ const readRatePerMin = 120
 type Settings interface {
 	AgentsOf(ctx context.Context, chatID string) (home string, a *homes.Agents, err error)
 	KnownChannel(ctx context.Context, name string) (string, error)
+	// Has says the bridge carries the home: a mandate names only such a one.
+	Has(name string) bool
 }
 
 // Config is what the records need: the signing key and the homes' settings.
@@ -161,7 +163,10 @@ func (s *Server) ModeRecord(ctx context.Context, id string) (string, error) {
 
 // MandateRecord is the signed record of the mandate of the home whose channel
 // is id, naming the channel of the home whose 👑 holds it: ErrNoMandate when
-// none is set or that home's channel is not known.
+// none is set, or that home is not carried (halted, retired, unbound, or
+// none: the login service refuses such a name, a later act may make it so)
+// or its channel is not known. The record never names a channel the bridge
+// does not carry (RT-6.26 step 8).
 func (s *Server) MandateRecord(ctx context.Context, id string) (string, error) {
 	a, err := s.agents(ctx, id)
 	if err != nil {
@@ -171,6 +176,10 @@ func (s *Server) MandateRecord(ctx context.Context, id string) (string, error) {
 		return "", core.ErrNoMandate
 	}
 	m := a.Mandate
+	if !s.homes.Has(m.Home) {
+		s.log.Warn("records: the mandate's home is not carried; no mandate is served", "channel", id, "home", m.Home)
+		return "", core.ErrNoMandate
+	}
 	home, err := s.homes.KnownChannel(ctx, m.Home)
 	if err != nil {
 		s.log.Warn("records: the mandate's home is not checked yet", "home", m.Home, "error", err)

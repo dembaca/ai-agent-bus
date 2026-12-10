@@ -78,8 +78,8 @@ func strictInto(raw json.RawMessage, v any) bool {
 	return dec.Decode(v) == nil && !dec.More()
 }
 
-// parseAgents validates b; the reason is never an echo of a value.
-func parseAgents(b agentsBody) (agentsPlan, string) {
+// parseAgents validates b at now; the reason is never an echo of a value.
+func parseAgents(b agentsBody, now time.Time) (agentsPlan, string) {
 	var p agentsPlan
 	if b.AskMode != nil {
 		if *b.AskMode != "" && !directory.ValidAskMode(*b.AskMode) {
@@ -87,7 +87,7 @@ func parseAgents(b agentsBody) (agentsPlan, string) {
 		}
 		p.askSet, p.ask = true, *b.AskMode
 	}
-	if reason := p.parseMandate(b.Mandate); reason != "" {
+	if reason := p.parseMandate(b.Mandate, now); reason != "" {
 		return p, reason
 	}
 	if reason := p.parseDebug(b.Debug); reason != "" {
@@ -99,7 +99,7 @@ func parseAgents(b agentsBody) (agentsPlan, string) {
 	return p, ""
 }
 
-func (p *agentsPlan) parseMandate(raw json.RawMessage) string {
+func (p *agentsPlan) parseMandate(raw json.RawMessage, now time.Time) string {
 	if len(raw) == 0 {
 		return ""
 	}
@@ -115,6 +115,8 @@ func (p *agentsPlan) parseMandate(raw json.RawMessage) string {
 		return "mandate: home is not a valid channel name"
 	case !directory.ValidUntilDay(m.Until):
 		return "mandate: until is empty or a day as YYYY-MM-DD"
+	case m.Until != "" && !directory.UntilInRange(m.Until, now):
+		return "mandate: until from today to 30 days ahead"
 	case !directory.ValidNote(m.Note):
 		return "mandate: note at most 200 characters, no control characters"
 	}
@@ -186,12 +188,19 @@ func (h *handler) homeAgents(w http.ResponseWriter, r *http.Request, id token.Id
 	if !h.decode(w, r, &b) {
 		return
 	}
-	p, reason := parseAgents(b)
+	p, reason := parseAgents(b, h.cfg.Now())
 	if reason != "" {
 		fail(w, http.StatusBadRequest, reason)
 		return
 	}
-	h.writeHome(w, r, id, r.PathValue("name"), "home agents set", p.changed(), h.agentsRole(id, func(ctx context.Context, c *directory.Channel, _ bool) (*deny, error) {
+	event := "home agents set"
+	if h.isAdmin(id) {
+		event = "home agents set by an administrator"
+	}
+	h.writeHome(w, r, id, r.PathValue("name"), event, p.changed(), h.agentsRole(id, func(ctx context.Context, c *directory.Channel, _ bool) (*deny, error) {
+		if d, err := h.mandateAllowed(ctx, id, c, p); d != nil || err != nil {
+			return d, err
+		}
 		who := directory.Setter{By: id.Owner, At: h.cfg.Now()}
 		if p.sets() {
 			anchor, d, err := h.anchorOf(ctx, id)
@@ -203,6 +212,30 @@ func (h *handler) homeAgents(w http.ResponseWriter, r *http.Request, id token.Id
 		p.apply(c, who)
 		return nil, nil
 	}))
+}
+
+// mandateAllowed refuses a mandate set while the home is halted (a lift
+// brings no mandate back, ADR-023 point 6) and one naming a home the setter
+// cannot see or that is halted or retired: the bridge's open record would
+// publish its chat id (RT-6.26 step 8). One answer for a home that does not
+// exist and one the setter cannot see.
+func (h *handler) mandateAllowed(ctx context.Context, id token.Identity, c *directory.Channel, p agentsPlan) (*deny, error) {
+	if p.mandate == nil {
+		return nil, nil
+	}
+	if c.Halt != nil {
+		return &deny{http.StatusConflict, "halted: set the mandate after the lift"}, nil
+	}
+	target, _, found, err := h.store.Channel(ctx, p.mandate.Home)
+	switch {
+	case err != nil:
+		return nil, err
+	case !found || !h.sees(id, target):
+		return &deny{http.StatusBadRequest, "mandate: no home of that name that you can see"}, nil
+	case target.Halt != nil || target.Retired != nil:
+		return &deny{http.StatusConflict, "mandate: that home is halted or retired"}, nil
+	}
+	return nil, nil
 }
 
 // agentsRole is the role check: the home's owner, or for the bus client's

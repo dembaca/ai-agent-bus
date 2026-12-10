@@ -332,7 +332,11 @@ func (h *handler) homeBridges(w http.ResponseWriter, r *http.Request, id token.I
 	}
 	name := r.PathValue("name")
 	h.writeHome(w, r, id, name, "home bridges set", b.Bridges, h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
+		had := c.Bindings["mattermost"] != ""
 		c.Bindings, c.ChatIDs = h.bridged(*c, b.Bridges)
+		if had && c.Bindings["mattermost"] == "" {
+			c.Agents = c.Agents.WithoutMandate() // an unbound home's mandate ends (ADR-023 point 6)
+		}
 		return nil, nil
 	}))
 }
@@ -498,6 +502,7 @@ func (h *handler) acceptHome(w http.ResponseWriter, r *http.Request, id token.Id
 			}
 		}
 		c.Owner, c.Offer = id.Subject, nil
+		c.Agents = c.Agents.WithoutMandate() // a new owner's home holds no mandate of the old one (ADR-029)
 		if !slices.Contains(c.Members, id.Subject) {
 			c.Members = append(c.Members, id.Subject)
 			slices.Sort(c.Members)

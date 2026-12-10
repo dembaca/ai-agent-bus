@@ -23,7 +23,10 @@ and `Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_
 - **The records name the setter as a person over the bus**, `set_by_id` `hu:<anchor>` (ADR-029
   point 4, amended by the owner, ask n1:ai-agent-bus-dev:13243). Hosts from 0.115.0 read that form;
   a host before it refuses the record and sees none set (direct, no mandate, no debug). Which
-  records a session follows is unchanged: only those its own trusted humans set.
+  records a session follows is unchanged: only those its own trusted humans set. The person
+  is among them as `hu:<anchor>` only in a session over NATS whose attestation names them
+  (RT-6.41); a host without a live NATS bus reads the console's settings as set by someone
+  it does not trust.
 
 ### Added
 
@@ -41,8 +44,10 @@ and `Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_
 
 ### Changed
 
-- **A halt and a retirement end the home's mandate** in the directory (ADR-023 point 6); a lift
-  does not bring it back.
+- **A mandate ends in the directory** with a halt or retirement of the home, when its
+  Mattermost binding goes and when the home changes owner (ADR-023 point 6, ADR-029); a lift
+  does not bring it back, and a halted home takes no new one. It names only a home the setter
+  can see that is neither halted nor retired, and `until` lies from today to 30 days ahead.
 
 ## 0.114.0
 

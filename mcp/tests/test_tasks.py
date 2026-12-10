@@ -607,7 +607,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.51: SKILL.md and the instructions say an agent never sets or changes a join URL.
 # RT-6.49 (removed in 0.114.0): SKILL.md's console bullet says `CB_HOST` is refused.
 # RT-6.50 step 8: bus_info's docstring names closed_homes, whose why is data.
-# ADR-029 (#745): SKILL.md says the home's owner sets the ask mode in the console, no slash command.
+# ADR-029 (#745): SKILL.md and coordinator.md say the home's owner sets the ask mode and the mandate in the
+# console, no slash command.
 _MODEL_TEXT_SHA256 = "16bf51e0821c8ea2ae787bf2e6886929f64a938a8b141c20fa1e7873f405bacc"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).

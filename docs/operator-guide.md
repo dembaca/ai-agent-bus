@@ -472,7 +472,9 @@ What it does, every setting and its NATS rights:
    proxy's route of the `POST` paths. The `BUS_BRIDGE_RECORDS` bucket is no longer read;
    nothing in it carries over, so each home's owner sets its settings again. Only
    sessions on 0.115.0 or later read the console's settings (they name the setter by
-   anchor); an older one sees none set.
+   anchor), and only over NATS, where the session's attestation names that person; an
+   older session sees none set, and one without a live NATS bus takes the setter for
+   someone it does not trust.
 6. **The console link in the header** (optional): `CB_BRIDGE_CONSOLE_URL` is the
    console's address, `https://console.example.test` (the origin only: `https://`, or
    `http://` to `127.0.0.1`, `[::1]` or `localhost`; no path but `/`, no user, query or

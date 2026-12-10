@@ -97,12 +97,20 @@ def test_the_interop_vector_holds():
 @pytest.mark.parametrize("over", [
     {"home": "H" * 26}, {"home": "short"}, {"set_by_id": "u" * 25}, {"set_by": "no handle"},
     {"set_at_ms": 0}, {"until": "soon"}, {"until": 20990102}, {"note": "x" * 201},
-    {"note": 5}, {"channel": "C" * 26},
+    {"note": 5}, {"channel": "C" * 26}, {"set_by_id": "hu:"}, {"set_by_id": "hu:Dembaca"},
+    {"set_by_id": "HU:dembaca"}, {"set_by_id": "hu:" + "a" * 65},
 ])
 def test_records_that_do_not_hold(over):
     keys = attest.pinned(_x(_key()))
     got, why = attest.verify_mandate(record(**over), keys, channel_id=WORK)
     assert got is None and why in ("bad claims", "channel_id mismatch")
+
+
+def test_a_mandate_by_a_person_over_the_bus_is_read():
+    """ADR-029: the console's mandate, signed by the bridge naming the setter by anchor."""
+    keys = attest.pinned(_x(_key()))
+    got, why = attest.verify_mandate(record(by="hu:dembaca"), keys, channel_id=WORK)
+    assert why == "" and got is not None and got.set_by_id == "hu:dembaca"
 
 
 def test_a_mandate_record_never_raises_and_needs_a_pinned_key():

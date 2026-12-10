@@ -76,6 +76,9 @@ func decodeAgents(raw json.RawMessage) (*Agents, error) {
 	if string(raw) == "null" {
 		return nil, nil
 	}
+	if err := exactKeys(raw); err != nil {
+		return nil, fmt.Errorf("agents: %w", err)
+	}
 	var a Agents
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -89,6 +92,40 @@ func decodeAgents(raw json.RawMessage) (*Agents, error) {
 		return nil, nil
 	}
 	return &a, nil
+}
+
+// agentsKeys are the keys of `agents` and of each setting, exactly as the
+// login service writes them: encoding/json matches keys without regard to
+// case, so DisallowUnknownFields alone would take `Mode` for `mode`.
+var agentsKeys = map[string][]string{
+	"":         {"ask_mode", "mandate", "debug"},
+	"ask_mode": {"mode", "by", "by_anchor", "at"},
+	"mandate":  {"home", "until", "note", "by", "by_anchor", "at"},
+	"debug":    {"categories", "until_ms", "by", "by_anchor", "at"},
+}
+
+// exactKeys refuses a key of `agents` or of a setting that is not one of
+// agentsKeys in its exact case; the values are checked by the decode.
+func exactKeys(raw json.RawMessage) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return errors.New("not an object")
+	}
+	for k, v := range top {
+		if !slices.Contains(agentsKeys[""], k) {
+			return fmt.Errorf("an unknown key %q", k)
+		}
+		var inner map[string]json.RawMessage
+		if json.Unmarshal(v, &inner) != nil {
+			continue // null or a wrong type: the decode refuses the latter
+		}
+		for ik := range inner {
+			if !slices.Contains(agentsKeys[k], ik) {
+				return fmt.Errorf("%s: an unknown key %q", k, ik)
+			}
+		}
+	}
+	return nil
 }
 
 func (a Agents) check() error {

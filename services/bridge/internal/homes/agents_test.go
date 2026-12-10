@@ -48,6 +48,8 @@ func TestBadAgentsLeaveTheHomeCarried(t *testing.T) {
 	good := string(fixture(t))
 	for name, bad := range map[string][2]string{
 		"unknown key":       {`"mode":"coordinator"`, `"mode":"coordinator","extra":1`},
+		"key in other case": {`"mode":"coordinator"`, `"Mode":"coordinator"`},
+		"top key in case":   {`"ask_mode":{`, `"Ask_Mode":{`},
 		"unknown mode":      {`"mode":"coordinator"`, `"mode":"both"`},
 		"no anchor":         {`"by_anchor":"carol.x","at":1796839200000}`, `"by_anchor":"","at":1796839200000}`},
 		"upper anchor":      {`"by_anchor":"carol.x"`, `"by_anchor":"Carol"`},
@@ -146,6 +148,20 @@ func TestAgentsOf(t *testing.T) {
 		t.Fatalf("a mistyped id: %q %+v %v", home, a, err)
 	}
 	lookups["web-app"] = mmID
+	s.mu.Lock()
+	delete(s.verified, "web-app")
+	s.mu.Unlock()
+	// a home elsewhere whose check fails leaves another home's answer alone
+	s.Observe(withAgents(rec("broken", Active, true, "broken0123456789abcdefghij")))
+	if home, a, err := s.AgentsOf(ctx, mmID); err != nil || home != "web-app" || a == nil {
+		t.Fatalf("beside a broken home: %q %+v %v", home, a, err)
+	}
+	if home, a, err := s.AgentsOf(ctx, "plain0123456789abcdefghijk"); err != nil || home != "" || a != nil {
+		t.Fatalf("a home without settings beside a broken one: %q %+v %v", home, a, err)
+	}
+	s.mu.Lock()
+	delete(s.verified, "web-app") // the check is kept once it held: drop it to see a failing one
+	s.mu.Unlock()
 	down = true
 	if _, a, err := s.AgentsOf(ctx, mmID); a != nil || err == nil {
 		t.Fatalf("down: %+v %v", a, err)

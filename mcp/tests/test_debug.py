@@ -230,6 +230,14 @@ async def test_an_untrusted_setter_or_an_unsigned_record_changes_nothing(chat):
     assert "debug" not in item
 
 
+@pytest.mark.parametrize("by,ok", [("hu:dembaca", True), ("hu:", False), ("hu:Dembaca", False),
+                                   ("HU:dembaca", False), ("hu:" + "a" * 65, False)])
+def test_a_setter_over_the_bus_is_read_by_the_anchor_form_only(by, ok):
+    """ADR-029: a debug record set in the console names the setter `hu:<anchor>`."""
+    got, why = attest.verify_debug(record(by=by), attest.pinned(_x(_key())), channel_id=WORK)
+    assert (got is not None and got.set_by_id == by) if ok else (got is None and why == "bad claims")
+
+
 @pytest.mark.parametrize("ends,why", [("until", "ended"), ("exp", "expired")])
 async def test_an_end_or_exp_passing_is_off_between_reads(chat, ends, why):
     """RT-6.31 step 2: the setting's end and the record's exp count at once,

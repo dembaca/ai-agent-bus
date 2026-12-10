@@ -359,15 +359,18 @@ func (s *Set) verifyID(ctx context.Context, name string, rec Record) (string, er
 // not carried has none (its mandate ends, ADR-023 point 6), and so does a
 // channel no carried home has: nil, nil. The channel is the one ChannelID
 // gives, checked as it checks it, so a mistyped id in the directory signs
-// nothing for another channel; a check that fails, with no home found, is the
-// error, so the caller answers "not yet".
+// nothing for another channel. Only a home that could be the one asked for is
+// checked: the directory names that id, or in pinned mode it holds none and
+// the channel of that name is not found yet; a check of such a home that
+// fails, with no home found, is the error, so the caller answers "not yet". A
+// home elsewhere whose check fails never turns another's answer into one.
 func (s *Set) AgentsOf(ctx context.Context, chatID string) (string, *Agents, error) {
 	if s == nil {
 		return "", nil, nil
 	}
 	var firstErr error
 	for name, rec := range s.Records() {
-		if rec.Agents == nil || !s.Has(name) {
+		if rec.Agents == nil || !s.Has(name) || !s.mayBe(name, rec, chatID) {
 			continue
 		}
 		id, err := s.ChannelID(ctx, name)
@@ -382,6 +385,22 @@ func (s *Set) AgentsOf(ctx context.Context, chatID string) (string, *Agents, err
 		}
 	}
 	return "", nil, firstErr
+}
+
+// mayBe says the home's channel may be chatID: the directory's id is it, or in
+// pinned mode the directory holds none and the channel found by name is it or
+// not found yet.
+func (s *Set) mayBe(name string, rec Record, chatID string) bool {
+	if rec.ChatID() != "" {
+		return rec.ChatID() == chatID
+	}
+	if !s.IsPinned() {
+		return false
+	}
+	s.mu.RLock()
+	found := s.found[name]
+	s.mu.RUnlock()
+	return found == "" || found == chatID
 }
 
 // KnownChannel is the home's Mattermost channel id whether it is carried or
