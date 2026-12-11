@@ -1106,6 +1106,16 @@ async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
     return out
 
 
+def _join_client(name: str) -> None:
+    """RT-6.51 step 5: CB_JOIN_URL's ?owner= counts only where this client keeps the login's code
+    from the model; elsewhere the session stays off and a login under way ends."""
+    why = hostjoin.client_named(name)
+    if not why:
+        return
+    log.warning("join: %s", why)
+    login.stop()  # a device flow under way ends: the gate is closed now (hostsettings.gate)
+
+
 async def _note_client(ctx: Any, call_next: Any) -> Any:
     """The harness's name from the initialize handshake, for the stats (RT-6.9);
     once initialized, its workspace from roots/list (RT-6.17 step 2)."""
@@ -1115,6 +1125,7 @@ async def _note_client(ctx: Any, call_next: Any) -> Any:
             info = (ctx.params or {}).get("clientInfo")
             name = info.get("name") if isinstance(info, dict) else None
             _name_client(name if isinstance(name, str) else "")
+            _join_client(name if isinstance(name, str) else "")
             if isinstance(name, str):
                 stats.set_client(name)
                 if _hook_api is not None:
@@ -1360,7 +1371,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     # (hostsettings.gate, RT-6.48 step 11) comes first: closed, compose.client_from_env makes no
     # client, so this branch is never reached and bus_info goes off the bus with its literal.
     up = bool(identity.key_now(client))
-    state = login_info()
+    state = login_info(for_model=True)
     why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
     out: dict[str, Any] = {
         "version": VERSION, "on_bus": up, "login": state,
@@ -1481,14 +1492,28 @@ GATED_LOGIN = ("no NATS login starts: the console's served settings are not conf
                "bus_info's settings say why (RT-6.48)")
 
 
-def login_info(reason: str = "") -> dict[str, Any]:
+# ADR-028's amendment of 2026-12-11 (RT-6.34 step 9): where the harness shows the login's link
+# and code to the person, bus_info says so instead of carrying them.
+SHOWN_ELSEWHERE = ("your human sees the link and the code outside this session (the harness's "
+                   "login line, /choirbus:login, the browser); they are not yours to show")
+
+
+def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
     """The NATS login's state (RT-6.34 step 9) for `bus_info.login` and the hook API's login
     routes alike: `login.describe` with this server's cause rule, so an error shows as a tool's
-    error line would (`_cause_text`: a BusError as written, else the word gate)."""
+    error line would (`_cause_text`: a BusError as written, else the word gate). `for_model`
+    (bus_info): the link, the code and `tell_human` only where the harness has no other way to
+    the person (hostjoin.keeps_code_out fails closed); the hook API's routes, the harness's own
+    way, keep them."""
     running = login.current()
     if running is None and not reason and hostsettings.gate():
         reason = GATED_LOGIN  # RT-6.48 step 11: no login starts; the detail stays in `settings`
-    return login.describe(running.state() if running is not None else None, _cause_text, reason)
+    out = login.describe(running.state() if running is not None else None, _cause_text, reason)
+    if for_model and "code" in out and hostjoin.keeps_code_out(stats.client_name()):
+        for key in ("link", "code", "tell_human"):
+            out.pop(key, None)
+        out["shown"] = SHOWN_ELSEWHERE
+    return out
 
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
@@ -1550,7 +1575,8 @@ async def bus_info() -> str:
     whose posts are marked from_trusted_human and where that came from; if the
     list is empty, approvals over the bus are off. Off the bus (no chat URL, no
     bot yet, stale copy) it says so in on_bus/reason instead of failing.
-    login: RT-6.34; its link and code: in your reply if your human sees only that, never on the bus.
+    login: RT-6.34; its link and code only where your harness has no other way to your human
+    (a cloud session; Cursor, Codex, Vibe): then in your reply, never on the bus.
     """
     client: BusClient | None = None
     try:
@@ -1566,7 +1592,7 @@ async def bus_info() -> str:
             "version": VERSION,
             "on_bus": False,
             "reason": _off_bus_reason(client, exc),
-            "login": login_info(),
+            "login": login_info(for_model=True),
             "how": _off_how(client),
             **_nats_proxy_line(),  # RT-6.36 step 1, #658
             **_cli_line(),  # #673: the shell clients' folder
@@ -1598,7 +1624,7 @@ async def bus_info() -> str:
     return _out("bus_info", {
         "version": VERSION,
         "on_bus": True,
-        "login": login_info(),
+        "login": login_info(for_model=True),
         "bot": {"username": me.username, "id": me.id},
         "pid": os.getpid(),
         **({"client_session": sid} if (sid := os.environ.get("OPENCODE_SESSION_ID", "")) else {}),
