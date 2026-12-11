@@ -98,3 +98,13 @@ def test_a_preview_that_may_carry_a_secret_is_hidden_or_redacted():
     assert got[1]["preview"] == denials.HIDDEN
     assert "SECRET" not in got[2]["preview"] and "frag" not in got[2]["preview"]
     assert got[3]["preview"] == "git push --force origin main" and got[3]["reason"] == "force push"
+
+
+def test_a_urls_userinfo_is_redacted_too():
+    """#650, cqv6's nit: a token in a URL's userinfo survives the query strip, and the secret
+    rule (a URL's `user:pw@`) redacts it."""
+    denials.turn_started()
+    denials.add("Bash", "git clone https://bob:ghp_tok3nV4lue@git.example/x.git", "r", 1)
+    denials.add("WebFetch", "https://alice:s3cr3tpw@api.example/v1/x", "r", 2)
+    for got in denials.pending():
+        assert "ghp_tok3nV4lue" not in got["preview"] and "s3cr3tpw" not in got["preview"], got
