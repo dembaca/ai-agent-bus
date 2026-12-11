@@ -380,6 +380,9 @@ class LoginState:
     again_in: int = 0
     declines: int = 0
     error: BaseException | None = field(default=None, repr=False)
+    # `token`: who the token's person is, its `preferred_username` as checked (#772: the "logged in
+    # as" line of /choirbus:join, for the person's terminal through the hook API)
+    user: str = ""
 
 
 @dataclass(frozen=True)
@@ -449,6 +452,7 @@ class Login:
         self._shown = False
         # RT-6.34 step 9: what the last token request ended in, for `state()`.
         self._ok = False
+        self._user = ""  # the last accepted token's preferred_username (#772)
         self._last_error: BaseException | None = None
         self._busy = 0  # token requests (and an `again` about to start one) under way
         # RT-6.34 step 10: when `again` started an approval, for the hourly bound; and its task.
@@ -1004,6 +1008,7 @@ class Login:
         await self._io(self._store_refresh, refresh, human)
         self._tokens = _Tokens(access=access, expires_at=sent[0] + lifetime,
                                wall_until=sent[1] + lifetime)
+        self._user = who
 
     async def _revoke(self, refresh_token: str) -> None:
         """A refresh token that is not kept (another person's, or a token that
@@ -1065,7 +1070,7 @@ class Login:
         if self._busy:
             return LoginState("starting")
         if self._ok:
-            return LoginState("token")
+            return LoginState("token", user=self._user)
         if self._last_error is not None:
             return LoginState("error", error=self._last_error)
         return LoginState("starting")

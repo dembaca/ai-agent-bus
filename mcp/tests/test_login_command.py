@@ -11,7 +11,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from test_login import ISSUER, Note, Script, jwt, mk
 
-from choirbus import hookapi, keystore, login, nobot, server
+from choirbus import hookapi, hostjoin, keystore, login, nobot, server
 
 CODE = "BCDF-GHJK"
 LINK = f"{ISSUER}/device"
@@ -346,6 +346,8 @@ async def test_again_starts_an_approval_after_an_error_and_is_starting_at_once()
     assert lg._again_task is not None
     await lg._again_task
     assert note.events == ["waiting", "settled:approved"] and lg.state().state == "token"
+    # #772: the "logged in as" of /choirbus:join, the token's person as checked
+    assert lg.state().user == "alice"
 
 
 async def test_at_most_four_new_approvals_an_hour():
@@ -735,6 +737,12 @@ def test_a_token_held_with_the_home_not_granted_is_not_on_the_bus(monkeypatch):
 
 # --- the hook API's login routes (RT-6.34 step 10) -------------------------------------------
 
+def _no_join(got: dict[str, Any]) -> dict[str, Any]:
+    """A login route's answer without the join beside it (#772, hostjoin.info)."""
+    assert "join" in got
+    return {k: v for k, v in got.items() if k != "join"}
+
+
 @pytest.fixture
 async def api():
     made = []
@@ -776,14 +784,32 @@ async def test_no_api_field_or_line_carries_the_complete_link(api, monkeypatch):
 async def test_the_state_route_is_bus_info_login(api, monkeypatch):
     h = await api()
     r = await h.get("/v1/login/state")
-    assert r.status_code == 200 and r.json() == login.describe(None)
+    assert r.status_code == 200 and _no_join(r.json()) == login.describe(None)
     lg = _waiting(mk())
     monkeypatch.setattr(login, "current", lambda: lg)
     monkeypatch.setattr(server, "_client", _NoBotClient())
     got = (await h.get("/v1/login/state")).json()
     info = json.loads(await server.bus_info())
+    join = got.pop("join")  # #772: the join beside it, for the person's /choirbus:join
     assert got == info["login"]  # the same keys and values, nothing more
     assert set(got) == {"state", "reason", "by", "link", "code", "expires_in", "tell_human"}
+    assert join == hostjoin.info()
+
+
+async def test_the_state_route_says_as_whom_the_token_is_held(api, monkeypatch):
+    """#772 (ADR-028's amendment): with a token held, the hook API's login state names the
+    token's person, the "logged in as" line /choirbus:join shows the person."""
+    h = await api()
+
+    class Held:
+        def state(self) -> login.LoginState:
+            return login.LoginState("token", user="alice")
+
+    monkeypatch.setattr(login, "current", lambda: Held())
+    got = (await h.get("/v1/login/state")).json()
+    assert got["state"] == "token" and got["logged_in_as"] == "alice" and "join" in got
+    monkeypatch.setattr(login, "current", lambda: _waiting(mk()))
+    assert "logged_in_as" not in (await h.get("/v1/login/state")).json()
 
 
 async def test_again_without_a_login_is_a_503(api):
@@ -801,7 +827,7 @@ async def test_again_answers_the_state_and_refuses_while_waiting_or_held(api, mo
     assert r.status_code == 200 and r.json()["state"] == "waiting" and note.events == []
     lg._pending, lg._ok = None, True
     r = await h.post("/v1/login/again", json={})
-    assert r.json() == {"state": "token", "reason": login._REASONS["token"]}
+    assert _no_join(r.json()) == {"state": "token", "reason": login._REASONS["token"]}
     assert note.events == [] and lg._again_task is None
 
 
@@ -812,7 +838,7 @@ async def test_again_over_the_hourly_bound_says_restart(api, monkeypatch):
     lg._again_at = [lg._now()] * login.AGAIN_MAX
     monkeypatch.setattr(login, "current", lambda: lg)
     got = (await h.post("/v1/login/again", json={})).json()
-    assert got == {"state": "error", "reason": login.AGAIN_CAP_REASON}
+    assert _no_join(got) == {"state": "error", "reason": login.AGAIN_CAP_REASON}
 
 
 async def test_again_starts_and_answers_starting(api, monkeypatch):
@@ -822,7 +848,7 @@ async def test_again_starts_and_answers_starting(api, monkeypatch):
     lg._last_error = login.ApprovalExpired("the device code expired")
     monkeypatch.setattr(login, "current", lambda: lg)
     got = (await h.post("/v1/login/again", json={})).json()
-    assert got == {"state": "starting", "reason": "the NATS login is under way"}
+    assert _no_join(got) == {"state": "starting", "reason": "the NATS login is under way"}
     assert lg._again_task is not None
     await lg._again_task
     assert note.events == ["waiting", "settled:approved"]
