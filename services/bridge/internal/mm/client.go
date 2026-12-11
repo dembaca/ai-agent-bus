@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -869,7 +870,7 @@ func (c *Client) UploadFile(ctx context.Context, channelID, name string, data []
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return FileInfo{}, &StatusError{Status: resp.StatusCode,
 			Err: fmt.Errorf("mattermost POST /api/v4/files: %s: %s", resp.Status,
-				strings.TrimSpace(string(msg)))}
+				errorBody(msg))}
 	}
 	var out struct {
 		FileInfos []FileInfo `json:"file_infos"`
@@ -929,7 +930,7 @@ func (c *Client) FileBytes(ctx context.Context, fileID string, preview bool, lim
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, &StatusError{Status: resp.StatusCode,
 			Err: fmt.Errorf("mattermost GET %s: %s: %s", path, resp.Status,
-				strings.TrimSpace(string(msg)))}
+				errorBody(msg))}
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
@@ -1004,6 +1005,18 @@ func decodeBody(body io.Reader, out any) error {
 	return json.Unmarshal(data, out)
 }
 
+// requestIDRE is the request_id Mattermost writes into every error body, new
+// for each request.
+var requestIDRE = regexp.MustCompile(`,?\s*"request_id"\s*:\s*"[^"]*"`)
+
+// errorBody is an error body as an error's text, without its request_id: left
+// in, the same trouble reads as a new error at every retry, and a warning
+// logged once until its text changes (the home keeper's) is logged at every
+// pass (#766).
+func errorBody(msg []byte) string {
+	return requestIDRE.ReplaceAllString(strings.TrimSpace(string(msg)), "")
+}
+
 // request is do and doLimit's shared half: one request sent, its status
 // checked, the body left open for whichever cap reads it.
 func (c *Client) request(ctx context.Context, method, path string, in any) (io.ReadCloser, error) {
@@ -1032,7 +1045,7 @@ func (c *Client) request(ctx context.Context, method, path string, in any) (io.R
 		resp.Body.Close()
 		return nil, &StatusError{Status: resp.StatusCode,
 			Err: fmt.Errorf("mattermost %s %s: %s: %s", method, path, resp.Status,
-				strings.TrimSpace(string(msg)))}
+				errorBody(msg))}
 	}
 	return resp.Body, nil
 }

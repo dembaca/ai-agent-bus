@@ -952,3 +952,36 @@ func TestPropPosted(t *testing.T) {
 		t.Fatal("a failed read was no error")
 	}
 }
+
+// Mattermost writes a new request_id into every error body: two lookups of a
+// channel that is not there fail with the same text, the rest of the body
+// kept, so a warning logged once until its text changes (the home keeper's)
+// is logged once, not at every retry (#766).
+func TestAnErrorsTextLeavesOutTheRequestID(t *testing.T) {
+	n := 0
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		n++
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, `{"id":"app.channel.get_by_name.missing.app_error","message":"Unable to find the existing channel.","detailed_error":"","request_id":"r%dxkq3","status_code":404}`, n)
+	})
+	_, err1 := c.ChannelIDByName(context.Background(), "team", "agent-playground")
+	_, err2 := c.ChannelIDByName(context.Background(), "team", "agent-playground")
+	if err1 == nil || err2 == nil {
+		t.Fatalf("no error: %v %v", err1, err2)
+	}
+	if err1.Error() != err2.Error() {
+		t.Fatalf("the texts differ:\n%s\n%s", err1, err2)
+	}
+	for _, want := range []string{"404", "app.channel.get_by_name.missing.app_error", "Unable to find the existing channel.", `"status_code":404`} {
+		if !strings.Contains(err1.Error(), want) {
+			t.Errorf("%q is gone: %s", want, err1)
+		}
+	}
+	if strings.Contains(err1.Error(), "request_id") {
+		t.Errorf("the request id is kept: %s", err1)
+	}
+	var se *StatusError
+	if !errors.As(err1, &se) || se.Status != http.StatusNotFound {
+		t.Errorf("not the status error: %v", err1)
+	}
+}
