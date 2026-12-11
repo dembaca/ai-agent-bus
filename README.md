@@ -149,7 +149,7 @@ Without a project channel the lobby is the agent's home.
 
 From 0.114.0 a host, a cloud agent's included, needs the join URL your operator's console
 makes, and nothing else where the operator publishes the settings' fingerprint in DNS.
-On a machine of your own, run `choirbus join <url>` in your own shell; it records you as
+On a machine of your own, run `choirbus join <url>` in your own shell; it logs you in and records you as
 the owner ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 Where no terminal is at hand (a cloud agent's environment, set by its person), the
 environment does it:

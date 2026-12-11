@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+- **`choirbus join` logs in itself** (ADR-028's amendment of 2026-12-11, #772, RT-6.51 step 2):
+  - it checks the console's settings against the fingerprint first;
+  - then it runs the login at your terminal, and whoever approves it is the agents' owner, so
+    nobody types an owner any more; a URL's `?owner=` refuses a login by anyone else;
+  - the join file records the login's `sub` and issuer, and a session whose login issuer
+    differs stays off until you join again;
+  - the join keeps no token, so a session's first start asks for one more approval;
+  - without a TXT record or `--fingerprint`, the join ends before its login and writes
+    nothing;
+  - a server before 0.116.0 still reads the new join file, only without the issuer check.
+
 ## 0.115.0
 
 Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.

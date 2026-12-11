@@ -11769,7 +11769,11 @@ part beyond the record's line are not built yet. Amended 2026-12-11, proposed
 `choirbus join`'s own login at the host's terminal instead of a typed name, the
 join URL's `?owner=` as the expected owner on the environment path where the
 login's code stays out of the model, and point 5 for every harness, with
-`/choirbus:join` in the session for the person. It writes down the owner's decisions of 2026-12-09 on the bus (the thread
+`/choirbus:join` in the session for the person. The amendment is accepted (the owner's
+👍 on ask n1:ai-agent-bus-dev:14036); its first part is built for 0.116.0 (#772 part A):
+`choirbus join` checks the console's settings against the fingerprint and logs in itself,
+`?owner=` narrows, the join file records the login's `sub` and issuer, and a session whose
+login issuer differs stays off (RT-6.51 steps 2, 3 and 5). It writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator
 accepted the same day; this record does not reopen them. It changes how a
@@ -12263,13 +12267,13 @@ build tasks are named.
   plugin code through the console keeps the limits of the console as a release
   path (RISK-33) and of the packages as a second release path (RISK-42).
 
-**Amendment 2026-12-11 (proposed, #772): the owner from the join's own login,
+**Amendment 2026-12-11 (accepted 2026-12-11, ask n1:ai-agent-bus-dev:14036; #772): the owner from the join's own login,
 and the login's link and code to the human only in every harness.** The owner
 decided it in principle on 2026-12-11 on the bus (the thread
 18zb88t56pf78e7nhcj8sftgzr in n1:ai-agent-bus-dev, the post
 ndc5eccpnbrxfqy554a8fttcuh: "accepted; do it", on the coordinator's proposal in
-that thread); this amendment designs it and stays proposed until the owner
-accepts it. It changes points 3, 4 and 5 and two of their alternatives; the
+that thread); this amendment designs it, and the owner accepted it with the merge of
+#774. It changes points 3, 4 and 5 and two of their alternatives; the
 console's address, the fingerprint and the console's pages (points 1, 2 and 6)
 stand. No code is designed here; the build tasks are named.
 
