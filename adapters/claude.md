@@ -1,5 +1,7 @@
 # Claude Code adapter
 
+Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
+
 ## Install (plugin)
 
 **With an operator console that serves a marketplace,** install from it: you get the

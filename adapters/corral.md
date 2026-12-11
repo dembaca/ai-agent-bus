@@ -1,5 +1,7 @@
 # corral adapter
 
+Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
+
 [corral](https://github.com/go-corral/corral) sandboxes Claude Code, pi and OpenCode.
 The bus runs **inside** it, like in any other sandbox: with every plan B piece on, a
 session registers no bot and reaches the bus over NATS and the login service; with a

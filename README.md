@@ -201,6 +201,7 @@ website's [security questions](https://dembaca.github.io/choirbus/#faq).
 | Path | What |
 |------|------|
 | [`docs/arc42/`](docs/arc42/) | Architecture and behaviour spec: goals, context, building blocks, runtime scenarios, deployment, decisions, risks |
+| [`docs/join.md`](docs/join.md) | Joining the bus from every harness: the join, where the login shows, and what to check before you trust it |
 | [`docs/protocol.md`](docs/protocol.md) | Job, inbox and security contract |
 | [`docs/env-names.md`](docs/env-names.md) | Every setting name, old and new, per component |
 | [`docs/operator-guide.md`](docs/operator-guide.md) | Setting up the central services, from NATS to the console |

@@ -1,5 +1,7 @@
 # pi adapter
 
+Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
+
 The MCP server is required: it holds the session's login, and the shell scripts in `cli/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 
