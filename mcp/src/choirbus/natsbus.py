@@ -442,8 +442,9 @@ BOT_RE = re.compile(r"[a-z0-9]{26}")  # a Mattermost user id
 
 # The agent card's data in the presence (RT-6.37, ADR-015): what the HELLO states, for the
 # operator console. Self-stated like the name: shown as text, never trusted. Each field is
-# bounded on both sides, so the presence body stays far below the PRESENCE stream's
-# max_msg_size (4096 bytes) whatever an agent announces.
+# bounded on both sides, and the encoder sheds the card's text fields where the escaped body would
+# still pass PRESENCE_BODY_MAX (encode_presence), so a presence stays below the PRESENCE stream's
+# max_msg_size (4096 bytes) whatever an agent announces (#352: astral characters escape to 12 bytes).
 HARNESSES = ("claude-code", "opencode", "cursor", "codex", "pi", "other")
 CARD_MODEL_MAX = 64  # characters
 CARD_TASK_MAX = 120  # characters, one line
@@ -637,6 +638,11 @@ def clean_card(card: PresenceCard) -> PresenceCard:
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
               "state", "project", "since", "background", "hello", "capabilities")
+# What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
+# client library may add. Past it the card's text fields go, least needed first (#352); the
+# status, the names, the switches, the counts and the times always stay.
+PRESENCE_BODY_MAX = 3840
+_CARD_SHED = ("capabilities", "usage", "release", "project", "task", "model", "branch")
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
@@ -679,7 +685,13 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         clean_status = clean_shown(shown)
         if clean_status is not None:
             body["shown"] = clean_status
-    return _dumps(body).encode()
+    out = _dumps(body).encode()
+    for key in _CARD_SHED:  # #352: never past the stream's limit, whatever the card holds
+        if len(out) <= PRESENCE_BODY_MAX:
+            break
+        if body.pop(key, None) is not None:
+            out = _dumps(body).encode()
+    return out
 
 
 # Plan B piece 9: the emoji a `shown` status may carry, the states' own; never the crown's,

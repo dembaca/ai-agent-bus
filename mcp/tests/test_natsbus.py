@@ -2622,17 +2622,28 @@ def test_the_presence_states_the_buss_start_as_since() -> None:
         assert decode_presence_card(raw).since is None, bad
 
 
-def test_the_largest_presence_body_stays_far_below_the_streams_limit() -> None:
-    """RT-6.37: the PRESENCE stream's max_msg_size is 4096 bytes; the largest body the
-    encoder can make, with characters JSON escapes longest (astral: 12 bytes each), stays
-    well below it."""
+def test_the_largest_presence_body_stays_below_the_streams_limit() -> None:
+    """RT-6.37: the PRESENCE stream's max_msg_size is 4096 bytes. The largest body the encoder
+    can make, every card field at its bound in the characters JSON escapes longest (astral: 12
+    bytes each), with the shown status, stays at PRESENCE_BODY_MAX (#352, cqv6's review of #798:
+    5631 bytes before the shedding): the card's text fields go, the least needed first, and
+    the status, the times and the counts stay. An ASCII card of the same bounds keeps every field."""
     wide = "\U0001F600"  # two \\uXXXX escapes in ASCII JSON
-    card = PresenceCard(harness="claude-code", model=wide * 500, task=wide * 500,
-                        branch="b" * CARD_BRANCH_MAX, asks=10**6, last_post=CARD_EPOCH_MAX,
-                        project="p" * CARD_PROJECT_MAX)
-    body = encode_presence("online", BOT, "a" * 64, card)
-    assert len(body) <= 2600, len(body)  # 2534 bytes today
-    assert decode_presence_card(body).model == wide * CARD_MODEL_MAX
+    full = dict(harness="claude-code", model=wide * 500, task=wide * 500, branch="b" * CARD_BRANCH_MAX,
+                asks=10**6, last_post=CARD_EPOCH_MAX, since=CARD_EPOCH_MAX, project="p" * CARD_PROJECT_MAX,
+                usage=wide * 500, release=wide * 500, state="working", background=(99, 99),
+                hello="n1:" + "h" * 64 + ":" + "9" * 18, capabilities=wide * 500)
+    shown = {"home": "h" * 64, "emoji": sorted(natsbus.SHOWN_EMOJIS)[0], "text": wide * 200, "until": CARD_EPOCH_MAX}
+    body = encode_presence("online", BOT, "a" * 64, PresenceCard(**full), dm=True, shown=shown, dm_lane=True)
+    assert len(body) <= natsbus.PRESENCE_BODY_MAX, len(body)
+    got = decode_presence_card(body)
+    assert got.capabilities is None  # shed first
+    assert (got.last_post, got.since, got.asks, got.hello) == (CARD_EPOCH_MAX, CARD_EPOCH_MAX, 999, full["hello"])
+    assert decode_presence(body) == "online"
+    plain = {k: ("x" * 500 if isinstance(v, str) and k in ("model", "task", "usage", "release", "capabilities") else v)
+             for k, v in full.items()}
+    kept = decode_presence_card(encode_presence("online", BOT, "a" * 64, PresenceCard(**plain)))
+    assert kept.capabilities == "x" * natsbus.CARD_CAPABILITIES_MAX and kept.model == "x" * CARD_MODEL_MAX
 
 
 def test_the_bus_reads_the_card_at_each_presence() -> None:

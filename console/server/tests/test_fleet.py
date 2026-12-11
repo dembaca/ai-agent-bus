@@ -439,7 +439,15 @@ def test_the_card_names_the_hello_post_and_the_capabilities_the_presence_states(
     feed(f, (*presence_with("agent-a", card), ack("PRESENCE", "console", 1, 1, 1000.0)))
     c = f.card("agent-a")
     assert c is not None
-    assert (c["helloPostId"], c["capabilities"], c["role"]) == ("n1:dev:4211", ["gh", "docker", "lab"], "member")
+    # no home known yet: no HELLO post, since its channel cannot be checked as the agent's home
+    assert (c["helloPostId"], c["capabilities"], c["role"]) == ("", ["gh", "docker", "lab"], "member")
+    feed(f, ("presence.member.dev.agent-a", b'{"v": 1}', ack("PRESENCE", "console", 9, 9, 1001.0)))
+    c = f.card("agent-a")
+    assert c is not None and c["home"] == "dev" and c["helloPostId"] == "n1:dev:4211"
+    # a HELLO post of another channel than the agent's home is none (cqv6's review of #798)
+    feed(f, (*presence_with("agent-a", PresenceCard(hello="n1:ops:7")), ack("PRESENCE", "console", 10, 10, 1002.0)))
+    c = f.card("agent-a")
+    assert c is not None and c["helloPostId"] == ""
     raw = json.dumps({"v": 1, "status": "online", "hello": "n1:@dm:7", "capabilities": "a\nb"}).encode()
     feed(f, ("presence.dion.agent-a", raw, ack("PRESENCE", "console", 2, 2, 1010.0)))
     c = f.card("agent-a")

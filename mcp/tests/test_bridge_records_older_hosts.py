@@ -49,7 +49,7 @@ PROVEN = {
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves
-        "5eadd2465a24f72a44ac978bb8dcc908af00f67b5b5959f1fa61cce3ea48c00f",
+        "8c13e30c5de869c4d65ecbfa7b24c968acdabe3dbcbd704fbc075d7dbbe4ee20",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         "58ff7b0c1d2665a391284cfe5a5f17ddde10a2b8a53bbae878ef91c064919062",
     "bridge_records/bot_record_gone.json":
