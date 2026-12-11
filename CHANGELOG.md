@@ -17,6 +17,16 @@ before 0.5.0 are described in the git history.
     takes it, `PUT /v1/homes/<name>/purpose` sets or clears it, at most 200 characters, one line). It
     is not in the home record, so no bridge or host reads it. A login service rolled back before
     0.116.0 drops it at its next write of that home.
+- **`choirbus join` logs in itself** (ADR-028's amendment of 2026-12-11, #772, RT-6.51 step 2):
+  - it checks the console's settings against the fingerprint first;
+  - then it runs the login at your terminal, and whoever approves it is the agents' owner, so
+    nobody types an owner any more; a URL's `?owner=` refuses a login by anyone else;
+  - the join file records the login's `sub` and issuer, and a session whose login issuer
+    differs stays off until you join again;
+  - the join keeps no token, so a session's first start asks for one more approval;
+  - without a TXT record or `--fingerprint`, the join ends before its login and writes
+    nothing;
+  - a server before 0.116.0 still reads the new join file, only without the issuer check.
 
 ### Fixed
 

@@ -8,8 +8,9 @@ database names (``pwd``), not ``$HOME``: under corral ``$HOME`` is the sandbox's
 command in the person's shell and the MCP server in the sandbox name the same directory,
 which the person grants read-only there (``providers.paths.ro``).
 
-- ``join.json``: the join URL, the expected owner the person confirmed at the terminal, and
-  a fingerprint set by hand (``--fingerprint``), if any.
+- ``join.json``: the join URL, the owner (since 0.116.0 whoever approved the join's own login,
+  with its ``sub`` and issuer; before, the name the person typed), and a fingerprint set by
+  hand (``--fingerprint``), if any.
 - ``join.fingerprint-required``, the mark: with it, a ``tls-only`` from DNS is refused
   (dnsfp, hostsettings), so a forged record cannot switch the comparison off on a host
   joined with a fingerprint required. Anything at its path counts, a link or a directory
@@ -44,6 +45,7 @@ MARK = "join.fingerprint-required"
 ENV = "CB_JOIN_URL"
 FORM = 1
 FILE_MAX = 4096
+LOGIN_MAX = 512  # a sub or issuer in the file, at most
 # a home's name, as the channel directory and NATS take it (natsbus.CHANNEL_RE)
 HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # a login's username as the trusted list and the login's check compare it: no blank, comma
@@ -226,9 +228,11 @@ class Recorded:
     """The join file as the command wrote it."""
 
     url: JoinURL
-    owner: str          # the expected owner the person confirmed at the terminal
+    owner: str          # who approved the join's login (before 0.116.0: typed at the terminal)
     fingerprint: str    # '' or as CB_SETTINGS_FINGERPRINT takes it: one, two or tls-only
     path: Path
+    sub: str = ""       # the login's subject, where its token carried one
+    issuer: str = ""    # the login's issuer; '' in a file from before 0.116.0 (owner typed)
 
 
 class Unreadable(Exception):
@@ -285,6 +289,12 @@ def read() -> Recorded | None:
     return _decode(raw, path)
 
 
+def _plain(value: str) -> bool:
+    """A sub or issuer the file may hold: printable ASCII without a blank, at most LOGIN_MAX."""
+    return len(value) <= LOGIN_MAX and all(c.isascii() and c.isprintable() and not c.isspace()
+                                           for c in value)
+
+
 def _decode(raw: bytes, path: Path) -> Recorded:
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -293,18 +303,24 @@ def _decode(raw: bytes, path: Path) -> Recorded:
     if not isinstance(data, dict) or data.get("form") != FORM or isinstance(data.get("form"), bool):
         raise Refused(f"{FILE} is not of form {FORM}: run choirbus join again")
     url, owner, fp = data.get("url"), data.get("owner"), data.get("fingerprint", "")
-    if not isinstance(url, str) or not isinstance(owner, str) or not isinstance(fp, str):
+    sub, issuer = data.get("sub", ""), data.get("issuer", "")
+    if not (isinstance(url, str) and isinstance(owner, str)
+            and all(isinstance(v, str) for v in (fp, sub, issuer))):
         raise Refused(f"{FILE} holds no url and owner as text: run choirbus join again")
+    if not all(_plain(v) for v in (sub, issuer)):
+        raise Refused(f"{FILE} holds a sub or issuer that is no plain text: run choirbus join again")
     try:
-        return Recorded(parse_url(url), owner_name(owner), fp.strip(), path)
+        return Recorded(parse_url(url), owner_name(owner), fp.strip(), path, sub, issuer.rstrip("/"))
     except Refused as exc:
         raise Refused(f"{FILE}: {exc}") from None
 
 
-def record(url: JoinURL, owner: str, fingerprint: str) -> dict[str, Any]:
-    """The file's content for the command."""
+def record(url: JoinURL, owner: str, fingerprint: str, sub: str = "", issuer: str = "") -> dict[str, Any]:
+    """The file's content for the command: form 1, whose readers before 0.116.0 ignore `sub`
+    and `issuer` and still read the owner (ADR-028's amendment of 2026-12-11)."""
     out: dict[str, Any] = {"form": FORM, "url": url.url, "owner": owner, "at": int(time.time())}
-    return out | ({"fingerprint": fingerprint} if fingerprint else {})
+    login = {"sub": sub, "issuer": issuer} if issuer else {}
+    return out | ({"fingerprint": fingerprint} if fingerprint else {}) | login
 
 
 def write(content: dict[str, Any], *, mark: bool) -> Path:

@@ -471,6 +471,37 @@ def _follow(state: State, env: MutableMapping[str, str], store: keystore.HostFil
     return state
 
 
+def checked(console: str, hand: str, environ: Mapping[str, str], *, transport: Any = None,
+            resolve: dnsfp.Resolve | None = None) -> served.Answer:
+    """The console's settings as `choirbus join` takes them before its login (ADR-028's
+    amendment of 2026-12-11; RT-6.51 step 2): fetched fresh, never from a cache, and compared
+    with the fingerprint as a session compares them (point 2). `hand` is the --fingerprint
+    text: one or two fingerprints, tls-only, or '' for the TXT record. A tls-only from DNS is
+    refused, since the join writes the mark "fingerprint required" (RT-6.48 step 19). Refused
+    with the reason; the issuer and client the login uses come only from an answer that
+    matched."""
+    url = served.settings_url(console)
+    given = given_fingerprints(hand)
+    tls_only = hand_tls_only(hand)
+    if not given and not tls_only:
+        record = dnsfp.lookup(url, resolve=resolve)
+        if record.tls_only:
+            raise served.Refused(f"{record.name} says {TLS_ONLY}, which the join does not take "
+                                 "from DNS: only if your operator tells you by another way than "
+                                 f"the console or the bus that they chose TLS only, give "
+                                 f"--fingerprint {TLS_ONLY} (ADR-028)")
+        given = record.fingerprints
+        if not given:
+            raise served.Refused(record.why_none() or f"{record.name} holds no fingerprint")
+    answer = _read(served.fetch(url, timeout=served.TIMEOUT, transport=transport, environ=environ),
+                   "the console's answer")
+    if not tls_only and served.fingerprint(answer.settings) not in given:
+        raise served.Refused(f"the settings {served.shown(url)} serves do not match the "
+                             "fingerprint: nothing is followed and nobody logs in. Ask your "
+                             "operator, by another way than the console or the bus (RT-6.48)")
+    return answer
+
+
 def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.HostFile | None = None,
           transport: Any = None, resolve: dnsfp.Resolve | None = None) -> State:
     """Once per process start, before the server module is imported (entry.main); never
@@ -479,6 +510,8 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     global _state
     env = os.environ if environ is None else environ
     _state = _start(env, store, transport, resolve)
+    if not _state.reason and (why := hostjoin.issuer_differs(env)):
+        _state.reason = why  # the join's owner is bound to its login's issuer (RT-6.51 step 5)
     # the join's home runs over NATS too, once the served CB_NATS_HOMES is in (RT-6.51 step 6)
     hostjoin.nats_home(env)
     if _state.reason:

@@ -53,6 +53,7 @@ class State:
     url: joinfile.JoinURL | None = None
     owner: str = ""                        # the recorded expected owner (the file only)
     fingerprint: str = ""                  # a fingerprint the command recorded (the file only)
+    issuer: str = ""                       # the join's login issuer (the file only; '' before 0.116.0)
     file: str = ""                         # the join file's path
     unreadable: str = ""                   # why the file's place could not be looked at
     home_applied: bool = False             # the URL's home became CB_MM_PROJECT_CHANNEL
@@ -128,6 +129,7 @@ def _from_file(state: State, env: MutableMapping[str, str]) -> bool:
                              "or ~")
     state.source, state.url = "file", recorded.url
     state.owner, state.fingerprint = recorded.owner, recorded.fingerprint
+    state.issuer = recorded.issuer
     raw = config.env(joinfile.ENV, environ=env).strip()
     if raw and raw != recorded.url.url:
         state.notices += (f"{joinfile.ENV} differs from the join file {state.file}: the file wins",)
@@ -193,6 +195,21 @@ def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
     s.nats_home = True
 
 
+def issuer_differs(environ: Mapping[str, str] | None = None) -> str:
+    """Why this session stays off: the join file's owner logged in at another issuer than the
+    one this session's login uses, once the console's settings are in (ADR-028's amendment of
+    2026-12-11, RT-6.51 step 5); '' when they agree, when the file names none (written before
+    0.116.0, the owner typed) or when no login is configured (nothing logs in, so nothing is
+    checked against the owner)."""
+    recorded = _state.issuer
+    issuer = config.env("CB_LOGIN_ISSUER", environ=environ).strip().rstrip("/")
+    if not recorded or not issuer or issuer == recorded:
+        return ""
+    return (f"the join file's owner {_state.owner} logged in at {served.shown(recorded)}, but this "
+            f"session's login issuer is {served.shown(issuer)}: run `choirbus join <url>` again in "
+            "your own shell (ADR-028)")
+
+
 def sandboxed(environ: Mapping[str, str] | None = None) -> bool:
     return bool((os.environ if environ is None else environ).get("CORRAL_SANDBOX", "").strip())
 
@@ -208,7 +225,7 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
                 "home": s.url.home or None,
                 "home_used": s.home_applied, "home_added_to_nats": s.nats_home}
     if s.source == "file":
-        out |= {"owner": s.owner, "file": s.file,
+        out |= {"owner": s.owner, "owner_from": "login" if s.issuer else "typed", "file": s.file,
                 "fingerprint": "tls-only" if s.fingerprint.lower() == "tls-only"
                 else ("recorded" if s.fingerprint else None)}
     elif s.source == "env":

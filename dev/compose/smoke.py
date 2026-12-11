@@ -1207,15 +1207,34 @@ def fresh_walker_home() -> None:
     subprocess.run(["docker", "volume", "rm", "-f", f"{project}_{WALK_HOME}"], capture_output=True, check=False)
 
 
-def walk_join(*args: str) -> dict:
-    """`choirbus join` in the walker (walk.py join): its one JSON line."""
-    r = subprocess.run(["docker", "compose", "run", "--rm", "-T", "walker", "join", *args], cwd=HERE,
-                       capture_output=True, text=True, timeout=180, check=False)
-    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
+def walk_join(*args: str, approver: str | None = "alice", txt: str = "") -> dict:
+    """`choirbus join` in the walker (walk.py join): its one JSON line. The command logs in
+    itself (ADR-028's amendment of 2026-12-11): the walk prints `LOGIN <link> <code>` first,
+    which `approver` answers from this machine (approve.py), as a person at Keycloak's page;
+    None answers nothing. `txt`: the TXT record the walker's DNS stub serves the join."""
+    extra = ["-e", f"WALK_TXT={txt}"] if txt else []
+    proc = subprocess.Popen(["docker", "compose", "run", "--rm", "-T", *extra, "walker", "join", *args],
+                            cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    approved: bool | None = None
+    lines: list[str] = []
     try:
-        return json.loads(lines[-1])
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.append(line)
+            if line.startswith("LOGIN ") and approver is not None:
+                _, link, code = line.split()
+                r = subprocess.run([sys.executable, str(HERE / "approve.py"), link, approver, "--code", code],
+                                   capture_output=True, text=True, check=False)
+                approved = r.returncode == 0
+        proc.wait(timeout=240)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    stderr = proc.stderr.read() if proc.stderr else ""
+    found = [ln for ln in lines if ln.startswith("{")]
+    try:
+        return json.loads(found[-1]) | {"approved": approved}
     except (IndexError, ValueError):
-        return {"rc": None, "error": (r.stdout + r.stderr)[-600:]}
+        return {"rc": None, "approved": approved, "error": ("".join(lines) + stderr)[-600:]}
 
 
 def walker(name: str, txt: str = "", approver: str | None = "alice") -> Agent:
@@ -1227,15 +1246,17 @@ def walker(name: str, txt: str = "", approver: str | None = "alice") -> Agent:
 
 def _check_join(row: str, j: dict, fingerprint: str) -> None:
     f = j.get("file") or {}
-    check(row, j.get("rc") == 0 and j.get("asked_owner") and j.get("asked_yes"),
-          "choirbus join asks for the owner and the yes at the terminal and exits 0", j)
     shown = j.get("shown", "")
+    check(row, j.get("rc") == 0 and j.get("login") and j.get("approved") and j.get("asked_yes"),
+          "choirbus join logs in at the terminal, alice approves, the yes, exit 0", {k: v for k, v in j.items() if k != "shown"})
     check(row, f"Console:     {CONSOLE}" in shown and f"Home:        {HOME_CH}" in shown,
-          "it shows the console and the home before it asks", shown[-500:])
+          "it shows the console and the home before the login", shown[-500:])
     where = "the one you give here" if fingerprint else f"the TXT record {TXT_NAME}"
     check(row, where in shown, f"it says the fingerprint comes from {where}", shown[-500:])
-    check(row, f.get("url") == JOIN_URL and f.get("owner") == "alice" and f.get("form") == 1,
-          "join.json holds the URL and alice, confirmed from ?owner=", f)
+    check(row, f"Logged in as alice · console {CONSOLE}" in shown, "it says who logged in before the yes", shown[-500:])
+    check(row, f.get("url") == JOIN_URL and f.get("owner") == "alice" and f.get("form") == 1
+          and f.get("issuer") == ISSUER and bool(f.get("sub")),
+          "join.json holds the URL, alice from her login, its issuer and sub", f)
     check(row, f.get("fingerprint", "") == fingerprint,
           "join.json holds the fingerprint given, and none without --fingerprint", f.get("fingerprint"))
     check(row, j.get("file_mode") == "0o600" and j.get("dir_mode") == "0o700" and j.get("mark") is True,
@@ -1278,7 +1299,9 @@ async def row13() -> None:
     settings and the join page over TLS, `choirbus join` at a terminal writes the join file in
     a host's own home (the walker container), and a session started there takes the console,
     the home and the owner from it and gets on the bus: with the fingerprint from the TXT record
-    `_choirbus.localhost`, with one set by hand, and kept off without either."""
+    `_choirbus.localhost`, with one set by hand, and no join without either. The join logs in
+    itself (ADR-028's amendment of 2026-12-11): its approver is the owner, another person than
+    the URL's ?owner= is refused."""
     row = "13"
     say("\n== 13. the join path end to end (RT-6.51), on the quick start profile")
     if not QUICKSTART:
@@ -1307,7 +1330,7 @@ async def row13() -> None:
 
     # With the TXT record: the operator publishes `v=cb1 fp=<fingerprint>` (the walker's DNS stub).
     fresh_walker_home()
-    j = walk_join(JOIN_URL)
+    j = walk_join(JOIN_URL, txt=f"v=cb1 fp={fp}")
     _check_join(row, j, "")
     if j.get("rc") == 0 and fp:
         a = walker("smoke-join-dns", txt=f"v=cb1 fp={fp}")
@@ -1329,31 +1352,26 @@ async def row13() -> None:
         finally:
             await a.__aexit__()
 
-    # Neither: no record and none given keeps the session off, naming the record (a failed or
-    # empty lookup is no fingerprint, RT-6.48 step 18).
+    # Neither: no record and none given ends the join before any login, naming the record (a
+    # failed or empty lookup is no fingerprint, RT-6.48 step 18): nobody logs in to a console
+    # whose settings nothing vouches for.
     fresh_walker_home()
     j = walk_join(JOIN_URL)
-    if j.get("rc") == 0:
-        a = walker("smoke-join-none", approver=None)
-        await a.__aenter__()
-        try:
-            info = await a.call("bus_info")
-            for _ in range(20):
-                if isinstance(info, dict) and (info.get("settings") or {}).get("reason"):
-                    break
-                await asyncio.sleep(1)
-                info = await a.call("bus_info")
-            s = (info.get("settings") or {}) if isinstance(info, dict) else {}
-            check(row, isinstance(info, dict) and not info.get("on_bus") and TXT_NAME in str(s.get("reason", "")),
-                  "without a record or a fingerprint the session stays off, naming the record", s)
-            check(row, not LINK.search(a.log()), "and starts no login")
-        finally:
-            await a.__aexit__()
+    check(row, j.get("rc") == 1 and not j.get("login") and not j.get("file") and TXT_NAME in j.get("shown", ""),
+          "without a record or a fingerprint the join ends before its login and writes nothing",
+          {k: v for k, v in j.items() if k != "shown"})
+
+    # Another person than the URL's ?owner= approves: refused, nothing written (the amendment).
+    fresh_walker_home()
+    j = walk_join(JOIN_URL, "--fingerprint", fp, approver="mallory")
+    check(row, j.get("rc") == 1 and j.get("approved") and not j.get("file") and j.get("mark") is False,
+          "a login by mallory on alice's join URL is refused and writes nothing",
+          {k: v for k, v in j.items() if k != "shown"})
 
     # The same URL answered "no" at the terminal writes nothing.
     fresh_walker_home()
-    j = walk_join(JOIN_URL, "--confirm", "no")
-    check(row, j.get("rc") == 1 and not j.get("file") and j.get("mark") is False,
+    j = walk_join(JOIN_URL, "--fingerprint", fp, "--confirm", "no")
+    check(row, j.get("rc") == 1 and j.get("approved") and not j.get("file") and j.get("mark") is False,
           "a join not confirmed with yes writes nothing", j)
     fresh_walker_home()
 
@@ -1466,8 +1484,9 @@ async def row14() -> None:
 
     fingerprint = operator_fingerprint()
     fresh_walker_home()
-    j = walk_join(url, "--fingerprint", fingerprint)
-    if not check(row, j.get("rc") == 0, "choirbus join writes the join file", j):
+    j = walk_join(url, "--fingerprint", fingerprint, approver=WALK_PERSON)
+    if not check(row, j.get("rc") == 0 and (j.get("file") or {}).get("owner") == WALK_PERSON,
+                 "choirbus join logs carol in and writes the join file", j):
         return
     await _walk_session(row, "smoke-walk-1", cid, since, first=True)
     joined = await _until(lambda: WALK_PERSON in _members(cid), 60, step=2)

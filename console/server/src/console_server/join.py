@@ -90,11 +90,11 @@ def page(join: Join, commands: list[str]) -> bytes:
     """The page a browser gets for a join URL: what it is and how to use it."""
     where = (f"the home <code>{html.escape(join.home)}</code>" if join.home
              else "this console's default home")
-    owner = (f"<p>The owner it suggests is <code>{html.escape(join.owner)}</code>; the"
-             " command asks you to confirm the owner at your terminal, and only that"
-             " person's login is kept for the agents.</p>" if join.owner else
-             "<p>The command asks you for the owner at your terminal: the person who logs"
-             " this host's agents in. Only that person's login is kept.</p>")
+    owner = (f"<p>It is for <code>{html.escape(join.owner)}</code>: the command logs you in"
+             " at your terminal, refuses a login by anyone else, and that person becomes the"
+             " agents' owner, the only one whose login is kept.</p>" if join.owner else
+             "<p>The command logs you in at your terminal: whoever approves that login becomes"
+             " the agents' owner. Only that person's login is kept.</p>")
     record = (f"<p>The host checks this console's settings against the fingerprint the"
               f" operator publishes in DNS, at <code>{html.escape(join.record)}</code>."
               " This page never shows a fingerprint.</p>" if join.record else
