@@ -284,10 +284,11 @@ def _start_login() -> asyncio.Task[None] | None:
 async def _login_after_name(timeout: float | None = None) -> None:
     """The deferred login.start: after the initialize handshake named the client; none when it
     named itself in no time (the gate stays as it is, and no login runs)."""
-    deadline = time.monotonic() + (SETTLE_SEC if timeout is None else timeout)
+    wait = SETTLE_SEC if timeout is None else timeout
+    deadline = time.monotonic() + wait
     while not _client_named:
         if time.monotonic() >= deadline:
-            log.warning("join: the client did not name itself in %.0f s: no login starts", timeout)
+            log.warning("join: the client did not name itself in %.0f s: no login starts", wait)
             return
         await asyncio.sleep(0.05)
     login.start(_bus_client)
