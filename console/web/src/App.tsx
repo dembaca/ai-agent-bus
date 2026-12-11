@@ -17,6 +17,7 @@ import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { Progress } from "./ui/Progress"
 import { Homes } from "./ui/Homes"
+import { AddAgentDrawer, useAddAgent } from "./ui/AddAgent"
 import { isOpen, statsByAgent } from "./ui/agents"
 import { agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace,
   type Place } from "./nav"
@@ -306,6 +307,9 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // a view picked in the top bar closes the drawer
   const setView = useCallback((next: View) => { setThreadAsk(null); go({ view: next }) }, [go])
   const [listQuery, setListQuery] = useState("")
+  // The "Add an agent" drawer (#799): its home and the person's homes (useAddAgent)
+  const addAgent = useAddAgent(api)
+  const openAddAgent = addAgent.openAt
   const { theme, toggle } = useTheme()
 
   // What the console remembers per person: the panel, the grouping, the folded
@@ -431,7 +435,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
                     selected={agent?.name ?? null} panelFolded={panelFolded}
-                    onOpenAgent={openAgent} onVisible={onVisible} />
+                    onOpenAgent={openAgent} onVisible={onVisible} onAddAgent={() => { openAddAgent("") }} />
                 </div>
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
@@ -445,7 +449,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               notices={<Notices notices={notices} onSeen={seeNotice} />}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }} />}
-            <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
+            <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail}
+              onAddAgent={openAddAgent} />
           </div>
         </div>
       </main>
@@ -459,6 +464,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 onClose={closeDetail} onFail={fail} onShowAsk={showAsk} />}
         </aside>
       )}
+      <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={readsOn} />
       <Footer build={me?.build ?? null} />
     </div>
   )
@@ -483,7 +489,7 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 }
 
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
-function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail }: {
+function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent }: {
   view: View
   api: ConsoleApi
   me: Operator | null
@@ -493,9 +499,10 @@ function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail }
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   onFail: (what: string, error: unknown) => void
+  onAddAgent: (home: string) => void
 }) {
   if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
   if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
-  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} />
+  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} />
   return null
 }

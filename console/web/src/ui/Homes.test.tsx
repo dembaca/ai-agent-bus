@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest"
 import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
-import { AddAgents, AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, NO_RECORD_TEXT, OFF_TEXT, PurposeSetting, RETIRE_TEXT, RUN_TEXT, personName, Tabs, YourHomes } from "./Homes"
+import { AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
+  HomeActions, HomeRow, Inbox, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { mockApi } from "../api/mock"
 
 type Props = { children?: ReactNode; [k: string]: unknown }
@@ -190,19 +190,21 @@ describe("the Homes page", () => {
     expect(html).toContain(">Decline<")
   })
 
-  it("shows Add agents with the commands and never a fingerprint", () => {
-    const withRecord = renderToStaticMarkup(
-      <AddAgents title="Add agents to alpha"
-        join={{ url: "https://c.example/join?owner=dion", record: "_choirbus.c.example", commands: ["curl -fsS x | sh"] }} />)
-    expect(withRecord).toContain("https://c.example/join?owner=dion")
-    expect(withRecord).toContain("curl -fsS x | sh")
-    expect(withRecord).toContain(RUN_TEXT)
-    expect(withRecord).toContain("publishes in DNS at _choirbus.c.example.")
-    expect(withRecord).toContain(">Copy<")
-    const without = renderToStaticMarkup(
-      <AddAgents title="t" join={{ url: "https://c.example/join", record: null, commands: [] }} />)
-    expect(without).toContain(NO_RECORD_TEXT)
-    for (const html of [withRecord, without]) expect(html).not.toMatch(/sha256:|[0-9a-f]{32}/)
+})
+
+describe("Add agent on the Homes page", () => {
+  it("has no join URL cards, but the buttons call onAddAgent with the home", () => {
+    const me = { username: "ann", displayName: "ann", groups: [], build: { version: null, revision: null },
+      join: { url: "https://c.example/join?owner=ann", record: null, commands: ["x"], base: "b", owner: "ann" } }
+    const calls: string[] = []
+    const page = renderToStaticMarkup(<Homes api={mockApi()} me={me} onAddAgent={(h) => calls.push(h)} />)
+    expect(page).not.toContain("Add agents to")
+    expect(page).not.toContain("https://c.example/join")
+    expect(page).toContain('aria-label="Add agent"')
+    const tree = <HomeRow home={home()} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true}
+      onAddAgent={(h) => calls.push(h)} />
+    ;(button(tree, "Add agent to alpha").props.onClick as () => void)()
+    expect(calls).toEqual(["alpha"])
   })
 })
 

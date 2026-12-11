@@ -1,0 +1,20 @@
+/* "Add an agent": the drawer's content; the drawer itself is .drawer (app.css). */
+.addagent { display: flex; flex-direction: column; gap: 12px; }
+.addagent__head { display: flex; align-items: center; gap: 10px; }
+.addagent__head h1 { margin: 0; font-size: 22px; font-weight: 600; flex: 1; }
+.addagent__lede, .addagent__note, .addagent__muted { color: var(--muted); margin: 0; }
+.addagent__where { display: flex; flex-direction: column; gap: 8px; }
+.addagent__where h3 { margin: 0; }
+.addagent__row { display: flex; gap: 8px; align-items: start; }
+.addagent__code { flex: 1; margin: 0; padding: 8px 10px; overflow-x: auto; background: var(--surface-2); border-radius: var(--radius); }
+.addagent__tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.addagent__tab { cursor: pointer; }
+.addagent__tab--on { font-weight: 600; }
+.addagent__steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.addagent__step { display: flex; flex-direction: column; gap: 6px; }
+.addagent__step h4 { margin: 0; }
+.addagent__waiting { margin: 0; color: var(--muted); }
+.addagent__waiting--ok { color: var(--ok, green); font-weight: 600; }
+.addagent__fold { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; }
+.addagent__fold summary { cursor: pointer; }
+.addagent__checks { margin: 8px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }

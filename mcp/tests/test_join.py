@@ -433,7 +433,7 @@ def test_without_a_join_url_the_start_line_says_where_to_get_one(tmp_path):
     boot({}, tmp_path)
     line = [n for n in hookapi.start_notes() if "no join URL" in n]
     assert line == [f"no join URL is set: {hostjoin.WHERE}"]
-    assert "manage page" in line[0] and "an agent never sets it" in line[0]
+    assert "\"Add agent\"" in line[0] and "an agent never sets it" in line[0]
     assert hostsettings.info()["join"]["note"].startswith("no join URL is set")
 
 

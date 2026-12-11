@@ -564,8 +564,8 @@ administrators' group to let them keep members. Point it at the admin listener w
 ## 8. The console (optional)
 
 The console, logged in through its own Keycloak client. **Every person** of the realm
-logs in and gets the Homes page for their own homes, with "Add agents" for the join
-URL ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
+logs in and gets the Homes page for their own homes, with "Add agent" for the join
+URL (a drawer, also on the Agents page for an operator, since 0.117.0) ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
 steps 10 and 11). The login service decides each of their acts and takes them only
 from a person under the bus's own login rule. **The operators group** keeps the views of
 the bus (Agents, Asks, Progress, Stats): every operator reads NATS with a credential
@@ -672,7 +672,7 @@ Where a console serves the settings (the next section), from 0.114.0 one join UR
 `https://console.example.test/join/payments-dev?owner=<their username>`: the console's
 address, the person's home and, to pre-fill it, their username. It is no secret and holds
 no token. A person who logs in to the console gets it themselves, for each of their own
-homes and the default home, under "Add agents" on the Homes page (chapter 8), and a
+homes and the default home, in the "Add agent" drawer (the Homes page, and the Agents page for an operator; chapter 8), and a
 browser that opens it gets a page that says how to use it. The person runs `choirbus join <url>` in their own shell on the host, never
 through an agent, logs in there, which makes them the owner (before 0.116.0 they typed it), and grants `~/.config/choirbus`
 read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
