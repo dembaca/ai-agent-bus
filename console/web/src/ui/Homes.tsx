@@ -203,9 +203,10 @@ export function AddAgents({ title, join }: { title: string; join: JoinEntry }) {
   )
 }
 
-/** A purpose's form: at most 200 characters, no control character (the login service's rule). */
+/** A purpose's form, the login service's rule (`directory.ValidPurpose`) and the console
+ * server's: at most 200 characters (code points), no control character (Cc). */
 export function purposeOk(text: string): boolean {
-  return text.length <= 200 && !/\p{Cc}/u.test(text)
+  return [...text].length <= 200 && !/\p{Cc}/u.test(text)
 }
 
 /** The home's purpose behind its Edit: one line, Save sets it, an empty one clears it. No hooks. */

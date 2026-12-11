@@ -325,7 +325,11 @@ async def test_each_act_goes_to_its_one_route(secure: Console) -> None:
              ({"act": "purpose", "home": "dev", "purpose": "p" * 200},
               ("PUT", "/v1/homes/dev/purpose"), {"purpose": "p" * 200}),
              ({"act": "purpose", "home": "dev", "purpose": ""},
-              ("PUT", "/v1/homes/dev/purpose"), {"purpose": ""})]
+              ("PUT", "/v1/homes/dev/purpose"), {"purpose": ""}),
+             # the login service's rule: only control characters are refused, not a
+             # no-break space or a joiner, which isprintable() would refuse
+             ({"act": "purpose", "home": "dev", "purpose": "a\u00a0b\u200dc"},
+              ("PUT", "/v1/homes/dev/purpose"), {"purpose": "a\u00a0b\u200dc"})]
     for body, route, sent in cases:
         authd.calls.clear()
         status, _doc = await post(secure, "/v1/homes/act", body, cookie, origin=site)

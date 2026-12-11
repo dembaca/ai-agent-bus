@@ -284,6 +284,10 @@ describe("what the buttons post", () => {
     expect(cleared.sent).toEqual([{ act: "purpose", home: "alpha", purpose: "" }])
     expect(run(home({ purpose: "same" })).save.props.disabled).toBe(true)
     expect(run(home(), "a\tb").save.props.disabled).toBe(true)
+    // the same rule as the login service and the console server: code points, Cc only
+    expect(run(home(), "a\u00a0b\u200dc").save.props.disabled).toBe(false)
+    expect(run(home(), "😀".repeat(200)).save.props.disabled).toBe(false)
+    expect(run(home(), "😀".repeat(201)).save.props.disabled).toBe(true)
   })
 })
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import ssl
 from collections.abc import Callable
 from datetime import date
@@ -133,6 +134,13 @@ def _why(value: Any) -> bool:
     return isinstance(value, str) and len(value) <= 200 and value.isprintable()
 
 
+def _purpose(value: Any) -> bool:
+    """The login service's rule (`directory.ValidPurpose`), as the page's: at most 200
+    characters, no control character (Unicode category Cc), so one line."""
+    return isinstance(value, str) and len(value) <= 200 and not any(
+        unicodedata.category(c) == "Cc" for c in value)
+
+
 DEBUG_CATEGORIES = frozenset({"wake", "identity", "sig", "asks", "calls", "props", "crown"})
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
@@ -184,7 +192,7 @@ def _debug(value: Any) -> bool:
 FIELDS: dict[str, Callable[[Any], bool]] = {
     "name": lambda _v: True,
     "why": _why,
-    "purpose": _why,
+    "purpose": _purpose,
     "to": lambda v: isinstance(v, str) and USER_RE.fullmatch(v) is not None,
     "bridges": lambda v: _strings(v, 8, PRODUCT_RE),
     "add_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
@@ -194,7 +202,7 @@ FIELDS: dict[str, Callable[[Any], bool]] = {
     "debug": _debug,
 }
 WHY = {"name": "", "why": "why: at most 200 printable characters", "to": "to: a chat username",
-       "purpose": "purpose: at most 200 printable characters",
+       "purpose": "purpose: at most 200 characters, no control character",
        "bridges": "bridges: a list of products",
        "ask_mode": 'ask_mode: "direct", "coordinator" or "" (clears it)',
        "mandate": "mandate: null, or a home, an optional until (YYYY-MM-DD) and a note of at most"

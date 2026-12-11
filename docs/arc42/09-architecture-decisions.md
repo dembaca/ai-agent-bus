@@ -10021,7 +10021,10 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
      says where they are meanwhile ([a person's own homes (RT-6.50)](06-runtime-view.md#650-a-persons-own-homes) step 10).
      A home also carries what it is for, one line its owner writes at the
      create or behind Edit (`purpose`, RT-6.50 step 5): a description for
-     people, kept in the directory record only. It grants nothing and no agent
+     people, kept in the directory record only and read by whoever sees the
+     home (for a public home, everyone). Only the owner sets or clears it; an
+     administrator halts or retires a home whose line is out of place, as for
+     its name, and gets no route of their own for it. It grants nothing and no agent
      reads it yet; putting it into the home record for the hosts would be a
      change of that record's readers (the bridge parses it strictly) and is left
      for later.
