@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi,
   type Operator } from "../api/types"
-import { SignedOutError } from "../api/http"
+import { loginHref, SignedOutError } from "../api/http"
 import { askerName } from "./agents"
 import { AgentLabel } from "./AgentList"
 import { loadThread } from "./threadPosts"
@@ -557,7 +557,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
         {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
       </div>
       {outcome?.kind === "refused" && <p className="small asks__why" role="alert">
-        {outcome.text}{outcome.login && <> <a className="link" href={outcome.login}>Log in again</a></>}</p>}
+        {outcome.text}{outcome.login && <> <a className="link" href={loginHref(outcome.login)}>Log in again</a></>}</p>}
     </>
   )
 }
@@ -572,7 +572,7 @@ export function LoginAgain({ href }: { href: string }) {
         An answer from the console needs a Keycloak login of the last 10 minutes, and yours
         is older. Keycloak asks for your password again; then open this ask and answer.
       </p>
-      <a className="asks__login-go" href={href}>Log in again</a>
+      <a className="asks__login-go" href={loginHref(href)}>Log in again</a>
     </div>
   )
 }
