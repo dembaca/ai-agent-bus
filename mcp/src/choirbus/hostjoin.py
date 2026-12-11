@@ -216,7 +216,9 @@ def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
 
 # The harnesses that show the login's link and code to their person outside the model (ADR-028's
 # amendment of 2026-12-11, per harness): Claude Code on the person's machine (its hooks'
-# systemMessage), OpenCode (its terminal) and pi (its UI). stats.harness's labels.
+# systemMessage), OpenCode (its terminal) and pi (its UI). stats.harness's labels, which it takes
+# from the handshake name by prefix ("claude-code…", "opencode…", "pi" or "pi-…"): a client named
+# so passes here as that harness (iykn's read of #784).
 KEEPS_CODE_OUT = ("claude-code", "opencode", "pi")
 
 

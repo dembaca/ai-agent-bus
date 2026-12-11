@@ -902,3 +902,34 @@ def test_the_handshake_closes_the_gate_and_ends_a_waiting_login(tmp_path, monkey
     assert hostsettings.gate() == "" and stopped == []
     server._join_client("cursor")
     assert "cursor hands them to the model" in hostsettings.gate() and stopped == [True]
+
+
+@pytest.mark.parametrize("name,closed", [("claude-code", False), ("cursor", True)])
+def test_a_join_by_the_urls_owner_starts_its_login_only_once_the_client_named_itself(
+        tmp_path, monkeypatch, name, closed):
+    """iykn's read of #784: no grant waits, and no hook hands its code on, before the handshake
+    says whether the client keeps the code from the model."""
+    import asyncio
+    seen: list[str] = []
+    monkeypatch.setattr(login, "start", lambda get_client: seen.append(hostsettings.gate()) or None)
+    monkeypatch.setattr(server, "_client_named", False)
+    monkeypatch.setattr(server, "_deferred_login", None)
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+
+    async def run() -> None:
+        task = server._start_login()
+        assert task is not None
+        await asyncio.sleep(0.2)
+        assert seen == []  # not before the client named itself
+        monkeypatch.setattr(server, "_client_named", True)  # as _name_client sets it
+        server._join_client(name)
+        await asyncio.wait_for(task, 2)
+    asyncio.run(run())
+    assert len(seen) == 1 and bool(seen[0]) is closed  # login.start reads a closed gate there
+
+
+def test_a_join_with_a_preset_starts_its_login_at_once(tmp_path, monkeypatch):
+    seen: list[bool] = []
+    monkeypatch.setattr(login, "start", lambda get_client: seen.append(True) or None)
+    boot({"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}, tmp_path)
+    assert server._start_login() is None and seen == [True]

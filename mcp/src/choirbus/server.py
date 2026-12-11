@@ -241,8 +241,9 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     # The bridge's signed release record, when CB_RECORDS_URL is set (RT-6.30).
     checking = asyncio.create_task(release.check_loop())
     # The Keycloak login, when CB_LOGIN_* is set; the session never waits
-    # for it (RT-6.34).
-    logging_in = login.start(_bus_client)
+    # for it (RT-6.34). Where the owner came from CB_JOIN_URL's ?owner= alone, it starts once the
+    # client named itself (_login_after_name, RT-6.51 step 5).
+    logging_in = _start_login()
     # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
     nats = asyncio.create_task(_nats_start())
     api = await _start_hook_api()
@@ -258,9 +259,38 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
         attested.cancel()
         checking.cancel()
         if logging_in is not None:
+            logging_in.cancel()
             login.stop()
         if api is not None:
             await api.close()
+
+
+_deferred_login: asyncio.Task[None] | None = None
+
+
+def _start_login() -> asyncio.Task[None] | None:
+    """login.start, or where the expected owner came from CB_JOIN_URL's ?owner= alone, a task that
+    starts it once the client named itself: only then is it known whether the client keeps the
+    login's code from the model (hostjoin.client_named, which closes the gate where it does not,
+    and login.start reads the gate). A grant never waits, and no hook hands a code on, before
+    that (iykn's read of #784)."""
+    global _deferred_login
+    if hostjoin.state().owner_from != "url":
+        return login.start(_bus_client)
+    _deferred_login = asyncio.create_task(_login_after_name())
+    return _deferred_login
+
+
+async def _login_after_name(timeout: float | None = None) -> None:
+    """The deferred login.start: after the initialize handshake named the client; none when it
+    named itself in no time (the gate stays as it is, and no login runs)."""
+    deadline = time.monotonic() + (SETTLE_SEC if timeout is None else timeout)
+    while not _client_named:
+        if time.monotonic() >= deadline:
+            log.warning("join: the client did not name itself in %.0f s: no login starts", timeout)
+            return
+        await asyncio.sleep(0.05)
+    login.start(_bus_client)
 
 
 async def _nats_start() -> None:
@@ -280,6 +310,8 @@ async def _nats_start() -> None:
             # In a thread: the kept part waits for a predecessor's exit work to free its lock
             # (session_file.NONCE_LOCK_WAIT_SEC, RT-6.2 step 9); the event loop must not sleep.
             await asyncio.to_thread(port.settle_session, settled, session_file.NONCE_LOCK_WAIT_SEC)
+        if _deferred_login is not None:
+            await _deferred_login  # the login a ?owner= join waits with, before NATS asks for it
         await compose.start_nats(client)
         # Plan B piece 14d (RT-6.18 step 13): the server decides at its start, since nobody calls
         # session_start for a corral session; session_start still decides when it comes first.
@@ -1204,6 +1236,7 @@ try:
     mcp._lowlevel_server.middleware.append(_note_client)
 except AttributeError as exc:  # another SDK: the stats fall back to the environment
     log.info("no middleware for the client name: %s", exc)
+    _join_client("")  # no name ever comes: a ?owner= join fails closed (RT-6.51 step 5)
     _client_named = True
     _handshake_done = True
 
@@ -1495,7 +1528,7 @@ GATED_LOGIN = ("no NATS login starts: the console's served settings are not conf
 # ADR-028's amendment of 2026-12-11 (RT-6.34 step 9): where the harness shows the login's link
 # and code to the person, bus_info says so instead of carrying them.
 SHOWN_ELSEWHERE = ("your human sees the link and the code outside this session (the harness's "
-                   "login line, /choirbus:login, the browser); they are not yours to show")
+                   "login line, /choirbus:join, the browser); they are not yours to show")
 
 
 def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
