@@ -58,6 +58,19 @@ before 0.5.0 are described in the git history.
   login). Update the login service before the hosts that use a new right; a release that
   changes an agent's rights says so in its `Needs:` line.
 
+### Fixed
+
+- **The 👑's stall alarm no longer lists expired asks from before a home went over NATS** (#769,
+  RT-6.19 step 2). In a home over NATS, `resolve_ask` refuses an ask with a Mattermost id (its
+  ✅ would not reach Mattermost), and the alarm left such an ask out only once its agent had
+  left the roster. So an agent still there kept its old asks on the list for ever, and the alarm
+  woke the 👑 every 10 to 20 minutes for nothing it could act on (in the lab 49 asks of
+  2026-12-06 to 08, here 17, among them the bridge's copies of ask posts). Now an expired ask
+  with a Mattermost id is left out in a channel over NATS whoever its agent is, in the alarm,
+  `coordinator("tasks")` and the overview alike, and counted in `gone_asks`. Within its 24 h it
+  is listed as before; in a channel on Mattermost (the home or a guest) nothing changes. Hosts
+  on 0.116.0 do this.
+
 ## 0.115.0
 
 Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.

@@ -1013,11 +1013,13 @@ def _why(exc: BaseException) -> str:
 
 
 async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], trusted: Mapping[str, str],
-                     foreign: set[str], roster: Sequence[Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+                     foreign: set[str], roster: Sequence[Any],
+                     channel_id: str = "") -> tuple[list[dict[str, Any]], dict[str, int]]:
     """The open asks someone can still act on, and `{"gone_asks": n}` for those left out ({}
-    for none, #520): an expired ask whose agent is neither this session nor on the roster, as
-    the stall check leaves it out (tasks.actionable, RT-6.19 step 2). Counted, so they are
-    never hidden without a word."""
+    for none, #520): an expired ask whose agent is neither this session nor on the roster, or
+    in a channel over NATS (`channel_id`, "" the home) one with a Mattermost id (#769), as the
+    stall check leaves it out (tasks.actionable, RT-6.19 step 2). Counted, so they are never
+    hidden without a word."""
     found = tasks.open_asks(posts, names, trusted, foreign, await client.unapproved(posts))
     if not roster:
         # unknown, not "nobody live": a live caller is on its own roster, so an empty one is a
@@ -1025,9 +1027,15 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
         return found, {}
     uid = await _my_id(client)
     live = tasks.actionable(found, {p.id: p for p in posts}, tasks.reachable(roster),
-                            names.get(uid, "") if uid else "", int(time.time() * 1000))
+                            names.get(uid, "") if uid else "", int(time.time() * 1000),
+                            await lease.channel_over_nats(client, channel_id))
     gone = len(found) - len(live)
     return live, {"gone_asks": gone} if gone else {}
+
+
+def _guest_id(ch: Mapping[str, str]) -> str:
+    """A row of _own_channels as lease.channel_over_nats takes it: "" for the home, else its id."""
+    return "" if ch["role"] == "home" else ch["id"]
 
 
 async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
@@ -1062,7 +1070,8 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                            if await gate.active(client) else {})
                 row["tasks"] = await _tasks(client, posts, names, {crown} - {""},
                                             home=ch["role"] == "home")
-                row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents)
+                row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents,
+                                                     _guest_id(ch))
                 row.update(gone)
                 at = {p.id: p.create_at for p in posts}
                 queue += [(at.get(a["ask"], 0), ch["name"], a) for a in row["asks"]]
@@ -3183,8 +3192,8 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
         # no channel this session marks over NATS, and the bridge would drop the ✅ silently:
         # say so, rather than an answer that looks done (RT-6.11, RT-6.19).
         return _refused("resolve_ask", "an ask from before this home went over NATS (a Mattermost id) "
-                        "cannot be marked from here; the stall alarm leaves it out once its 24 h are "
-                        "over and its agent is gone")
+                        "cannot be marked from here; the stall alarm and coordinator(\"tasks\") leave "
+                        "it out once its 24 h are over")
     # The mark is the visible close; the ask closes here whatever it does (#470's read): a post the
     # session's channels cannot place, or a bridge that does not answer, must not keep the ask open.
     mark_not_set = ""
