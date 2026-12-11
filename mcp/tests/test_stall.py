@@ -2,6 +2,7 @@
 stall and wakes it; open asks remind their human. Fake clocks throughout."""
 
 import asyncio
+import dataclasses
 import fcntl
 import json
 import os
@@ -1102,3 +1103,30 @@ def test_a_persons_check_mark_is_an_answer_not_a_close():
     names = {BOB: "agent-bob", HUMAN: "dembaca"}
     assert not tasks.resolved(asked.reactions, names)
     assert tasks.open_asks([asked], names, trusted={HUMAN}) == []  # answered by the human
+
+
+
+
+def _old_asks(bus) -> None:
+    """One expired ask of a live agent twice: with a Mattermost id and with a NATS id."""
+    mm = post(1, BOB, "\U0001F64B @dembaca — **Merge PR #4?**", 25 * 60, kind=a2a.ASK)
+    bus.posts += [mm, dataclasses.replace(mm, id="n1:proj:7")]
+
+
+async def test_over_nats_an_expired_mattermost_ask_is_left_out(bus, monkeypatch):
+    """RT-6.19 step 2 (#769): in a home over NATS an expired ask with a Mattermost id (from before
+    the home went over NATS) is no item, though its agent is on the roster: resolve_ask refuses
+    that id there, so nobody could close it and the alarm would list it for ever. An expired
+    ask over NATS (`n1:` id) still asks its agent for a new one."""
+    _old_asks(bus)
+    monkeypatch.setattr(lease, "nats_visibility", lambda: "the home runs over NATS")
+    await look(bus)
+    assert len(bus.woken) == 1 and "n1:proj:7" in bus.woken[0] and pid(1) not in bus.woken[0]
+
+
+async def test_on_mattermost_an_expired_mattermost_ask_stays(bus, monkeypatch):
+    """#769: on Mattermost resolve_ask marks a Mattermost id, so its expired ask stays listed."""
+    _old_asks(bus)
+    monkeypatch.setattr(lease, "nats_visibility", lambda: "")
+    await look(bus)
+    assert len(bus.woken) == 1 and "n1:proj:7" in bus.woken[0] and pid(1) in bus.woken[0]

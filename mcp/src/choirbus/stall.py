@@ -153,7 +153,8 @@ def _reachable(roster: Sequence[Any]) -> set[str]:
 def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           rows: Sequence[Mapping[str, Any]], reachable: set[str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
-          foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = ()) -> list[dict[str, Any]]:
+          foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = (),
+          over_nats: bool = False) -> list[dict[str, Any]]:
     """The open items, longest quiet first: {what, id, title, next, last, at}.
     An ask still within its 24 h by `me` (the crown holder) or by an agent in
     `reachable` is marked reminded: that agent's server reminds the human
@@ -171,7 +172,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
     on_human: dict[str, dict[str, Any]] = {}  # agent → its reminded ask
     by_id = {p.id: p for p in live}
     for a in tasks.actionable(tasks.open_asks(live, names, trusted, foreign, unapproved), by_id, reachable,
-                              me, now_ms):
+                              me, now_ms, over_nats):
         post = by_id.get(a["ask"])
         asked = _at(post) if post else 0
         at, last = _last(by_thread.get((post.root_id if post else "") or a["ask"], []), names)
@@ -377,7 +378,8 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
     found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,
-                  me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved)
+                  me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
+                  over_nats=bool(lease.nats_visibility()))
     if chan:
         for i in found:
             i["channel"] = name
