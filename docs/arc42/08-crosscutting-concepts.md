@@ -113,8 +113,9 @@ nor a person's event is signed: the attestation is plain JSON on
 `natsbus.decode_attestation`), a person's post or reaction plain JSON on
 `<bus>.hu.<home>.<anchor>` (`services/bridge/internal/inbound/inbound.go`,
 `natsbus.decode_person`), a console answer plain JSON on
-`<bus>.ans.<home>.<anchor>` (`natsbus.decode_console_answer`). What vouches for
-each is who may publish on its subject. An ask's full card on the stream
+`<bus>.ans.<home>.<anchor>` (`natsbus.decode_console_answer`), and since 0.118.0 a
+console remark on `<bus>.remark.<home>.<anchor>` (#770, ADR-031), which approves
+nothing. What vouches for each is who may publish on its subject. An ask's full card on the stream
 `ASKCARDS` (`<askcards>.<home>.<agent>.<ask seq>`, since 0.113.0, #667) is
 plain JSON too, published by the asking agent alone in its home and read by a
 person's console login for the homes it sees; it only shows the wording: what a

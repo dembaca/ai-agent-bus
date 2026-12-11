@@ -1,6 +1,7 @@
 {
   "deny": [
-    "bus.ans.>"
+    "bus.ans.>",
+    "bus.remark.>"
   ],
   "publish": [
     "$JS.API.INFO",

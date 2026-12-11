@@ -40,14 +40,14 @@ func (m *Manager) bridgeHomeConfig(home string) *nats.ConsumerConfig {
 		Durable: BridgeConsumerName(home), DeliverSubject: DeliverPrefix + ".bridge." + home,
 		AckPolicy: nats.AckExplicitPolicy, AckWait: BridgeAckWait, DeliverPolicy: nats.DeliverNewPolicy,
 		FilterSubjects: []string{m.cfg.Bus + ".ch." + home + ".*", m.cfg.Bus + ".hu." + home + ".*",
-			m.cfg.Bus + ".ans." + home + ".*"},
+			m.cfg.Bus + ".ans." + home + ".*", m.cfg.Bus + ".remark." + home + ".*"}, // the remark: #770
 		Metadata: map[string]string{metaService: bridgeMark},
 	}
 }
 
 // EnsureBridgeHome makes the home's bridge consumer when there is none. One
 // that is there and delivers there, acks explicitly and starts with new
-// messages is taken on: the filters it lacks of the three are added to its own
+// messages is taken on: the filters it lacks of the four are added to its own
 // (an operator's from before bus.ans), and it gets the service's mark, so an
 // unbind later removes it. One that differs otherwise is the operator's to
 // settle: an error, never changed or deleted.

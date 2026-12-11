@@ -198,6 +198,13 @@ func loginOf(key string) string { return strings.ToLower(key) }
 // sender is the last token, the person's anchor, as on <bus>.hu.
 const AnswerToken = "ans"
 
+// RemarkToken is the second token of a person's remark in an ask's thread,
+// <bus>.remark.<home>.<anchor> (#770, ADR-031 point 2): a subject of its own beside
+// the answer's, so nothing on it is ever decoded as an answer, and on the same
+// credential, for the same homes and within the same window. The sender is the
+// last token, the person's anchor.
+const RemarkToken = "remark"
+
 // RelayToken is the second token of the DM relay's replies,
 // <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's credential
 // publishes them, and every agent's credential denies them.
@@ -209,6 +216,13 @@ const RelayToken = "relay"
 // service checks itself. NATS holds one payload limit per connection, so it
 // is the larger of the two, the smallest that covers both.
 const MaxAnswer = 1024
+
+// MaxPersonPayload is a person's payload limit since a remark (#770, ADR-031 point 2): a
+// remark's body is at most 8 KiB, and NATS holds one payload limit per connection, so the
+// answer's decoders keep MaxAnswer while a captured console can store answer and
+// confirmation bodies of up to this size on the BUS stream (RISK-12, RISK-14). It is the
+// limit that signed approvals plan for the answer's format v2 (ADR-022 point 4).
+const MaxPersonPayload = 8 * 1024
 
 // The answer right's window (RT-6.43 step 2, #628, the addition to ADR-015):
 // a person's credential carries an answer subject only while the Keycloak
@@ -254,6 +268,12 @@ func AnswerSubject(bus, home, tok string) string {
 	return bus + "." + AnswerToken + "." + home + "." + tok
 }
 
+// RemarkSubject is the subject a person with the anchor token tok writes a remark on
+// in home (#770): the answer's homes and window, its own token.
+func RemarkSubject(bus, home, tok string) string {
+	return bus + "." + RemarkToken + "." + home + "." + tok
+}
+
 // personPermissions: publish only the login's own confirmation subject
 // (RT-6.34) and an answer under the person's own anchor in each of homes
 // (issue 285; channel tokens, no wildcard); an allow list, so every other
@@ -264,7 +284,7 @@ func personPermissions(bus, tok, login string, homes []string) jwt.Permissions {
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
 	for _, h := range homes {
 		if checkToken(h) == nil {
-			p.Pub.Allow.Add(AnswerSubject(bus, h, tok))
+			p.Pub.Allow.Add(AnswerSubject(bus, h, tok), RemarkSubject(bus, h, tok))
 		}
 	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
@@ -425,16 +445,17 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Expires = exp
 	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes)
 	uc.Limits.Subs = maxPersonSubs
-	// It publishes a confirmation of at most notices.MaxRequest bytes or an
-	// answer of at most MaxAnswer, so MaxAnswer is its payload limit: the
-	// server closes a login that publishes more. A captured console server
-	// sends the login service small confirmations, which the notices service
-	// rate-limits, and small answers, which no one rate-limits: each reaches
-	// every agent whose people consumer reads that channel, guests included,
-	// and is stored in BUS, as an agent's own posts may be (RISK-12,
-	// RISK-14). NATS checks this limit on what the client publishes only,
-	// never on what is delivered to it.
-	uc.Limits.Payload = MaxAnswer
+	// It publishes a confirmation of at most notices.MaxRequest bytes, an
+	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
+	// (#770), so MaxPersonPayload is its payload limit: the server closes a
+	// login that publishes more. A captured console server sends the login
+	// service small confirmations, which the notices service rate-limits,
+	// answers and remarks, which only the console bounds (and the bridge's
+	// copy of a remark): each reaches every agent whose people consumer reads
+	// that channel, guests included, and is stored in BUS, as an agent's own
+	// posts may be (RISK-12, RISK-14). NATS checks this limit on what the
+	// client publishes only, never on what is delivered to it.
+	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
 	if err := s.personConsumers(ctx, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login,

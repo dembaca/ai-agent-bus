@@ -24,6 +24,7 @@ import (
 //	ask card          <askcards>.<home>.<sender>.<ask seq>    (its open asks' full cards, only in its home, stream ASKCARDS; #667, RT-6.43)
 //	request           <req>.<kind>.<agent>                    (history, file or header; never kept; ADR-014 phase 5)
 //	console answer    <prefix>.ans.<home>.<anchor>            (a person's answer to an ask, issue 285: no agent may publish it)
+//	console remark    <prefix>.remark.<home>.<anchor>         (a person's remark in an ask's thread, #770: no agent may publish it)
 //	reading           deliver.<agent>.<...>, only from push consumers the login
 //	                  service creates (ack none, no flow control, subscribed by
 //	                  their literal deliver subject)
@@ -124,6 +125,7 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 	p.Pub.Allow.Add(s.Req + ".*." + agent)
 	p.Sub.Allow.Add(DeliverPrefix + "." + agent + ".>")
 	p.Pub.Deny.Add(s.Prefix + "." + AnswerToken + ".>")
+	p.Pub.Deny.Add(s.Prefix + "." + RemarkToken + ".>") // a person's remark (#770): no agent writes one
 	p.Pub.Deny.Add(s.Prefix + "." + RelayToken + ".>")
 	return p
 }

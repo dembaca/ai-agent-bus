@@ -146,7 +146,7 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 			t.Errorf("a wildcard right: %s", r)
 		}
 	}
-	if !slices.Equal(p.Pub.Deny, []string{"bus.ans.>"}) ||
+	if !slices.Equal(p.Pub.Deny, []string{"bus.ans.>", "bus.remark.>"}) ||
 		!slices.Equal(p.Sub.Allow, []string{"_INBOX_bridge.>", "deliver.bridge.>", "req.>"}) {
 		t.Errorf("deny %v, subscribe %v", p.Pub.Deny, p.Sub.Allow)
 	}
