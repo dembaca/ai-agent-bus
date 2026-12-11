@@ -1018,6 +1018,25 @@ func TestTheDocumentedMinimalRightsSuffice(t *testing.T) {
 	if err := dir.PruneAgentTrust(ctx5(t), now.Add(time.Hour)); err != nil {
 		t.Fatalf("PruneAgentTrust: %v", err)
 	}
+	// nats.go remakes a listing's ordered consumer on the bare create subject,
+	// without name and filter, when its reset falls into a reconnect: it reads
+	// no server version then and takes the legacy endpoint (#767). The same
+	// consumer made that way passes too, and is removed again.
+	ljs, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kvStream := "KV_" + directory.DefaultBucket
+	ci, err := ljs.AddConsumer(kvStream, &nats.ConsumerConfig{
+		DeliverSubject: nats.NewInbox(), FilterSubject: "$KV." + directory.DefaultBucket + ".>",
+		AckPolicy: nats.AckNonePolicy, FlowControl: true, Heartbeat: 5 * time.Second, MemoryStorage: true,
+	}, nats.MaxWait(2*time.Second))
+	if err != nil {
+		t.Fatalf("the ordered consumer on the bare create subject: %v", err)
+	}
+	if err := ljs.DeleteConsumer(kvStream, ci.Name); err != nil {
+		t.Fatalf("its removal: %v", err)
+	}
 	if err := mgr.SweepBrake(ctx5(t), NewBrake("", nil)); err != nil {
 		t.Fatalf("SweepBrake: %v", err)
 	}
