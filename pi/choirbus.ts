@@ -1250,10 +1250,14 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
   // session_start to session_shutdown, renewed when it ends. The server
   // decides, by its gates; it only looks.
   // #788: whether pi's UI shows the login to the person (print and RPC mode have none), told to
-  // the server once it answers its long poll (POST /v1/client/ui); until then it counts as none.
-  // Once per session start (uiReported is reset there).
-  const reportUi = async (): Promise<void> => {
-    if (!uiReported) uiReported = !!(await bus("POST", "/v1/client/ui", { login_shown: !!ctx?.hasUI }))
+  // the server from the session's start, again every RETRY until it took it (POST /v1/client/ui,
+  // a route that needs no registered session): the server waits for it only a while after the
+  // handshake (UI_WAIT_SEC), shorter than a long poll (iykn's read of #791).
+  const reportUi = async (signal: AbortSignal): Promise<void> => {
+    while (!uiReported && !closed && !signal.aborted) {
+      uiReported = !!(await bus("POST", "/v1/client/ui", { login_shown: !!ctx?.hasUI }))
+      if (!uiReported) await pause(RETRY)
+    }
   }
   const listen = async (signal: AbortSignal) => {
     let replaced = 0
@@ -1275,7 +1279,6 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
         await pause(RETRY) // no server, 503 (not registered yet), a failure
         continue
       }
-      await reportUi()
       if (r.reason === "replaced") {
         // Another poller of the session took over: back off, or two replace each other.
         replaced += 1
@@ -1342,6 +1345,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     ac?.abort()
     ac = new AbortController()
     closed = false
+    void reportUi(ac.signal)
     void listen(ac.signal)
   })
 

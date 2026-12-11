@@ -189,8 +189,8 @@ def _start(env: MutableMapping[str, str]) -> State:
 def start(environ: MutableMapping[str, str] | None = None) -> State:
     """Once per process start (entry.main), before hostsettings.start; never during a
     session. Its reason, when set, closes the gate (hostsettings.gate)."""
-    global _state, _ui
-    _ui = None  # the hook API, where a plugin reports its UI, starts after this
+    global _state, _ui, _ui_frozen
+    _ui, _ui_frozen = None, False  # the hook API, where a plugin reports its UI, starts after this
     _state = _start(os.environ if environ is None else environ)
     return _state
 
@@ -226,12 +226,16 @@ KEEPS_CODE_OUT = ("claude-code", "opencode", "pi")
 # OpenCode and pi show the login only with a UI: their plugin says so (#788, POST /v1/client/ui).
 REPORTS_UI = ("opencode", "pi")
 _ui: bool | None = None  # what the plugin reported; None: nothing yet
+_ui_frozen = False  # the ?owner= decision was made on it: a later word changes nothing
 
 
 def ui_reported(shown: bool) -> None:
-    """The plugin's word whether a UI shows the login's line (hookapi.client_ui)."""
+    """The plugin's word whether a UI shows the login's line (hookapi.client_ui). Once a ?owner=
+    join was decided on it (client_named, final), a later word is ignored: a late `false` would
+    hand the code to the model under the URL's owner (iykn's read of #791)."""
     global _ui
-    _ui = shown
+    if not _ui_frozen:
+        _ui = shown
 
 
 def _label(name: str) -> str:
@@ -268,7 +272,10 @@ def client_named(name: str, environ: Mapping[str, str] | None = None, *, final: 
     the state; hostsettings.gate reads it). '' otherwise. `final=False` (the handshake itself)
     leaves an OpenCode or pi client undecided until its plugin reports (awaits_ui); the
     deferred login decides with `final=True` once the report came or its wait ended."""
+    global _ui_frozen
     s = _state
+    if final and s.owner_from == "url" and _label(name) in REPORTS_UI:
+        _ui_frozen = True  # decided on the word as it is now
     if s.owner_from != "url" or s.reason or keeps_code_out(name, environ):
         return ""
     if not final and awaits_ui(name):

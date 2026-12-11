@@ -189,7 +189,9 @@ you have one. Without a terminal the session counts like a cloud session (#788):
 plugin tells the server only once a terminal called it (`POST /v1/client/ui`), so without
 one `bus_info.login` gives the agent the link and the code to show you
 ([#670](https://github.com/dembaca/choirbus/issues/670)), and a `CB_JOIN_URL` needs
-`CB_RESPONSIBLE_HUMAN` beside it.
+`CB_RESPONSIBLE_HUMAN` beside it. Start the terminal with the server: the terminal's first
+call tells the plugin, tried for 20 s while the plugin is not up, and a terminal attached
+later comes too late for a `?owner=` join, which then stays off until the next start.
 
 **What is left ([#622](https://github.com/dembaca/choirbus/issues/622)):** the plugin no
 longer puts the link and the code into the session, and from 0.116.0 `bus_info`'s `login`

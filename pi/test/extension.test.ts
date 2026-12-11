@@ -55,7 +55,8 @@ const answerWake = (body: any) => {
 const nowSec = () => Math.floor(Date.now() / 1000)
 // The calls of a test besides the session's own: the long poll and the instructions a run
 // asks for while they are missing (RT-6.27 step 1, #153).
-const rest = () => calls.filter((c) => !c.path.startsWith("/v1/wake") && c.path !== "/v1/instructions" && c.path.split("?")[0] !== "/v1/login")
+const rest = () => calls.filter((c) => !c.path.startsWith("/v1/wake") && c.path !== "/v1/instructions" && c.path.split("?")[0] !== "/v1/login"
+                                    && c.path !== "/v1/client/ui") // #788: the session start's report
   .map((c) => c.method + " " + c.path)
 const wakes = () => calls.filter((c) => c.path.startsWith("/v1/wake"))
 const bodies = (path: string) => calls.filter((c) => c.path === path).map((c) => c.body)
@@ -121,7 +122,8 @@ beforeEach(() => {
   dropped = 0
   answers = { "/v1/presence": { ok: true }, "/v1/stat": { ok: true }, "/v1/usage": { ok: true },
               "/v1/turn-end": () => ({ action: "idle", listen_since: nowSec(), listen_until: nowSec() + 5400 }),
-              "/v1/wake": HOLD, "/v1/handoff": { context: "" }, "/v1/instructions": { instructions: "" } }
+              "/v1/wake": HOLD, "/v1/handoff": { context: "" }, "/v1/instructions": { instructions: "" },
+              "/v1/client/ui": { login_shown: true } }
   timing.minRetrySec = 0.01
 })
 
@@ -1194,20 +1196,21 @@ test("RT-6.34 step 10, #772: /choirbus-login is an alias of /choirbus-join with 
   answers["/v1/login/state"] = undefined
 })
 
-test("#788: once the server answers, pi tells it whether its UI shows the login (print and RPC mode: none)", async () => {
+test("#788: pi tells the server from the session's start whether its UI shows the login (print and RPC mode: none)", async () => {
   for (const hasUI of [true, false]) {
     calls = []
-    answers["/v1/wake"] = { wake: false }
-    answers["/v1/client/ui"] = { login_shown: hasUI }
+    answers["/v1/client/ui"] = undefined // the server not up yet: told again until it takes it
     const f = fakePi()
     f.ctx.hasUI = hasUI
     await f.emit("session_start", { reason: "startup" })
-    await until(() => calls.some((c) => c.path === "/v1/client/ui"), "the report")
-    const reports = calls.filter((c) => c.path === "/v1/client/ui")
-    assert.deepEqual(reports.map((c) => [c.method, c.body]), [["POST", { login_shown: hasUI }]])
+    await until(() => calls.some((c) => c.path === "/v1/client/ui"), "the report, with no wake answered")
+    assert.deepEqual(calls.find((c) => c.path === "/v1/client/ui")!.body, { login_shown: hasUI })
+    answers["/v1/client/ui"] = { login_shown: hasUI }
+    await until(() => calls.filter((c) => c.path === "/v1/client/ui").length >= 2, "told again", 5000)
+    const n = calls.filter((c) => c.path === "/v1/client/ui").length
     await settle(50)
-    assert.equal(calls.filter((c) => c.path === "/v1/client/ui").length, 1, "told once")
+    assert.equal(calls.filter((c) => c.path === "/v1/client/ui").length, n, "then no more")
     await f.emit("session_shutdown", { reason: "quit" })
   }
-  answers["/v1/wake"] = HOLD
+  answers["/v1/client/ui"] = { login_shown: true }
 })

@@ -1004,3 +1004,20 @@ def test_the_hook_api_takes_the_plugins_report(body, status):
     assert got == status
     if status == 200:
         assert hostjoin.keeps_code_out("opencode", {}) is body["login_shown"]
+
+
+def test_a_late_false_after_the_decision_changes_nothing(tmp_path):
+    """iykn's read of #791: decided open on a UI, a later `false` must not hand the code to the model
+    under the URL's owner, nor reopen anything."""
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    hostjoin.ui_reported(True)
+    assert hostjoin.client_named("pi", {}) == "" and hostsettings.gate() == ""
+    hostjoin.ui_reported(False)
+    assert hostjoin.keeps_code_out("pi", {}) and hostsettings.gate() == ""
+
+
+def test_a_late_true_after_a_closed_decision_reopens_nothing(tmp_path):
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    reason = hostjoin.client_named("opencode", {})
+    hostjoin.ui_reported(True)
+    assert hostsettings.gate() == reason and not hostjoin.keeps_code_out("opencode", {})
