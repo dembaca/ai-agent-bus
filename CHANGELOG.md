@@ -5,6 +5,11 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The Asks page grouped by Home, Repo or Owner** (#800), with the Progress page's "Group by",
+  remembered per person: each group folds and counts its asks and those waiting on you; a group
+  with an open ask for you comes first and stays open. `/v1/asks` rows carry the asking agent's
+  `repo` and attested `owner`.
+
 - **After a re-login the console returns to the page and the ask you were on** (#793, RT-6.43
   step 1), not to the Agents page: the browser app sends its address with the login
   (`/login?back=…`), the console keeps it with the login's state and returns there after the

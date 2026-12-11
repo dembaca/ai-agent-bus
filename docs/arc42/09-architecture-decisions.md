@@ -6002,7 +6002,7 @@ The console is the operators' view of the bus itself.
     |------|-------|--------------|
     | `GET /v1/fleet`, then server-sent events | agents with state, crown, card, numbers; then changes | `coordinator("roster")` across the operator's channels, with the agents not reachable too |
     | `GET /v1/me` | the logged-in operator: username, display name, groups | the browser session; the server's own login (point 4) |
-    | `GET /v1/asks` | open asks, `for_me` and `may_answer` marked | the ask rows of `coordinator("tasks")` |
+    | `GET /v1/asks` | open asks, `for_me` and `may_answer` marked; since 0.117.0 each with the asking agent's `repo` and attested `owner`, which the page groups by (#800) | the ask rows of `coordinator("tasks")` |
     | `GET /v1/groups?by=…&scope=…` | the agents list's groups with their counts and the panel's numbers (#283) | point 6; the scopes as the per-agent rows below |
     | `GET /v1/graph?scope=…` | the people, channels and agents of the list's scope, for the graph strip (#353; removed by #283, back in part) | point 6's scopes; point 7 in part |
     | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13); since 0.117.0 every state in its group, a paused goal with its `why` (#785) | the goal record of the home; the scopes as `/v1/groups` |

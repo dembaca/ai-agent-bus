@@ -32,11 +32,16 @@ export interface Prefs {
    * as the operator picked, at most MAX_FOLDED read back; without an entry a group is open, its
    * Active section open and the others folded. */
   goalSections: Record<string, boolean>
+  /** The Asks page's grouping (#800), as the Progress page's. */
+  asksBy: GoalBy
+  /** The Asks page's folded groups (#800): `<asksBy>` U+001F `<group key>` to true (folded) or
+   * false (open); without an entry a group is open. */
+  asksFolded: Record<string, boolean>
 }
 
 export const DEFAULT_PREFS: Prefs = {
   panel: null, by: "home", scope: "mine", folded: {}, range: "7d", graph: "folded",
-  goalsBy: "home", goalsFolded: {}, goalSections: {},
+  goalsBy: "home", goalsFolded: {}, goalSections: {}, asksBy: "home", asksFolded: {},
 }
 
 const BYS: readonly string[] = ["home", "repo", "owner", "status", "none"]
@@ -46,6 +51,9 @@ const RANGE_KEYS: readonly string[] = ["24h", "7d", "30d", "90d", "12m"]
 const MAX_FOLDED = 500
 
 const keyOf = (person: string): string => `choirbus.console.${person}`
+
+/** A stored grouping of goals or asks, else home: an unknown word is dropped (#800). */
+const goalBy = (v: unknown): GoalBy => (typeof v === "string" && GOAL_BYS.includes(v) ? v as GoalBy : "home")
 
 /** The remembered choices of `person`, or the defaults. */
 export function loadPrefs(person: string | null): Prefs {
@@ -71,9 +79,11 @@ export function loadPrefs(person: string | null): Prefs {
       folded,
       range: typeof r.range === "string" && RANGE_KEYS.includes(r.range) ? r.range as RangeKey : DEFAULT_PREFS.range,
       graph: r.graph === "open" ? "open" : "folded",
-      goalsBy: typeof r.goalsBy === "string" && GOAL_BYS.includes(r.goalsBy) ? r.goalsBy as GoalBy : DEFAULT_PREFS.goalsBy,
+      goalsBy: goalBy(r.goalsBy),
       goalsFolded: flags(r.goalsFolded),
       goalSections: flags(r.goalSections),
+      asksBy: goalBy(r.asksBy),
+      asksFolded: flags(r.asksFolded),
     }
   } catch {
     return DEFAULT_PREFS

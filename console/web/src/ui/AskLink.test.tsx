@@ -119,7 +119,8 @@ describe("the Asks page opened on one ask (#669)", () => {
 
   it("unfolds and marks that ask alone", () => {
     const html = page({ id: ask.id, by: "agent-a" })
-    expect(html.match(/aria-expanded="true"/g)).toHaveLength(1)
+    // the ask rows only: the group heads (#800) are open too
+    expect(html.match(/class="asks__row" role="button" tabindex="0" aria-expanded="true"/g)).toHaveLength(1)
     expect(html.match(/asks__item--focus/g)).toHaveLength(1)
     const focused = html.slice(html.indexOf("asks__item--focus"))
     expect(focused.slice(0, focused.indexOf("</li>"))).toContain("Turn plan B piece 6 on?")
@@ -132,7 +133,7 @@ describe("the Asks page opened on one ask (#669)", () => {
     expect(html).toContain('class="asks__missing" role="status"')
     expect(html).toContain("not in your view")
     expect(html).toContain("Show all asks")
-    expect(html).not.toContain('aria-expanded="true"')
+    expect(html).not.toMatch(/class="asks__row"[^>]*aria-expanded="true"/)
   })
 
   it("waits for the first read before it says so", () => {
@@ -141,7 +142,7 @@ describe("the Asks page opened on one ask (#669)", () => {
 
   it("without a link shows every ask folded", () => {
     const html = page(null)
-    expect(html).not.toContain('aria-expanded="true"')
+    expect(html).not.toMatch(/class="asks__row"[^>]*aria-expanded="true"/)
     expect(html).not.toContain("asks__missing")
   })
 })

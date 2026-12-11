@@ -444,7 +444,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               notices={<Notices notices={notices} onSeen={seeNotice} />}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
-              focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }} />}
+              focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
+              prefs={prefs} onPrefs={setPrefs} />}
             <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
           </div>
         </div>

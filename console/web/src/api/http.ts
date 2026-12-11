@@ -32,6 +32,10 @@ export interface WireAsk {
   /** The asking agent's readable name (#522): "" for none, absent from an older server. */
   alias?: string
   home: string
+  /** The asking agent's repository and attested owner (#800); null for none, absent from a
+   * server before 0.117.0. */
+  repo?: string | null
+  owner?: string | null
   kind: "approval" | "question"
   human: string | null
   need: string
@@ -201,6 +205,8 @@ function askOf(row: WireAsk): Ask {
     displayName: row.display_name,
     alias: row.alias ?? "",
     home: row.home,
+    repo: row.repo ?? null,
+    owner: row.owner ?? null,
     kind: row.kind,
     human: row.human,
     need: row.need,
