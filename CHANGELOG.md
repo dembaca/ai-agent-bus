@@ -41,6 +41,15 @@ before 0.5.0 are described in the git history.
   `TestTheDocumentedMinimalRightsSuffice` makes a consumer that way. The release's `Needs:` line
   names the new right for the server's configuration.
 
+### Fixed
+
+- **The bridge warns once about a home whose Mattermost channel is missing, not every few
+  seconds** (#766, RT-6.50). The home keeper logs a home's trouble once until its text changes,
+  but Mattermost writes a new `request_id` into every error body, so each retry of the channel
+  lookup read as a new error (in the lab: the 404 for `agent-playground`, logged every 5 s). The
+  bridge's Mattermost client now leaves the request id out of an error's text; the rest of the
+  body (its `id`, `message` and `status_code`) stays. The keeper still retries at every pass.
+
 ## 0.115.0
 
 Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.
