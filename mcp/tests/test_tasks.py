@@ -634,7 +634,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.38 step 4: coordinator's docstring says no_coordinator names why nobody may take a crown
 # (a foreign owner circle in the home), in place of "takes it on its own", at the same length.
 # Both of the above together (#761 merged with #763):
-_MODEL_TEXT_SHA256 = "51bdbf7799663babf19ffa6fc686aa36a67f3637c238b9b77ea6c69f1697421b"
+# ADR-028's amendment of 2026-12-11 (#772 part B, RT-6.34 step 9): bus_info's docstring says
+# its login's link and code are given only where the harness has no other way, shorter than before:
+_MODEL_TEXT_SHA256 = "2a582611ae4465de88e80a0fdc03cc76b25f67f78a98be72666cd147f5c8e159"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

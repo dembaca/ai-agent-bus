@@ -11787,7 +11787,11 @@ login's code stays out of the model, and point 5 for every harness, with
 👍 on ask n1:ai-agent-bus-dev:14036); its first part is built for 0.116.0 (#772 part A):
 `choirbus join` checks the console's settings against the fingerprint and logs in itself,
 `?owner=` narrows, the join file records the login's `sub` and issuer, and a session whose
-login issuer differs stays off (RT-6.51 steps 2, 3 and 5). It writes down the owner's decisions of 2026-12-09 on the bus (the thread
+login issuer differs stays off (RT-6.51 steps 2, 3 and 5); its second part too (#772 part
+B): `CB_JOIN_URL`'s `?owner=` as the expected owner, a client that hands the code to the
+model closing the gate at the handshake (failing closed), and `bus_info.login` without the
+link, the code and `tell_human` outside those sessions (RT-6.51 step 5, RT-6.34 step 9).
+`/choirbus:join` (part C) is not built yet. It writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator
 accepted the same day; this record does not reopen them. It changes how a

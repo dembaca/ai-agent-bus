@@ -90,8 +90,9 @@ _state = State()
 def gate() -> str:
     """Why this session stays off the bus by its served settings; '' when it may go on.
     Checked where the bus client is made (compose.client_from_env), where NATS starts
-    (compose.start_nats), by login.start and by release.check_loop (RT-6.48 step 11)."""
-    return _state.reason
+    (compose.start_nats), by login.start and by release.check_loop (RT-6.48 step 11). Also
+    the join's reason found at the MCP handshake (hostjoin.client_named, RT-6.51 step 5)."""
+    return _state.reason or hostjoin.state().reason
 
 
 def _cacheable(corral: bool) -> tuple[str, ...]:

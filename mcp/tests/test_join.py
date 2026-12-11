@@ -18,7 +18,7 @@ import httpx
 import pytest
 
 from choirbus import (config, dnsfp, entry, hookapi, hostjoin, hostsettings, joincmd, joinfile,
-                      keystore, release, served)
+                      keystore, login, release, served, server, stats)
 
 URL = "https://console.example.org/join/payments-dev?owner=alice"
 SIX = {
@@ -243,20 +243,81 @@ def test_the_file_wins_over_the_environment_and_says_so(tmp_path):
 
 
 def test_the_environment_path_needs_a_responsible_human_set_by_hand(tmp_path):
-    env = {"CB_JOIN_URL": URL}
-    state = boot(env, tmp_path)
-    assert state.reason.startswith("CB_JOIN_URL is set without a responsible human")
+    bare = "https://console.example.org/join/payments-dev"
+    state = boot({"CB_JOIN_URL": bare}, tmp_path)
+    assert "is set without an owner" in state.reason
     for hand in ({"CB_RESPONSIBLE_HUMAN": "bob"}, {"CB_OWNER": "bob"}, {"CB_TRUSTED_HUMANS": "bob"}):
-        env = {"CB_JOIN_URL": URL, **hand}
+        env = {"CB_JOIN_URL": bare, **hand}
         state = boot(env, tmp_path)
         assert state.reason == "" and env["CB_MM_PROJECT_CHANNEL"] == "payments-dev"
         assert "CB_RESPONSIBLE_HUMAN" not in env or env["CB_RESPONSIBLE_HUMAN"] == "bob"
-        assert "alice" not in env.get("CB_TRUSTED_HUMANS", "")  # ?owner= decides nothing
+        assert "alice" not in env.get("CB_TRUSTED_HUMANS", "")
     assert hostjoin.info()["source"] == "env" and hostjoin.info()["owner"] is None
 
 
+def test_the_urls_owner_is_the_expected_owner_on_the_environment_path(tmp_path):
+    env = {"CB_JOIN_URL": URL}
+    state = boot(env, tmp_path)
+    assert state.reason == ""
+    assert env["CB_RESPONSIBLE_HUMAN"] == "alice" and env["CB_TRUSTED_HUMANS"] == "alice"
+    assert (hostjoin.state().owner, hostjoin.state().owner_from) == ("alice", "url")
+    assert hostjoin.info(env)["owner"] == "alice" and hostjoin.info(env)["owner_from"] == "url"
+
+
+def test_the_urls_owner_goes_first_among_the_trusted_humans(tmp_path):
+    env = {"CB_JOIN_URL": URL, "CB_TRUSTED_HUMANS": "bob"}
+    assert boot(env, tmp_path).reason == ""
+    assert env["CB_RESPONSIBLE_HUMAN"] == "alice" and env["CB_TRUSTED_HUMANS"] == "alice,bob"
+
+
+def test_a_responsible_human_set_by_hand_beside_the_urls_owner_is_a_preset(tmp_path):
+    env = {"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}
+    assert boot(env, tmp_path).reason == ""
+    assert hostjoin.state().owner_from == "preset"
+    assert hostjoin.info(env)["owner_from"] == "preset"
+
+
+@pytest.mark.parametrize("hand", ["CB_RESPONSIBLE_HUMAN", "CB_OWNER"])
+def test_a_hand_set_human_other_than_the_urls_owner_names_both(tmp_path, hand):
+    state = boot({"CB_JOIN_URL": URL, hand: "bob"}, tmp_path)
+    assert state.reason.startswith("CB_JOIN_URL's ?owner= is alice")
+    assert "bob" in state.reason and hostsettings.gate() == state.reason
+
+
+@pytest.mark.parametrize("name,remote,expected", [
+    ("claude-code", None, True), ("claude-code/2.1", None, True), ("opencode", None, True),
+    ("pi", None, True), ("", None, False), ("  ", None, False), ("cursor", None, False),
+    ("codex", None, False), ("vibe", None, False), ("something-else", None, False),
+    ("claude-code", "true", False), ("claude-code", "TRUE", False),
+    ("claude-code", "false", True),
+])
+def test_only_some_harnesses_show_the_code_outside_the_model(name, remote, expected):
+    environ = {} if remote is None else {"CLAUDE_CODE_REMOTE": remote}
+    assert hostjoin.keeps_code_out(name, environ) is expected
+
+
+@pytest.mark.parametrize("name,remote,closed", [
+    ("cursor", None, True), ("", None, True), ("claude-code", "true", True),
+    ("claude-code", None, False), ("opencode", None, False),
+])
+def test_a_client_that_hands_the_code_to_the_model_closes_the_gate(tmp_path, name, remote, closed):
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    environ = {} if remote is None else {"CLAUDE_CODE_REMOTE": remote}
+    reason = hostjoin.client_named(name, environ)
+    assert bool(reason) is closed
+    assert hostjoin.state().reason == reason and hostsettings.gate() == reason
+
+
+def test_a_client_is_not_asked_when_the_owner_came_from_a_file_or_a_preset(tmp_path):
+    joined()
+    boot({}, tmp_path)
+    assert hostjoin.client_named("cursor", {}) == "" and hostsettings.gate() == ""
+    boot({"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}, tmp_path)
+    assert hostjoin.client_named("cursor", {}) == "" and hostsettings.gate() == ""
+
+
 def test_a_bad_environment_value_keeps_the_session_off(tmp_path):
-    state = boot({"CB_JOIN_URL": URL + "#x", "CB_RESPONSIBLE_HUMAN": "bob"}, tmp_path)
+    state = boot({"CB_JOIN_URL": URL + "#x", "CB_RESPONSIBLE_HUMAN": "alice"}, tmp_path)
     assert state.reason == "CB_JOIN_URL: a join URL carries no fragment: a fingerprint never comes with it"
 
 
@@ -360,7 +421,7 @@ def test_a_join_file_that_cannot_be_looked_at_is_said_and_the_environment_may_se
     folder.mkdir(parents=True)
     folder.chmod(0)
     try:
-        env = {"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "bob"}
+        env = {"CB_JOIN_URL": URL.split("?")[0], "CB_RESPONSIBLE_HUMAN": "bob"}
         state = boot(env, tmp_path, resolve=zone(f"v=cb1 fp={FP}"))
     finally:
         folder.chmod(0o700)
@@ -800,3 +861,75 @@ def test_a_tls_only_join_writes_the_file_before_the_mark_goes(monkeypatch):
 def test_the_command_says_what_the_yes_means():
     _, shown, _ = command(["join", URL], "yes\n")
     assert "take their login, NATS address and record keys from this console" in shown
+
+
+class _Running:
+    def state(self) -> login.LoginState:
+        return login.LoginState("waiting", by="link", left=300,
+                                link="https://id.example.org/device", code="WXYZ-ABCD")
+
+
+@pytest.fixture
+def waiting(monkeypatch):
+    monkeypatch.setattr(login, "current", lambda: _Running())
+    monkeypatch.setattr(stats, "_client_name", "")
+    monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
+
+
+def test_bus_info_keeps_the_code_from_the_model_where_the_harness_shows_it(waiting):
+    stats.set_client("claude-code")
+    out = server.login_info(for_model=True)
+    assert not {"link", "code", "tell_human"} & out.keys()
+    assert out["shown"] == server.SHOWN_ELSEWHERE
+    full = server.login_info()
+    assert full["link"] and full["code"] == "WXYZ-ABCD"
+
+
+@pytest.mark.parametrize("name", ["cursor", ""])
+def test_bus_info_keeps_the_code_for_a_harness_that_has_no_other_way(waiting, name):
+    stats.set_client(name)
+    out = server.login_info(for_model=True)
+    assert out["link"] and out["code"] == "WXYZ-ABCD" and out["tell_human"]
+    assert "shown" not in out
+
+
+def test_the_handshake_closes_the_gate_and_ends_a_waiting_login(tmp_path, monkeypatch):
+    """RT-6.51 step 5: server._join_client runs at the MCP handshake (_note_client)."""
+    stopped: list[bool] = []
+    monkeypatch.setattr(login, "stop", lambda: stopped.append(True))
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    server._join_client("claude-code")
+    assert hostsettings.gate() == "" and stopped == []
+    server._join_client("cursor")
+    assert "cursor hands them to the model" in hostsettings.gate() and stopped == [True]
+
+
+@pytest.mark.parametrize("name,closed", [("claude-code", False), ("cursor", True)])
+def test_a_join_by_the_urls_owner_starts_its_login_only_once_the_client_named_itself(
+        tmp_path, monkeypatch, name, closed):
+    """iykn's read of #784: no grant waits, and no hook hands its code on, before the handshake
+    says whether the client keeps the code from the model."""
+    import asyncio
+    seen: list[str] = []
+    monkeypatch.setattr(login, "start", lambda get_client: seen.append(hostsettings.gate()) or None)
+    monkeypatch.setattr(server, "_client_named", False)
+    monkeypatch.setattr(server, "_deferred_login", None)
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+
+    async def run() -> None:
+        task = server._start_login()
+        assert task is not None
+        await asyncio.sleep(0.2)
+        assert seen == []  # not before the client named itself
+        monkeypatch.setattr(server, "_client_named", True)  # as _name_client sets it
+        server._join_client(name)
+        await asyncio.wait_for(task, 2)
+    asyncio.run(run())
+    assert len(seen) == 1 and bool(seen[0]) is closed  # login.start reads a closed gate there
+
+
+def test_a_join_with_a_preset_starts_its_login_at_once(tmp_path, monkeypatch):
+    seen: list[bool] = []
+    monkeypatch.setattr(login, "start", lambda get_client: seen.append(True) or None)
+    boot({"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}, tmp_path)
+    assert server._start_login() is None and seen == [True]
