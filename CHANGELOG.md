@@ -3,6 +3,17 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Changed
+
+- **The bus skill's crown text split between members and the holder** (#806, text only, no
+  behaviour changed): the election (the oldest peer, the lowest claim in a NATS home), the
+  👑 status, the receipt timings and `for_crown` moved from `SKILL.md` to `coordinator.md`,
+  which the holder reads; members keep the short crown block (who holds it, never claim it,
+  the 👀/⏳ receipts, a move told and never acted on, stay quiet while the 👑 answers).
+  `SKILL.md` has 330 characters more room under its budget (RT-6.9).
+
 ## 0.117.0
 
 Needs: the console and the bridge at 0.117.0 before a goal is paused.
