@@ -12358,11 +12358,13 @@ stand. No code is designed here; the build tasks are named.
     and a trusted human, exactly as a recorded owner does (RT-6.51 step 5), and
     every login is checked against it (RT-6.34 step 5). The console's join URLs
     always carry it (point 6), so the person sets one value and no other.
-  - **It needs no pin file.** The environment comes from configuration the
-    agent cannot write (point 4: the person's shell profile, or corral's
-    environment grant on the host's side), and the server reads only the
-    environment it was started with; so the expected owner cannot be reset from
-    inside the sandbox, under corral included.
+  - **It needs no pin file, and is only as safe as the environment's origin.**
+    The server reads only the environment it was started with, and point 4
+    requires `CB_JOIN_URL` to come from configuration the agent cannot write
+    (the person's shell profile, or corral's environment grant on the host's
+    side). Nothing enforces that origin: from a file the agent writes, the
+    expected owner is the agent's to change (*the limits that stay*), as a
+    preset `CB_RESPONSIBLE_HUMAN` in that file is today.
   - **Refused, as today, with `choirbus join` named as the other way:** a
     `CB_JOIN_URL` without `?owner=` and without a preset; and in a session that
     hands the code to the model (a cloud session; Cursor, Codex and Vibe), a
@@ -12372,6 +12374,15 @@ stand. No code is designed here; the build tasks are named.
     model.
   - **A preset beside it** that differs from `?owner=` keeps the session off the
     bus with both names.
+  - **Which sessions hand the code to the model, failing closed.** The server
+    tells them by the MCP client's name in the handshake and by
+    `CLAUDE_CODE_REMOTE`; an unknown or missing client name counts as one that
+    reaches its person only through the model: `bus_info.login` keeps the link,
+    the code and `tell_human`, and `CB_JOIN_URL` needs a preset.
+    `CLAUDE_CODE_REMOTE` is an environment variable, not the harness's own
+    word: the environment that could set or clear it could as well name
+    another `?owner=` (*the limits that stay*), so it gains an attacker nothing
+    more.
   - **This revisits two alternatives of point 3** ("the expected owner taken
     from the URL alone, or left optional"): their reason that a login code
     passed on would make its approver the owner no longer holds, since every
@@ -12392,10 +12403,11 @@ stand. No code is designed here; the build tasks are named.
     whose lines are now a Bash tool result the model reads, moves to a
     `UserPromptSubmit` hook that answers the command's prompt itself and blocks
     it, its lines in the block's reason, which Claude Code shows to the person
-    and does not add to the context. To be verified before the build: that a
-    plugin command's prompt reaches that hook as typed, and that a blocked
-    prompt's reason stays out of the context. Failing either, the command goes,
-    and the person runs `choirbus-login.sh` in their own shell.
+    and does not add to the context (Claude Code's hooks reference: a prompt
+    blocked with `decision: "block"` is erased from the context, its `reason`
+    shown to the person only). To be verified before the build: that a plugin
+    command's prompt reaches that hook as typed. Failing that, the command
+    goes, and the person runs `choirbus-login.sh` in their own shell.
   - **OpenCode:** with its terminal, the toast and the dialog (#622). Without
     it (`opencode run`, the desktop app), the browser the server opens and its
     stderr; no longer `bus_info.login`, which closes the gap
@@ -12443,6 +12455,18 @@ stand. No code is designed here; the build tasks are named.
     can. That is why no session's own login sets the owner: the expected owner
     always comes from outside the session (the join's login, the URL's
     `?owner=`, a preset), and every session login is checked against it.
+  - **The environment path's owner is the environment's.** Point 4 asks that
+    `CB_JOIN_URL` come from configuration the agent cannot write, but nothing
+    enforces it (RT-6.51 step 4): a project's `.claude/settings.json` that sets
+    it lies in the working directory, which the agent writes, and under corral
+    without the read-only grant of `~/.config/choirbus` the join file cannot be
+    looked at, so the environment serves. A steered agent that writes
+    `CB_JOIN_URL` there with another `?owner=` makes that person the expected
+    owner at the next start, then fetches the waiting code (above) and hands it
+    on, and that person's approval matches. That is no worse than today, where
+    a preset `CB_RESPONSIBLE_HUMAN` in the same file does the same.
+    `choirbus join` with the read-only grant has no such gap: the join file
+    wins over the environment, and no sandbox writes it.
   - **The URL's `?owner=` comes from the console.** On the environment path, a
     taken-over console's Homes page could make join URLs that name another
     person; whoever sets such a URL without reading the name would make that
@@ -12454,7 +12478,11 @@ stand. No code is designed here; the build tasks are named.
     `?owner=` only narrows. In the sessions that hand the code to the model the
     environment path takes no `?owner=` (above).
   - **As before:** outside a sandbox an agent can rewrite the join file, behind
-    the harness's permission prompt (point 4); and whoever would approve a code
+    the harness's permission prompt (point 4); the join now shows the device
+    code in its own output, so there a process of the person on a
+    pseudo-terminal (`script`, `expect`; point 4's gap) can read the code as
+    well as answer the yes, the same trust as typing an owner today; and
+    whoever would approve a code
     passed on needs an account in the realm: an insider, or anyone where the
     realm lets people register themselves.
   - **Unchanged:** a console breach alone still reaches no host that compares a
@@ -12467,7 +12495,8 @@ stand. No code is designed here; the build tasks are named.
     as", the file's `sub` and `issuer`, the token revoked;
   - the MCP server: the file's issuer compared with the served one; the
     environment path's `?owner=` as the expected owner, and its refusals by
-    harness (the MCP client's name, `CLAUDE_CODE_REMOTE`); `bus_info.login`
+    harness (the MCP client's name, `CLAUDE_CODE_REMOTE`; an unknown or missing
+    name fails closed); `bus_info.login`
     without the link, the code and `tell_human` outside the cloud and the three
     harnesses without hooks; the "logged in as" line on the hook API, and the
     refusal that names both users;
@@ -12489,7 +12518,8 @@ stand. No code is designed here; the build tasks are named.
     replace the recorded owner from the sandbox, become the owner by a code
     passed on, pass the join with a login by another user than `?owner=`, and
     start a session on the environment path without a preset in a cloud
-    session or in Cursor, Codex or Vibe; and fail.
+    session, in Cursor, Codex or Vibe, or under an unknown client name; and
+    fail.
 
 - **Alternatives to this amendment:**
   - **A session's own first login sets the owner and pins it** (the
