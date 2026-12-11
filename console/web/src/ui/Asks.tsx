@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
-import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi,
+import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type Operator } from "../api/types"
-import { SignedOutError } from "../api/http"
+import { loginHref, SignedOutError } from "../api/http"
 import { askerName } from "./agents"
 import { AgentLabel } from "./AgentList"
 import { loadThread } from "./threadPosts"
@@ -10,7 +10,55 @@ import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon } from "./icons"
 import { Markdown } from "./markdown"
+import { DEFAULT_PREFS, type Prefs } from "../prefs"
+import { GOAL_BY_LABEL } from "./Progress"
 import "./Asks.css"
+
+/** An ask's group (#800), as the Progress page's (Home / Repo / Owner / None): (key, label). */
+export function askGroup(ask: Pick<Ask, "home" | "repo" | "owner">, by: GoalBy): [string, string] {
+  if (by === "home") return [ask.home, ask.home || "no home"]
+  if (by === "repo") return [ask.repo ?? "", ask.repo ?? "no repo"]
+  if (by === "owner") return [ask.owner ?? "", ask.owner ?? "no owner"]
+  return ["all", "All asks"]
+}
+
+/** An ask's new posts by others since the operator last read its thread; 0 before its count. */
+const freshOf = (count: Counts | undefined, reads: Reads, id: string): number =>
+  count === undefined ? 0 : unread(count.others, reads, id)
+
+/** Whether an ask waits on the operator now: open and asked of them. */
+const waitsOnYou = (a: Ask): boolean => a.forMe === true && a.end === "open"
+
+export interface AskGroup { key: string; label: string; asks: Ask[] }
+
+/** The rows in groups of `by`, each keeping the rows' order; the groups with an ask that waits
+ * on the operator first, then by label (#800). */
+export function groupAsks(rows: readonly Ask[], by: GoalBy): AskGroup[] {
+  const keyed = new Map<string, AskGroup>()
+  for (const ask of rows) {
+    const [key, label] = askGroup(ask, by)
+    const group = keyed.get(key) ?? { key, label, asks: [] }
+    group.asks.push(ask)
+    keyed.set(key, group)
+  }
+  const label = (g: AskGroup) => g.label.toLowerCase()
+  return [...keyed.values()].sort((a, b) => Number(!a.asks.some(waitsOnYou)) - Number(!b.asks.some(waitsOnYou))
+    || (label(a) < label(b) ? -1 : label(a) > label(b) ? 1 : 0))
+}
+
+/** The key of a group's fold, by grouping (U+001F: no home, repo or owner holds it). */
+export const askFoldKey = (by: GoalBy, key: string): string => `${by}\u001f${key}`
+
+/** Whether a group is held open (#800): an ask in it waits on the operator, or a link points at one. */
+export function askGroupHeld(group: AskGroup, focusKey: string | null): boolean {
+  return group.asks.some(waitsOnYou) || (focusKey !== null && group.asks.some((a) => askKey(a) === focusKey))
+}
+
+/** A group's fold: open unless the operator folded it; a held group always open (#800). */
+export function askGroupFolded(prefs: Prefs, group: AskGroup, focusKey: string | null): boolean {
+  if (askGroupHeld(group, focusKey)) return false
+  return prefs.asksFolded[askFoldKey(prefs.asksBy, group.key)] ?? false
+}
 
 const MAX_COUNTED = 50
 
@@ -117,8 +165,12 @@ export function answeredText(ask: Ask): string {
  * reachable agent on 0.111.0 or later); elsewhere they are disabled and say where to
  * answer (whyNotHere). The need is plain text, never markup. */
 export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
-  onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {} }: {
+  onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
+  onPrefs = () => {} }: {
   api: ConsoleApi
+  /** The grouping and the folded groups, remembered per person (#800). */
+  prefs?: Prefs
+  onPrefs?: (patch: Partial<Prefs>) => void
   asks: Ask[]
   /** The ask a link pointed at (#669, nav.focusOf): unfolded, marked and scrolled to
    * once; the operator may fold it again. */
@@ -165,23 +217,9 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
     return () => { window.cancelAnimationFrame(frame); shown.current = null }
   }, [focusKey])
   const missing = focus !== null && loaded && focused === null
-  // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
-  const unmarked = rows.some((a) => a.forMe === null)
-  const open = rows.filter((a) => a.end === "open" || a.end === "expired").length
   return (
     <>
-      <div className="page-head">
-        <div className="page-head__title">
-          <h1>Asks</h1>
-          <span className="page-head__sub">
-            {open} open · answer here where an ask shows its buttons (an ask over NATS of an agent
-            on release 0.111.0 or later), else in the chat; an answer here goes out under your own
-            name and counts like your reaction in the chat. The console shows an ask until the agent
-            ends it.
-            {unmarked && <> "For you" is n/a until your own credential on the bus gives your anchor.</>}
-          </span>
-        </div>
-      </div>
+      <AsksHead rows={rows} prefs={prefs} onPrefs={onPrefs} />
       {notices}
       {missing && (
         <div className="asks__missing" role="status">
@@ -190,64 +228,159 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
           <button type="button" className="linkish asks__missing-all" onClick={onClearFocus}>Show all asks</button>
         </div>
       )}
-      <section className="panel asks" aria-label="Asks">
-        <ul className="asks__list">
-          {rows.map((ask) => {
-            const key = askKey(ask)
-            const isOpen = unfolded.has(key)
-            const count = counts[key]
-            const total = count?.total
-            const fresh = count === undefined ? 0 : unread(count.others, reads, ask.id)
-            return (
-              <li key={key} {...itemProps(key === focusKey, focusRow)}>
-                <div className="asks__row" role="button" tabIndex={0} aria-expanded={isOpen}
-                  onClick={() => toggle(key)}
-                  onKeyDown={(e) => {
-                    if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                      e.preventDefault()
-                      toggle(key)
-                    }
-                  }}>
-                  <span className="asks__chip">
-                    {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
-                    {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
-                    {!ask.forMe && ask.mayAnswer &&
-                      <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
-                  </span>
-                  <span className="asks__main">
-                    <span className="asks__need">{ask.need}</span>
-                    <span className="asks__meta small muted">
-                      <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
-                      {ask.human ?? "no listed human"} · {ask.kind}
-                      {overNats(ask) && <> · <span title="asked over NATS; answer it here where its buttons show, else on its copy in Mattermost">over NATS</span></>}
-                    </span>
-                  </span>
-                  <span className="asks__age num muted">{since(ask.at)}</span>
-                  <span className="asks__state">
-                    {ask.end === "expired"
-                      ? <span className="chip chip--expired" title="older than 24 h, a yes approves nothing">expired</span>
-                      : ask.end === "open" ? <span className="chip chip--open">open</span>
-                      : answeredText(ask)}
-                    {ask.agentGone && <span className="chip chip--expired" title="no fresh presence of the asking agent">agent gone</span>}
-                  </span>
-                  <button type="button" className="asks__thread" title="Open the thread"
-                    aria-label={`Thread, ${total ?? "n/a"} posts, ${fresh} new`}
-                    onClick={(e) => { e.stopPropagation(); onThread(ask) }}>
-                    <SpeechBubbleIcon />
-                    <span className="num">{total ?? "–"}</span>
-                    <NewBadge n={fresh} />
-                  </button>
-                </div>
-                {isOpen && <Unfolded api={api} ask={ask} fresh={fresh} onThread={onThread}
-                  onAnswered={onAnswered} who={operator?.username ?? null}
-                  login={login} onLoginStale={loginStale} />}
-              </li>
-            )
-          })}
-        </ul>
-        {rows.length === 0 && <p className="asks__empty">No ask is open.</p>}
-      </section>
+      <AskGroups groups={groupAsks(rows, prefs.asksBy)} prefs={prefs} onPrefs={onPrefs} focusKey={focusKey}
+        empty={rows.length === 0}
+        row={(ask) => {
+          const key = askKey(ask)
+          const count = counts[key]
+          const fresh = freshOf(count, reads, ask.id)
+          return (
+            <AskRow key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)} onThread={onThread}
+              total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
+              <Unfolded api={api} ask={ask} fresh={fresh}
+                onThread={onThread} onAnswered={onAnswered} who={operator?.username ?? null}
+                login={login} onLoginStale={loginStale} />
+            </AskRow>
+          )
+        }} />
     </>
+  )
+}
+
+/** The page's head: how many asks are open, where an answer goes, and Group by (#800). */
+function AsksHead({ rows, prefs, onPrefs }: {
+  rows: readonly Ask[]
+  prefs: Prefs
+  onPrefs: (patch: Partial<Prefs>) => void
+}) {
+  // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
+  const unmarked = rows.some((a) => a.forMe === null)
+  const open = rows.filter((a) => a.end === "open" || a.end === "expired").length
+  return (
+    <div className="page-head">
+      <div className="page-head__title">
+        <h1>Asks</h1>
+        <span className="page-head__sub">
+          {open} open · answer here where an ask shows its buttons (an ask over NATS of an agent
+          on release 0.111.0 or later), else in the chat; an answer here goes out under your own
+          name and counts like your reaction in the chat. The console shows an ask until the agent
+          ends it.
+          {unmarked && <> "For you" is n/a until your own credential on the bus gives your anchor.</>}
+        </span>
+      </div>
+      <AskGroupBy prefs={prefs} onPrefs={onPrefs} />
+    </div>
+  )
+}
+
+/** Group by (#800): the Progress page's control, here for the asks. */
+function AskGroupBy({ prefs, onPrefs }: { prefs: Prefs; onPrefs: (patch: Partial<Prefs>) => void }) {
+  return (
+    <div className="seg" role="group" aria-label="Group the asks by">
+      <span className="seg__label">Group by</span>
+      {(Object.keys(GOAL_BY_LABEL) as GoalBy[]).map((id) => (
+        <button key={id} type="button" aria-pressed={prefs.asksBy === id}
+          className={"seg__btn" + (prefs.asksBy === id ? " seg__btn--on" : "")}
+          onClick={() => onPrefs({ asksBy: id })}>{GOAL_BY_LABEL[id]}</button>
+      ))}
+    </div>
+  )
+}
+
+/** The asks in their groups (#800), each folding, with its count and how many wait on the
+ * operator; a group with one that waits on them stays open. */
+function AskGroups({ groups, prefs, onPrefs, focusKey, empty, row }: {
+  groups: AskGroup[]
+  prefs: Prefs
+  onPrefs: (patch: Partial<Prefs>) => void
+  focusKey: string | null
+  empty: boolean
+  row: (ask: Ask) => ReactNode
+}) {
+  return (
+    <section className="panel asks" aria-label="Asks">
+      {groups.map((group) => {
+        const held = (g: AskGroup) => askGroupHeld(g, focusKey)
+        const folded = askGroupFolded(prefs, group, focusKey)
+        const yours = group.asks.filter(waitsOnYou).length
+        const fold = askFoldKey(prefs.asksBy, group.key)
+        return (
+          <div key={group.key} className="asks__group" role="group" aria-label={group.label}>
+            {prefs.asksBy !== "none" && (
+              <button type="button" className="asks__group-head" aria-expanded={!folded}
+                disabled={held(group)}
+                title={held(group) ? "Stays open: an ask in it waits on you, or a link points at it"
+                  : prefs.asksBy === "repo" ? "The repository each agent states itself" : undefined}
+                onClick={() => onPrefs({ asksFolded: { ...prefs.asksFolded, [fold]: !folded } })}>
+                <span className={"asks__chev" + (folded ? "" : " asks__chev--open")} aria-hidden="true">›</span>
+                <span className="asks__group-name">{group.label}</span>
+                <span className="muted small">{group.asks.length} {group.asks.length === 1 ? "ask" : "asks"}
+                  {yours > 0 && <> · <span className="chip chip--for-me">{yours} for you</span></>}</span>
+              </button>
+            )}
+            {!folded && <ul className="asks__list">{group.asks.map(row)}</ul>}
+          </div>
+        )
+      })}
+      {empty && <p className="asks__empty">No ask is open.</p>}
+    </section>
+  )
+}
+
+/** One ask's row and, unfolded, its detail (the children). */
+function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children }: {
+  ask: Ask
+  onThread: (ask: Ask) => void
+  cards: readonly AgentCard[]
+  open: boolean
+  onToggle: () => void
+  total: number | undefined
+  fresh: number
+  item: ReturnType<typeof itemProps>
+  children: ReactNode
+}) {
+  return (
+    <li {...item}>
+      <div className="asks__row" role="button" tabIndex={0} aria-expanded={open}
+        onClick={onToggle}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault()
+            onToggle()
+          }
+        }}>
+        <span className="asks__chip">
+          {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
+          {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
+          {!ask.forMe && ask.mayAnswer &&
+            <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
+        </span>
+        <span className="asks__main">
+          <span className="asks__need">{ask.need}</span>
+          <span className="asks__meta small muted">
+            <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
+            {ask.human ?? "no listed human"} · {ask.kind}
+            {overNats(ask) && <> · <span title="asked over NATS; answer it here where its buttons show, else on its copy in Mattermost">over NATS</span></>}
+          </span>
+        </span>
+        <span className="asks__age num muted">{since(ask.at)}</span>
+        <span className="asks__state">
+          {ask.end === "expired"
+            ? <span className="chip chip--expired" title="older than 24 h, a yes approves nothing">expired</span>
+            : ask.end === "open" ? <span className="chip chip--open">open</span>
+            : answeredText(ask)}
+          {ask.agentGone && <span className="chip chip--expired" title="no fresh presence of the asking agent">agent gone</span>}
+        </span>
+        <button type="button" className="asks__thread" title="Open the thread"
+          aria-label={`Thread, ${total ?? "n/a"} posts, ${fresh} new`}
+          onClick={(e) => { e.stopPropagation(); onThread(ask) }}>
+          <SpeechBubbleIcon />
+          <span className="num">{total ?? "–"}</span>
+          <NewBadge n={fresh} />
+        </button>
+      </div>
+      {open && children}
+    </li>
   )
 }
 
@@ -557,7 +690,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
         {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
       </div>
       {outcome?.kind === "refused" && <p className="small asks__why" role="alert">
-        {outcome.text}{outcome.login && <> <a className="link" href={outcome.login}>Log in again</a></>}</p>}
+        {outcome.text}{outcome.login && <> <a className="link" href={loginHref(outcome.login)}>Log in again</a></>}</p>}
     </>
   )
 }
@@ -572,7 +705,7 @@ export function LoginAgain({ href }: { href: string }) {
         An answer from the console needs a Keycloak login of the last 10 minutes, and yours
         is older. Keycloak asks for your password again; then open this ask and answer.
       </p>
-      <a className="asks__login-go" href={href}>Log in again</a>
+      <a className="asks__login-go" href={loginHref(href)}>Log in again</a>
     </div>
   )
 }

@@ -1,6 +1,6 @@
 [project]
 name = "choirbus"
-version = "0.116.0"
+version = "0.117.0"
 description = "Choirbus MCP server: an agent's session on the bus (NATS, people in Mattermost through a bridge) and its inbox"
 readme = "README.md"
 # The upper bound is what uv.lock has wheels for (#635): raise it once every compiled package

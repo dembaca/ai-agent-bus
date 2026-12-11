@@ -288,6 +288,9 @@ async def test_the_homes_list_is_the_persons_own_with_add_agents(secure: Console
     status, _h, body = await get(secure, "/v1/me", cookie=cookie)
     me = json.loads(body)
     assert me["homes"] is True and me["join"]["owner"] == "pat"
+    # #799: this console pins no verified release and serves no marketplace: both null, the name
+    assert me["join"]["release"] is None and me["join"]["marketplace"] is None
+    assert me["join"]["marketplace_name"] == "choirbus"
     assert "fingerprint" not in json.dumps(me)
 
 

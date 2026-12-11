@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Iterable
 
-from choirbus import natsbus, release, usage
+from choirbus import ids, natsbus, release, usage
 from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
@@ -71,6 +71,21 @@ _PERSON_KEY = secrets.token_bytes(32)
 def person_id(token: str) -> str:
     """The opaque node id of the person behind an anchor token (`/v1/graph`, #353)."""
     return "person:" + hmac.new(_PERSON_KEY, token.encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def _announced(stated: natsbus.PresenceCard, crown: bool, home: str) -> dict[str, Any]:
+    """The card's facts of the announce and the claims (#352): `role` coordinator for the home's
+    crown holder by the claims (RT-6.38), else member; `capabilities` the last announce's names
+    as its presence states them, the agent's own word like `task`; `helloPostId` its HELLO post
+    in the home, a pointer for the drawer whose thread GET /v1/threads does not read yet (#796),
+    and only when its channel is the agent's `home`, so a later thread view shows no other home's
+    thread under this agent."""
+    m = ids.NATS_POST.fullmatch(stated.hello or "")
+    return {
+        "role": "coordinator" if crown else "member",
+        "capabilities": [c.strip() for c in (stated.capabilities or "").split(",") if c.strip()],
+        "helloPostId": stated.hello if m and m["channel"] == home.removeprefix("~") else "",
+    }
 
 
 def last_post_at(stated: int | None, presence_at: float) -> int | None:
@@ -486,11 +501,10 @@ class Fleet:
             "harness": stated.harness,
             "model": stated.model or "",
             "task": stated.task or "",
-            "role": "member",
+            **_announced(stated, agent in crowns, self.home_of(agent)),
             "for": record.owner_name if record else self._owners.get(agent, ""),
             "autonomous": False,
             "trusts": [name for _anchor, name in record.trusted] if record else [],
-            "capabilities": [],
             # the repository the agent's HELLO states (#473): the agent's own word, as
             # `task` and `branch` are, and read the same way for a session without a bot
             "project": stated.project or "",
@@ -518,7 +532,6 @@ class Fleet:
             # only, null when none runs or an older MCP server states none
             "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}
                            if stated.background else None),
-            "helloPostId": "",
             "tasks": [],
         }
 
@@ -735,6 +748,7 @@ class Fleet:
             people = ([(att.owner_anchor, att.owner_name), *att.trusted] if att else [])
             names = {owner_token(anchor): named for anchor, named in people}
             gone = self.state_of(agent) == "offline"
+            repo, owner = self._ask_group(agent, att)
             for ask in record.asks:
                 human = None if ask.human == natsbus.NO_OWNER else ask.human
                 rows.append({
@@ -743,6 +757,8 @@ class Fleet:
                     "display_name": self.shown_name(agent),
                     "alias": self.alias_of(agent),  # #522: "" for none
                     "home": home,
+                    "repo": repo,
+                    "owner": owner,
                     "kind": ask.kind,
                     "human": names.get(human, human) if human else None,
                     "need": card_text(ask.title, natsbus.ASK_TITLE_MAX) or "",
@@ -762,6 +778,12 @@ class Fleet:
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _ask_group(self, agent: str, att: Attestation | None) -> tuple[str | None, str | None]:
+        """What the Asks page groups an agent's asks by beside the home (#800): the repository
+        its presence states (its own word, as on its card) and its attested owner; None for none."""
+        repo = self._cards.get(agent, PresenceCard()).project or None
+        return repo, (att.owner_name or None) if att else None
 
     def _answer_card(self, agent: str, home: str, ask: natsbus.OpenAsk,
                      row: dict[str, Any]) -> dict[str, Any]:

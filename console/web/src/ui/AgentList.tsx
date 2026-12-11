@@ -1,4 +1,5 @@
 import type { AgentCard, AgentStatsRow, Ask, Group, GroupBy, GroupsAnswer, Scope } from "../api/types"
+import { AddAgentButton } from "./AddAgent"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
@@ -158,11 +159,13 @@ export function holdOrder(items: Shown[], held: ReadonlyMap<string, number>): Sh
  * drawer. Read-only (ADR-015 stage 1). */
 export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_PREFS,
                             onPrefs, query, onQuery, selected = null, panelFolded = false,
-                            onOpenAgent, onVisible }: {
+                            onOpenAgent, onVisible, onAddAgent }: {
   /** The groups of `GET /v1/groups`; null until the first answer. */
   answer: GroupsAnswer | null
   cards: AgentCard[]
   asks: Ask[]
+  /** Opens the "Add an agent" drawer; no button without it. */
+  onAddAgent?: () => void
   /** The per-agent rows of `GET /v1/agent-stats` (#201) by agent; null
    * while none was read. */
   stats?: ReadonlyMap<string, AgentStatsRow> | null
@@ -231,6 +234,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           </span>
         </div>
         <div className="agents__controls">
+          <AddAgentButton onClick={onAddAgent} />
           <label className="agents__search">
             <SearchIcon />
             <span className="sr-only">Search home, agent or person</span>

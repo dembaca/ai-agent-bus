@@ -85,6 +85,11 @@ def test_the_record_decodes_with_the_estimates_author_and_ms_times() -> None:
 @pytest.mark.parametrize("bad", [
     {"extra": 1},
     {"state": "finished"},
+    {"state": "paused"},                       # #785: a paused goal says why
+    {"state": "paused", "why": "  "},
+    {"state": "paused", "why": "x" * 201},
+    {"state": "paused", "why": "two\nlines"},
+    {"state": "active", "why": "only paused has one"},
     {"estimate": {"percent": 101}},
     {"estimate": {"percent": True}},
     {"estimate": {"percent": 5, "end": "2026-02-30"}},
@@ -168,7 +173,7 @@ def test_without_a_record_the_answer_is_empty_with_its_reason() -> None:
     service has the goal records off, or no home keeps one); never a goal at 0."""
     v = view_with()
     doc = answer(v, "dion")
-    assert doc["groups"] == [] and doc["finished"] == []
+    assert doc["groups"] == [] and "finished" not in doc
     assert doc["reading"]["records"] == 0 and "goal records off" in doc["reading"]["reason"] and "no channel" in doc["reading"]["reason"]
     v.goal_book.on_delivery("goals.dev.v1", b"{}", goals_ack(9), GOALS_CONSUMER)
     assert "all were refused" in answer(v, "dion")["reading"]["reason"]
@@ -243,9 +248,10 @@ def test_the_card_names_who_estimated_and_marks_stale_and_waits_on_you() -> None
     assert answer(fresh, "dion")["groups"][0]["goals"][0]["stale"] is False
 
 
-def test_the_history_gives_the_trend_the_pace_and_the_finished_list() -> None:
+def test_the_history_gives_the_trend_the_pace_and_the_finished_goals_in_their_group() -> None:
     """#326: the older records of a home are the trend; the pace counts the steps the records
-    state as done since a day ago; done and dropped goals go to the finished list."""
+    state as done since a day ago; #785: done and dropped goals stay in their group, after the
+    unfinished ones."""
     steps0 = [{"name": "a", "state": "open"}, {"name": "b", "state": "open"}]
     steps1 = [{"name": "a", "state": "done"}, {"name": "b", "state": "in-check"}]
     steps2 = [{"name": "a", "state": "done"}, {"name": "b", "state": "done"}]
@@ -254,10 +260,10 @@ def test_the_history_gives_the_trend_the_pace_and_the_finished_list() -> None:
         ("goals.dev.v1", record("dev", NOW - 20 * 3600, goal(percent=None, steps=steps1))),
         ("goals.dev.v1", record("dev", NOW - 60, goal(percent=90, steps=steps2), goal("old", "done"))))
     doc = answer(v, "dion", by="none")
-    [plan] = doc["groups"][0]["goals"]
+    plan, old = doc["groups"][0]["goals"]
     assert [p["percent"] for p in plan["trend"]] == [10, None, 90]
     assert plan["pace"] == {"steps": 2, "since": int(NOW - 30 * 3600) * 1000}
-    assert [g["id"] for g in doc["finished"]] == ["old"]
+    assert old["id"] == "old" and old["state"] == "done"
     assert doc["counts"]["everyone"] == 1 and doc["reading"]["records"] == 3
     assert doc["groups"][0]["label"] == "All goals"
 
@@ -287,3 +293,20 @@ def test_the_history_per_home_is_bounded_and_reduced() -> None:
     assert point.goals == {"plan-b": (64, "2026-12-02", frozenset({"gate 3"}))}
     # older than every update kept: not taken
     assert not book.on_delivery("goals.dev.v1", record("dev", NOW, goal()), goals_ack(1), GOALS_CONSUMER)
+
+
+def test_a_paused_goal_keeps_its_why_and_sorts_after_the_active_ones() -> None:
+    """#785: a paused goal carries its reason to the page and counts as unfinished; within a
+    group the goals come active, proposed, paused, done, dropped, the finished newest first;
+    a group with only finished goals comes after those with unfinished ones."""
+    v = view_with(
+        ("goals.dev.v1", record("dev", NOW - 60,
+                                goal("d-old", "done"), goal("paused", "paused") | {"why": "waits for 0.116.0"},
+                                goal("prop", "proposed"), goal("act", "active"), goal("drop", "dropped"))),
+        ("goals.ops.v1", record("ops", NOW - 60, goal("gone", "done", steps=[]), by=B)))
+    doc = answer(v, "dion", scope="everyone")
+    assert [gr["key"] for gr in doc["groups"]] == ["dev", "ops"]
+    goals = doc["groups"][0]["goals"]
+    assert [g["id"] for g in goals] == ["act", "prop", "paused", "d-old", "drop"]
+    assert goals[2]["why"] == "waits for 0.116.0" and goals[0]["why"] is None
+    assert doc["counts"]["everyone"] == 3

@@ -18,7 +18,9 @@ How a session logs in is in
 ## What you need
 
 - **The join URL**, `https://<console>/join/<home>?owner=<you>`. It comes from your
-  console's Homes page, under "Add agents", or from your operator. It is no secret and
+  console's "Add agent" drawer (the Agents page's header, or the Homes page's header and each
+  of your homes, since 0.117.0; before, the Homes page's "Add agents"), or from your
+  operator. The drawer also shows the steps below for your harness. It is no secret and
   grants nothing.
 - **Where your operator publishes no TXT record,** the settings' fingerprint, handed to you
   by your operator by another way than the console or the bus.

@@ -195,3 +195,15 @@
 .threadd__reply textarea { width: 100%; resize: none; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
 .threadd__reply-row { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
 .threadd__reply button { padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+
+/* #800: the asks in groups of Home / Repo / Owner, each folding */
+.asks__group + .asks__group { border-top: 1px solid var(--line); }
+.asks__group-head {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 10px 14px; border: 0;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.asks__group-head:disabled { cursor: default; }
+.asks__group-head:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.asks__group-name { font-weight: 600; color: var(--ink); }
+.asks__chev { display: inline-block; width: 10px; color: var(--muted); font-weight: 600; transition: transform .12s; }
+.asks__chev--open { transform: rotate(90deg); }

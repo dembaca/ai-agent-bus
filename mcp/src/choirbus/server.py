@@ -459,6 +459,10 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     # this process's announce, else the one a server before it kept in the same session
     # (a resumed session announces no more, #352)
     hello = _hello or ownpost.hello_card(me, home)
+    # the HELLO post in this home, as the own post's record keeps it (#352): a pointer for the
+    # console's HELLO thread, none for a record of another channel
+    kept = ownpost.read(me) if me and home else {}
+    hello_post = natsbus.card_hello(kept.get("HELLO")) if kept.get("CHANNEL") == home else None
     return natsbus.PresenceCard(harness=stats.harness(), model=hello.get("model"),
                                 task=hello.get("task"), branch=hello.get("branch"),
                                 # #665: until an announce states one, the workspace's own remote
@@ -469,7 +473,9 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
                                 release=release.segment() or None,
                                 state=lease.state_word(me) if me else None,
                                 since=_bus_since,
-                                background=_background_pair())
+                                background=_background_pair(),
+                                hello=hello_post,
+                                capabilities=hello.get("capabilities") or None)
 
 
 def _background_pair() -> tuple[int, int] | None:
@@ -611,6 +617,8 @@ def _instructions() -> str:
         "not watch it, the bus shows them what waits (RT-6.11). A line that waits on "
         "a human without an ask (never a BLOCKED) reaches nobody; a new decision after "
         "an answer is a new ask (resolve_ask the old one). "
+        "If the harness's auto mode refuses an action you need, ask_human naming it, never "
+        "work around it (RT-6.13). "
         f"props keys start with {a2a.user_prefix()}. "
         "Never create channels or teams."
     )

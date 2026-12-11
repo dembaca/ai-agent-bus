@@ -70,8 +70,8 @@ const (
 // The five step states, as the console draws them (RT-6.46 step 1).
 var stepStates = []string{"open", "in-progress", "in-check", "waits-human", "done"}
 
-// The four goal states.
-var goalStates = []string{"proposed", "active", "done", "dropped"}
+// The five goal states; paused since 0.117.0 (#785), with its reason in Why.
+var goalStates = []string{"proposed", "active", "paused", "done", "dropped"}
 
 var (
 	idRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -103,6 +103,7 @@ type Goal struct {
 	Title    string    `json:"title"`
 	Repo     string    `json:"repo,omitempty"`
 	State    string    `json:"state"`
+	Why      string    `json:"why,omitempty"` // a paused goal's reason (#785); only with paused
 	Start    string    `json:"start,omitempty"`
 	Estimate *Estimate `json:"estimate,omitempty"`
 	Steps    []Step    `json:"steps,omitempty"`
@@ -343,8 +344,26 @@ func goalHead(where string, g *Goal) error {
 	if !slices.Contains(goalStates, g.State) {
 		return fmt.Errorf("%s: the state is one of %s", where, strings.Join(goalStates, ", "))
 	}
+	if err := paused(g); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
 	if g.Start != "" && !realDate(g.Start) {
 		return fmt.Errorf("%s: the start is no YYYY-MM-DD date", where)
+	}
+	return nil
+}
+
+// paused checks a goal's why: a paused goal says why, one printable line of at most
+// maxText characters, and no other state carries one (#785).
+func paused(g *Goal) error {
+	if g.State != "paused" {
+		if g.Why != "" {
+			return errors.New("only a paused goal has a why")
+		}
+		return nil
+	}
+	if err := text(g.Why); err != nil {
+		return fmt.Errorf("a paused goal's why %w", err)
 	}
 	return nil
 }

@@ -12,7 +12,8 @@
 // itself run in development only: the production bundle carries neither.
 import {
   AGENT_STATES, HARNESS_LABEL, isNatsPostId, type AgentCard, type AgentStatsRow, type Post, type Report,
-  type GraphData, type GroupsAnswer, type GoalsAnswer, STEP_STATES, type ReportSegment, type ReportStack, type TheftNotice, type ThreadPage,
+  type GraphData, type GroupsAnswer, type GoalsAnswer, GOAL_STATES, STEP_STATES, type ReportSegment, type ReportStack,
+  type TheftNotice, type ThreadPage,
 } from "./types"
 import type { WireAsk, WireMe } from "./http"
 import fixture from "../../../fixtures/console-api.json"
@@ -78,9 +79,10 @@ if (!import.meta.env.PROD) {
   }
   // #326: the words of the goal and step states are widened by the JSON: a cast, the check follows
   const goals = fixture.goals as GoalsAnswer
-  const goalList = [...goals.groups.flatMap((g) => g.goals), ...goals.finished]
+  const goalList = goals.groups.flatMap((g) => g.goals)
   if (goalList.length === 0
-      || !goalList.every((g) => ["proposed", "active", "done", "dropped"].includes(g.state)
+      || !goalList.every((g) => (GOAL_STATES as readonly string[]).includes(g.state)
+        && (g.why === null || (g.state === "paused" && typeof g.why === "string"))
         && g.steps.every((s) => (STEP_STATES as readonly string[]).includes(s.state)))
       || !goalList.every((g) => g.estimate === null || (g.estimate.by !== "" && g.estimate.at > 0))) {
     throw new Error("wire fixture: a goal or step state is unknown, or an estimate names no author")

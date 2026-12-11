@@ -522,3 +522,25 @@ class Sessions:
             self._close(row)
             return None
         return operator
+
+
+# #793: where the browser goes after a login, a path of this console's own web app only: "/"
+# and its query (the view, an agent, an ask), at most this long. Never another host, scheme or
+# server route, so the login cannot be turned into an open redirect.
+BACK_MAX = 512
+
+
+def return_path(text: str | None) -> str:
+    """The web app's address to return to after the login, or "/" when `text` is none: it must be
+    "/" with an optional query (no fragment), printable ASCII without a blank or a backslash, at
+    most BACK_MAX characters. Anything else, "//host", "https://…", "/\\host", "/v1/…", "/login",
+    is refused as "/" (#793)."""
+    if not text or len(text) > BACK_MAX or not text.startswith("/?") and text != "/":
+        return "/"
+    if any(not (c.isascii() and c.isprintable()) or c.isspace() or c == "\\" for c in text):
+        return "/"
+    parts = urlsplit(text)
+    if parts.scheme or parts.netloc or parts.path != "/" or parts.fragment or "#" in text:
+        return "/"
+    return text
+

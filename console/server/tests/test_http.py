@@ -150,7 +150,7 @@ async def test_goals_answer_empty_with_a_reason_and_refuse_an_unknown_grouping(c
     answer is empty and says why, never a goal at 0; an unknown grouping or scope is a 400."""
     status, _headers, body = await get(console, "/v1/goals?by=home&scope=everyone")
     doc = json.loads(body)
-    assert status == 200 and doc["groups"] == [] and doc["finished"] == []
+    assert status == 200 and doc["groups"] == [] and "finished" not in doc
     assert doc["reading"]["reason"]
     for bad in ("/v1/goals?by=status", "/v1/goals?scope=all"):
         status, _headers, _body = await get(console, bad)
@@ -1388,3 +1388,51 @@ async def test_seen_takes_only_an_own_open_notice(console, monkeypatch) -> None:
     # five in the window (four above), then 429
     assert (await get(console, path, method="POST", origin=site))[0] == 404   # no longer open
     assert (await get(console, path, method="POST", origin=site))[0] == 429
+
+
+# --- #793: back to the page and the ask the login started from ---------------------------
+
+async def test_the_login_returns_to_the_page_and_the_ask_it_started_from(kc: Console) -> None:
+    from urllib.parse import quote
+    b = Browser()
+    back = "/?view=asks&ask=abc123&agent=agent-a"
+    state = await b.login(kc, "/login?back=" + quote(back, safe=""))
+    with Realm():
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={state}")
+    assert status == 303 and headers["location"] == back
+
+
+@pytest.mark.parametrize("back", ["https://evil.example/", "//evil.example", "/\\evil.example",
+                                  "/v1/homes", "/login", "/?a=b#frag", "javascript:alert(1)",
+                                  "/?" + "a" * 600, "/?x=1\n2", "/%2F%2Fevil.example",
+                                  "/?a=b\r\nSet-Cookie:x"])
+async def test_a_return_target_outside_the_web_app_is_refused(kc: Console, back: str) -> None:
+    """No open redirect: anything but "/" and its query returns to "/"."""
+    from urllib.parse import quote
+    b = Browser()
+    state = await b.login(kc, "/login?back=" + quote(back, safe=""))
+    with Realm():
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={state}")
+    assert status == 303 and headers["location"] == "/"
+
+
+async def test_the_callback_never_takes_a_return_target_from_its_query(kc: Console) -> None:
+    b = Browser()
+    state = await b.login(kc)
+    with Realm():
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={state}&back=%2F%3Fview%3Dasks")
+    assert status == 303 and headers["location"] == "/"
+
+
+async def test_a_restart_keeps_where_the_login_started_from(kc: Console) -> None:
+    from urllib.parse import quote
+    b = Browser()
+    back = "/?view=asks&ask=abc123"
+    state = await b.login(kc, "/login?back=" + quote(back, safe=""))
+    _expire(kc, state)
+    with Realm():
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={state}")
+        assert headers["location"] == "/login?restarted=1&back=" + quote(back, safe="")
+        fresh = await b.login(kc, str(headers["location"]))
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={fresh}")
+    assert status == 303 and headers["location"] == back

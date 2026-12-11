@@ -3,6 +3,89 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.117.0
+
+Needs: the console and the bridge at 0.117.0 before a goal is paused.
+
+**The release of the console after the canvas, part 2:** "Add agent" on the Agents and the Homes
+page (#799), the Progress page by group and state with a paused goal (#785, #684) and the Asks
+page grouped the same way (#800), the agent drawer's session facts (#352), and the return to the
+page and the ask after a re-login (#793). A refusal by Claude Code's auto mode now reaches your
+human as an ask instead of ending the turn silently (#650). Three designs are recorded as
+proposed, nothing of them built: homes with agents of many owners (ADR-030, #786), the console's
+free-text remark in an ask's thread (ADR-031, #770) and the console reading a home's threads
+(ADR-015's amendment, #796). A bridge or console before 0.117.0 refuses a paused goal.
+
+### Added
+
+- **"Add agent" in the console: a drawer on the Agents page and the Homes page** (#799, canvas
+  screen 6, RT-6.50 step 11): choose the home, see yourself as the owner, copy the join URL,
+  and follow the steps for your harness (Claude Code from this console's marketplace and its
+  pinned release, OpenCode, pi, a cloud agent's environment); "waiting for your agent" turns
+  green when it says HELLO in that home (for an operator); the quick try and "check before you
+  trust" are folded. The Homes page's "Add agents" cards are gone for an "Add agent" button in
+  its header and in each home's row. `/v1/me`'s `join` names the pinned `release` and the
+  `marketplace`.
+
+- **A paused goal, and the Progress page by group and state** (#785, #684):
+  - a goal's state `paused`, with its reason in `why` (one line, at most 200 characters). The 👑
+    pauses a goal whose work stops on purpose and names it in the next hourly check
+    (coordinator.md). The bridge checks it, the console shows it as "paused: <why>";
+  - the Progress page's grouping is its top level, each group folding. Inside a group the goals
+    stand in Active (with the proposed ones), Paused, Done and Dropped; Active is open and the
+    others folded with their count. The console remembers per person which groups and sections
+    are open. `GET /v1/goals` now keeps every state in its group (no `finished` list);
+  - a step's name under its box is cut at two lines, and the whole step shows in an overlay on
+    hover or keyboard focus (#684);
+  - a bridge before 0.117.0 refuses a paused goal (the 👑 keeps it active), and a console before
+    it refuses the whole record of its home. The release's entry carries the line
+    `Needs: the console and the bridge at 0.117.0 before a goal is paused.`
+
+- **The Asks page grouped by Home, Repo or Owner** (#800), with the Progress page's "Group by",
+  remembered per person: each group folds and counts its asks and those waiting on you; a group
+  with an open ask for you comes first and stays open. `/v1/asks` rows carry the asking agent's
+  `repo` and attested `owner`.
+
+### Changed
+
+- **A refusal by Claude Code's auto mode is told to your human** (#650, RT-6.13 step 8): a new
+  `PermissionDenied` hook (`hooks/permission-denied.sh`) hands the MCP server the tool, a
+  preview of the call and the classifier's reason, each cut at 300 characters, a URL's query
+  dropped and anything that may be a secret hidden or redacted (the tool error lines' rule).
+  The Stop hook asks the agent once in that turn to open an `ask_human` naming the refused
+  action, unless it opened one after the refusal. It never retries before the answer or works
+  around the refusal; a yes on the bus grants no harness permission, only one more try, and
+  refused again the agent says so and stops. New hook API routes `POST /v1/denied`,
+  `GET /v1/denied` and `POST /v1/denied/reminded`; OpenCode, pi and the harnesses without hooks
+  rely on the skill's and the instructions' new sentence alone.
+
+- **The console's agent drawer fills its session facts** (#352): the card's `role` is
+  `coordinator` for the home's crown holder (it was always `member`), `capabilities` the last
+  announce's names, and `helloPostId` the agent's HELLO post. The MCP server's presence card states
+  the last two as `hello` (a NATS post id only) and `capabilities`, which an older console ignores.
+  The HELLO thread itself stays empty until the console reads a home's threads (#796).
+
+### Fixed
+
+- **After a re-login the console returns to the page and the ask you were on** (#793, RT-6.43
+  step 1), not to the Agents page: the browser app sends its address with the login
+  (`/login?back=…`), the console keeps it with the login's state and returns there after the
+  callback. Only the web app's own address (`/` and its query) is taken, never another host, a
+  server route or a target in the callback's query, so the login is no open redirect.
+
+### Designs (proposed, not built)
+
+- **Homes with agents of many owners, across the organisation patterns** (ADR-030, #786): the
+  matrix for `coordinator` (one holder per home, the home owner's named leads first; for a
+  foreign agent a project lead whose `TASK`s are requests until its own human mandates it),
+  `ad-hoc` for open channels; approvals unchanged. Seven open points for the owner.
+- **The console's free-text remark in an ask's thread** (ADR-031, #770): the operator writes as
+  themself on its own subject, never an approval and no task beyond its ask; the build in
+  0.118.0 once accepted.
+- **The console reads a home's threads** (ADR-015's amendment, #796): an operator reads the
+  threads of the channels they may see, one short-lived, bounded consumer per read, no new
+  NATS right; ADR-031's dependency.
+
 ## 0.116.0
 
 Needs: the login service at 0.116.0 before the console and the hosts.

@@ -707,7 +707,7 @@ def _notice_mark(uid: str, key: str, iat: float) -> None:
 
 # The goal record's optional fields (the bridge's `omitempty`, goal.go): the bridge drops them
 # when empty, so a sent "" or [] or 0 is the stored record's absence (RT-6.46 step 2).
-_GOAL_OPTIONAL = ("repo", "start", "estimate", "steps")
+_GOAL_OPTIONAL = ("repo", "why", "start", "estimate", "steps")  # why: a paused goal's reason (#785)
 _STEP_OPTIONAL = ("weight", "who", "links")
 
 
