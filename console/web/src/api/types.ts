@@ -284,6 +284,10 @@ export interface Ask {
   alias?: string
   /** The asking agent's home channel. */
   home: string
+  /** The asking agent's repository as its presence states it, and its attested owner (#800):
+   * what the Asks page groups by; null for none. */
+  repo?: string | null
+  owner?: string | null
   kind: "approval" | "question"
   /** The asked human by name, null when it waits on no listed human. */
   human: string | null

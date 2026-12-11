@@ -5,6 +5,11 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The Asks page grouped by Home, Repo or Owner** (#800), with the Progress page's "Group by",
+  remembered per person: each group folds and counts its asks and those waiting on you; a group
+  with an open ask for you comes first and stays open. `/v1/asks` rows carry the asking agent's
+  `repo` and attested `owner`.
+
 - **"Add agent" in the console: a drawer on the Agents page and the Homes page** (#799, canvas
   screen 6, RT-6.50 step 11): choose the home, see yourself as the owner, copy the join URL,
   and follow the steps for your harness (Claude Code from this console's marketplace and its

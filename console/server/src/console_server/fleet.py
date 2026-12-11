@@ -735,6 +735,7 @@ class Fleet:
             people = ([(att.owner_anchor, att.owner_name), *att.trusted] if att else [])
             names = {owner_token(anchor): named for anchor, named in people}
             gone = self.state_of(agent) == "offline"
+            repo, owner = self._ask_group(agent, att)
             for ask in record.asks:
                 human = None if ask.human == natsbus.NO_OWNER else ask.human
                 rows.append({
@@ -743,6 +744,8 @@ class Fleet:
                     "display_name": self.shown_name(agent),
                     "alias": self.alias_of(agent),  # #522: "" for none
                     "home": home,
+                    "repo": repo,
+                    "owner": owner,
                     "kind": ask.kind,
                     "human": names.get(human, human) if human else None,
                     "need": card_text(ask.title, natsbus.ASK_TITLE_MAX) or "",
@@ -762,6 +765,12 @@ class Fleet:
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _ask_group(self, agent: str, att: Attestation | None) -> tuple[str | None, str | None]:
+        """What the Asks page groups an agent's asks by beside the home (#800): the repository
+        its presence states (its own word, as on its card) and its attested owner; None for none."""
+        repo = self._cards.get(agent, PresenceCard()).project or None
+        return repo, (att.owner_name or None) if att else None
 
     def _answer_card(self, agent: str, home: str, ask: natsbus.OpenAsk,
                      row: dict[str, Any]) -> dict[str, Any]:

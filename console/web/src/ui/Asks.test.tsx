@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
-import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askKey, Asks, canAnswer, choiceOf, holdKeyRepeat,
-  NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
+import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks,
+  canAnswer, choiceOf, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
+import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
@@ -500,5 +501,58 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     const html = renderToStaticMarkup(<AnswerView answers={["same", "same", "other"]}
       state={ANSWER_START} onPick={noop} onSend={noop} onCancel={noop} />)
     expect(html.match(/aria-pressed/g)).toHaveLength(3)
+  })
+})
+
+
+describe("Asks grouped by home, repo or owner (#800)", () => {
+  const a = (id: string, over: Partial<Ask> = {}): Ask => ({ ...base, id, threadId: id, forMe: false, ...over })
+  const rows = [
+    a("1", { home: "ops", repo: "acme/infra", owner: "carol" }),
+    a("2", { home: "dev", repo: null, owner: "dion" }),
+    a("3", { home: "web", repo: "acme/bus", owner: "dion", forMe: true }),
+    a("4", { home: "dev", repo: "acme/bus", owner: null, forMe: true, end: "answered" }),
+  ]
+
+  it("keys an ask by its home, repo or owner, the missing ones under no repo or no owner", () => {
+    expect(askGroup(rows[0], "home")).toEqual(["ops", "ops"])
+    expect(askGroup(rows[1], "repo")).toEqual(["", "no repo"])
+    expect(askGroup({ home: "x" }, "owner")).toEqual(["", "no owner"])  // a server before 0.117.0
+    expect(askGroup(rows[0], "none")).toEqual(["all", "All asks"])
+  })
+
+  it("puts the groups with an ask that waits on you first, then by name, keeping the rows' order", () => {
+    expect(groupAsks(rows, "home").map((g) => [g.label, g.asks.map((x) => x.id)])).toEqual([
+      ["web", ["3"]], ["dev", ["2", "4"]], ["ops", ["1"]],  // an answered ask for you waits on nobody
+    ])
+    expect(groupAsks(rows, "owner").map((g) => g.label)).toEqual(["dion", "carol", "no owner"])
+  })
+
+  it("folds a group the operator folded, never one with an ask for them or the linked ask", () => {
+    const [web, dev] = groupAsks(rows, "home")
+    const folded = { ...DEFAULT_PREFS, asksFolded: { [askFoldKey("home", "web")]: true, [askFoldKey("home", "dev")]: true } }
+    expect(askGroupFolded(DEFAULT_PREFS, dev, null)).toBe(false)
+    expect(askGroupFolded(folded, dev, null)).toBe(true)
+    expect(askGroupFolded(folded, web, null)).toBe(false)  // waits on you
+    expect(askGroupFolded(folded, dev, askKey(rows[1]))).toBe(false)  // the ask a link pointed at
+    expect(askGroupFolded({ ...folded, asksBy: "repo" }, dev, null)).toBe(false)  // per grouping
+  })
+
+  it("draws the Group by control, the groups with their counts, and a folded group without rows", () => {
+    const prefs = { ...DEFAULT_PREFS, asksFolded: { [askFoldKey("home", "ops")]: true } }
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}} prefs={prefs} />)
+    expect(html).toContain('aria-label="Group the asks by"')
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Home</)
+    expect(html).toMatch(/aria-label="web".*1 ask · <span class="chip chip--for-me">1 for you/)
+    expect(html).toMatch(/aria-label="ops"><button type="button" class="asks__group-head" aria-expanded="false"/)
+    expect(html.indexOf('aria-label="web"')).toBeLessThan(html.indexOf('aria-label="dev"'))
+    const none = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}}
+      prefs={{ ...DEFAULT_PREFS, asksBy: "none" }} />)
+    expect(none).not.toContain("asks__group-head")
+    // cqv6's nits: a held group's button is off and says why; the repo grouping names whose word it is
+    expect(html).toMatch(/aria-label="web"><button type="button" class="asks__group-head" aria-expanded="true" disabled="" title="Stays open/)
+    const byRepo = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}}
+      prefs={{ ...DEFAULT_PREFS, asksBy: "repo" }} />)
+    expect(byRepo).toContain('title="The repository each agent states itself"')
   })
 })

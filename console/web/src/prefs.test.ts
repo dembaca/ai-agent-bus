@@ -21,10 +21,12 @@ describe("what the console remembers per person (#283)", () => {
 
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
     savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded",
-      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false } })
+      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
+      asksBy: "owner", asksFolded: { "owner\u001fcarol": true } })
     expect(loadPrefs("dion")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
       folded: { "owner:carol": false }, range: "7d", graph: "folded",
-      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false } })
+      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
+      asksBy: "owner", asksFolded: { "owner\u001fcarol": true } })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser
     expect(loadPrefs(null)).toEqual(DEFAULT_PREFS)     // not known yet
   })
@@ -40,6 +42,14 @@ describe("what the console remembers per person (#283)", () => {
     expect(got.goalsFolded).toEqual({ "dev/a": true })
     expect(got.goalSections).toEqual({ "home:dev": true })
     expect(got).not.toHaveProperty("finished")  // the list of 0.116.0 and before is gone
+  })
+
+  it("remembers the Asks page's grouping and folded groups per person, home by default (#800)", () => {
+    expect(DEFAULT_PREFS.asksBy).toBe("home")
+    window.localStorage.setItem("choirbus.console.y", JSON.stringify({ asksBy: "status", asksFolded: { a: true, b: 1 } }))
+    const got = loadPrefs("y")
+    expect(got.asksBy).toBe("home")  // status is no grouping of asks
+    expect(got.asksFolded).toEqual({ a: true })
   })
 
   it("remembers the Stats range per person, 7 d by default, and drops an unknown one (#284)", () => {
