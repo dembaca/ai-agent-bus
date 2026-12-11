@@ -588,23 +588,43 @@ export async function addLoginRpc(rpc: Plugin.Context["rpc"] | undefined, s: {
   bus: (method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>
   mine: (sessionID: string) => Promise<boolean>
   session: () => string
-}): Promise<{ registration: { dispose: () => Promise<void> }; emit: (sessionID: string, text: string) => Promise<void> }> {
-  if (typeof rpc?.register !== "function") return { registration: { dispose: async () => {} }, emit: async () => {} }
+}): Promise<{ registration: { dispose: () => Promise<void> }; emit: (sessionID: string, text: string) => Promise<void>;
+              report: () => Promise<void> }> {
+  if (typeof rpc?.register !== "function") return { registration: { dispose: async () => {} }, emit: async () => {}, report: async () => {} }
   const ours = async (): Promise<boolean> => {
     const id = s.session()
     return id !== "" && (await s.mine(id))
   }
+  // #788: a terminal that calls this RPC shows the login to the person; the server counts
+  // OpenCode as one that does only once told (POST /v1/client/ui), and `opencode run`, the
+  // desktop app and a cloud session have no terminal, so they never tell it. Sent until the
+  // server took it: from the calls here and from the plugin's wake loop (report).
+  let tui = false
+  let reported = false
+  const report = async (): Promise<void> => {
+    if (!tui || reported || !(await ours())) return
+    if (await s.bus("POST", "/v1/client/ui", { login_shown: true })) reported = true
+  }
+  const seen = async (): Promise<void> => {
+    tui = true
+    await report()
+  }
   const command = async (args: string) => ({ text: (await ours()) ? await loginCommand(s.bus, args) : NO_BUS })
   const reg = await rpc.register(LOGIN_RPC, {
-    state: () => command(""),
-    again: () => command("again"),
-    pending: async () => ({ text: (await ours()) ? waitingLine(await s.bus("GET", "/v1/login")) : "" }),
+    state: async () => (await seen(), command("")),
+    again: async () => (await seen(), command("again")),
+    pending: async () => {
+      await seen()
+      return { text: (await ours()) ? waitingLine(await s.bus("GET", "/v1/login")) : "" }
+    },
     shown: async () => {
+      await seen()
       if (await ours()) await s.bus("POST", "/v1/login/shown", {})
       return {}
     },
   })
   return {
+    report,
     registration: reg as any,
     emit: async (sessionID: string, text: string) => {
       try {
@@ -973,6 +993,8 @@ export async function setup(ctx: Plugin.Context) {
   let closed = false
   // The waiting login line's way to the person, set once the RPC is registered (addLoginRpc, #622).
   let loginRpc: (sessionID: string, text: string) => Promise<void> = async () => {}
+  // The terminal's report to the server once it showed up (#788; addLoginRpc): retried here.
+  let loginReport: () => Promise<void> = async () => {}
   // The token split per top-level session (RT-6.9 step 2): in memory, a reload starts it afresh.
   let split: Split | null = null
   const trackers = new Map<string, Tracker>()
@@ -1370,6 +1392,7 @@ export async function setup(ctx: Plugin.Context) {
       // Under relay variables, before a session prompted: the host hears that
       // a plugin waits for one and holds back its no-relay warning (RT-6.18 step 11).
       if (relay && !bound()) void bus("POST", "/v1/waiting", {})
+      await loginReport() // #788: a terminal seen, not yet told: tell the server (a no-op after)
       const id = last
       const t = id ? turns.get(id) : undefined
       // No session to wake, a turn at work (its human is there, and a wake
@@ -1551,6 +1574,7 @@ export async function setup(ctx: Plugin.Context) {
     const lr = await addLoginRpc((ctx as any).rpc, { bus, mine, session: () => bound()?.id || "" })
     registrations.push(lr.registration)
     loginRpc = lr.emit
+    loginReport = lr.report
     const tool: any = (ctx as any).tool
     if (typeof tool?.hook !== "function" || typeof tool?.transform !== "function") {
       console.warn(`[${SERVER}] this OpenCode has no tool hook: a second session of this server could call the bus ` +

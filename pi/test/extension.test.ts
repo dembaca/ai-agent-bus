@@ -1193,3 +1193,21 @@ test("RT-6.34 step 10, #772: /choirbus-login is an alias of /choirbus-join with 
   assert.equal(f.box.notes.at(-1), LOGIN_CASES[0].lines.join("\n"))
   answers["/v1/login/state"] = undefined
 })
+
+test("#788: once the server answers, pi tells it whether its UI shows the login (print and RPC mode: none)", async () => {
+  for (const hasUI of [true, false]) {
+    calls = []
+    answers["/v1/wake"] = { wake: false }
+    answers["/v1/client/ui"] = { login_shown: hasUI }
+    const f = fakePi()
+    f.ctx.hasUI = hasUI
+    await f.emit("session_start", { reason: "startup" })
+    await until(() => calls.some((c) => c.path === "/v1/client/ui"), "the report")
+    const reports = calls.filter((c) => c.path === "/v1/client/ui")
+    assert.deepEqual(reports.map((c) => [c.method, c.body]), [["POST", { login_shown: hasUI }]])
+    await settle(50)
+    assert.equal(calls.filter((c) => c.path === "/v1/client/ui").length, 1, "told once")
+    await f.emit("session_shutdown", { reason: "quit" })
+  }
+  answers["/v1/wake"] = HOLD
+})

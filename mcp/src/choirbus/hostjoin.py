@@ -189,7 +189,8 @@ def _start(env: MutableMapping[str, str]) -> State:
 def start(environ: MutableMapping[str, str] | None = None) -> State:
     """Once per process start (entry.main), before hostsettings.start; never during a
     session. Its reason, when set, closes the gate (hostsettings.gate)."""
-    global _state
+    global _state, _ui
+    _ui = None  # the hook API, where a plugin reports its UI, starts after this
     _state = _start(os.environ if environ is None else environ)
     return _state
 
@@ -222,30 +223,59 @@ def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
 KEEPS_CODE_OUT = ("claude-code", "opencode", "pi")
 
 
+# OpenCode and pi show the login only with a UI: their plugin says so (#788, POST /v1/client/ui).
+REPORTS_UI = ("opencode", "pi")
+_ui: bool | None = None  # what the plugin reported; None: nothing yet
+
+
+def ui_reported(shown: bool) -> None:
+    """The plugin's word whether a UI shows the login's line (hookapi.client_ui)."""
+    global _ui
+    _ui = shown
+
+
+def _label(name: str) -> str:
+    from . import stats  # the labels the stats use (RT-6.9); imported late, as the start is early
+    return stats.harness(name) if name.strip() else ""
+
+
+def awaits_ui(name: str) -> bool:
+    """Whether the decision on CB_JOIN_URL's ?owner= waits for the plugin's report: an OpenCode
+    or pi client that has not said yet whether a UI shows the login (#788)."""
+    return _state.owner_from == "url" and _label(name) in REPORTS_UI and _ui is None
+
+
 def keeps_code_out(name: str, environ: Mapping[str, str] | None = None) -> bool:
     """Whether the MCP client `name` shows the login's link and code to its person outside the
     model. Fails closed: an unknown or missing name counts as one that reaches its person only
     through the model, and so does a Claude Code cloud session (CLAUDE_CODE_REMOTE=true, an
     environment variable, not the harness's own word: the environment that could clear it could
-    as well name another ?owner=)."""
-    from . import stats  # the labels the stats use (RT-6.9); imported late, as the start is early
-    if not name.strip():
-        return False
-    label = stats.harness(name)
+    as well name another ?owner=), and OpenCode or pi until their plugin reported a UI that
+    shows the login (#788: `opencode run`, the desktop app, a cloud session, pi in print or RPC
+    mode have none)."""
+    label = _label(name)
     if label not in KEEPS_CODE_OUT:
         return False
+    if label in REPORTS_UI:
+        return _ui is True
     env = os.environ if environ is None else environ
-    return not (label == "claude-code" and env.get("CLAUDE_CODE_REMOTE", "").strip().lower() == "true")
+    return env.get("CLAUDE_CODE_REMOTE", "").strip().lower() != "true"
 
 
-def client_named(name: str, environ: Mapping[str, str] | None = None) -> str:
+def client_named(name: str, environ: Mapping[str, str] | None = None, *, final: bool = True) -> str:
     """At the MCP handshake: where the expected owner came from CB_JOIN_URL's ?owner= alone and
     this client hands the login's code to the model, the session stays off (the reason, kept in
-    the state; hostsettings.gate reads it). '' otherwise."""
+    the state; hostsettings.gate reads it). '' otherwise. `final=False` (the handshake itself)
+    leaves an OpenCode or pi client undecided until its plugin reports (awaits_ui); the
+    deferred login decides with `final=True` once the report came or its wait ended."""
     s = _state
     if s.owner_from != "url" or s.reason or keeps_code_out(name, environ):
         return ""
+    if not final and awaits_ui(name):
+        return ""
     who = name.strip() or "a client that names no harness"
+    if _label(name) in REPORTS_UI:
+        who += " without a UI that shows the login (none reported)" if _ui is None else " without a UI that shows the login"
     s.reason = (f"{joinfile.ENV}'s ?owner= names the owner only where the login's link and code "
                 f"stay out of the model, and {who} hands them to the model: set {RESPONSIBLE}="
                 f"{s.owner} beside it yourself, in the environment you set for this agent "

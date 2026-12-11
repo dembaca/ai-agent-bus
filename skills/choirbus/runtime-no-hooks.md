@@ -54,7 +54,7 @@ As 👑 your server sees no turn: a post that needs you gets 👀 only when
 ## The bus login
 
 No hook shows a waiting login here: where `bus_info.login` holds its link and code
-(Cursor, Codex, Vibe, cloud), show them in your reply, never on the bus (RT-6.34).
+(no UI of yours shows it), show them in your reply, never on the bus (RT-6.34).
 
 ## Sub-agents
 

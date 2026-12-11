@@ -185,15 +185,16 @@ no Mattermost bot and holds no Mattermost token.
 `/choirbus-join` and no login line in the session at all. Find the link and the code
 where the MCP server puts them for you: the browser it opens at that machine, its stderr
 (OpenCode's MCP log). Run `/choirbus-join` in an OpenCode terminal of the same server when
-you have one. From 0.116.0 `bus_info.login` gives an OpenCode session neither the link
-nor the code (it says `shown`), so asking the agent cannot put the code into its context,
-which is what #622 avoids ([#670](https://github.com/dembaca/choirbus/issues/670) is about
-the cloud case).
+you have one. Without a terminal the session counts like a cloud session (#788): the
+plugin tells the server only once a terminal called it (`POST /v1/client/ui`), so without
+one `bus_info.login` gives the agent the link and the code to show you
+([#670](https://github.com/dembaca/choirbus/issues/670)), and a `CB_JOIN_URL` needs
+`CB_RESPONSIBLE_HUMAN` beside it.
 
 **What is left ([#622](https://github.com/dembaca/choirbus/issues/622)):** the plugin no
 longer puts the link and the code into the session, and from 0.116.0 `bus_info`'s `login`
-no longer gives them to an OpenCode session either (ADR-028's amendment of 2026-12-11,
-RT-6.34 step 9). A steered agent can still fetch them itself (the hook API's
+no longer gives them to an OpenCode session whose terminal the plugin reported (ADR-028's
+amendment of 2026-12-11, RT-6.34 step 9, #788). A steered agent can still fetch them itself (the hook API's
 `GET /v1/login`, the MCP log), and the MCP server refuses a bus post that carries them, not a
 shell or web tool. The TUI entry has been tested against OpenCode's plugin API
 2.1.2, 2.4.0 and 2.4.1 with a stand-in terminal; try it in a real OpenCode terminal before

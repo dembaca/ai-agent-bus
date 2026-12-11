@@ -1607,6 +1607,27 @@ test("RT-6.34, #622: the waiting login approval goes to the TUI as an event, nev
   answers["/v1/login"] = undefined
 })
 
+test("#788: the server hears of a terminal only once it called the login RPC, for the bound session", async () => {
+  const fx = await start()
+  const h = fx.rpcs.get(LOGIN_RPC.id)
+  const reports = () => calls.filter((c) => c.method === "POST" && c.path === "/v1/client/ui")
+  calls = []
+  await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
+  await new Promise((r) => setTimeout(r, 50))
+  assert.deepEqual(reports(), [], "no terminal yet (opencode run, the desktop app): nothing reported")
+  answers["/v1/client/ui"] = undefined // the server not up yet: no answer
+  await h.pending({}, {})
+  assert.equal(reports().length, 1, "the terminal's first call tells the server")
+  assert.deepEqual(reports()[0].body, { login_shown: true })
+  answers["/v1/client/ui"] = { login_shown: true }
+  await h.shown({}, {})
+  assert.equal(reports().length, 2, "sent again until the server took it")
+  await h.state({}, {})
+  await h.pending({}, {})
+  assert.equal(reports().length, 2, "then told once")
+  answers["/v1/client/ui"] = undefined
+})
+
 test("RT-6.34, #622: pending gives the waiting line to a TUI that attached late, for the bound session only", async () => {
   const fx = await start()
   const h = fx.rpcs.get(LOGIN_RPC.id)

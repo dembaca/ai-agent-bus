@@ -1069,6 +1069,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     usageCtx: -1, usageAt: 0, compacting: 0 }
   let ctx: ExtensionContext | null = null
   let bus: ReturnType<typeof hookApi> = async () => null
+  let uiReported = false // #788 (reportUi)
   let label = ""
   // The MCP instructions the server serves its model (RT-6.27, #153); "" while none came.
   let instructions = ""
@@ -1248,6 +1249,12 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
   // The listener (RT-6.27 step 5, ADR-009): one long poll of /v1/wake from
   // session_start to session_shutdown, renewed when it ends. The server
   // decides, by its gates; it only looks.
+  // #788: whether pi's UI shows the login to the person (print and RPC mode have none), told to
+  // the server once it answers its long poll (POST /v1/client/ui); until then it counts as none.
+  // Once per session start (uiReported is reset there).
+  const reportUi = async (): Promise<void> => {
+    if (!uiReported) uiReported = !!(await bus("POST", "/v1/client/ui", { login_shown: !!ctx?.hasUI }))
+  }
   const listen = async (signal: AbortSignal) => {
     let replaced = 0
     while (!closed && !signal.aborted) {
@@ -1268,6 +1275,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
         await pause(RETRY) // no server, 503 (not registered yet), a failure
         continue
       }
+      await reportUi()
       if (r.reason === "replaced") {
         // Another poller of the session took over: back off, or two replace each other.
         replaced += 1
@@ -1316,6 +1324,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     const dir = real(c.cwd) || c.cwd
     label = basename(dir).slice(0, 64) // the presence label's limit (RT-6.17)
     bus = hookApi(env, dir)
+    uiReported = false
     void loginLine() // a grant that is already waiting reaches the terminal (#198)
     // A new session reads the served text again: a reload may meet another mode (RT-6.12),
     // and before_agent_start asks lazily, so a server that is not up yet still counts.
