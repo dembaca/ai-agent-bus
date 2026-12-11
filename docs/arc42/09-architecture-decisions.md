@@ -12556,6 +12556,13 @@ agents and the people on those agents' trusted lists.
      record is missing, expired or does not match its presence is passed over, the others
      stand as before, and it stands again once its record reads. Otherwise a newcomer whose
      record lapses would stop the crown again, the very case this record ends.
+   - **What this gives up of #397, on purpose:** while the login service is down, the
+     records lapse at staggered times, so a server whose own record is still fresh sees the
+     others passed over and may claim alone, until their records return and the two-crown
+     rule (the next bullet) settles it. #397 made the crown unknown instead, so nobody
+     claimed in an outage. This record takes a short-lived second crown over a home without
+     one; the holder still approves nothing, and its `TASK`s stay what point 2 says they
+     are for each agent.
    - **"The same" holds once the inputs agree.** The login records, the membership, a
      presence turning fresh or stale and the attested lists reach the servers at slightly
      different times. Meanwhile two servers can see two holders, and two 👑 show until the
