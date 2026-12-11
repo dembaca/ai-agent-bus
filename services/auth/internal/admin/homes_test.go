@@ -190,6 +190,31 @@ func TestHomesOffSetting(t *testing.T) {
 	if !strings.Contains(out, "creating homes is off") {
 		t.Fatal(out)
 	}
+	var list struct{ Limit, Held int }
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", e.carol, "", 200)), &list); err != nil || list.Limit != 0 || list.Held != 0 {
+		t.Fatalf("list %+v %v", list, err)
+	}
+}
+
+// The list says the limit and what counts against it (#771): a retired home
+// within the term counts, an offer to the caller does not.
+func TestHomeListSaysTheLimit(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour})
+	e.create(t, e.carol, "one")
+	e.create(t, e.carol, "two")
+	e.send(t, "POST", "/v1/homes/two/retire", e.carol, "", 200)
+	e.create(t, e.bob, "bobs")
+	e.send(t, "POST", "/v1/homes/bobs/handover", e.bob, `{"to":"carol"}`, 200)
+	var list struct {
+		Limit, Held int
+		Offered     []directory.Channel
+	}
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", e.carol, "", 200)), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Limit != 3 || list.Held != 2 || len(list.Offered) != 1 {
+		t.Fatalf("list %+v", list)
+	}
 }
 
 func TestHomeHaltAndLift(t *testing.T) {
