@@ -10019,6 +10019,15 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
      "held of limit", compact rows with Edit and Remove. The Administration tab
      holds no act until the administrator's acts above come to the console; it
      says where they are meanwhile ([a person's own homes (RT-6.50)](06-runtime-view.md#650-a-persons-own-homes) step 10).
+     A home also carries what it is for, one line its owner writes at the
+     create or behind Edit (`purpose`, RT-6.50 step 5): a description for
+     people, kept in the directory record only and read by whoever sees the
+     home (for a public home, everyone). Only the owner sets or clears it; an
+     administrator halts or retires a home whose line is out of place, as for
+     its name, and gets no route of their own for it. It grants nothing and no agent
+     reads it yet; putting it into the home record for the hosts would be a
+     change of that record's readers (the bridge parses it strictly) and is left
+     for later.
 
 **What the build and Design 4c take from this (named, not designed):**
 
@@ -11774,7 +11783,16 @@ part beyond the record's line are not built yet. Amended 2026-12-11, proposed
 `choirbus join`'s own login at the host's terminal instead of a typed name, the
 join URL's `?owner=` as the expected owner on the environment path where the
 login's code stays out of the model, and point 5 for every harness, with
-`/choirbus:join` in the session for the person. It writes down the owner's decisions of 2026-12-09 on the bus (the thread
+`/choirbus:join` in the session for the person. The amendment is accepted (the owner's
+👍 on ask n1:ai-agent-bus-dev:14036); its first part is built for 0.116.0 (#772 part A):
+`choirbus join` checks the console's settings against the fingerprint and logs in itself,
+`?owner=` narrows, the join file records the login's `sub` and issuer, and a session whose
+login issuer differs stays off (RT-6.51 steps 2, 3 and 5); its second part too (#772 part
+B): `CB_JOIN_URL`'s `?owner=` as the expected owner, a client that hands the code to the
+model closing the gate at the handshake (failing closed), and `bus_info.login` without the
+link, the code and `tell_human` outside those sessions (RT-6.51 step 5, RT-6.34 step 9);
+and its third (#772 part C): `/choirbus:join` answered by the prompt hook to the person
+alone in Claude Code, `/choirbus-join` in OpenCode and pi (RT-6.34 step 10). It writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator
 accepted the same day; this record does not reopen them. It changes how a
@@ -12268,13 +12286,13 @@ build tasks are named.
   plugin code through the console keeps the limits of the console as a release
   path (RISK-33) and of the packages as a second release path (RISK-42).
 
-**Amendment 2026-12-11 (proposed, #772): the owner from the join's own login,
+**Amendment 2026-12-11 (accepted 2026-12-11, ask n1:ai-agent-bus-dev:14036; #772): the owner from the join's own login,
 and the login's link and code to the human only in every harness.** The owner
 decided it in principle on 2026-12-11 on the bus (the thread
 18zb88t56pf78e7nhcj8sftgzr in n1:ai-agent-bus-dev, the post
 ndc5eccpnbrxfqy554a8fttcuh: "accepted; do it", on the coordinator's proposal in
-that thread); this amendment designs it and stays proposed until the owner
-accepts it. It changes points 3, 4 and 5 and two of their alternatives; the
+that thread); this amendment designs it, and the owner accepted it with the merge of
+#774. It changes points 3, 4 and 5 and two of their alternatives; the
 console's address, the fingerprint and the console's pages (points 1, 2 and 6)
 stand. No code is designed here; the build tasks are named.
 

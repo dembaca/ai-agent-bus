@@ -76,6 +76,11 @@ def set_client(name: str) -> None:
     _client_name = name
 
 
+def client_name() -> str:
+    """The MCP client's name from the handshake; '' before it, or when it named none."""
+    return _client_name
+
+
 def set_source(fn: Callable[[], tuple[str, overhead.Fixed | None]]) -> None:
     """Where tick() gets the version and the fixed text of a day's part."""
     global _source

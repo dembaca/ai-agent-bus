@@ -75,7 +75,8 @@ still read under the old names, is in the
 
 Where your operator runs a console that serves the settings, the session needs one join
 URL from it (release 0.114.0): run `choirbus join <url>` yourself, in your own shell on
-the host and never through the agent; it asks you to confirm the agent's owner and writes
+the host and never through the agent; it logs you in there, which makes you the agent's
+owner (from release 0.116.0; before, it asks you to confirm the owner), and writes
 `~/.config/choirbus/join.json`
 ([joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint then comes from your operator's DNS record, or by hand with

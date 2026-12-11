@@ -53,6 +53,8 @@ class State:
     url: joinfile.JoinURL | None = None
     owner: str = ""                        # the recorded expected owner (the file only)
     fingerprint: str = ""                  # a fingerprint the command recorded (the file only)
+    issuer: str = ""                       # the join's login issuer (the file only; '' before 0.116.0)
+    owner_from: str = ""                   # login, typed (the file), url (?owner=), preset (set by hand)
     file: str = ""                         # the join file's path
     unreadable: str = ""                   # why the file's place could not be looked at
     home_applied: bool = False             # the URL's home became CB_MM_PROJECT_CHANNEL
@@ -77,17 +79,23 @@ def _same(a: str, b: str) -> bool:
     return a.casefold() == b.casefold()
 
 
-def _apply_owner(owner: str, env: MutableMapping[str, str]) -> None:
-    """The recorded owner as the responsible human and a trusted human; Refused when a
-    hand-set responsible human or owner differs (both names in the reason)."""
-    hand = config.env(RESPONSIBLE, environ=env).strip().lstrip("@")
+def _presets(env: Mapping[str, str]) -> tuple[str, str]:
+    """The owner set by hand: CB_RESPONSIBLE_HUMAN and CB_OWNER's first name, each '' unset."""
+    return (config.env(RESPONSIBLE, environ=env).strip().lstrip("@"),
+            next(iter(_names(config.env(OWNER, environ=env))), ""))
+
+
+def _apply_owner(owner: str, env: MutableMapping[str, str], what: str = "the join file's owner") -> None:
+    """The recorded owner (or the URL's ?owner=, `what`) as the responsible human and a trusted
+    human; Refused when a hand-set responsible human or owner differs (both names in the
+    reason)."""
+    hand, hand_owner = _presets(env)
     if hand and not _same(hand, owner):
-        raise served.Refused(f"the join file's owner is {owner}, but {RESPONSIBLE} is set by hand to "
+        raise served.Refused(f"{what} is {owner}, but {RESPONSIBLE} is set by hand to "
                              f"{hand}: remove {RESPONSIBLE} or run choirbus join again with the right "
                              "owner")
-    hand_owner = next(iter(_names(config.env(OWNER, environ=env))), "")  # its first name
     if hand_owner and not _same(hand_owner, owner):
-        raise served.Refused(f"the join file's owner is {owner}, but {OWNER} is set by hand to "
+        raise served.Refused(f"{what} is {owner}, but {OWNER} is set by hand to "
                              f"{hand_owner}: remove {OWNER} or run choirbus join again with the "
                              "right owner")
     config.put(RESPONSIBLE, owner, env)
@@ -128,6 +136,8 @@ def _from_file(state: State, env: MutableMapping[str, str]) -> bool:
                              "or ~")
     state.source, state.url = "file", recorded.url
     state.owner, state.fingerprint = recorded.owner, recorded.fingerprint
+    state.issuer = recorded.issuer
+    state.owner_from = "login" if recorded.issuer else "typed"
     raw = config.env(joinfile.ENV, environ=env).strip()
     if raw and raw != recorded.url.url:
         state.notices += (f"{joinfile.ENV} differs from the join file {state.file}: the file wins",)
@@ -144,10 +154,21 @@ def _from_env(state: State, env: MutableMapping[str, str]) -> None:
     except served.Refused as exc:
         raise served.Refused(f"{joinfile.ENV}: {exc}") from None
     state.source = "env"
+    owner = state.url.owner
+    if owner:
+        # ADR-028's amendment of 2026-12-11: the URL's ?owner= is the expected owner where the
+        # login's code stays out of the model; client_named closes the gate where it does not
+        preset = any(_presets(env))  # read before _apply_owner puts the owner into the environment
+        _apply_owner(owner, env, f"{joinfile.ENV}'s ?owner=")
+        state.owner = owner
+        state.owner_from = "preset" if preset else "url"
+        return
     if not _hand_responsible(env):
-        raise served.Refused(f"{joinfile.ENV} is set without a responsible human: set "
-                             f"{RESPONSIBLE} beside it in your own shell profile, or join with "
-                             "choirbus join <url>, which records the owner")
+        raise served.Refused(f"{joinfile.ENV} is set without an owner: use the join URL from the "
+                             f"console's Homes page, which names you (?owner=), set {RESPONSIBLE} "
+                             "beside it in your own shell profile, or join with choirbus join <url>, "
+                             "which logs you in")
+    state.owner_from = "preset"
 
 
 def _start(env: MutableMapping[str, str]) -> State:
@@ -193,6 +214,60 @@ def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
     s.nats_home = True
 
 
+# The harnesses that show the login's link and code to their person outside the model (ADR-028's
+# amendment of 2026-12-11, per harness): Claude Code on the person's machine (its hooks'
+# systemMessage), OpenCode (its terminal) and pi (its UI). stats.harness's labels, which it takes
+# from the handshake name by prefix ("claude-code…", "opencode…", "pi" or "pi-…"): a client named
+# so passes here as that harness (iykn's read of #784).
+KEEPS_CODE_OUT = ("claude-code", "opencode", "pi")
+
+
+def keeps_code_out(name: str, environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the MCP client `name` shows the login's link and code to its person outside the
+    model. Fails closed: an unknown or missing name counts as one that reaches its person only
+    through the model, and so does a Claude Code cloud session (CLAUDE_CODE_REMOTE=true, an
+    environment variable, not the harness's own word: the environment that could clear it could
+    as well name another ?owner=)."""
+    from . import stats  # the labels the stats use (RT-6.9); imported late, as the start is early
+    if not name.strip():
+        return False
+    label = stats.harness(name)
+    if label not in KEEPS_CODE_OUT:
+        return False
+    env = os.environ if environ is None else environ
+    return not (label == "claude-code" and env.get("CLAUDE_CODE_REMOTE", "").strip().lower() == "true")
+
+
+def client_named(name: str, environ: Mapping[str, str] | None = None) -> str:
+    """At the MCP handshake: where the expected owner came from CB_JOIN_URL's ?owner= alone and
+    this client hands the login's code to the model, the session stays off (the reason, kept in
+    the state; hostsettings.gate reads it). '' otherwise."""
+    s = _state
+    if s.owner_from != "url" or s.reason or keeps_code_out(name, environ):
+        return ""
+    who = name.strip() or "a client that names no harness"
+    s.reason = (f"{joinfile.ENV}'s ?owner= names the owner only where the login's link and code "
+                f"stay out of the model, and {who} hands them to the model: set {RESPONSIBLE}="
+                f"{s.owner} beside it yourself, in the environment you set for this agent "
+                "(ADR-028's amendment of 2026-12-11)")
+    return s.reason
+
+
+def issuer_differs(environ: Mapping[str, str] | None = None) -> str:
+    """Why this session stays off: the join file's owner logged in at another issuer than the
+    one this session's login uses, once the console's settings are in (ADR-028's amendment of
+    2026-12-11, RT-6.51 step 5); '' when they agree, when the file names none (written before
+    0.116.0, the owner typed) or when no login is configured (nothing logs in, so nothing is
+    checked against the owner)."""
+    recorded = _state.issuer
+    issuer = config.env("CB_LOGIN_ISSUER", environ=environ).strip().rstrip("/")
+    if not recorded or not issuer or issuer == recorded:
+        return ""
+    return (f"the join file's owner {_state.owner} logged in at {served.shown(recorded)}, but this "
+            f"session's login issuer is {served.shown(issuer)}: run `choirbus join <url>` again in "
+            "your own shell (ADR-028)")
+
+
 def sandboxed(environ: Mapping[str, str] | None = None) -> bool:
     return bool((os.environ if environ is None else environ).get("CORRAL_SANDBOX", "").strip())
 
@@ -208,11 +283,11 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
                 "home": s.url.home or None,
                 "home_used": s.home_applied, "home_added_to_nats": s.nats_home}
     if s.source == "file":
-        out |= {"owner": s.owner, "file": s.file,
+        out |= {"owner": s.owner, "owner_from": "login" if s.issuer else "typed", "file": s.file,
                 "fingerprint": "tls-only" if s.fingerprint.lower() == "tls-only"
                 else ("recorded" if s.fingerprint else None)}
     elif s.source == "env":
-        out["owner"] = None
+        out |= {"owner": s.owner or None, "owner_from": s.owner_from or None}
     if s.unreadable:
         out["unreadable"] = s.unreadable
     if s.reason:

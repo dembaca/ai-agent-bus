@@ -28,7 +28,7 @@ from . import config
 from . import (
     __version__, a2a, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
-    hellocard, hostsettings, keystore, lease, life, login, mandate, overhead,
+    hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
     workspace_project,
@@ -241,8 +241,9 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     # The bridge's signed release record, when CB_RECORDS_URL is set (RT-6.30).
     checking = asyncio.create_task(release.check_loop())
     # The Keycloak login, when CB_LOGIN_* is set; the session never waits
-    # for it (RT-6.34).
-    logging_in = login.start(_bus_client)
+    # for it (RT-6.34). Where the owner came from CB_JOIN_URL's ?owner= alone, it starts once the
+    # client named itself (_login_after_name, RT-6.51 step 5).
+    logging_in = _start_login()
     # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
     nats = asyncio.create_task(_nats_start())
     api = await _start_hook_api()
@@ -258,9 +259,39 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
         attested.cancel()
         checking.cancel()
         if logging_in is not None:
+            logging_in.cancel()
             login.stop()
         if api is not None:
             await api.close()
+
+
+_deferred_login: asyncio.Task[None] | None = None
+
+
+def _start_login() -> asyncio.Task[None] | None:
+    """login.start, or where the expected owner came from CB_JOIN_URL's ?owner= alone, a task that
+    starts it once the client named itself: only then is it known whether the client keeps the
+    login's code from the model (hostjoin.client_named, which closes the gate where it does not,
+    and login.start reads the gate). A grant never waits, and no hook hands a code on, before
+    that (iykn's read of #784)."""
+    global _deferred_login
+    if hostjoin.state().owner_from != "url":
+        return login.start(_bus_client)
+    _deferred_login = asyncio.create_task(_login_after_name())
+    return _deferred_login
+
+
+async def _login_after_name(timeout: float | None = None) -> None:
+    """The deferred login.start: after the initialize handshake named the client; none when it
+    named itself in no time (the gate stays as it is, and no login runs)."""
+    wait = SETTLE_SEC if timeout is None else timeout
+    deadline = time.monotonic() + wait
+    while not _client_named:
+        if time.monotonic() >= deadline:
+            log.warning("join: the client did not name itself in %.0f s: no login starts", wait)
+            return
+        await asyncio.sleep(0.05)
+    login.start(_bus_client)
 
 
 async def _nats_start() -> None:
@@ -280,6 +311,8 @@ async def _nats_start() -> None:
             # In a thread: the kept part waits for a predecessor's exit work to free its lock
             # (session_file.NONCE_LOCK_WAIT_SEC, RT-6.2 step 9); the event loop must not sleep.
             await asyncio.to_thread(port.settle_session, settled, session_file.NONCE_LOCK_WAIT_SEC)
+        if _deferred_login is not None:
+            await _deferred_login  # the login a ?owner= join waits with, before NATS asks for it
         await compose.start_nats(client)
         # Plan B piece 14d (RT-6.18 step 13): the server decides at its start, since nobody calls
         # session_start for a corral session; session_start still decides when it comes first.
@@ -1013,11 +1046,13 @@ def _why(exc: BaseException) -> str:
 
 
 async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], trusted: Mapping[str, str],
-                     foreign: set[str], roster: Sequence[Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+                     foreign: set[str], roster: Sequence[Any],
+                     channel_id: str = "") -> tuple[list[dict[str, Any]], dict[str, int]]:
     """The open asks someone can still act on, and `{"gone_asks": n}` for those left out ({}
-    for none, #520): an expired ask whose agent is neither this session nor on the roster, as
-    the stall check leaves it out (tasks.actionable, RT-6.19 step 2). Counted, so they are
-    never hidden without a word."""
+    for none, #520): an expired ask whose agent is neither this session nor on the roster, or
+    in a channel over NATS (`channel_id`, "" the home) one with a Mattermost id (#769), as the
+    stall check leaves it out (tasks.actionable, RT-6.19 step 2). Counted, so they are never
+    hidden without a word."""
     found = tasks.open_asks(posts, names, trusted, foreign, await client.unapproved(posts))
     if not roster:
         # unknown, not "nobody live": a live caller is on its own roster, so an empty one is a
@@ -1025,9 +1060,15 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
         return found, {}
     uid = await _my_id(client)
     live = tasks.actionable(found, {p.id: p for p in posts}, tasks.reachable(roster),
-                            names.get(uid, "") if uid else "", int(time.time() * 1000))
+                            names.get(uid, "") if uid else "", int(time.time() * 1000),
+                            await lease.channel_over_nats(client, channel_id))
     gone = len(found) - len(live)
     return live, {"gone_asks": gone} if gone else {}
+
+
+def _guest_id(ch: Mapping[str, str]) -> str:
+    """A row of _own_channels as lease.channel_over_nats takes it: "" for the home, else its id."""
+    return "" if ch["role"] == "home" else ch["id"]
 
 
 async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
@@ -1062,7 +1103,8 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                            if await gate.active(client) else {})
                 row["tasks"] = await _tasks(client, posts, names, {crown} - {""},
                                             home=ch["role"] == "home")
-                row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents)
+                row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents,
+                                                     _guest_id(ch))
                 row.update(gone)
                 at = {p.id: p.create_at for p in posts}
                 queue += [(at.get(a["ask"], 0), ch["name"], a) for a in row["asks"]]
@@ -1106,6 +1148,16 @@ async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
     return out
 
 
+def _join_client(name: str) -> None:
+    """RT-6.51 step 5: CB_JOIN_URL's ?owner= counts only where this client keeps the login's code
+    from the model; elsewhere the session stays off and a login under way ends."""
+    why = hostjoin.client_named(name)
+    if not why:
+        return
+    log.warning("join: %s", why)
+    login.stop()  # a device flow under way ends: the gate is closed now (hostsettings.gate)
+
+
 async def _note_client(ctx: Any, call_next: Any) -> Any:
     """The harness's name from the initialize handshake, for the stats (RT-6.9);
     once initialized, its workspace from roots/list (RT-6.17 step 2)."""
@@ -1115,6 +1167,7 @@ async def _note_client(ctx: Any, call_next: Any) -> Any:
             info = (ctx.params or {}).get("clientInfo")
             name = info.get("name") if isinstance(info, dict) else None
             _name_client(name if isinstance(name, str) else "")
+            _join_client(name if isinstance(name, str) else "")
             if isinstance(name, str):
                 stats.set_client(name)
                 if _hook_api is not None:
@@ -1193,6 +1246,7 @@ try:
     mcp._lowlevel_server.middleware.append(_note_client)
 except AttributeError as exc:  # another SDK: the stats fall back to the environment
     log.info("no middleware for the client name: %s", exc)
+    _join_client("")  # no name ever comes: a ?owner= join fails closed (RT-6.51 step 5)
     _client_named = True
     _handshake_done = True
 
@@ -1360,7 +1414,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     # (hostsettings.gate, RT-6.48 step 11) comes first: closed, compose.client_from_env makes no
     # client, so this branch is never reached and bus_info goes off the bus with its literal.
     up = bool(identity.key_now(client))
-    state = login_info()
+    state = login_info(for_model=True)
     why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
     out: dict[str, Any] = {
         "version": VERSION, "on_bus": up, "login": state,
@@ -1481,14 +1535,28 @@ GATED_LOGIN = ("no NATS login starts: the console's served settings are not conf
                "bus_info's settings say why (RT-6.48)")
 
 
-def login_info(reason: str = "") -> dict[str, Any]:
+# ADR-028's amendment of 2026-12-11 (RT-6.34 step 9): where the harness shows the login's link
+# and code to the person, bus_info says so instead of carrying them.
+SHOWN_ELSEWHERE = ("your human sees the link and the code outside this session (the harness's "
+                   "login line, /choirbus:join, the browser); they are not yours to show")
+
+
+def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
     """The NATS login's state (RT-6.34 step 9) for `bus_info.login` and the hook API's login
     routes alike: `login.describe` with this server's cause rule, so an error shows as a tool's
-    error line would (`_cause_text`: a BusError as written, else the word gate)."""
+    error line would (`_cause_text`: a BusError as written, else the word gate). `for_model`
+    (bus_info): the link, the code and `tell_human` only where the harness has no other way to
+    the person (hostjoin.keeps_code_out fails closed); the hook API's routes, the harness's own
+    way, keep them."""
     running = login.current()
     if running is None and not reason and hostsettings.gate():
         reason = GATED_LOGIN  # RT-6.48 step 11: no login starts; the detail stays in `settings`
-    return login.describe(running.state() if running is not None else None, _cause_text, reason)
+    out = login.describe(running.state() if running is not None else None, _cause_text, reason)
+    if for_model and "code" in out and hostjoin.keeps_code_out(stats.client_name()):
+        for key in ("link", "code", "tell_human"):
+            out.pop(key, None)
+        out["shown"] = SHOWN_ELSEWHERE
+    return out
 
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
@@ -1550,7 +1618,7 @@ async def bus_info() -> str:
     whose posts are marked from_trusted_human and where that came from; if the
     list is empty, approvals over the bus are off. Off the bus (no chat URL, no
     bot yet, stale copy) it says so in on_bus/reason instead of failing.
-    login: RT-6.34; its link and code: in your reply if your human sees only that, never on the bus.
+    login: RT-6.34; its link and code, where given: in your reply, never on the bus.
     """
     client: BusClient | None = None
     try:
@@ -1566,7 +1634,7 @@ async def bus_info() -> str:
             "version": VERSION,
             "on_bus": False,
             "reason": _off_bus_reason(client, exc),
-            "login": login_info(),
+            "login": login_info(for_model=True),
             "how": _off_how(client),
             **_nats_proxy_line(),  # RT-6.36 step 1, #658
             **_cli_line(),  # #673: the shell clients' folder
@@ -1598,7 +1666,7 @@ async def bus_info() -> str:
     return _out("bus_info", {
         "version": VERSION,
         "on_bus": True,
-        "login": login_info(),
+        "login": login_info(for_model=True),
         "bot": {"username": me.username, "id": me.id},
         "pid": os.getpid(),
         **({"client_session": sid} if (sid := os.environ.get("OPENCODE_SESSION_ID", "")) else {}),
@@ -3183,8 +3251,8 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
         # no channel this session marks over NATS, and the bridge would drop the ✅ silently:
         # say so, rather than an answer that looks done (RT-6.11, RT-6.19).
         return _refused("resolve_ask", "an ask from before this home went over NATS (a Mattermost id) "
-                        "cannot be marked from here; the stall alarm leaves it out once its 24 h are "
-                        "over and its agent is gone")
+                        "cannot be marked from here; the stall alarm and coordinator(\"tasks\") leave "
+                        "it out once its 24 h are over")
     # The mark is the visible close; the ask closes here whatever it does (#470's read): a post the
     # session's channels cannot place, or a bridge that does not answer, must not keep the ask open.
     mark_not_set = ""

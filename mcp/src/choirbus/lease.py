@@ -553,6 +553,25 @@ def no_coordinator(name: str) -> str:
     return f"nobody stands: {nobody_why(state.view)}"
 
 
+async def channel_over_nats(client: Any, channel_id: str = "") -> bool:
+    """Whether a channel's posts go over NATS: the home (`channel_id` empty) when it does
+    (nats_visibility), a guest when the port names it a NATS home; False for a channel on
+    Mattermost, also when the port cannot tell (#769: an expired ask with a Mattermost id is
+    left out only where resolve_ask cannot mark it)."""
+    if not nats_visibility():
+        return False
+    if not channel_id:
+        return True
+    probe = getattr(client, "is_nats_channel", None)
+    if probe is None:
+        return False
+    try:
+        return bool(await probe(channel_id))
+    except Exception as exc:  # noqa: BLE001 — not known: as on Mattermost, the ask stays listed
+        log.debug("channel_over_nats %s: %s", channel_id, exc)
+        return False
+
+
 def nats_visibility() -> str:
     """What bus_info says about a home over NATS (RT-6.36 step 6, #66): with a bridge
     (CB_MM_BRIDGE_BOT) people see its agents' posts in Mattermost as the bridge bot's copies,
