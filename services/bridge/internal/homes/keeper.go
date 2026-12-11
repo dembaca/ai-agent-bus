@@ -27,11 +27,13 @@ import (
 //     removed (ADR-016 decision 5): the owner and members the login service
 //     names, each by the account its record binds with the binding's proof
 //     (as a person's post is bound, #266), in the team, active and no bot.
-//   - A halt: one line in the channel saying who halted it and why; the home's
-//     mandate ends. Nothing is carried until the lift, which gets a line too.
-//   - A retirement: the mandate ends, a line, and the channel is archived.
-//   - A binding dropped: the mandate ends. The last channel id known is kept
-//     in the note, since a dropped binding takes the chat id with it.
+//   - A halt: one line in the channel saying who halted it and why. Nothing is
+//     carried until the lift, which gets a line too. The home's mandate is
+//     ended by the login service (ADR-029), and the bridge serves no record
+//     for a home it does not carry.
+//   - A retirement: a line, and the channel is archived.
+//   - A binding dropped: the last channel id known is kept in the note, since
+//     a dropped binding takes the chat id with it.
 //
 // What it did is noted per home in the bridge's bucket (Note), so
 // a restart repeats nothing.
@@ -99,12 +101,6 @@ type Notes interface {
 	SetHomeNote(ctx context.Context, home string, n Note) error
 }
 
-// Mandates end a channel's mandate (ADR-023 point 6); nil while the slash
-// commands are off, where no mandate is kept.
-type Mandates interface {
-	EndMandate(channelID string) error
-}
-
 // PeopleEvery is how often a carried home's people are added again.
 const PeopleEvery = 15 * time.Minute
 
@@ -118,7 +114,6 @@ type Keeper struct {
 	Dir      LoginService
 	Accounts Accounts
 	Notes    Notes
-	Mandates Mandates
 	Log      *slog.Logger
 	Every    time.Duration    // the retry of what failed; default a minute
 	Now      func() time.Time // the clock of PeopleEvery; default time.Now
@@ -286,24 +281,17 @@ func (k *Keeper) channel(ctx context.Context, home string, note Note) (string, e
 	return note.Made, nil
 }
 
-// effects carries out a new state once: the mandate's end first (a failure
-// retries before any line), then its line.
+// effects carries out a new state once: its line.
 func (k *Keeper) effects(ctx context.Context, home, state string, rec Record, note Note, cid string) error {
 	switch state {
 	case Active:
 		if note.State == Halted && cid != "" {
 			k.line(ctx, home, cid, "The halt is lifted: this home is carried between NATS and Mattermost again.")
 		}
-	case Halted, Retired, unbound:
-		if err := k.endMandate(cid); err != nil {
-			return err
-		}
-		switch state {
-		case Halted:
-			k.line(ctx, home, cid, haltLine(rec))
-		case Retired:
-			k.line(ctx, home, cid, k.retireLine(rec))
-		}
+	case Halted:
+		k.line(ctx, home, cid, haltLine(rec))
+	case Retired:
+		k.line(ctx, home, cid, k.retireLine(rec))
 	}
 	return nil
 }
@@ -487,16 +475,6 @@ func (k *Keeper) line(ctx context.Context, home, channelID, text string) {
 	if _, err := k.Bot.Create(ctx, channelID, text, "", nil); err != nil {
 		k.Log.Warn("homes: the line was not posted", "home", home, "error", err)
 	}
-}
-
-func (k *Keeper) endMandate(channelID string) error {
-	if channelID == "" || k.Mandates == nil {
-		return nil
-	}
-	if err := k.Mandates.EndMandate(channelID); err != nil {
-		return fmt.Errorf("the mandate is not ended: %w", err)
-	}
-	return nil
 }
 
 func byWhom(by string) string {

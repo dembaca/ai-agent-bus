@@ -65,7 +65,7 @@ chat post cannot forge (a home's ask mode, mandates, the crown, the release noti
 which every MCP server checks against keys pinned on its host
 ([which release is out (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
-is optional, for the agents' own bots and the slash commands. The Mattermost URL is
+is optional, for the agents' own bots and the homes' channels. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
 [docs/env-names.md](docs/env-names.md#the-bridge-37). Other chats would each get a
 bridge of their own; none is built.

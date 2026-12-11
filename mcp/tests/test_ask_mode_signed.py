@@ -126,6 +126,14 @@ def test_the_interop_vector_holds():
     ({"mode": 1}, "bad claims"),
     ({"channel_id": "C" * 26}, "bad claims"),
     ({"set_by_id": "u" * 25}, "bad claims"),
+    # a person over the bus (ADR-029): hu: and an anchor, nothing else
+    ({"set_by_id": "hu:"}, "bad claims"),
+    ({"set_by_id": "hu:Dembaca"}, "bad claims"),
+    ({"set_by_id": "hu:-dembaca"}, "bad claims"),
+    ({"set_by_id": "HU:dembaca"}, "bad claims"),
+    ({"set_by_id": "hu:dembaca x"}, "bad claims"),
+    ({"set_by_id": "hu:" + "a" * 65}, "bad claims"),
+    ({"set_by_id": "hu:dembaca\n"}, "bad claims"),
     ({"set_by": "not a handle"}, "bad claims"),
     ({"set_at_ms": 0}, "bad claims"),
     ({"set_at_ms": True}, "bad claims"),
@@ -134,6 +142,27 @@ def test_the_interop_vector_holds():
 def test_records_that_do_not_hold(over, why):
     keys = attest.pinned(_x(_key()))
     assert attest.verify_mode(record(**over), keys, channel_id=WORK) == (None, why)
+
+
+def test_a_setter_over_the_bus_is_read():
+    """ADR-029: the console's settings, which the bridge signs naming the setter by anchor."""
+    keys = attest.pinned(_x(_key()))
+    for anchor in ("dembaca", "andreas.dembach", "9" + ".a_-" * 15 + "zzz"):
+        got, why = attest.verify_mode(record(by="hu:" + anchor), keys, channel_id=WORK)
+        assert why == "" and got is not None and got.set_by_id == "hu:" + anchor
+
+
+async def test_a_setter_over_the_bus_counts_only_as_a_trusted_human(pinned):
+    """ADR-029 point 4: `hu:<anchor>` is followed only when this session trusts that person,
+    as a Mattermost id is; the check is not widened."""
+    c = _Client()
+    c.mode_records[WORK] = record("coordinator", set_at=2000, by="hu:dembaca")
+    assert await askroute.refresh(c, BOT, WORK) is False  # dembaca trusted by id, not by anchor
+    assert await askroute.mode(c, BOT) == ("direct", "env")
+    c.trusted = {HUMAN: "dembaca", "hu:dembaca": "dembaca"}
+    await askroute.refresh(c, BOT, WORK)
+    assert await askroute.mode(c, BOT) == ("coordinator", "registrar")
+    assert "SET_BY_ID=hu:dembaca" in _kept()
 
 
 def test_a_record_never_raises_and_needs_a_pinned_key():
@@ -288,7 +317,7 @@ async def test_the_crown_confirms_a_new_record_once(pinned, monkeypatch):
     assert len(c.posted) == 1
     got = c.posted[0]
     assert got["root_id"] is None and got["channel_id"] == WORK
-    assert got["message"].startswith("\U0001F451 ask-mode coordinator, set by dembaca with /agent-ask-mode "
+    assert got["message"].startswith("\U0001F451 ask-mode coordinator, set by dembaca in the console "
                                      "(signed by the registrar):")
     assert got["props"]["a2a"]["kind"] == "ask_mode"
     kept_at = int(_kept().split("AT=")[1].split()[0])
@@ -314,7 +343,7 @@ async def test_a_command_post_with_keys_pinned_gets_the_hint_once(pinned, monkey
     post = _switch()
     assert await askroute.observe(c, post, BOT) is True
     assert len(c.posted) == 1 and c.posted[0]["root_id"] == SWITCH
-    assert "`/agent-ask-mode coordinator`, signed by the registrar, so this post changes nothing" in (
+    assert "sets the mode `coordinator` in the console (the Homes page), signed by the registrar, so this post changes nothing" in (
         c.posted[0]["message"])
     c.posts = [post, post_of({"id": "r" * 26, "root_id": SWITCH, "user_id": BOT,
                               "message": c.posted[0]["message"],

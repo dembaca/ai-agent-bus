@@ -177,7 +177,7 @@ async def test_a_record_by_a_trusted_human_turns_debug_on_and_bus_info_says_so(c
 
 
 @pytest.mark.parametrize("given,why", [
-    (None, "none set with /agent-debug"),
+    (None, "none set in the console"),
     (NoDebugEndpoint("registrar has no debug endpoint"), "no debug endpoint"),
     (httpx.ConnectError("down"), "not read"),
     ("bad", "refused: malformed"),
@@ -228,6 +228,14 @@ async def test_an_untrusted_setter_or_an_unsigned_record_changes_nothing(chat):
     assert (await debug.current(chat)).categories == ()
     [item] = await _items(_event(_post(HUMAN, "hello"), "mention"))
     assert "debug" not in item
+
+
+@pytest.mark.parametrize("by,ok", [("hu:dembaca", True), ("hu:", False), ("hu:Dembaca", False),
+                                   ("HU:dembaca", False), ("hu:" + "a" * 65, False)])
+def test_a_setter_over_the_bus_is_read_by_the_anchor_form_only(by, ok):
+    """ADR-029: a debug record set in the console names the setter `hu:<anchor>`."""
+    got, why = attest.verify_debug(record(by=by), attest.pinned(_x(_key())), channel_id=WORK)
+    assert (got is not None and got.set_by_id == by) if ok else (got is None and why == "bad claims")
 
 
 @pytest.mark.parametrize("ends,why", [("until", "ended"), ("exp", "expired")])

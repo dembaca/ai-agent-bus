@@ -4,11 +4,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"flag"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,102 +21,66 @@ import (
 )
 
 const (
-	// modeChan is a team channel the human below is a member of; modeDM a
-	// direct message; homeChan the channel a mandate names.
+	// modeChan is a carried home's Mattermost channel; homeChan the channel of
+	// the home a mandate names.
 	modeChan = "c0000000000000000000000000"
-	modeDM   = "d0000000000000000000000000"
 	homeChan = "c1111111111111111111111111"
-
-	human     = "u0000000000000000000000000" // dembaca, an active human in modeChan and homeChan
-	otherUser = "v0000000000000000000000000" // an active human who is in neither
-	botUser   = "b0000000000000000000000000" // a bot account
-	guestUser = "g0000000000000000000000000" // an active guest
-
-	adminPAT = "admin-pat"
-	teamID   = "team-id"
 )
 
 // testNow is the fixed clock: 2027-01-15T08:00:00Z, so both the records and the
 // cross-language fixtures below are exact.
 var testNow = time.Unix(1800000000, 0)
 
-// memPersister stands in for the bridge's records bucket.
-type memPersister struct {
-	data map[string][]byte
+// setter is the person who set the settings: dembaca, whose anchor the
+// login service's identity record holds.
+var setter = homes.Setter{By: "Dembaca", ByAnchor: "dembaca", At: testNow.UnixMilli()}
+
+// fakeSettings stand in for the homes set: the settings of the home whose
+// channel is modeChan, the channel of each home by name, and an error for
+// both while down.
+type fakeSettings struct {
+	agents   *homes.Agents
+	channels map[string]string
+	gone     map[string]bool // known, but not carried
+	down     error
 }
 
-func (m *memPersister) Load(name string) ([]byte, error) { return m.data[name], nil }
-
-func (m *memPersister) Save(name string, data []byte) error {
-	m.data[name] = data
-	return nil
-}
-
-// mgmt is one response of the fake Mattermost API.
-type mgmt struct {
-	status int
-	body   string
-}
-
-// newFakeMM answers the calls the commands make: a user lookup, a channel and
-// its members, and a team channel by name.
-func newFakeMM(t *testing.T) *httptest.Server {
-	t.Helper()
-	users := map[string]mgmt{
-		human:     {200, fmt.Sprintf(`{"id":%q,"username":"dembaca"}`, human)},
-		otherUser: {200, fmt.Sprintf(`{"id":%q,"username":"kollegin"}`, otherUser)},
-		botUser:   {200, fmt.Sprintf(`{"id":%q,"username":"helper","is_bot":true}`, botUser)},
-		guestUser: {200, fmt.Sprintf(`{"id":%q,"username":"guest","roles":"system_guest"}`, guestUser)},
+func (f *fakeSettings) AgentsOf(_ context.Context, chatID string) (string, *homes.Agents, error) {
+	switch {
+	case f.down != nil:
+		return "", nil, f.down
+	case chatID != modeChan || f.agents == nil:
+		return "", nil, nil
 	}
-	channels := map[string]string{modeChan: "O", homeChan: "O", modeDM: "D"}
-	members := map[string]bool{modeChan + "/" + human: true, homeChan + "/" + human: true, modeDM + "/" + human: true,
-		homeChan + "/" + otherUser: true}
-	names := map[string]string{"home": homeChan}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v4/users/{id}", func(w http.ResponseWriter, r *http.Request) {
-		u, ok := users[r.PathValue("id")]
-		if !ok {
-			http.NotFound(w, nil)
-			return
-		}
-		w.WriteHeader(u.status)
-		_, _ = w.Write([]byte(u.body))
-	})
-	mux.HandleFunc("GET /api/v4/channels/{id}", func(w http.ResponseWriter, r *http.Request) {
-		typ, ok := channels[r.PathValue("id")]
-		if !ok {
-			http.NotFound(w, nil)
-			return
-		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"type":%q}`, r.PathValue("id"), typ)
-	})
-	mux.HandleFunc("GET /api/v4/channels/{id}/members/{uid}", func(w http.ResponseWriter, r *http.Request) {
-		if !members[r.PathValue("id")+"/"+r.PathValue("uid")] {
-			http.NotFound(w, nil)
-			return
-		}
-		_, _ = w.Write([]byte(`{}`))
-	})
-	mux.HandleFunc("GET /api/v4/teams/name/{team}", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"id":"team-id"}`))
-	})
-	mux.HandleFunc("GET /api/v4/teams/team-id/channels/name/{name}", func(w http.ResponseWriter, r *http.Request) {
-		id, ok := names[r.PathValue("name")]
-		if !ok {
-			http.NotFound(w, nil)
-			return
-		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"type":"O"}`, id)
-	})
-	ts := httptest.NewServer(mux)
-	t.Cleanup(ts.Close)
-	return ts
+	return "project", f.agents, nil
 }
 
-// newTestServer builds the commands against the fake Mattermost and a fresh
-// in-memory store. now is the clock the server and its buckets use.
-func newTestServer(t *testing.T, att *core.Attestor, now *time.Time,
-	modeTokens, mandateTokens, debugTokens []string) *Server {
+func (f *fakeSettings) Has(name string) bool { _, ok := f.channels[name]; return ok && !f.gone[name] }
+
+func (f *fakeSettings) KnownChannel(_ context.Context, name string) (string, error) {
+	if f.down != nil {
+		return "", f.down
+	}
+	return f.channels[name], nil
+}
+
+func settingsOf(a *homes.Agents) *fakeSettings {
+	return &fakeSettings{agents: a, channels: map[string]string{"home": homeChan}}
+}
+
+// allSet are the three settings as the fixtures sign them.
+func allSet() *homes.Agents {
+	return &homes.Agents{
+		AskMode: &homes.AskMode{Mode: "coordinator", Setter: setter},
+		Mandate: &homes.Mandate{Home: "home", Until: "2027-01-20", Note: "ship it", Setter: setter},
+		Debug: &homes.Debug{Categories: []string{"wake", "props"}, UntilMs: testNow.Add(30 * time.Minute).UnixMilli(),
+			Setter: setter},
+	}
+}
+
+// newTestServer builds the records from settings (nil: none). now is the
+// clock the server and its buckets use.
+func newTestServer(t *testing.T, att *core.Attestor, now *time.Time, settings Settings) *Server {
 	t.Helper()
 	if att == nil {
 		var err error
@@ -125,12 +88,7 @@ func newTestServer(t *testing.T, att *core.Attestor, now *time.Time,
 			t.Fatal(err)
 		}
 	}
-	s, err := New(Config{
-		MMURL: newFakeMM(t).URL, MMTeam: "ai-agents", AdminToken: adminPAT,
-		Attestor: att, Persister: &memPersister{data: map[string][]byte{}},
-		ModeTokens: modeTokens, MandateTokens: mandateTokens, DebugTokens: debugTokens,
-		Now: func() time.Time { return *now },
-	})
+	s, err := New(Config{Attestor: att, Homes: settings, Now: func() time.Time { return *now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,34 +114,11 @@ func reads(s *Server) http.Handler {
 	return mux
 }
 
-func slash(t *testing.T, h http.Handler, path, token, userID, channelID, text string) *httptest.ResponseRecorder {
-	t.Helper()
-	form := url.Values{"token": {token}, "user_id": {userID}, "channel_id": {channelID},
-		"team_id": {teamID}, "command": {"/agent-mode"}, "text": {text}}
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	return rr
-}
-
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
 	return rr
-}
-
-func ephemeral(t *testing.T, rr *httptest.ResponseRecorder) string {
-	t.Helper()
-	var reply struct {
-		ResponseType string `json:"response_type"`
-		Text         string `json:"text"`
-	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &reply); err != nil || reply.ResponseType != "ephemeral" {
-		t.Fatalf("not an ephemeral reply: %d %s", rr.Code, rr.Body.String())
-	}
-	return reply.Text
 }
 
 func recordOf(t *testing.T, rr *httptest.ResponseRecorder) string {
@@ -200,51 +135,26 @@ func recordOf(t *testing.T, rr *httptest.ResponseRecorder) string {
 	return body.Record
 }
 
-// Issue #151 step 3: the registrar's mode command and its signed record over
-// the bridge's own listener.
-func TestTheModeCommandAndItsRecordOverHTTP(t *testing.T) {
-	now := testNow
-	s := newTestServer(t, nil, &now, []string{"mode-a", "mode-b"}, nil, nil)
-	cmd, read := s.Commands(), reads(s)
+func body(rr *httptest.ResponseRecorder) string { return strings.TrimSpace(rr.Body.String()) }
 
-	for _, tok := range []string{"", "wrong", "mand-a"} {
-		if rr := slash(t, cmd, "/register/v1/mode", tok, human, modeChan, "coordinator"); rr.Code != http.StatusUnauthorized {
-			t.Fatalf("token %q: %d %s", tok, rr.Code, rr.Body.String())
-		}
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-a", botUser, modeChan, "coordinator")); !strings.Contains(txt, "no bots") {
-		t.Fatalf("bot: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-a", guestUser, modeChan, "coordinator")); !strings.Contains(txt, "no guests") {
-		t.Fatalf("guest: %s", txt)
-	}
-	if rr := get(t, read, "/register/v1/modes/"+modeChan); rr.Code != http.StatusNotFound ||
-		strings.TrimSpace(rr.Body.String()) != `{"error":"no mode set"}` {
+// ADR-029, RT-6.25 step 8: the ask mode a home's owner set in the console,
+// signed with the bridge's key, naming the setter by username and anchor.
+func TestTheModeRecordOverHTTP(t *testing.T) {
+	now := testNow
+	set := settingsOf(nil)
+	read := reads(newTestServer(t, nil, &now, set))
+	if rr := get(t, read, "/register/v1/modes/"+modeChan); rr.Code != http.StatusNotFound || body(rr) != `{"error":"no mode set"}` {
 		t.Fatalf("unset: %d %s", rr.Code, rr.Body.String())
 	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-a", human, modeChan, "")); !strings.Contains(txt, "not set") {
-		t.Fatalf("status: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-b", human, modeDM, "coordinator")); !strings.Contains(txt, "direct or group") {
-		t.Fatalf("dm: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-a", otherUser, modeChan, "coordinator")); !strings.Contains(txt, "Only members") {
-		t.Fatalf("non-member: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-a", human, modeChan, "please")); !strings.Contains(txt, "/agent-mode coordinator") {
-		t.Fatalf("help: %s", txt)
-	}
+	set.agents = &homes.Agents{Debug: allSet().Debug}
 	if rr := get(t, read, "/register/v1/modes/"+modeChan); rr.Code != http.StatusNotFound {
-		t.Fatalf("refused calls stored a mode: %d", rr.Code)
+		t.Fatalf("other settings only: %d", rr.Code)
 	}
-
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-b", human, modeChan, "coordinator")); !strings.Contains(txt, "now `coordinator`") {
-		t.Fatalf("set: %s", txt)
-	}
+	set.agents = allSet()
 	rec := recordOf(t, get(t, read, "/register/v1/modes/"+modeChan))
 	c, err := core.VerifyMode(rec, testPub(), testNow)
 	want := core.ModeClaims{ChannelID: modeChan, Mode: core.ModeCoordinator, SetBy: "dembaca",
-		SetByID: human, SetAtMs: testNow.UnixMilli(), Iat: testNow.Unix(), Exp: testNow.Add(core.ModeTTL).Unix()}
+		SetByID: "hu:dembaca", SetAtMs: testNow.UnixMilli(), Iat: testNow.Unix(), Exp: testNow.Add(core.ModeTTL).Unix()}
 	if err != nil || c != want {
 		t.Fatalf("claims: %+v %v", c, err)
 	}
@@ -254,175 +164,130 @@ func TestTheModeCommandAndItsRecordOverHTTP(t *testing.T) {
 	if _, err := core.VerifyMandate(rec, testPub(), testNow); err == nil {
 		t.Fatal("a mode record verifies as a mandate")
 	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-a", human, modeChan, "status")); !strings.Contains(txt, "`coordinator`, set by @dembaca") {
-		t.Fatalf("status after set: %s", txt)
+	if rr := get(t, read, "/register/v1/modes/"+homeChan); rr.Code != http.StatusNotFound {
+		t.Fatalf("a channel of no carried home: %d", rr.Code)
 	}
 	for _, id := range []string{"short", "C0000000000000000000000000", "c00000000000000000000000000", "c000000000000000000000000_"} {
 		rr := get(t, read, "/register/v1/modes/"+id)
-		if rr.Code != http.StatusBadRequest || strings.TrimSpace(rr.Body.String()) != `{"error":"invalid channel id"}` {
+		if rr.Code != http.StatusBadRequest || body(rr) != `{"error":"invalid channel id"}` {
 			t.Fatalf("%q: %d %s", id, rr.Code, rr.Body.String())
 		}
 	}
 }
 
-// The mandate command names another channel's coordinator; its record holds
-// home, until and note, and off removes it.
-func TestTheMandateCommandAndItsRecordOverHTTP(t *testing.T) {
+// RT-6.26 step 8: the mandate names the channel of the home whose 👑 holds it,
+// and that home's name; none while that home's channel is unknown.
+func TestTheMandateRecordOverHTTP(t *testing.T) {
 	now := testNow
-	s := newTestServer(t, nil, &now, nil, []string{"mand-a", "mand-b"}, nil)
-	cmd, read := s.Commands(), reads(s)
-
-	for _, tok := range []string{"", "wrong", "mode-a"} {
-		if rr := slash(t, cmd, "/register/v1/mandate", tok, human, modeChan, "status"); rr.Code != http.StatusUnauthorized {
-			t.Fatalf("token %q: %d", tok, rr.Code)
-		}
-	}
-	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound ||
-		strings.TrimSpace(rr.Body.String()) != `{"error":"no mandate set"}` {
+	set := settingsOf(nil)
+	read := reads(newTestServer(t, nil, &now, set))
+	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound || body(rr) != `{"error":"no mandate set"}` {
 		t.Fatalf("unset: %d %s", rr.Code, rr.Body.String())
 	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mandate", "mand-a", human, modeChan, "")); !strings.Contains(txt, "not set") {
-		t.Fatalf("status: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mandate", "mand-b", human, modeDM, "set ~home")); !strings.Contains(txt, "direct or group") {
-		t.Fatalf("dm: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mandate", "mand-a", otherUser, modeChan, "set ~home")); !strings.Contains(txt, "Only members") {
-		t.Fatalf("non-member: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mandate", "mand-a", human, modeChan, "set ~nowhere")); !strings.Contains(txt, "~nowhere is not a channel") {
-		t.Fatalf("unknown home: %s", txt)
-	}
-	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound {
-		t.Fatalf("refused calls stored a mandate: %d", rr.Code)
-	}
-
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mandate", "mand-b", human, modeChan,
-		"Set ~home UNTIL 2027-01-20 ship it")); !strings.Contains(txt, "Mandate set") {
-		t.Fatalf("set: %s", txt)
-	}
+	set.agents = allSet()
 	rec := recordOf(t, get(t, read, "/register/v1/mandates/"+modeChan))
 	c, err := core.VerifyMandate(rec, testPub(), testNow)
-	// home_name names the home for its crown record (RT-6.26).
-	want := core.MandateClaims{ChannelID: modeChan, Home: homeChan, HomeName: "home", SetBy: "dembaca", SetByID: human,
+	want := core.MandateClaims{ChannelID: modeChan, Home: homeChan, HomeName: "home", SetBy: "dembaca", SetByID: "hu:dembaca",
 		SetAtMs: testNow.UnixMilli(), Until: "2027-01-20", Note: "ship it",
 		Iat: testNow.Unix(), Exp: testNow.Add(core.MandateTTL).Unix()}
 	if err != nil || c != want {
 		t.Fatalf("claims: %+v %v", c, err)
 	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mandate", "mand-a", human, modeChan, "off")); !strings.Contains(txt, "Mandate removed") {
-		t.Fatalf("off: %s", txt)
+	set.gone = map[string]bool{"home": true}
+	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound || body(rr) != `{"error":"no mandate set"}` {
+		t.Fatalf("the home not carried: %d %s", rr.Code, rr.Body.String())
 	}
-	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound {
-		t.Fatalf("after off: %d", rr.Code)
+	set.gone = nil
+	delete(set.channels, "home")
+	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound || body(rr) != `{"error":"no mandate set"}` {
+		t.Fatalf("the home's channel unknown: %d %s", rr.Code, rr.Body.String())
 	}
-	for _, id := range []string{"short", "C0000000000000000000000000"} {
-		if rr := get(t, read, "/register/v1/mandates/"+id); rr.Code != http.StatusBadRequest {
-			t.Fatalf("%q: %d", id, rr.Code)
-		}
+	if rr := get(t, read, "/register/v1/mandates/short"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("short: %d", rr.Code)
 	}
 }
 
-// The debug command's record carries the categories in canonical order and the
-// setting's own end; once it has ended, the read is a 404 like never set.
-func TestTheDebugCommandAndItsRecordOverHTTP(t *testing.T) {
+// RT-6.31: the debug record carries the categories and the setting's own end;
+// once it has ended, the read is a 404 like never set.
+func TestTheDebugRecordOverHTTP(t *testing.T) {
 	now := testNow
-	s := newTestServer(t, nil, &now, nil, nil, []string{"dbg-a", "dbg-b"})
-	cmd, read := s.Commands(), reads(s)
-
-	for _, tok := range []string{"", "wrong", "mand-a"} {
-		if rr := slash(t, cmd, "/register/v1/debug", tok, human, modeChan, "full"); rr.Code != http.StatusUnauthorized {
-			t.Fatalf("token %q: %d", tok, rr.Code)
-		}
-	}
+	set := settingsOf(nil)
+	read := reads(newTestServer(t, nil, &now, set))
 	const none = `{"error":"no debug set"}`
-	if rr := get(t, read, "/register/v1/debug/"+modeChan); rr.Code != http.StatusNotFound || strings.TrimSpace(rr.Body.String()) != none {
+	if rr := get(t, read, "/register/v1/debug/"+modeChan); rr.Code != http.StatusNotFound || body(rr) != none {
 		t.Fatalf("unset: %d %s", rr.Code, rr.Body.String())
 	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/debug", "dbg-b", human, modeChan, "On Wake PROPS for 2h")); !strings.Contains(txt, "`wake` `props`") {
-		t.Fatalf("on: %s", txt)
-	}
+	set.agents = allSet()
 	rec := recordOf(t, get(t, read, "/register/v1/debug/"+modeChan))
 	c, err := core.VerifyDebug(rec, testPub(), testNow)
 	want := core.DebugClaims{ChannelID: modeChan, Categories: []string{"wake", "props"}, SetBy: "dembaca",
-		SetByID: human, SetAtMs: testNow.UnixMilli(), UntilMs: testNow.Add(2 * time.Hour).UnixMilli(),
+		SetByID: "hu:dembaca", SetAtMs: testNow.UnixMilli(), UntilMs: testNow.Add(30 * time.Minute).UnixMilli(),
 		Iat: testNow.Unix(), Exp: testNow.Add(core.DebugTTL).Unix()}
 	if err != nil || !reflect.DeepEqual(c, want) {
 		t.Fatalf("claims: %+v %v", c, err)
 	}
-	now = now.Add(2 * time.Hour)
-	if rr := get(t, read, "/register/v1/debug/"+modeChan); rr.Code != http.StatusNotFound || strings.TrimSpace(rr.Body.String()) != none {
+	now = now.Add(30 * time.Minute)
+	if rr := get(t, read, "/register/v1/debug/"+modeChan); rr.Code != http.StatusNotFound || body(rr) != none {
 		t.Fatalf("ended: %d %s", rr.Code, rr.Body.String())
 	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/debug", "dbg-a", human, modeChan, "full")); !strings.Contains(txt, "`wake` `identity` `sig` `asks` `calls` `props`") {
-		t.Fatalf("full: %s", txt)
-	}
-	if rr := get(t, read, "/register/v1/debug/"+modeChan); rr.Code != http.StatusOK {
-		t.Fatalf("after full: %d", rr.Code)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/debug", "dbg-a", human, modeChan, "off")); !strings.Contains(txt, "off (was:") {
-		t.Fatalf("off: %s", txt)
-	}
-	for _, id := range []string{"short", "C0000000000000000000000000"} {
-		if rr := get(t, read, "/register/v1/debug/"+id); rr.Code != http.StatusBadRequest {
-			t.Fatalf("%q: %d", id, rr.Code)
-		}
+	if rr := get(t, read, "/register/v1/debug/short"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("short: %d", rr.Code)
 	}
 }
 
-// Each command takes only its own tokens, and the two muxes carry their own
-// routes: the command listener no read, the main listener no command.
-func TestTheCommandRoutesAndMuxes(t *testing.T) {
+// While a home's channel cannot be checked the records say "not yet" (503),
+// never "none": a session must not read an unchecked moment as direct.
+func TestTheRecordsAreNotYetWhileAChannelIsUnchecked(t *testing.T) {
 	now := testNow
-	s := newTestServer(t, nil, &now, []string{"mode-a"}, []string{"mand-a"}, []string{"dbg-a"})
-	cmd, read := s.Commands(), reads(s)
-	gone := func(rr *httptest.ResponseRecorder) bool {
-		return rr.Code == http.StatusNotFound || rr.Code == http.StatusMethodNotAllowed
-	}
-	for _, tc := range []struct {
-		path, token, want string
-	}{
-		{"/register/v1/mode", "mand-a", "mandate's token on the mode command"},
-		{"/register/v1/mandate", "mode-a", "mode's token on the mandate command"},
-		{"/register/v1/mandate", "dbg-a", "debug's token on the mandate command"},
-		{"/register/v1/debug", "mode-a", "mode's token on the debug command"},
-	} {
-		if rr := slash(t, cmd, tc.path, tc.token, human, modeChan, "status"); rr.Code != http.StatusUnauthorized {
-			t.Fatalf("%s: %d", tc.want, rr.Code)
+	set := settingsOf(allSet())
+	read := reads(newTestServer(t, nil, &now, set))
+	set.down = errors.New("mm down")
+	for _, route := range []string{"modes", "mandates", "debug"} {
+		if rr := get(t, read, "/register/v1/"+route+"/"+modeChan); rr.Code != http.StatusServiceUnavailable ||
+			body(rr) != `{"error":"not known yet"}` {
+			t.Errorf("%s: %d %s", route, rr.Code, rr.Body.String())
 		}
 	}
-	// A command the config left out has no route, and its record still reads.
-	partial := newTestServer(t, nil, &now, []string{"mode-a"}, nil, nil)
-	if !gone(slash(t, partial.Commands(), "/register/v1/mandate", "mand-a", human, modeChan, "status")) {
-		t.Fatal("the mandate route exists without MANDATE_COMMAND_TOKEN")
-	}
-	if rr := get(t, reads(partial), "/register/v1/mandates/"+modeChan); rr.Code != http.StatusNotFound ||
-		strings.TrimSpace(rr.Body.String()) != `{"error":"no mandate set"}` {
-		t.Fatalf("mandate read without its command: %d %s", rr.Code, rr.Body.String())
-	}
-	// No read on the command listener, no command on the main one.
-	if rr := get(t, cmd, "/register/v1/modes/"+modeChan); !gone(rr) {
-		t.Fatalf("the command listener serves a read: %d", rr.Code)
-	}
-	if rr := slash(t, read, "/register/v1/mode", "mode-a", human, modeChan, "status"); !gone(rr) {
-		t.Fatalf("the main listener serves a command: %d", rr.Code)
+	// the mandate's home alone unchecked
+	set.down = nil
+	read = reads(newTestServer(t, nil, &now, &mandateHomeDown{set}))
+	if rr := get(t, read, "/register/v1/mandates/"+modeChan); rr.Code != http.StatusServiceUnavailable {
+		t.Errorf("the mandate's home unchecked: %d %s", rr.Code, rr.Body.String())
 	}
 }
 
-// The registrar's buckets: the 31st command post in a minute is a 429, and each
-// read has its own 120.
-func TestTheThirtyFirstCommandAndThe121stRead(t *testing.T) {
+type mandateHomeDown struct{ *fakeSettings }
+
+func (mandateHomeDown) KnownChannel(context.Context, string) (string, error) {
+	return "", errors.New("mm down")
+}
+
+// Without settings (no homes set) every record is "none"; the routes and the
+// slash commands' POST routes are gone from every listener.
+func TestNoSettingsServeNone(t *testing.T) {
 	now := testNow
-	s := newTestServer(t, nil, &now, []string{"mode-a"}, []string{"mand-a"}, []string{"dbg-a"})
-	cmd, read := s.Commands(), reads(s)
-	for i := 0; i < 30; i++ {
-		if rr := slash(t, cmd, "/register/v1/mode", "mode-a", human, modeChan, "status"); rr.Code != http.StatusOK {
-			t.Fatalf("command %d: %d %s", i+1, rr.Code, rr.Body.String())
+	read := reads(newTestServer(t, nil, &now, nil))
+	for _, route := range []string{"modes", "mandates", "debug"} {
+		if rr := get(t, read, "/register/v1/"+route+"/"+modeChan); rr.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", route, rr.Code)
 		}
 	}
-	if rr := slash(t, cmd, "/register/v1/mode", "mode-a", human, modeChan, "status"); rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("the 31st command: %d", rr.Code)
+	for _, path := range []string{"/register/v1/mode", "/register/v1/mandate", "/register/v1/debug"} {
+		rr := httptest.NewRecorder()
+		read.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, path, strings.NewReader("text=coordinator")))
+		if rr.Code != http.StatusNotFound && rr.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s: %d", path, rr.Code)
+		}
 	}
+	if _, err := New(Config{}); err == nil {
+		t.Fatal("records without a key")
+	}
+}
+
+// The registrar's buckets: each read route has its own 120 a minute.
+func TestThe121stRead(t *testing.T) {
+	now := testNow
+	read := reads(newTestServer(t, nil, &now, settingsOf(nil)))
 	for i := 0; i < 120; i++ {
 		if rr := get(t, read, "/register/v1/modes/"+modeChan); rr.Code != http.StatusNotFound {
 			t.Fatalf("mode read %d: %d", i+1, rr.Code)
@@ -437,24 +302,6 @@ func TestTheThirtyFirstCommandAndThe121stRead(t *testing.T) {
 	}
 	if rr := get(t, read, "/register/v1/debug/"+modeChan); rr.Code != http.StatusNotFound {
 		t.Fatalf("the debug bucket was drained: %d", rr.Code)
-	}
-}
-
-// A form over 64 KiB is refused with 413, without spending a rate hit.
-func TestABodyOverTheLimitIs413(t *testing.T) {
-	now := testNow
-	s := newTestServer(t, nil, &now, []string{"mode-a"}, nil, nil)
-	cmd := s.Commands()
-	big := "text=" + strings.Repeat("x", maxBody)
-	req := httptest.NewRequest(http.MethodPost, "/register/v1/mode", strings.NewReader(big))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rr := httptest.NewRecorder()
-	cmd.ServeHTTP(rr, req)
-	if rr.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("%d %s", rr.Code, rr.Body.String())
-	}
-	if len(s.userRate.hits) != 0 || len(s.channelRate.hits) != 0 {
-		t.Fatal("the refused body spent a rate hit")
 	}
 }
 
@@ -490,49 +337,6 @@ func TestTheReadClientIPUsesTrustedProxiesOnly(t *testing.T) {
 		if got := s.clientIP(r); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
-	}
-}
-
-// The command buckets are one per Mattermost user and one per channel, filled
-// after the token check: a busy person does not drain a channel, and a busy
-// channel does not drain a person.
-func TestTheCommandBucketsArePerUserAndPerChannel(t *testing.T) {
-	now := testNow
-	s := newTestServer(t, nil, &now, []string{"mode-a"}, nil, nil)
-	cmd := s.Commands()
-	for i := 0; i < 30; i++ {
-		if rr := slash(t, cmd, "/register/v1/mode", "mode-a", human, homeChan, "status"); rr.Code != http.StatusOK {
-			t.Fatalf("command %d: %d %s", i+1, rr.Code, rr.Body.String())
-		}
-	}
-	if rr := slash(t, cmd, "/register/v1/mode", "mode-a", otherUser, homeChan, "status"); rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("a second person in the full channel: %d", rr.Code)
-	}
-	if rr := slash(t, cmd, "/register/v1/mode", "mode-a", human, modeChan, "status"); rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("the full person in another channel: %d", rr.Code)
-	}
-}
-
-// A person at its own limit is refused in a fresh channel, while another person
-// there is not: the person's bucket, not the channel's, is what filled.
-func TestTheCommandBucketIsPerUserAcrossChannels(t *testing.T) {
-	now := testNow
-	s := newTestServer(t, nil, &now, []string{"mode-a"}, nil, nil)
-	cmd := s.Commands()
-	for i := 0; i < 30; i++ {
-		ch := modeChan
-		if i%2 == 1 {
-			ch = modeDM
-		}
-		if rr := slash(t, cmd, "/register/v1/mode", "mode-a", human, ch, "status"); rr.Code != http.StatusOK {
-			t.Fatalf("command %d: %d %s", i+1, rr.Code, rr.Body.String())
-		}
-	}
-	if rr := slash(t, cmd, "/register/v1/mode", "mode-a", human, homeChan, "status"); rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("the full person in a fresh channel: %d", rr.Code)
-	}
-	if rr := slash(t, cmd, "/register/v1/mode", "mode-a", otherUser, homeChan, "status"); rr.Code != http.StatusOK {
-		t.Fatalf("another person in a fresh channel: %d %s", rr.Code, rr.Body.String())
 	}
 }
 
@@ -585,22 +389,13 @@ func TestTheCrownCapsAgree(t *testing.T) {
 var updateRecordFixtures = flag.Bool("update-record-fixtures", false, "rewrite mcp/tests/testdata/bridge-*.jws")
 
 // The exact bytes the bridge signs are the MCP checker's fixtures (issue #151
-// step 3): a fixed seed and a fixed clock, so the four records are stable, and
-// the Python test verifies these very files against the same public key.
+// step 3, ADR-029): a fixed seed and a fixed clock, so the four records are
+// stable, and the Python test verifies these very files against the same
+// public key. The setter is a person over the bus (`hu:<anchor>`).
 func TestTheBridgeRecordsAreTheMCPFixtures(t *testing.T) {
 	now := testNow
-	s := newTestServer(t, nil, &now, []string{"mode-a"}, []string{"mand-a"}, []string{"dbg-a"})
-	cmd, read := s.Commands(), reads(s)
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-a", human, modeChan, "coordinator")); !strings.Contains(txt, "now `coordinator`") {
-		t.Fatalf("mode: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mandate", "mand-a", human, modeChan,
-		"set ~home until 2027-01-20 ship it")); !strings.Contains(txt, "Mandate set") {
-		t.Fatalf("mandate: %s", txt)
-	}
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/debug", "dbg-a", human, modeChan, "on wake props for 30m")); !strings.Contains(txt, "`wake` `props`") {
-		t.Fatalf("debug: %s", txt)
-	}
+	s := newTestServer(t, nil, &now, settingsOf(allSet()))
+	read := reads(s)
 	// The crown record (RT-6.38 step 11): a foreign owner's agent with the
 	// earliest claim, then a peer's, both listed with their owners, then the
 	// widest name and owner anchor the rules allow (they must stay equal on

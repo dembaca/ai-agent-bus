@@ -37,6 +37,7 @@ func (h *handler) homeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/homes", h.auth(anyPerson, h.createHome))
 	mux.HandleFunc("GET /v1/homes", h.auth(anyPerson, h.listHomes))
 	mux.HandleFunc("PUT /v1/homes/{name}/bridges", h.auth(anyPerson, h.homeBridges))
+	mux.HandleFunc("PUT /v1/homes/{name}/agents", h.auth(anyPerson, h.homeAgents))
 	mux.HandleFunc("POST /v1/homes/{name}/halt", h.auth(anyPerson, h.haltHome))
 	mux.HandleFunc("DELETE /v1/homes/{name}/halt", h.auth(anyPerson, h.liftHalt))
 	mux.HandleFunc("POST /v1/homes/{name}/retire", h.auth(anyPerson, h.retireHome))
@@ -331,7 +332,11 @@ func (h *handler) homeBridges(w http.ResponseWriter, r *http.Request, id token.I
 	}
 	name := r.PathValue("name")
 	h.writeHome(w, r, id, name, "home bridges set", b.Bridges, h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
+		had := c.Bindings["mattermost"] != ""
 		c.Bindings, c.ChatIDs = h.bridged(*c, b.Bridges)
+		if had && c.Bindings["mattermost"] == "" {
+			c.Agents = c.Agents.WithoutMandate() // an unbound home's mandate ends (ADR-023 point 6)
+		}
 		return nil, nil
 	}))
 }
@@ -407,6 +412,7 @@ func (h *handler) haltHome(w http.ResponseWriter, r *http.Request, id token.Iden
 			return &deny{http.StatusConflict, "already halted"}, nil
 		}
 		c.Halt = &directory.Halt{By: id.Subject, At: h.cfg.Now(), Why: why}
+		c.Agents = c.Agents.WithoutMandate() // a halt ends the mandate (ADR-023 point 6)
 		return nil, nil
 	}), true)
 }
@@ -427,6 +433,7 @@ func (h *handler) liftHalt(w http.ResponseWriter, r *http.Request, id token.Iden
 func (h *handler) retireHome(w http.ResponseWriter, r *http.Request, id token.Identity) {
 	h.writeHomeSweeping(w, r, id, r.PathValue("name"), "home retired", nil, h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
 		c.Retired = &directory.Retired{By: id.Subject, At: h.cfg.Now()}
+		c.Agents = c.Agents.WithoutMandate()
 		c.Offer = nil
 		return nil, nil
 	}), true)
@@ -495,6 +502,7 @@ func (h *handler) acceptHome(w http.ResponseWriter, r *http.Request, id token.Id
 			}
 		}
 		c.Owner, c.Offer = id.Subject, nil
+		c.Agents = c.Agents.WithoutMandate() // a new owner's home holds no mandate of the old one (ADR-029)
 		if !slices.Contains(c.Members, id.Subject) {
 			c.Members = append(c.Members, id.Subject)
 			slices.Sort(c.Members)

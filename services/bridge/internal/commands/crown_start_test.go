@@ -180,11 +180,11 @@ func TestTheBridgeStartsWithoutTheCrownConsumerRight(t *testing.T) {
 	snap.Observed("agent-a", "anchor~a", "", presence.Online, time.Now())
 
 	recNow := testNow
-	s := newTestServer(t, nil, &recNow, []string{"mode-a"}, nil, nil)
+	s := newTestServer(t, nil, &recNow, settingsOf(allSet()))
 	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(), Log: log,
 		Connected: bridge.IsConnected,
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
-	cmd, read := s.Commands(), reads(s)
+	read := reads(s)
 
 	// Several refused creates: one error line, the rest at debug.
 	waitFor := func(what string, ok func() bool) {
@@ -207,9 +207,6 @@ func TestTheBridgeStartsWithoutTheCrownConsumerRight(t *testing.T) {
 		t.Fatalf("crown without the right: %d %s", rr.Code, rr.Body.String())
 	}
 	// The other records are served meanwhile.
-	if txt := ephemeral(t, slash(t, cmd, "/register/v1/mode", "mode-a", human, modeChan, "coordinator")); !strings.Contains(txt, "coordinator") {
-		t.Fatalf("mode command: %s", txt)
-	}
 	if rr := get(t, read, "/register/v1/modes/"+modeChan); rr.Code != http.StatusOK {
 		t.Fatalf("mode record: %d %s", rr.Code, rr.Body.String())
 	}

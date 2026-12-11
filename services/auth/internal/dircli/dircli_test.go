@@ -173,6 +173,8 @@ func (r *rig) serveAPI(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.WriteString(w, `{"orphaned":[`+chJSON+`]}`)
 	case strings.HasPrefix(p, "/v1/admin/homes/") && (strings.HasSuffix(p, "/offer") || strings.HasSuffix(p, "/halt") || strings.HasSuffix(p, "/retire")): // ADR-023 point 5
 		_, _ = io.WriteString(w, chJSON)
+	case req.Method == "PUT" && strings.HasPrefix(p, "/v1/homes/") && strings.HasSuffix(p, "/agents"): // ADR-029
+		_, _ = io.WriteString(w, chJSON)
 	case strings.HasPrefix(p, "/v1/homes/") && ((req.Method == "POST" && strings.HasSuffix(p, "/accept")) || (req.Method == "DELETE" && strings.HasSuffix(p, "/offer"))):
 		_, _ = io.WriteString(w, chJSON)
 	case p == "/v1/directory/import":
@@ -359,6 +361,10 @@ func TestCommands(t *testing.T) {
 		{"halt why", []string{"halt", "dev team", "--why", "spam run"}, "POST", "/v1/admin/homes/dev%20team/halt", "", "", `{"why":"spam run"}`},
 		{"lift", []string{"lift", "dev team"}, "DELETE", "/v1/admin/homes/dev%20team/halt", "", "", ""},
 		{"retire", []string{"retire", "dev team", "--yes"}, "POST", "/v1/admin/homes/dev%20team/retire", "", "", ""},
+		// ADR-029: a home's agent settings, over the person route
+		{"agents all", []string{"agents", "dev team", "--ask-mode", "coordinator", "--mandate", "dev", "--until", "2026-12-31", "--note", "own it", "--debug", "crown,wake", "--for", "90m"}, "PUT", "/v1/homes/dev%20team/agents", "", "", `{"ask_mode":"coordinator","debug":{"categories":["wake","crown"],"for_sec":5400},"mandate":{"home":"dev","note":"own it","until":"2026-12-31"}}`},
+		{"agents clear", []string{"agents", "dev team", "--ask-mode", "none", "--mandate-off", "--debug-off"}, "PUT", "/v1/homes/dev%20team/agents", "", "", `{"ask_mode":"","debug":null,"mandate":null}`},
+		{"agents debug default", []string{"agents", "dev team", "--debug", "asks"}, "PUT", "/v1/homes/dev%20team/agents", "", "", `{"debug":{"categories":["asks"]}}`},
 		{"orphaned", []string{"orphaned"}, "GET", "/v1/admin/homes/orphaned", "", "", ""},
 		{"accept", []string{"accept", "dev team"}, "POST", "/v1/homes/dev%20team/accept", "", "", ""},
 		{"decline", []string{"decline", "dev team"}, "DELETE", "/v1/homes/dev%20team/offer", "", "", ""},
@@ -488,6 +494,13 @@ func TestUsageErrors(t *testing.T) {
 	r := newRig(t)
 	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "16"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"}, {"offer", "x"}, {"offer", "x", "Bob"}, {"accept"}, {"accept", "x", "y"}, {"decline"}, {"decline", "x", "y"}, {"owner", "x", "u2"},
 		{"retire", "x"}, {"retire"}, {"halt"}, {"lift"}, {"orphaned", "x"}, {"ls", "--why", "x"}, {"lift", "x", "--why", "y"}, {"halt", "x", "--yes"}, {"halt", "x", "y"},
+		{"agents", "x"}, {"agents"}, {"agents", "x", "y", "--debug-off"}, {"agents", "x", "--ask-mode", "both"},
+		{"agents", "x", "--mandate", "Bad Name"}, {"agents", "x", "--mandate", "dev", "--until", "31.12.2026"},
+		{"agents", "x", "--mandate", "dev", "--note", "a\x01b"}, {"agents", "x", "--until", "2026-12-31"},
+		{"agents", "x", "--mandate", "dev", "--mandate-off"}, {"agents", "x", "--debug", "full"},
+		{"agents", "x", "--debug", "wake,wake"}, {"agents", "x", "--debug", "nope"}, {"agents", "x", "--debug", "wake", "--for", "48h"},
+		{"agents", "x", "--debug", "wake", "--for", "5s"}, {"agents", "x", "--for", "1h"}, {"agents", "x", "--debug", "wake", "--debug-off"},
+		{"lift", "x", "--debug", "wake"}, {"lift", "x", "--mandate-off"},
 		// RT-6.40 step 5: a name breaks the lowercase ASCII rule (upper case, blank, empty, a control
 		// character, a Cyrillic look-alike); --sub without ids, twice, before the channel or elsewhere
 		{"members", "add", "x", "Bob"}, {"members", "add", "x", "bo b"}, {"members", "add", "x", ""}, {"members", "rm", "x", "bo\x01b"},

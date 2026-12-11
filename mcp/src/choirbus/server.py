@@ -1050,7 +1050,8 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
             agents = await lease.roster_in(client, ch["id"], ch["name"])
             crown = lease.crown_in(agents)
             posts, names = await _work_posts(client, ch["id"], known)
-            row: dict[str, Any] = {"channel": ch["name"], "role": ch["role"], "crown": crown or None}
+            row: dict[str, Any] = {"channel": ch["name"], "role": ch["role"], "crown": crown or None,
+                                   **_no_coordinator(crown, ch["name"])}
             if action == "roster":
                 row["roster"] = tasks.roster(agents, posts, names, await _owners_of(client, agents),
                                            await _usage_of(client, agents))
@@ -3227,7 +3228,7 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
     the agent it moved from), "tasks" (open tasks and asks)
     or "roster" (reachable agents), one row each (RT-6.14). scope="all":
     both per channel you are in, with its crown, and asks per human.
-    Without a crown anywhere, the oldest reachable peer takes it on its own; a 💤 coordinator loses it within 150 s. A move
+    No crown: the oldest reachable peer takes it, else no_coordinator says why none may; a 💤 one loses it in 150 s. A move
     comes as event crown_moved. Holding it, read coordinator.md next to the skill.
     """
     if scope not in ("home", "all"):
@@ -3263,11 +3264,23 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
         return _out("coordinator", {"roster": tasks.roster(
             rows, posts, names, await _owners_of(client, rows), await _usage_of(client, rows)),
             # RT-6.38 step 6: a NATS home without its NATS side has no crown.
-            **({"hint": hint} if (hint := lease.crown_hint(client.work_channel_name)) else {})})
+            **({"hint": hint} if (hint := lease.crown_hint(client.work_channel_name)) else {}),
+            **_no_coordinator(lease.crown_in(rows), client.work_channel_name)})
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')
-    out = await lease.command(_get_client(), action, to)
-    return _out("coordinator", {"action": action, "result": out or "(no coordinator)"})
+    client = _get_client()
+    out = await lease.command(client, action, to)
+    return _out("coordinator", {"action": action, "result": out or "(no coordinator)",
+                                **_no_coordinator(out, client.work_channel_name, asked=action == "who")})
+
+
+def _no_coordinator(crown: str, home: str, *, asked: bool = True) -> dict[str, str]:
+    """`no_coordinator` for `who`, `roster` and the overview's row of a home over NATS that shows
+    no coordinator (RT-6.6 step 2, RT-6.38 step 4): why, nobody standing named with its reason, so
+    an agent does not report a crown nobody may hold as about to come back. {} otherwise, and
+    when not `asked` (take and release answer for themselves)."""
+    why = "" if crown or not asked else lease.no_coordinator(home)
+    return {"no_coordinator": why} if why else {}
 
 
 async def _goal_read(client: ChatPort, rec: dict[str, Any] | None) -> dict[str, Any]:

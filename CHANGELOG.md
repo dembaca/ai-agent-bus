@@ -3,6 +3,82 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.115.0
+
+Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.
+Needs: CB_BRIDGE_INBOX, CB_BRIDGE_STREAM, CB_BRIDGE_DELIVER and the bucket names of the bridge at their defaults.
+Needs: the slash commands removed in mattermost, and no CB_BRIDGE_COMMANDS_LISTEN_ADDR on the bridge.
+Needs: the bridge at 0.115.0 before the login service, hosts on 0.115.0 for the agent settings.
+
+**The release of a home's agent settings in the console and of the bridge on the callout alone:**
+a home's owner sets the ask mode, the mandate and debug on the console's Homes page, the login
+service keeps them in the directory and the bridge signs them from the home record (ADR-029,
+#745); the slash commands `/agent-ask-mode`, `/agent-mandate` and `/agent-debug` and the bridge's
+command listener are gone. The bridge has no static NATS user any more: it logs in only through
+the login service's callout, with the rights of the homes it carries, and keeps the names that
+credential grants (#318). `coordinator("who")` and `roster` say why a home over NATS has no
+coordinator. Breaking: the slash commands, the static bridge user, the records' setter as
+`hu:<anchor>`, which hosts before 0.115.0 refuse, and the bridge before the login service.
+
+### Breaking
+
+- **The slash commands `/agent-ask-mode`, `/agent-mandate` and `/agent-debug` are gone; a home's
+  owner sets the ask mode, the mandate and debug in the console** (ADR-029, #745, RT-6.25 step 8,
+  RT-6.26 step 8, RT-6.31). The bridge's command listener goes with them: `CB_BRIDGE_COMMANDS_*`,
+  `CB_BRIDGE_*_COMMAND_TOKEN_FILE` and `CB_BRIDGE_RECORDS_BUCKET` refuse the bridge's start, naming
+  the console. Nothing carries over from the old `BUS_BRIDGE_RECORDS` bucket, which the bridge no
+  longer reads: each owner sets the settings again. Delete the three commands in Mattermost and
+  the proxy's route of their `POST` paths (operator guide, chapter 6).
+- **A bridge before 0.115.0 stops carrying a home whose record holds agent settings**: it reads the
+  home record strictly. Update the bridge before the login service.
+- **The records name the setter as a person over the bus**, `set_by_id` `hu:<anchor>` (ADR-029
+  point 4, amended by the owner, ask n1:ai-agent-bus-dev:13243). Hosts from 0.115.0 read that form;
+  a host before it refuses the record and sees none set (direct, no mandate, no debug). Which
+  records a session follows is unchanged: only those its own trusted humans set. The person
+  is among them as `hu:<anchor>` only in a session over NATS whose attestation names them
+  (RT-6.41); a host without a live NATS bus reads the console's settings as set by someone
+  it does not trust.
+- **The bridge's static NATS user is gone; the bridge logs in only through the login
+  service's callout** (#318, RT-6.36 step 9, RT-6.39 step 7). 0.114.0 kept a static bridge
+  user with wildcards as a fallback for one release. From 0.115.0 the bridge's credential
+  comes only from the callout (`CB_AUTH_BRIDGE_NKEY`), with the rights of the homes it
+  carries. Before the update, set `CB_AUTH_BRIDGE_NKEY` and take the static user and its
+  `auth_users` entry out of the NATS configuration (operator guide, chapter 2). The bridge
+  now refuses to start with a bucket, stream, delivery or inbox name other than its default
+  (`CB_BRIDGE_KV_BUCKET`, `CB_BRIDGE_SEEN_BUCKET`, `CB_BRIDGE_STREAM`,
+  `CB_BRIDGE_DELIVER`, `CB_BRIDGE_INBOX`; `CB_BRIDGE_RECORDS_BUCKET` is gone with #745), and names the setting. The
+  callout grants only the defaults, so another name would run without its rights. A value
+  equal to the default still starts.
+
+### Added
+
+- **The Homes page sets a home's agent settings** (ADR-029 point 2, RT-6.50 step 10). Each home a
+  person owns that is not retired gets an Agents section: the ask mode (`direct` or
+  `coordinator`), the mandate (the home whose 👑 gives tasks, an optional end day and note, or
+  none) and the debug categories for 15 min to 24 h. The console's act `agents` writes
+  `PUT /v1/homes/<home>/agents` of the login service as the person; an administrator sets them
+  for any home with `authd dir agents <home>`, never in the console (ADR-023 point 8). Each
+  setting keeps who set it (username and anchor) and when, in the directory and the home record.
+- **The bridge signs the mode, mandate and debug records from the home record** for the home it
+  carries whose Mattermost channel is asked (the directory's id, checked against the team's
+  channel), with its own key, on `CB_BRIDGE_SIGNING_KEY_FILE` alone; 503 while a channel cannot
+  be checked, none for a halted, retired or unbound home.
+
+### Changed
+
+- **A mandate ends in the directory** with a halt or retirement of the home, when its
+  Mattermost binding goes and when the home changes owner (ADR-023 point 6, ADR-029); a lift
+  does not bring it back, and a halted home takes no new one. It names only a home the setter
+  can see that is neither halted nor retired, and `until` lies from today to 30 days ahead.
+- **`coordinator("who")` and `roster` say why a home over NATS has no coordinator** (RT-6.6
+  step 2, RT-6.38 step 4). Where nobody holds the crown, both answers carry `no_coordinator`:
+  `nobody stands: <reason>`, `the NATS crown cannot be read now`, or the NATS side not
+  reachable. Where an agent of a foreign owner circle keeps everyone from the crown, the reason
+  names it by NATS name and owner, in `take`'s answer too. An agent no longer reports a crown
+  that nobody may hold as about to come back, as one did in a lab home with another owner's
+  agent. The `coordinator` tool's docstring says so in place of "takes it on its own", at the
+  same length.
+
 ## 0.114.0
 
 Needs: roles scope on the console client in keycloak, for the homes page.

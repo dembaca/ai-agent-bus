@@ -296,7 +296,7 @@ class ChatPort(Protocol):
         """The registrar's signed mandate record of a home (RT-6.26 step 8),
         unverified (attest.verify_mandate checks it): the compact JWS, None when
         no mandate is set there (the registrar's 404 `no mandate set`, also after
-        `/agent-mandate off`). Raises on any other failure, a 404 without that
+        the mandate is ended). Raises on any other failure, a 404 without that
         answer too (a registrar without the endpoint), like ask_mode_record."""
         ...
 

@@ -8,8 +8,8 @@ against this session's own trusted humans (ADR-001). Never a webhook's,
 a bot's or an agent's post, never a reply (step 2).
 
 With the registrar's keys pinned (CB_RECORD_SIGNERS, ADR-006 phase 2, step 8)
-only the registrar's signed record counts, which a trusted human sets with
-`/agent-mandate` (`off` removes it): a pinned post mandates nothing, and the
+only the signed record counts, which the home's owner sets in the console since
+0.115.0 (the Homes page, ADR-029; earlier `/agent-mandate`): a pinned post mandates nothing, and the
 coordinator's server answers a trusted human's one with how it is set (observe).
 Without pinned keys, as follows.
 
@@ -274,7 +274,7 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
         log.info("mandate: %s's record not read: %s", release.records_signer(), exc)
         return None
     if token is None:
-        return _Read(None, "none set with /agent-mandate (the registrar's keys are pinned: "
+        return _Read(None, "none set in the console (the registrar's keys are pinned: "
                            "a pinned post mandates nothing)", at=now)
     record, why = attest.verify_mandate(token, attest.pinned(), channel_id=home)
     if record is None:
@@ -747,8 +747,8 @@ async def holds(client: ChatPort, uid: str, now: float | None = None) -> list[st
         return []
 
 
-_HINT = ("With the registrar's keys pinned, a mandate is set with `/agent-mandate {command}` "
-         "(`off` removes it), signed by {signer}, so this post mandates nothing.")
+_HINT = ("With the registrar's keys pinned, the home's owner sets a mandate in the console "
+         "(the Homes page: {command}), signed by {signer}, so this post mandates nothing.")
 
 
 async def observe(client: ChatPort, post: Post, uid: str) -> bool:
@@ -775,7 +775,7 @@ async def observe(client: ChatPort, post: Post, uid: str) -> bool:
             name, until = got
             posts = (await client.thread(post.id)).posts
             if not any(p.kind == a2a.MANDATE for p in posts):
-                command = f"set ~{name}" + (f" until {until}" if until else "")
+                command = f"{a2a.symbol(Mark.CROWN)} of ~{name}" + (f" until {until}" if until else "")
                 here = await lease.crown_here(client, uid, post.channel_id)
                 text = lease.with_crown(_HINT.format(command=command, signer=release.records_signer()), uid, here=here)
                 stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post

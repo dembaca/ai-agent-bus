@@ -306,7 +306,19 @@ async def test_each_act_goes_to_its_one_route(secure: Console) -> None:
               ("POST", "/v1/homes/dev/handover"), {"to": "bob"}),
              ({"act": "withdraw", "home": "dev"}, ("DELETE", "/v1/homes/dev/handover"), None),
              ({"act": "accept", "home": "dev"}, ("POST", "/v1/homes/dev/accept"), None),
-             ({"act": "decline", "home": "dev"}, ("DELETE", "/v1/homes/dev/offer"), None)]
+             ({"act": "decline", "home": "dev"}, ("DELETE", "/v1/homes/dev/offer"), None),
+             ({"act": "agents", "home": "dev", "ask_mode": "coordinator"},
+              ("PUT", "/v1/homes/dev/agents"), {"ask_mode": "coordinator"}),
+             ({"act": "agents", "home": "dev", "ask_mode": "", "mandate": None, "debug": None},
+              ("PUT", "/v1/homes/dev/agents"), {"ask_mode": "", "mandate": None, "debug": None}),
+             ({"act": "agents", "home": "dev", "mandate": {"home": "ops", "until": "2027-02-28",
+                                                          "note": "n" * 200}},
+              ("PUT", "/v1/homes/dev/agents"),
+              {"mandate": {"home": "ops", "until": "2027-02-28", "note": "n" * 200}}),
+             ({"act": "agents", "home": "dev",
+               "debug": {"categories": ["crown", "wake"], "for_sec": 60}},
+              ("PUT", "/v1/homes/dev/agents"),
+              {"debug": {"categories": ["crown", "wake"], "for_sec": 60}})]
     for body, route, sent in cases:
         authd.calls.clear()
         status, _doc = await post(secure, "/v1/homes/act", body, cookie, origin=site)
@@ -338,6 +350,25 @@ async def test_an_act_is_checked_before_it_leaves(secure: Console) -> None:
                  {"act": "handover", "home": "dev", "to": "a b"},
                  {"act": "members", "home": "dev"},
                  {"act": "halt", "home": "dev", "why": "x" * 201},
+                 {"act": "agents", "home": "dev"},
+                 {"act": "agents", "home": "dev", "ask_mode": "none"},
+                 {"act": "agents", "home": "dev", "ask_mode": None},
+                 {"act": "agents", "home": "dev", "owner": "x", "ask_mode": "direct"},
+                 {"act": "agents", "home": "dev", "mandate": {}},
+                 {"act": "agents", "home": "dev", "mandate": {"home": "Bad"}},
+                 {"act": "agents", "home": "dev", "mandate": {"home": "ops", "by": "x"}},
+                 {"act": "agents", "home": "dev", "mandate": {"home": "ops", "until": "2027-02-30"}},
+                 {"act": "agents", "home": "dev", "mandate": {"home": "ops", "until": "tomorrow"}},
+                 {"act": "agents", "home": "dev", "mandate": {"home": "ops", "note": "n" * 201}},
+                 {"act": "agents", "home": "dev", "mandate": {"home": "ops", "note": "a\nb"}},
+                 {"act": "agents", "home": "dev", "debug": {}},
+                 {"act": "agents", "home": "dev", "debug": {"categories": []}},
+                 {"act": "agents", "home": "dev", "debug": {"categories": ["wake", "wake"]}},
+                 {"act": "agents", "home": "dev", "debug": {"categories": ["x"]}},
+                 {"act": "agents", "home": "dev", "debug": {"categories": ["wake"], "for_sec": 59}},
+                 {"act": "agents", "home": "dev", "debug": {"categories": ["wake"], "for_sec": 86401}},
+                 {"act": "agents", "home": "dev", "debug": {"categories": ["wake"], "for_sec": True}},
+                 {"act": "agents", "home": "dev", "debug": {"categories": ["wake"], "for_sec": "60"}},
                  [1, 2], "act"):
         status, doc = await post(secure, "/v1/homes/act", body, cookie, origin=site)
         assert status == 400, body

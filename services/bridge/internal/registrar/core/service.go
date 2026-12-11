@@ -63,7 +63,7 @@ type Policy struct {
 }
 
 // Service runs the protocol: registration (shared secret or enrollment
-// token), unregistration, the token command and the ask mode per channel.
+// token), unregistration, the token command.
 type Service struct {
 	existsMu sync.Mutex
 	exists   map[string]time.Time // bot id -> until when it counts as found (claims.go)
@@ -71,12 +71,7 @@ type Service struct {
 	Store    *Store // nil: enrollment tokens are off
 	Policy   Policy
 	Log      *slog.Logger
-	Attestor *Attestor  // nil: no attestation, no mode records
-	Modes    *ModeStore // nil: no ask modes per channel
-	// Mandates: nil means no mandates per channel.
-	Mandates *MandateStore
-	// Debug: nil means no debug settings per channel.
-	Debug *DebugStore
+	Attestor *Attestor // nil: no attestation
 	// Claims: nil means no attestation endpoint; the claims of every bot
 	// registered while it is set are kept here.
 	Claims *ClaimStore

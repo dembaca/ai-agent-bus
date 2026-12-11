@@ -186,23 +186,22 @@ top-level post `ask-mode coordinator` (or `ask-mode direct`) in a home sends
 the agents' questions there to its 👑 first, posted as `❓ @<👑>` with the question as the callout's title;
 its answer is advice, approvals still go to the human
 ([arc42 §6.25](arc42/06-runtime-view.md#625-ask-routing-modes)). With the
-registrar's keys pinned the mode comes only from the registrar's signed record
-instead: a human types `/agent-ask-mode coordinator` (or `direct`) in the home, and
-each server reads `GET <registrar>/register/v1/modes/<channel id>`
-([arc42 §6.25 step 8](arc42/06-runtime-view.md#625-ask-routing-modes)). Since
-#151 step 3 the bridge can serve that record on the same path, signed with its
-own key, which hosts pin in `CB_RECORD_SIGNERS` beside the registrar's.
+registrar's keys pinned the mode comes only from the signed record instead: since
+0.115.0 the home's owner sets it in the console, the bridge signs it with its own key
+(which hosts pin in `CB_RECORD_SIGNERS`), and each server reads
+`GET <bridge>/register/v1/modes/<channel id>`
+([arc42 §6.25 step 8](arc42/06-runtime-view.md#625-ask-routing-modes)); before it a
+human typed `/agent-ask-mode` in the home.
 
 A trusted human's pinned post `mandate: 👑 of ~<home>` in a home marks the
 tasks that crown's holder posts there `mandated`; they approve nothing. With the
-registrar's keys pinned the post counts nothing: the mandate is set with
-`/agent-mandate set ~<home>` and read from the registrar's (or, since #151
-step 3, the bridge's) signed record
+registrar's keys pinned the post counts nothing: the home's owner sets the mandate
+in the console (before 0.115.0 `/agent-mandate set ~<home>`), read from the bridge's
+signed record
 ([arc42 §6.26](arc42/06-runtime-view.md#626-mandate-for-a-role)).
 
-While a trusted human has switched debug categories on for a home with
-`/agent-debug` (the registrar's or, since #151 step 3, the bridge's signed
-record, keys pinned), an agent's post
+While the home's owner has switched debug categories on for a home in the console
+(before 0.115.0 `/agent-debug`; the bridge's signed record, keys pinned), an agent's post
 there carries a grey attachment titled `debug` after any other: its own
 server's view of the event it answers. It grants nothing
 ([arc42 §6.31](arc42/06-runtime-view.md#631-mcp-debug)).
