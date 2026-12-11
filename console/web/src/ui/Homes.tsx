@@ -7,9 +7,6 @@ import "./Homes.css"
 export const HOME_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
 export const OFF_TEXT = "The Homes page is off on this console: its operator has not set the login service's address."
-export const RUN_TEXT = "Run it in your own shell on the host, not inside a sandbox and not through an agent."
-export const NO_RECORD_TEXT =
-  "This console has no DNS name: ask your operator for the fingerprint by another way than this console."
 export const RETIRE_TEXT = "Retire this home? This cannot be undone."
 
 /** A person by name; a missing name falls back to the sub's first 8 characters and "…". */
@@ -176,33 +173,6 @@ export function AgentsSection({ home, draft, setDraft, onAct, now = Date.now() }
   )
 }
 
-/** Add agents for one home: the join URL with a Copy button, the commands, and what the
- * host checks. Never a fingerprint: the host gets that from DNS or from the operator. */
-export function AddAgents({ title, join }: { title: string; join: JoinEntry }) {
-  const [copied, setCopied] = useState(false)
-  const copy = () => {
-    try {
-      void navigator.clipboard.writeText(join.url).then(() => { setCopied(true) }, () => {})
-    } catch { /* no clipboard here: the URL stays selectable */ }
-  }
-  return (
-    <section className="homes-add" aria-label={title}>
-      <h3 className="homes-add__title">{title}</h3>
-      <div className="homes-add__row">
-        <pre className="homes-code"><code>{join.url}</code></pre>
-        <button type="button" onClick={copy} aria-label="Copy the join URL">{copied ? "Copied" : "Copy"}</button>
-      </div>
-      {join.commands.map((c) => <pre key={c} className="homes-code"><code>{c}</code></pre>)}
-      <p className="homes-note">{RUN_TEXT}</p>
-      <p className="homes-note">
-        {join.record
-          ? `The host checks this console's settings against the fingerprint your operator publishes in DNS at ${join.record}.`
-          : NO_RECORD_TEXT}
-      </p>
-    </section>
-  )
-}
-
 /** A purpose's form, the login service's rule (`directory.ValidPurpose`) and the console
  * server's: at most 200 characters (code points), no control character (Cc). */
 export function purposeOk(text: string): boolean {
@@ -319,7 +289,7 @@ export function mirrorText(home: HomeRecord): string {
 
 /** One own home as the canvas's compact row: name, state and agents, the three summary cells
  * (chat mirror, ask mode, mandate), Edit and Remove; its forms open below on Edit. No hooks. */
-export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, children }: {
+export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, onAddAgent, children }: {
   home: HomeRecord
   names: Record<string, string>
   agents?: number
@@ -327,6 +297,8 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, chi
   onEdit: () => void
   onAct: Act
   confirm: (text: string) => boolean
+  /** Opens the "Add an agent" drawer with this home. */
+  onAddAgent?: (home: string) => void
   children?: ReactNode
 }) {
   const h = home.name
@@ -364,6 +336,7 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, chi
         </div>
         {!retired && (
           <div className="home-row__acts">
+            {onAddAgent && <button type="button" aria-label={`Add agent to ${h}`} onClick={() => { onAddAgent(h) }}>Add agent</button>}
             <button type="button" aria-expanded={open} aria-label={`Edit ${h}`} onClick={onEdit}>Edit</button>
             <button type="button" className="homes-danger" aria-label={`Remove ${h}`}
               onClick={() => { if (confirm(RETIRE_TEXT)) onAct({ act: "retire", home: h }) }}>Remove</button>
@@ -544,11 +517,15 @@ export function YourHomes({ data, newOpen, onNew, form, children }: {
 
 /** The Homes page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
-export function Homes({ api, me, cards }: { api: ConsoleApi; me: Operator | null; cards?: AgentCard[] }) {
-  return me === null ? null : <HomesPage api={api} me={me} cards={cards} />
+export function Homes({ api, me, cards, onAddAgent }: {
+  api: ConsoleApi; me: Operator | null; cards?: AgentCard[]; onAddAgent?: (home: string) => void
+}) {
+  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} />
 }
 
-function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: AgentCard[] }) {
+function HomesPage({ api, me, cards, onAddAgent }: {
+  api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void
+}) {
   const on = me.homes !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -599,6 +576,9 @@ function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: 
           </span>
         </div>
         {on && <Tabs tab={tab} onTab={setTab} />}
+        {on && onAddAgent && (
+          <button type="button" className="homes-primary" aria-label="Add agent" onClick={() => { onAddAgent("") }}>Add agent</button>
+        )}
       </div>
       {!on ? <p className="homes-note">{OFF_TEXT}</p> : tab === "administration" ? <div className="homes"><AdminLater /></div> : (
         <div className="homes">
@@ -610,7 +590,7 @@ function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: 
             {data?.owned.map((home) => (
               <HomeRow key={home.name} home={home} names={data.names} agents={count?.(home.name)}
                 open={editing === home.name} onEdit={() => { setEditing(editing === home.name ? null : home.name) }}
-                onAct={act} confirm={confirm}>
+                onAct={act} confirm={confirm} onAddAgent={onAddAgent}>
                 <PurposeSetting home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
                 <HomeActions home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
@@ -621,10 +601,6 @@ function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: 
             ))}
           </YourHomes>
           <p className="homes-note">{ROOM_TEXT}</p>
-          {me.join && <AddAgents title="Add agents to the default home" join={me.join} />}
-          {data && data.owned.filter((h) => !h.retired && data.join[h.name]).map((h) => (
-            <AddAgents key={h.name} title={`Add agents to ${h.name}`} join={data.join[h.name]} />
-          ))}
         </div>
       )}
     </>

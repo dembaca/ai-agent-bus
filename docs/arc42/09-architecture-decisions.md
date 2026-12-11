@@ -12051,7 +12051,9 @@ cross-review: where the mark lies, a `tls-only` from the environment is refused
 too, since the environment can come from a file an agent writes; and the removals
 of point 1: `CB_HOST` refused (RT-6.49), `CB_SETTINGS_URL` read for the last time
 with a notice; and the console's part of point 6: "Add agents" on its Homes
-page with the join URL, `?owner=`, the command and the record's name, and a
+page with the join URL, `?owner=`, the command and the record's name (since
+0.117.0 an "Add agent" drawer on the Agents and the Homes page, with the steps per
+harness, #799), and a
 public page of its own at `/join[/<home>]`, each URL read back with the host's
 parser and never a fingerprint (RT-6.50 step 11, RT-6.51 step 11). The login's
 link and code outside the model (point 5) and `console-settings-fingerprint`'s

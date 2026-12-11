@@ -85,6 +85,12 @@ export interface JoinEntry {
 export interface JoinInfo extends JoinEntry {
   base: string
   owner: string
+  /** The console's pinned, verified release tag ("v0.116.0"); null where it pins none. */
+  release?: string | null
+  /** The marketplace's address on this console; null where it serves none. */
+  marketplace?: string | null
+  /** The marketplace's name (CB_CONSOLE_MARKETPLACE_NAME), for `/plugin install choirbus@<name>`. */
+  marketplace_name?: string
 }
 
 /** Who set a home's agent setting, and when (`at`: RFC3339). */

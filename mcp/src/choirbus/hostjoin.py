@@ -41,7 +41,7 @@ HOME = "CB_MM_PROJECT_CHANNEL"
 NATS_HOMES = "CB_NATS_HOMES"
 NATS_URL = "CB_NATS_URL"
 # where the person gets a join URL, in every line that says none is set
-WHERE = ("your human gets a join URL from the console's manage page (\"Add agents\") and runs "
+WHERE = ("your human gets a join URL from the console's \"Add agent\" (its Homes or Agents page) and runs "
          "`choirbus join <url>` in their own shell on this host; an agent never sets it (ADR-028)")
 
 
