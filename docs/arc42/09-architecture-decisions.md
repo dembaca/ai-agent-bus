@@ -10019,6 +10019,12 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
      "held of limit", compact rows with Edit and Remove. The Administration tab
      holds no act until the administrator's acts above come to the console; it
      says where they are meanwhile ([a person's own homes (RT-6.50)](06-runtime-view.md#650-a-persons-own-homes) step 10).
+     A home also carries what it is for, one line its owner writes at the
+     create or behind Edit (`purpose`, RT-6.50 step 5): a description for
+     people, kept in the directory record only. It grants nothing and no agent
+     reads it yet; putting it into the home record for the hosts would be a
+     change of that record's readers (the bridge parses it strictly) and is left
+     for later.
 
 **What the build and Design 4c take from this (named, not designed):**
 

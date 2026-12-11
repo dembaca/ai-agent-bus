@@ -5,7 +5,7 @@ import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AddAgents, AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, NO_RECORD_TEXT, OFF_TEXT, RETIRE_TEXT, RUN_TEXT, personName, Tabs, YourHomes } from "./Homes"
+  HomeActions, HomeRow, Inbox, NO_RECORD_TEXT, OFF_TEXT, PurposeSetting, RETIRE_TEXT, RUN_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { mockApi } from "../api/mock"
 
 type Props = { children?: ReactNode; [k: string]: unknown }
@@ -95,6 +95,7 @@ describe("the Homes page", () => {
     const html = renderToStaticMarkup(row(home({ bindings: {}, agents: {
       ask_mode: "coordinator", mandate: { home: "ops", until: "2026-12-20", by: "dion", at: "x" } } })))
     expect(html).toContain("no chat channel")
+    expect(renderToStaticMarkup(row(home({ purpose: "the shop's checkout" })))).toContain("the shop&#x27;s checkout")
     expect(html).not.toContain("homes-dot--on")
     expect(html).toContain(">coordinator<")
     expect(html).toContain(">ops until 2026-12-20<")
@@ -249,16 +250,40 @@ describe("what the buttons post", () => {
     ;(button(tree, "Decline beta").props.onClick as () => void)()
     expect(sent).toEqual([{ act: "accept", home: "beta" }, { act: "decline", home: "beta" }])
   })
-  it("creates a home with or without Mattermost, only for a valid name", () => {
+  it("creates a home with or without Mattermost and a purpose, only for a valid name and purpose", () => {
     const sent: HomeAct[] = []
-    const submit = (name: string, mattermost: boolean) => {
-      const tree = <CreateForm name={name} mattermost={mattermost} onName={noop} onMattermost={noop}
+    const submit = (name: string, mattermost: boolean, purpose = "") => {
+      const tree = <CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={noop} onMattermost={noop}
         onAct={(b) => sent.push(b)} />
       const form = hostElements(tree).find((e) => e.type === "form")!
       ;(form.props.onSubmit as (e: { preventDefault: () => void }) => void)({ preventDefault: noop })
     }
     submit("alpha", false); submit("alpha", true); submit("Bad Name", false)
-    expect(sent).toEqual([{ act: "create", name: "alpha" }, { act: "create", name: "alpha", bridges: ["mattermost"] }])
+    submit("alpha", true, "  the lab's notes "); submit("alpha", false, "   "); submit("alpha", false, "two\nlines")
+    submit("alpha", false, "x".repeat(201))
+    expect(sent).toEqual([
+      { act: "create", name: "alpha" },
+      { act: "create", name: "alpha", bridges: ["mattermost"] },
+      { act: "create", name: "alpha", purpose: "the lab's notes", bridges: ["mattermost"] },
+      { act: "create", name: "alpha" },
+    ])
+  })
+  it("sets and clears what a home is for, behind Edit", () => {
+    const run = (h: HomeRecord, purpose?: string) => {
+      const sent: HomeAct[] = []
+      const tree = <PurposeSetting home={h} draft={{ members: "", why: "", to: "", purpose }} setDraft={noop}
+        onAct={(b) => sent.push(b)} />
+      const save = button(tree, "Save what alpha is for")
+      return { sent, save, click: () => { (save.props.onClick as () => void)() } }
+    }
+    const typed = run(home(), "  checkout  ")
+    typed.click()
+    expect(typed.sent).toEqual([{ act: "purpose", home: "alpha", purpose: "checkout" }])
+    const cleared = run(home({ purpose: "old" }), "")
+    cleared.click()
+    expect(cleared.sent).toEqual([{ act: "purpose", home: "alpha", purpose: "" }])
+    expect(run(home({ purpose: "same" })).save.props.disabled).toBe(true)
+    expect(run(home(), "a\tb").save.props.disabled).toBe(true)
   })
 })
 

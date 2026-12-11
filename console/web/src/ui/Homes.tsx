@@ -27,7 +27,8 @@ export function stateOf(home: HomeRecord): "active" | "halted" | "retired" {
   return home.retired ? "retired" : home.halt ? "halted" : "active"
 }
 
-export interface Draft { members: string; why: string; to: string }
+/** What the owner typed behind a home's Edit; `purpose` left out shows the current one. */
+export interface Draft { members: string; why: string; to: string; purpose?: string }
 const EMPTY: Draft = { members: "", why: "", to: "" }
 
 type Act = (body: HomeAct) => void
@@ -202,6 +203,32 @@ export function AddAgents({ title, join }: { title: string; join: JoinEntry }) {
   )
 }
 
+/** A purpose's form: at most 200 characters, no control character (the login service's rule). */
+export function purposeOk(text: string): boolean {
+  return text.length <= 200 && !/\p{Cc}/u.test(text)
+}
+
+/** The home's purpose behind its Edit: one line, Save sets it, an empty one clears it. No hooks. */
+export function PurposeSetting({ home, draft, setDraft, onAct }: {
+  home: HomeRecord
+  draft: Draft
+  setDraft: (patch: Partial<Draft>) => void
+  onAct: Act
+}) {
+  const h = home.name
+  const text = draft.purpose ?? home.purpose ?? ""
+  return (
+    <div className="homes-field">
+      <input type="text" className="homes-wide" maxLength={200} aria-label={`What ${h} is for`}
+        placeholder="what it is for: one line people read" value={text}
+        onChange={(e) => { setDraft({ purpose: e.target.value }) }} />
+      <button type="button" disabled={!purposeOk(text.trim()) || text.trim() === (home.purpose ?? "")}
+        aria-label={`Save what ${h} is for`}
+        onClick={() => { onAct({ act: "purpose", home: h, purpose: text.trim() }) }}>Save</button>
+    </div>
+  )
+}
+
 /** The buttons and fields of one own home that is not retired, behind its Edit. Retiring is the
  * row's Remove. No hooks: the drafts live in the page. */
 export function HomeActions({ home, draft, setDraft, onAct }: {
@@ -311,6 +338,7 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, chi
       <div className="home-row__main">
         <div className="home-row__id">
           <span className="home__name">{h}</span>
+          {home.purpose && <span className="home-row__purpose">{home.purpose}</span>}
           <span className="home-row__sub">
             <StateChip home={home} />
             {count && <span>{count}</span>}
@@ -382,29 +410,44 @@ export function Inbox({ offered, names, onAct }: { offered: HomeRecord[]; names:
   )
 }
 
-/** The create form behind "New home": a name and, optionally, the Mattermost bridge. */
-export function CreateForm({ name, mattermost, onName, onMattermost, onAct }: {
+/** The create body: the name, a purpose only when one is typed, the Mattermost bridge only when
+ * asked for. */
+export function createAct(name: string, purpose: string, mattermost: boolean): HomeAct {
+  const p = purpose.trim()
+  return { act: "create", name, ...(p ? { purpose: p } : {}), ...(mattermost ? { bridges: ["mattermost"] } : {}) }
+}
+
+/** The create form behind "New home": a name, what it is for (optional), and, optionally, the
+ * Mattermost bridge. */
+export function CreateForm({ name, purpose = "", mattermost, onName, onPurpose = () => {}, onMattermost, onAct }: {
   name: string
+  purpose?: string
   mattermost: boolean
   onName: (name: string) => void
+  onPurpose?: (purpose: string) => void
   onMattermost: (on: boolean) => void
   onAct: Act
 }) {
-  const valid = HOME_NAME.test(name)
+  const valid = HOME_NAME.test(name) && purposeOk(purpose.trim())
   return (
     <form className="homes-create" aria-label="Create a home" onSubmit={(e) => {
       e.preventDefault()
-      if (valid) onAct(mattermost ? { act: "create", name, bridges: ["mattermost"] } : { act: "create", name })
+      if (valid) onAct(createAct(name, purpose, mattermost))
     }}>
       <label className="homes-create__field">
         <span>Name</span>
         <input type="text" aria-label="Name of the new home" placeholder="home name" value={name}
-          aria-invalid={name !== "" && !valid} onChange={(e) => { onName(e.target.value) }} />
+          aria-invalid={name !== "" && !HOME_NAME.test(name)} onChange={(e) => { onName(e.target.value) }} />
+      </label>
+      <label className="homes-create__field homes-create__field--wide">
+        <span>What it is for</span>
+        <input type="text" maxLength={200} aria-label="What the new home is for (optional)"
+          placeholder="one line people read" value={purpose} onChange={(e) => { onPurpose(e.target.value) }} />
       </label>
       <label className="homes-create__check"><input type="checkbox" checked={mattermost}
         onChange={(e) => { onMattermost(e.target.checked) }} /> Mirror into Mattermost: the bridge sets up the channel</label>
       <button type="submit" className="homes-primary" disabled={!valid}>Create</button>
-      {name !== "" && !valid && (
+      {name !== "" && !HOME_NAME.test(name) && (
         <span className="homes-note">Lowercase letters, digits, "_" and "-"; at most 64 characters, starting with a letter or digit.</span>
       )}
     </form>
@@ -512,6 +555,7 @@ function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: 
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
   const [name, setName] = useState("")
   const [mattermost, setMattermost] = useState(false)
+  const [purpose, setPurpose] = useState("")
   const [tab, setTab] = useState<Tab>("yours")
   const [newOpen, setNewOpen] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
@@ -530,7 +574,7 @@ function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: 
     void (async () => {
       try {
         await api.homesAct(body)
-        if (body.act === "create") { setName(""); setMattermost(false); setNewOpen(false) }
+        if (body.act === "create") { setName(""); setPurpose(""); setMattermost(false); setNewOpen(false) }
         setDrafts((was) => "home" in body ? { ...was, [body.home]: EMPTY } : was)
         if (body.act === "agents") setAgentsDrafts((was) => ({ ...was, [body.home]: AGENTS_EMPTY }))
       } catch (e: unknown) {
@@ -560,11 +604,14 @@ function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: 
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
-            form={<CreateForm name={name} mattermost={mattermost} onName={setName} onMattermost={setMattermost} onAct={act} />}>
+            form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
+              onMattermost={setMattermost} onAct={act} />}>
             {data?.owned.map((home) => (
               <HomeRow key={home.name} home={home} names={data.names} agents={count?.(home.name)}
                 open={editing === home.name} onEdit={() => { setEditing(editing === home.name ? null : home.name) }}
                 onAct={act} confirm={confirm}>
+                <PurposeSetting home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
+                  setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
                 <HomeActions home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
                 <AgentsSection home={home} names={data.names} draft={agentsDrafts[home.name]} onAct={act}

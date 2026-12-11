@@ -11,7 +11,12 @@ before 0.5.0 are described in the git history.
   - "New home" opens the create form;
   - a compact row per home: its state as a chip, its live agents for an operator, the chat mirror, the ask mode and the mandate;
   - the forms behind "Edit", and "Remove" to retire after a confirmation;
-  - the offers above the list only while there is one.
+  - the offers above the list only while there is one;
+  - **what a home is for**: one line its owner writes at the create or behind "Edit", shown under the
+    home's name. The login service keeps it as the directory record's `purpose` (`POST /v1/homes`
+    takes it, `PUT /v1/homes/<name>/purpose` sets or clears it, at most 200 characters, one line). It
+    is not in the home record, so no bridge or host reads it. A login service rolled back before
+    0.116.0 drops it at its next write of that home.
 
 ## 0.115.0
 
