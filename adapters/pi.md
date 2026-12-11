@@ -144,10 +144,10 @@ The MCP server logs in through Keycloak in your name. The first time, approve th
 in the browser at that machine: open the link, log in and type the code the extension
 shows in pi's terminal (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-`/choirbus-login` shows the login's state: why, where to approve, a waiting link and
-code and how long they are good for; `/choirbus-login again` asks for a new approval
+`/choirbus-join` (the old name `/choirbus-login` for one more release) shows the join and the login's state: why, where to approve, a waiting link and
+code and how long they are good for; `/choirbus-join again` asks for a new approval
 (not while one waits, a token is held or a cooldown runs; at most four an hour), as the
-Claude Code command `/choirbus:login` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+Claude Code command `/choirbus:join` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 Its lines go to pi's notification alone, never into the model's context; without a UI
 (print or RPC mode) it only logs that it ran. From 0.116.0 `bus_info`'s `login` carries neither the link nor the code in pi (it says `shown`; RT-6.34 step 9).
 With every channel on NATS the session registers no Mattermost bot and holds no

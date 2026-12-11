@@ -2,14 +2,17 @@
 # This session's NATS login, for the person at the machine (RT-6.34 step 10): what
 # bus_info.login says, as lines, through this session's MCP server (RT-6.17).
 #
-#   choirbus-login.sh          # the state: a token held, waiting (and how), cooling, error, none
+#   choirbus-login.sh          # the join, then the state: a token held (and as whom), waiting
+#                              # (and how), cooling, error, none
 #   choirbus-login.sh again    # a new approval now, unless one waits, a token is held or the
 #                              # cooldown runs (never shortened); at most 4 an hour
 #
-# The Claude Code command /choirbus:login runs it. It prints only the named fields - the
-# state, the reason, the waiting approval's link and code, how long they are good for and
-# when a new approval can start - never the server's raw answer, so nothing else it might
-# carry reaches the terminal. The link and the code are the person's: never post them on the
+# Claude Code's /choirbus:join runs it from its UserPromptSubmit hook, its lines shown to the
+# person only (hooks/join-command.sh, #772); the person may run it in their own shell too. It
+# prints only the named fields - the join (where it came from, the console, the home, the
+# owner, or the line to run without one), the state, who logged in, the reason, the waiting
+# approval's link and code, how long they are good for and when a new approval can start -
+# never the server's raw answer, so nothing else it might carry reaches the terminal. The link and the code are the person's: never post them on the
 # bus (the server refuses a post that carries them, RT-6.34 step 11).
 #
 # Exit 0 with the lines; 1 when the server answered with an error; 2 for a wrong argument or
@@ -56,6 +59,12 @@ field() {
     | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null
 }
 
+# One field of the join (hostjoin.info), as field does.
+join_field() {
+  jq -r --arg k "$1" '.join[$k] // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' \
+    <<<"$CB_BUS_BODY" 2>/dev/null
+}
+
 state="$(field state)"
 case "$state" in
   token | waiting | cooling | error | starting | none) ;;
@@ -64,7 +73,29 @@ case "$state" in
     exit 1
     ;;
 esac
+
+source_="$(join_field source)"
+case "$source_" in
+  file)
+    file="$(join_field file)"
+    echo "Join: from the join file${file:+ (${file})}"
+    ;;
+  env) echo "Join: from CB_JOIN_URL" ;;
+  none) echo "Join: none yet. Get a join URL from the console's \"Add agents\" and run, in your own shell on this host: choirbus join <url>" ;;
+esac
+console="$(join_field console)"
+[[ -n "$console" ]] && echo "Console: ${console}"
+home="$(join_field home)"
+[[ -n "$home" ]] && echo "Home: ${home}"
+owner="$(join_field owner)"
+[[ -n "$owner" ]] && echo "Owner: ${owner}"
+why="$(join_field reason)"
+[[ -n "$why" ]] && echo "Join refused: ${why}"
+
 echo "Login state: ${state}"
+# a name, never a number turned into one
+user="$(jq -r '.logged_in_as // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+[[ -n "$user" ]] && echo "Logged in as: ${user}"
 reason="$(field reason)"
 [[ -n "$reason" ]] && echo "Reason: ${reason}"
 by="$(field by)"

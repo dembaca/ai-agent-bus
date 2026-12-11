@@ -247,11 +247,13 @@ export const CLIENT_HEADER = "X-Bus-Client-Session"
 export const theftKeysOf = (r: any): string[] =>
   Array.isArray(r?.theft_keys) ? r.theft_keys.filter((k: unknown): k is string => typeof k === "string") : []
 
-// The login command (RT-6.34 step 10, #555): `/choirbus-login [again]` shows this session's NATS
-// login as cli/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
+// The join command (RT-6.34 step 10, #555, #772): `/choirbus-join [again]` (`/choirbus-login` stays an
+// alias for one release) shows this session's join and NATS login as cli/choirbus-login.sh prints it
+// for Claude Code's `/choirbus:join`: only the named
 // fields of the server's answer, never the answer itself, so nothing else it might carry is shown.
 // tests/vectors/login-lines.json holds the lines all three must print for the same answer.
-export const LOGIN_COMMAND = "choirbus-login"
+export const LOGIN_COMMAND = "choirbus-join"
+export const LOGIN_ALIAS = "choirbus-login"
 export const LOGIN_USAGE = `usage: /${LOGIN_COMMAND} [again]`
 export const LOGIN_NO_SERVER = "No MCP server of this session answers, so its login state is not known here."
 const LOGIN_STATES = new Set(["token", "waiting", "cooling", "error", "starting", "none"])
@@ -262,6 +264,31 @@ export function loginField(r: any, k: string): string {
   const v = r?.[k]
   const s = typeof v === "number" ? (Number.isFinite(v) ? String(Math.floor(v)) : "") : typeof v === "string" ? v : ""
   return Array.from(s.replace(/\p{Cc}/gu, "")).slice(0, 300).join("")
+}
+
+// One field of the answer's `join` object, strings only (a number is left out), as loginField cuts it.
+function joinField(j: any, k: string): string {
+  const v = j?.[k]
+  return typeof v === "string" ? loginField({ [k]: v }, k) : ""
+}
+
+// The join lines, before the login state; none when `join` is no object.
+function joinLines(r: any): string[] {
+  const j = r?.join
+  if (typeof j !== "object" || j === null || Array.isArray(j)) return []
+  const out: string[] = []
+  const source = joinField(j, "source")
+  const file = joinField(j, "file")
+  if (source === "file") out.push(`Join: from the join file${file ? ` (${file})` : ""}`)
+  else if (source === "env") out.push("Join: from CB_JOIN_URL")
+  else if (source === "none") {
+    out.push("Join: none yet. Get a join URL from the console's \"Add agents\" and run, in your own shell on this host: choirbus join <url>")
+  }
+  for (const [k, label] of [["console", "Console"], ["home", "Home"], ["owner", "Owner"], ["reason", "Join refused"]]) {
+    const v = joinField(j, k)
+    if (v) out.push(`${label}: ${v}`)
+  }
+  return out
 }
 
 // The link and the code together, or neither: an https link and a device-flow code, as the
@@ -277,7 +304,9 @@ function linkAndCode(r: any): string[] {
 export function loginLines(r: any): string[] | null {
   const state = loginField(r, "state")
   if (!LOGIN_STATES.has(state)) return null
-  const out = [`Login state: ${state}`]
+  const out = [...joinLines(r), `Login state: ${state}`]
+  const who = typeof r?.logged_in_as === "string" ? loginField(r, "logged_in_as") : ""
+  if (who) out.push(`Logged in as: ${who}`)
   const reason = loginField(r, "reason")
   if (reason) out.push(`Reason: ${reason}`)
   const by = loginField(r, "by")
@@ -551,7 +580,7 @@ export function waitingLine(r: any): string {
 }
 
 // The login for the person alone (#622, RT-6.34 step 10): the calls the package's TUI entry makes
-// (../tui.ts: `/choirbus-login [again]`, the waiting line at its start, `shown` once it showed
+// (../tui.ts: `/choirbus-join [again]`, the waiting line at its start, `shown` once it showed
 // it), answered for the bound session, and the event that carries the waiting line to it.
 // Nothing here goes into a session, so the model never reads the link or the code. An OpenCode
 // without an RPC domain gets none, and an emit no TUI hears is dropped: nothing queues or repeats.

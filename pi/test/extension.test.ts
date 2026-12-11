@@ -15,7 +15,7 @@ import { busFile as ocBusFile } from "../../opencode/plugin/choirbus.ts"
 import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
   TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
-  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE } from "../choirbus.ts"
+  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_ALIAS, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE } from "../choirbus.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = dirname(dirname(HERE))
@@ -1142,7 +1142,7 @@ test("RT-6.34 step 10, #555: loginLines gives the script's lines for every share
   for (const c of LOGIN_CASES) assert.deepEqual(loginLines(c.body), c.lines, c.name)
 })
 
-test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new approval, in the UI alone", async () => {
+test("RT-6.34 step 10, #555: /choirbus-join shows the state and starts a new approval, in the UI alone", async () => {
   const f = await started()
   const cmd = f.commands[LOGIN_COMMAND]
   assert.ok(cmd, "the command is registered")
@@ -1168,7 +1168,7 @@ test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new ap
   assert.ok(f.messages.every((m) => !JSON.stringify(m).includes("BCDF-GHJK")))
 })
 
-test("RT-6.34 step 10, #555: /choirbus-login without a server or a UI", async () => {
+test("RT-6.34 step 10, #555: /choirbus-join without a server or a UI", async () => {
   const f = fakePi()
   const cmd = f.commands[LOGIN_COMMAND]
   await cmd.handler("", f.ctx) // before session_start: no hook API yet
@@ -1181,4 +1181,15 @@ test("RT-6.34 step 10, #555: /choirbus-login without a server or a UI", async ()
     warn.mock.restore()
   }
   assert.ok(warned.some((m) => m.includes(`/${LOGIN_COMMAND} ran`)), warned.join("|"))
+})
+
+test("RT-6.34 step 10, #772: /choirbus-login is an alias of /choirbus-join with the same handler", async () => {
+  const f = await started()
+  assert.equal(LOGIN_COMMAND, "choirbus-join")
+  assert.equal(LOGIN_ALIAS, "choirbus-login")
+  assert.ok(f.commands[LOGIN_COMMAND] && f.commands[LOGIN_ALIAS])
+  answers["/v1/login/state"] = LOGIN_CASES[0].body
+  await f.commands[LOGIN_ALIAS].handler("", f.ctx)
+  assert.equal(f.box.notes.at(-1), LOGIN_CASES[0].lines.join("\n"))
+  answers["/v1/login/state"] = undefined
 })

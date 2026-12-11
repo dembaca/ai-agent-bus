@@ -1572,12 +1572,35 @@ async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[
     return 200, {}
 
 
+def _for_the_person(info: dict[str, Any]) -> dict[str, Any]:
+    """The login state as `/choirbus:join` shows it to the person (#772, RT-6.34 step 10):
+    `bus_info.login`'s keys, the link and the code while a grant waits, `logged_in_as` while a
+    token is held, and `join`, where the console, the home and the owner come from
+    (hostjoin.info). For the person's terminal only: the hook API is the harness's, never a
+    tool's result."""
+    from . import hostjoin, login as login_mod
+
+    running = login_mod.current()
+    snap = running.state() if running is not None else None
+    out = dict(info)
+    # The link and the code from the state itself, not from `info`: `login_info`'s default
+    # carries them today, and part B of #772 (`login_info(for_model=...)`) keeps them out of
+    # `bus_info` only; this route serves the person, so it never depends on that default.
+    if snap is not None and snap.state == "waiting" and snap.link and snap.code:
+        out |= {"link": snap.link, "code": snap.code}
+    if snap is not None and snap.state == "token" and snap.user:
+        out["logged_in_as"] = snap.user
+    out["join"] = hostjoin.info()
+    return out
+
+
 async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """The NATS login's state for the login command (RT-6.34 step 10): what `bus_info.login`
-    says, the same keys and values; `state` "none" without a login. Never a token."""
+    says, with the link and the code, who logged in and the join (`_for_the_person`, #772);
+    `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
-    return 200, server.login_info()
+    return 200, _for_the_person(server.login_info())
 
 
 async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1590,8 +1613,8 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
 
     running = login_mod.current()
     if running is None:
-        return 503, {"error": "no NATS login in this session", **server.login_info()}
-    return 200, server.login_info(running.again())
+        return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info())}
+    return 200, _for_the_person(server.login_info(running.again()))
 
 
 async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:

@@ -81,6 +81,20 @@ before 0.5.0 are described in the git history.
   is listed as before; in a channel on Mattermost (the home or a guest) nothing changes. Hosts
   on 0.116.0 do this.
 
+### Changed
+
+- **`/choirbus:join` shows the join and the login to the person, never to the agent** (#772 part C,
+  ADR-028's amendment of 2026-12-11, RT-6.34 step 10). In Claude Code the plugin's prompt hook
+  answers a prompt that is exactly `/choirbus:join` (or `/choirbus:join again`) before the model
+  sees it, as a blocked prompt whose reason Claude Code shows to the person and keeps out of the
+  model's context: the join (where it came from, the console, the home, the owner, or the
+  `choirbus join <url>` line to run), the login's state, who is logged in, and a waiting link and
+  code. No turn starts. Before, `/choirbus:login` ran a script whose lines came back as a tool
+  result the model read. OpenCode and pi call it `/choirbus-join`. The old names
+  (`/choirbus:login`, `/choirbus-login`) stay aliases for one release. The command never writes
+  the join. Claude Code keeps the lines in the session's transcript file, which the agent could
+  read: named under ADR-028's limits that stay, harmless with the owner pinned.
+
 ## 0.115.0
 
 Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.

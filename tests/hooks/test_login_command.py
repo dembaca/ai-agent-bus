@@ -17,6 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "cli" / "choirbus-login.sh"
 COMMAND = ROOT / "commands" / "login.md"
+JOIN = ROOT / "commands" / "join.md"
 
 WAITING = {"state": "waiting", "reason": "waiting for the device login: the link and the code are at this machine",
            "by": "link", "link": "https://kc.example/realms/bus/device",
@@ -134,23 +135,22 @@ def test_a_wrong_argument_is_a_usage_error(tmp_path):
     assert p.returncode == 2 and "usage" in p.stderr
 
 
-def test_the_command_runs_the_script_and_keeps_the_link_off_the_bus():
-    """RT-6.34 step 10: the plugin command is the only way the docs teach to ask again; the
-    model may not run it on its own, shows the lines as they are and never posts them."""
-    text = COMMAND.read_text()
-    head, _, body = text.removeprefix("---\n").partition("\n---\n")
-    keys = {line.split(":", 1)[0] for line in head.splitlines() if ":" in line}
-    assert {"description", "argument-hint", "allowed-tools", "disable-model-invocation"} <= keys
-    assert "disable-model-invocation: true" in head
-    # the two exact forms, no wildcard: the model cannot run anything else in the command's
-    # turn (the crown's read of c2685467)
-    allowed = next(line for line in head.splitlines() if line.startswith("allowed-tools:"))
-    assert "*" not in allowed and allowed.count("choirbus-login.sh") == 2
-    assert '"${CLAUDE_PLUGIN_ROOT}/cli/choirbus-login.sh" $ARGUMENTS' in body
-    assert "Never" in body and "post them" in body and "RT-6.34" in body
-    assert "/choirbus:login again" in body
+def test_the_commands_run_nothing_and_leave_the_answer_to_the_hook():
+    """#772 (ADR-028's amendment, RT-6.34 step 10): /choirbus:join and its old name are answered
+    by the prompt hook (hooks/join-command.sh), to the person alone. The command files run
+    nothing: no allowed tool, no `!` expansion, no script, so a model that reads them (the hook
+    did not answer) cannot bring the link or the code into its context; the model may not start
+    them on its own either."""
+    for command in (JOIN, COMMAND):
+        text = command.read_text()
+        head, _, body = text.removeprefix("---\n").partition("\n---\n")
+        keys = {line.split(":", 1)[0] for line in head.splitlines() if ":" in line}
+        assert {"description", "argument-hint", "disable-model-invocation"} <= keys, command
+        assert "allowed-tools" not in keys and "disable-model-invocation: true" in head
+        assert "!`" not in text and "$ARGUMENTS" not in body and "choirbus-login.sh\"" not in body
+        assert "Run nothing" in body and "RT-6.34" in body and "Never" in body
+    assert "/choirbus:join" in COMMAND.read_text()  # the old name points to the new one
     assert os.access(SCRIPT, os.X_OK)
-
 
 VECTORS = ROOT / "tests" / "vectors" / "login-lines.json"
 CASES = json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]

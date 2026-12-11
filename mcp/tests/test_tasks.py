@@ -636,7 +636,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # Both of the above together (#761 merged with #763):
 # ADR-028's amendment of 2026-12-11 (#772 part B, RT-6.34 step 9): bus_info's docstring says
 # its login's link and code are given only where the harness has no other way, shorter than before:
-_MODEL_TEXT_SHA256 = "2a582611ae4465de88e80a0fdc03cc76b25f67f78a98be72666cd147f5c8e159"
+# #772 part C (RT-6.34 step 10): hooks.json's description says the prompt hook answers
+# /choirbus:join to the person alone, before the model sees it.
+# Both together (#783 merged with #784):
+_MODEL_TEXT_SHA256 = "87a19b76995ca6806ec72cb466f50d449fe93578fad52bbccb90011636a57f17"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

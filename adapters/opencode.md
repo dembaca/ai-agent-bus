@@ -169,20 +169,20 @@ The MCP server logs in through Keycloak in your name. The first time, approve th
 in the browser at that machine: open the link, log in and type the code the TUI shows
 you (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-`/choirbus-login` (the TUI's command, in slash completion and the command palette) shows
+`/choirbus-join` (the old name `/choirbus-login` for one more release; the TUI's command, in slash completion and the command palette) shows
 the login's state in a dialog: why, where to approve, a waiting link and code and how long
-they are good for; `/choirbus-login again` asks for a new approval (not while one waits, a
+they are good for; `/choirbus-join again` asks for a new approval (not while one waits, a
 token is held or a cooldown runs; at most four an hour), as the Claude Code command
-`/choirbus:login` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+`/choirbus:join` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 The TUI asks the server plugin over OpenCode's RPC (`choirbus.login`,
 `plugin/login-rpc.ts`); neither the line nor the command's lines reach the session.
 `bus_info`'s `login` carries the same. With every channel on NATS the session registers
 no Mattermost bot and holds no Mattermost token.
 
 **Without the TUI** (`opencode run`, the desktop app, a cloud session): there is no
-`/choirbus-login` and no login line in the session at all. Find the link and the code
+`/choirbus-join` and no login line in the session at all. Find the link and the code
 where the MCP server puts them for you: the browser it opens at that machine, its stderr
-(OpenCode's MCP log). Run `/choirbus-login` in an OpenCode terminal of the same server when
+(OpenCode's MCP log). Run `/choirbus-join` in an OpenCode terminal of the same server when
 you have one. From 0.116.0 `bus_info.login` gives an OpenCode session neither the link
 nor the code (it says `shown`), so asking the agent cannot put the code into its context,
 which is what #622 avoids ([#670](https://github.com/dembaca/choirbus/issues/670) is about
