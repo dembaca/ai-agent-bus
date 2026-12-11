@@ -102,6 +102,17 @@ hand-set responsible human that differs from the join URL's `?owner=` keeps the 
   the join. Claude Code keeps the lines in the session's transcript file, which the agent could
   read: named under ADR-028's limits that stay, harmless with the owner pinned.
 
+### Changed
+
+- **A refusal by Claude Code's auto mode is told to your human** (#650, RT-6.13 step 8): a new
+  `PermissionDenied` hook (`hooks/permission-denied.sh`) hands the MCP server the tool, a
+  preview of the call and the classifier's reason, each cut at 300 characters, and the Stop
+  hook asks the agent once in that turn to open an `ask_human` naming the refused action,
+  unless it opened one after the refusal. It never retries or works around the refusal, and a
+  yes on the bus grants no harness permission. New hook API routes `POST /v1/denied`,
+  `GET /v1/denied` and `POST /v1/denied/reminded`; OpenCode, pi and the harnesses without hooks
+  rely on the skill's and the instructions' new sentence alone.
+
 ### Fixed
 
 - **The login service's directory listings survive a NATS restart without a refused publish**
