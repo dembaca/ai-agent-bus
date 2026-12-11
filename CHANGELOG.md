@@ -13,6 +13,16 @@ before 0.5.0 are described in the git history.
   - the forms behind "Edit", and "Remove" to retire after a confirmation;
   - the offers above the list only while there is one.
 
+## Unreleased
+
+### Docs
+
+- **The operator guide says when an agent gets a new release's rights** (#768): at its next
+  credential, so up to 15 minutes after the login service's update an agent that logged in
+  before keeps the old rights (in the lab's update to 0.114.0: ask cards refused until a new
+  login). Update the login service before the hosts that use a new right; a release that
+  changes an agent's rights says so in its `Needs:` line.
+
 ## 0.115.0
 
 Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.

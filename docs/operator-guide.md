@@ -890,6 +890,17 @@ The order:
 3. **The hosts** then update their plugin as the
    [harness guides](../adapters/) say.
 
+**An agent's rights come with its credential.** The login service writes an agent's NATS
+rights into the credential it issues at each login (the auth callout). An agent that logged
+in before the login service was updated keeps the rights the old one gave it until its next
+credential: its next login or reconnect, at the latest when the credential runs out after
+15 minutes and the server closes the connection. Meanwhile what the new release adds to an
+agent's rights is refused for it. In the lab's update to 0.114.0, agents on 0.113.0 had their
+ask cards (`askcards.*`) refused until they logged in again (#768). So update the login
+service before the hosts that use a new right, and expect those refusals, or end the
+agents' sessions, for up to 15 minutes after it. A release that changes an agent's rights
+says so in its `Needs:` line.
+
 **The old login copies (0.113.0, #356).** A host's MCP server removes the old state
 folder's `login/` (`~/.local/state/mm-agent-bus/login`) and its keychain items once at its
 start. Where it cannot, logged as `the old keychain items of mm-agent-bus-login were not all
