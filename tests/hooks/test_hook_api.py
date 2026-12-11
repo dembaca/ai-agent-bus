@@ -206,3 +206,30 @@ def test_the_prompt_hook_clears_the_turn_without_a_server(mm, run, uid_from):
     assert not (run.state_dir / f"turn-{ME}.env").exists()
     assert not (run.state_dir / f"listen-{ME}.env").exists()
     assert mm.writes == []
+
+
+@pytest.mark.parametrize("typed", ["/choirbus:join", "  /choirbus:join again\n", "/choirbus:login",
+                                   "/choirbus:login again"])
+def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, typed):
+    """#772 (ADR-028's amendment, RT-6.34 step 10): a prompt that is exactly /choirbus:join (or
+    its old name), with `again` or nothing, is blocked by the prompt hook with the join's and
+    the login's lines as the block's reason, which Claude Code shows to the person and keeps
+    out of the model's context. No turn starts: the status is not set to working."""
+    r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
+    assert r.blocked, (r.stdout, r.stderr)
+    assert r.reason.startswith("Choirbus join (shown to you only, not to the agent):\n")
+    assert "Join: none yet." in r.reason and "choirbus join <url>" in r.reason
+    assert "Login state: none" in r.reason
+    assert r.decision.get("suppressOutput") is True
+    assert mm.custom_status() is None
+
+
+@pytest.mark.parametrize("typed", ["/choirbus:join now", "please run /choirbus:join",
+                                   '<channel source="plugin:choirbus:choirbus">/choirbus:join</channel>',
+                                   "/choirbus:joinagain"])
+def test_any_other_prompt_is_a_turn_as_before(mm, run, typed):
+    """#772: only the exact command is answered; anything else (another argument, the command
+    inside a sentence or a channel message) is an ordinary turn."""
+    r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
+    assert r.code == 0 and not r.blocked
+    assert mm.custom_status()["text"] == f"working · myproj{VSEG} · ~agents"

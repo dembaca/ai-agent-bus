@@ -38,7 +38,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
-| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51), `CB_HOST` refused (RT-6.49) | manage-page |
+| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51), `CB_HOST` refused (RT-6.49); amendment of 2026-12-11 proposed (#772): the owner from the join's own login, `?owner=` as the expected owner on the environment path, the login's link and code to the human only in every harness | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10 by the owner (bus ask n1:ai-agent-bus-dev:13157), point 4 amended the same day (n1:ai-agent-bus-dev:13243: the hosts' parse takes `hu:<anchor>`); for 0.115.0 | #745 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
@@ -10014,6 +10014,20 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
    - **The account index, the claims and the plan B switches** get no console
      page at all, also after 4c: they stay on the command line until Design 4b
      and build task 6 close them.
+   - **The page's layout** follows the owner's design canvas, screen "5 · Manage"
+     (#771, 0.116.0): the tabs Yours and Administration, Your homes first with
+     "held of limit", compact rows with Edit and Remove. The Administration tab
+     holds no act until the administrator's acts above come to the console; it
+     says where they are meanwhile ([a person's own homes (RT-6.50)](06-runtime-view.md#650-a-persons-own-homes) step 10).
+     A home also carries what it is for, one line its owner writes at the
+     create or behind Edit (`purpose`, RT-6.50 step 5): a description for
+     people, kept in the directory record only and read by whoever sees the
+     home (for a public home, everyone). Only the owner sets or clears it; an
+     administrator halts or retires a home whose line is out of place, as for
+     its name, and gets no route of their own for it. It grants nothing and no agent
+     reads it yet; putting it into the home record for the hosts would be a
+     change of that record's readers (the bridge parses it strictly) and is left
+     for later.
 
 **What the build and Design 4c take from this (named, not designed):**
 
@@ -11764,8 +11778,21 @@ page with the join URL, `?owner=`, the command and the record's name, and a
 public page of its own at `/join[/<home>]`, each URL read back with the host's
 parser and never a fingerprint (RT-6.50 step 11, RT-6.51 step 11). The login's
 link and code outside the model (point 5) and `console-settings-fingerprint`'s
-part beyond the record's line are not built yet. It
-writes down the owner's decisions of 2026-12-09 on the bus (the thread
+part beyond the record's line are not built yet. Amended 2026-12-11, proposed
+(#772, *Amendment 2026-12-11* at the end of this record): the owner from
+`choirbus join`'s own login at the host's terminal instead of a typed name, the
+join URL's `?owner=` as the expected owner on the environment path where the
+login's code stays out of the model, and point 5 for every harness, with
+`/choirbus:join` in the session for the person. The amendment is accepted (the owner's
+👍 on ask n1:ai-agent-bus-dev:14036); its first part is built for 0.116.0 (#772 part A):
+`choirbus join` checks the console's settings against the fingerprint and logs in itself,
+`?owner=` narrows, the join file records the login's `sub` and issuer, and a session whose
+login issuer differs stays off (RT-6.51 steps 2, 3 and 5); its second part too (#772 part
+B): `CB_JOIN_URL`'s `?owner=` as the expected owner, a client that hands the code to the
+model closing the gate at the handshake (failing closed), and `bus_info.login` without the
+link, the code and `tell_human` outside those sessions (RT-6.51 step 5, RT-6.34 step 9);
+and its third (#772 part C): `/choirbus:join` answered by the prompt hook to the person
+alone in Claude Code, `/choirbus-join` in OpenCode and pi (RT-6.34 step 10). It writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator
 accepted the same day; this record does not reopen them. It changes how a
@@ -12258,6 +12285,346 @@ build tasks are named.
 - **The marketplace stays apart:** the fingerprint never comes from it, and
   plugin code through the console keeps the limits of the console as a release
   path (RISK-33) and of the packages as a second release path (RISK-42).
+
+**Amendment 2026-12-11 (accepted 2026-12-11, ask n1:ai-agent-bus-dev:14036; #772): the owner from the join's own login,
+and the login's link and code to the human only in every harness.** The owner
+decided it in principle on 2026-12-11 on the bus (the thread
+18zb88t56pf78e7nhcj8sftgzr in n1:ai-agent-bus-dev, the post
+ndc5eccpnbrxfqy554a8fttcuh: "accepted; do it", on the coordinator's proposal in
+that thread); this amendment designs it, and the owner accepted it with the merge of
+#774. It changes points 3, 4 and 5 and two of their alternatives; the
+console's address, the fingerprint and the console's pages (points 1, 2 and 6)
+stand. No code is designed here; the build tasks are named.
+
+- **Why.** Today the person types the agent's owner at `choirbus join` (point 3,
+  RT-6.51 step 2), and the environment path needs `CB_RESPONSIBLE_HUMAN` beside
+  `CB_JOIN_URL` (RT-6.51 step 5). The owner asked that the person who logs in
+  become the owner instead. The typed owner guards against a login code passed
+  on: the login's link and code reach the model today in every harness
+  (`bus_info.login` with `tell_human`, RT-6.34 step 9; in Claude Code also
+  `/choirbus:login`, whose lines are a Bash tool result, step 10), so an agent,
+  or a prompt injection that steers it, can hand them to another person, whose
+  approval would make that person the owner, and their trusted humans the ones
+  who approve on this machine. An owner taken from a login is safe only where
+  that login's code never reaches an agent, and where the owner, once taken,
+  cannot be reset from inside the sandbox. Both hold for a login that
+  `choirbus join` makes at the host's terminal. Neither holds for a session's
+  own first login: under a sandbox its server can write no place the sandbox
+  cannot, and in any session a steered agent can fetch the waiting code (*the
+  limits that stay*, below). So the join logs in, and the session's own logins
+  are checked, as today, against an owner that comes from outside the session.
+
+- **The join logs in, at the host's terminal** (changes point 3's typed owner
+  and point 4's command).
+  - **The command logs in itself.** After the URL's checks (RT-6.51 step 1) it
+    fetches the console's settings and compares them with the fingerprint as
+    the server does (point 2: set by hand, the TXT record, or `tls-only` by the
+    person's choice); a mismatch or a failed lookup ends it before any login,
+    with the reason. With the checked issuer and client it starts the device
+    flow (RT-6.34 step 3), shows the plain link and the code in its terminal,
+    opens the desktop's browser as the server does (step 4), and waits for the
+    approval. No agent is part of it: the command runs in the person's own
+    shell, refuses inside a sandbox (as today), and no session exists for it,
+    so this login's code reaches no model and no hook API.
+  - **The token is checked as the server checks it** (RT-6.34 step 5): `iss`
+    the issuer, `azp` the client, the realm role `offline_access`. Its
+    `preferred_username` is the owner. The command shows "logged in as
+    <user> · console <address> · home <home, or the console's default>" and the
+    join URL, and takes its yes from `/dev/tty`, repeating the user, as today:
+    a browser still logged in to Keycloak as another account (an admin's, a
+    colleague's) shows here. Without the yes nothing is written, and the
+    refresh token is revoked.
+  - **`?owner=` narrows, never grants.** It no longer pre-fills a typed owner:
+    a login by anyone but the user it names is refused before the yes, with
+    both names, and its refresh token revoked. The console's "Add agents" puts
+    the Homes page's own user there (point 6), so a URL made for one person
+    does not become another's agent by mistake. Without `?owner=` the login
+    alone decides, and the yes names the user.
+  - **The join file records the login, not a typed name:** `owner` (the
+    `preferred_username`), `sub` where the token carries it, and `issuer`, in
+    form 1 with the two new keys, which servers before this build ignore, so an
+    older plugin still reads the owner. The `sub` prepares the move from the
+    username to the `sub` (point 10's open point); the comparison stays by
+    username. A server whose settings name another issuer than the file's keeps
+    the session off the bus with the reason: run `choirbus join` again.
+  - **The join keeps no token.** It revokes its refresh token once the file is
+    written (RT-6.34 step 5's revocation), so the session's first start asks for
+    one more approval, checked against the recorded owner; while Keycloak's
+    browser session holds, that is the code and one click (handing the token
+    over is under *Alternatives* below).
+
+- **The pin, and where it lives** (point 3's guard and point 4's file, kept).
+  - **The recorded owner is the pin:** the responsible human and always a
+    trusted human, as point 3 says of the typed owner today. Every login of the
+    host's sessions is checked against it unchanged (RT-6.34 step 5: another
+    person's approval refused and its refresh token revoked), so a login code
+    that reaches a model later still gives nobody this host's agent.
+  - **It lives in the join file,** which only the command writes, in the host's
+    settings directory: under corral granted read-only, and a directory the
+    sandbox can write keeps the session off the bus (RT-6.51 step 4). Nothing
+    in the sandbox, the MCP server included, can reset or replace it. Outside a
+    sandbox the agent runs as the person and could rewrite it; only the
+    harness's permission prompt stands in between, as point 4 accepts.
+  - **It changes only at the host's terminal:** `choirbus join` again, whose
+    login replaces it.
+  - **A preset still wins and is still checked:** a hand-set
+    `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs from the recorded owner
+    keeps the session off the bus with both names, and `CB_TRUSTED_HUMANS` adds
+    people, never replaces the owner, as today (RT-6.51 step 5).
+
+- **The environment path: the URL's `?owner=` is the expected owner** (the
+  owner's quick try, `CB_JOIN_URL=<the console's join URL> claude`; changes
+  point 3's rule that this path needs the responsible human set by hand).
+  - **Where the code stays out of the model** (*per harness* below: Claude Code
+    on the person's machine, OpenCode, pi), with no join file and no preset,
+    the user that `CB_JOIN_URL`'s `?owner=` names becomes the responsible human
+    and a trusted human, exactly as a recorded owner does (RT-6.51 step 5), and
+    every login is checked against it (RT-6.34 step 5). The console's join URLs
+    always carry it (point 6), so the person sets one value and no other.
+  - **It needs no pin file, and is only as safe as the environment's origin.**
+    The server reads only the environment it was started with, and point 4
+    requires `CB_JOIN_URL` to come from configuration the agent cannot write
+    (the person's shell profile, or corral's environment grant on the host's
+    side). Nothing enforces that origin: from a file the agent writes, the
+    expected owner is the agent's to change (*the limits that stay*), as a
+    preset `CB_RESPONSIBLE_HUMAN` in that file is today.
+  - **Refused, as today, with `choirbus join` named as the other way:** a
+    `CB_JOIN_URL` without `?owner=` and without a preset; and in a session that
+    hands the code to the model (a cloud session; Cursor, Codex and Vibe), a
+    `CB_JOIN_URL` without a preset, whatever its `?owner=` says. There the
+    person sets `CB_RESPONSIBLE_HUMAN` themselves, so the expected owner does
+    not rest on a page the console made while every login's code passes the
+    model.
+  - **A preset beside it** that differs from `?owner=` keeps the session off the
+    bus with both names.
+  - **Which sessions hand the code to the model, failing closed.** The server
+    tells them by the MCP client's name in the handshake and by
+    `CLAUDE_CODE_REMOTE`; an unknown or missing client name counts as one that
+    reaches its person only through the model: `bus_info.login` keeps the link,
+    the code and `tell_human`, and `CB_JOIN_URL` needs a preset.
+    `CLAUDE_CODE_REMOTE` is an environment variable, not the harness's own
+    word: the environment that could set or clear it could as well name
+    another `?owner=` (*the limits that stay*), so it gains an attacker nothing
+    more.
+  - **This revisits two alternatives of point 3** ("the expected owner taken
+    from the URL alone, or left optional"): their reason that a login code
+    passed on would make its approver the owner no longer holds, since every
+    login must match the URL's user. What remains of the other reason, that the
+    URL comes from the console, is named under *the limits that stay*.
+
+- **Per harness: the login's link and code to the human only** (point 5's first
+  bullet, built for every harness; today pi's and OpenCode's commands and
+  terminal lines keep them from the model, #555 and #622, but `bus_info.login`
+  still hands them over everywhere).
+  - **`bus_info.login` carries neither the link nor the code, nor
+    `tell_human`,** in every session but those listed last below. It keeps
+    `state`, `reason`, `by` and `expires_in`, and says where the person sees the
+    link and code. The tool's docstring, SKILL.md, the MCP instructions and the
+    runtime files stop telling the agent to show them there.
+  - **Claude Code on the person's machine:** the SessionStart and Stop hooks'
+    `systemMessage` reach the person alone already (#622). `/choirbus:login`,
+    whose lines are now a Bash tool result the model reads, becomes
+    `/choirbus:join` (below), answered by a `UserPromptSubmit` hook that takes
+    the command's prompt itself and blocks it, its lines in the block's reason,
+    which Claude Code shows to the person and does not add to the context
+    (Claude Code's hooks reference: a prompt blocked with `decision: "block"`
+    is erased from the context, its `reason` shown to the person only). To be
+    verified before the build: that a plugin command's prompt reaches that hook
+    as typed, and whether a channel message (a bus post in channel mode) fires
+    the hook too; then the hook answers only a prompt the person typed. Failing
+    the first, the command goes, and the person runs `choirbus-login.sh` in
+    their own shell. The model can start a plugin command itself (its Skill or
+    SlashCommand tool), and then no `UserPromptSubmit` fires: the command's
+    file keeps `disable-model-invocation: true` and has no `!` expansion that
+    prints the link or the code, so the hook stays the only way they are shown
+    (iykn's read of #774).
+  - **One name for the person in the session: `/choirbus:join`** (the owner's
+    wish, 2026-12-11, in the thread of ask n1:ai-agent-bus-dev:14002: the term
+    of the URL). It replaces `/choirbus:login` in Claude Code, and
+    `/choirbus-join` replaces `/choirbus-login` in OpenCode and pi; the old
+    names stay one release as aliases. It shows, to the person only by the ways
+    above, never into the model:
+    - the join: the console, the home and the owner, and where each comes from
+      (the join file, `CB_JOIN_URL`, a preset);
+    - the login's state, and the link and code while a login waits;
+    - with `again`, a new approval, as `/choirbus:login again` starts today
+      (RT-6.34 step 10, its bounds unchanged);
+    - with no join yet, the exact `choirbus join <url>` line to run in the
+      person's own shell.
+
+    **It never writes the join.** Under corral its hook runs in the sandbox,
+    whose join directory is read-only on purpose; outside a sandbox a hook has
+    no terminal for the typed yes (point 4's `/dev/tty`); and a command a post
+    could start would let one post redirect the host, which point 4 rules out.
+    Setting or changing the join stays `choirbus join <url>` in the person's
+    own shell.
+  - **OpenCode:** with its terminal, the toast and the dialog (#622); no longer
+    `bus_info.login`, which closes the gap `adapters/opencode.md` names.
+  - **pi:** with its UI, `ctx.ui.notify` (#555).
+  - **OpenCode and pi without a UI count as no way but the model** (#788, found in
+    the cross-review of the 0.116.0 bump, built in 0.116.0): `opencode run`, the
+    desktop app, an OpenCode cloud session and pi's print and RPC mode show the
+    person no login line, only the browser the server opens (none on a remote
+    machine) and the MCP log. Their client name does not tell them apart, so their
+    plugin does: OpenCode's server plugin once its terminal called the login RPC,
+    pi's extension with its `hasUI`, over the hook API (`POST /v1/client/ui`).
+    Until that word comes they count as below, failing closed; at the handshake a
+    `?owner=` join waits for it up to 20 s, then decides. The word is the
+    plugin's, which any local process of the person could also send: it decides
+    where the code is shown, never who may approve.
+  - **No way but the model, so the code stays there,** and the expected owner
+    must come from the join's login or a preset (*the environment path*
+    above):
+    - **a Claude Code cloud session** (`CLAUDE_CODE_REMOTE=true`): the person
+      sees only the model's output; the hooks hand the line to the model
+      (`cb_remote_login`) and `bus_info.login` keeps `tell_human`, as today. A
+      cloud agent has no terminal for `choirbus join`, so its environment keeps
+      `CB_RESPONSIBLE_HUMAN` beside `CB_JOIN_URL`;
+    - **Cursor, Codex and Vibe:** no hook shows a line, and the code reaches
+      the person only through the MCP log or the model; `bus_info.login` keeps
+      both with `tell_human`.
+    - **OpenCode and pi without a UI** (above): `bus_info.login` keeps both with
+      `tell_human`, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it.
+  - **The outbound check** (RT-6.34 step 11) stays as the second line
+    everywhere.
+  - **The page where the person approves names the host and the home** (point
+    5's second bullet): unchanged, a build task that needs a Keycloak theme or
+    extension.
+
+- **What the person sees at a login** (the owner's wish): "logged in as <user>
+  · console <address> · home <home>" and the join URL, outside the model: at
+  `choirbus join` in its terminal; after a session's approval, through the ways
+  *per harness* above (Claude Code's hook `systemMessage`, OpenCode's toast,
+  pi's notify), once per approval. In a cloud session it goes through the model
+  like the login's own line. A login refused because another person approved
+  names, there, the user expected and the one who approved.
+
+- **`CB_RESPONSIBLE_HUMAN` becomes optional** where the join file records the
+  owner or the environment path's `?owner=` may name it. It stays required in a
+  cloud session, in Cursor, Codex and Vibe without a join file, for a
+  `CB_JOIN_URL` without `?owner=`, and on a host configured entirely by hand
+  without a join URL (unchanged).
+
+- **The limits that stay:**
+  - **A steered agent can fetch a waiting code.** The hook API's
+    `GET /v1/login`, which the harness's hooks need and which any process of
+    the person reaches, the agent's shell included (the scripts hold no token,
+    RT-6.17), and the MCP log the server's stderr goes to, a file the agent may
+    read. Keeping the code out of the model's context stops it from being
+    passed on in passing, on a post's word; an agent steered to fetch it and
+    send it by a shell command, which the outbound check does not see, still
+    can. That is why no session's own login sets the owner: the expected owner
+    always comes from outside the session (the join's login, the URL's
+    `?owner=`, a preset), and every session login is checked against it.
+  - **Claude Code keeps what it shows the person in the session's
+    transcript** (found in part C's check, #772, Claude Code 2.1.332). A
+    prompt hook's block `reason` (`/choirbus:join`'s lines) and the
+    SessionStart and Stop hooks' `systemMessage` (#622) stay out of the
+    model's context, but the transcript file
+    (`~/.claude/projects/<folder>/<session>.jsonl`) holds them, with the
+    blocked prompt, and the agent can read that file with its own tools, under
+    corral too (its home is the sandbox's). It is one more way for a steered
+    agent to fetch a waiting code (above), and gains it as little: every host
+    has a pinned owner (the join file's `sub` and `issuer`, or on the
+    environment path `?owner=` or a preset), so a code passed on gets another
+    person a refused and revoked login; what remains is a login as the owner
+    themself, which an agent running as that person could start anyway (the
+    👑's read, cqv6, n1:@dm:14116).
+  - **The environment path's owner is the environment's.** Point 4 asks that
+    `CB_JOIN_URL` come from configuration the agent cannot write, but nothing
+    enforces it (RT-6.51 step 4): a project's `.claude/settings.json` that sets
+    it lies in the working directory, which the agent writes, and under corral
+    without the read-only grant of `~/.config/choirbus` the join file cannot be
+    looked at, so the environment serves. A steered agent that writes
+    `CB_JOIN_URL` there with another `?owner=` makes that person the expected
+    owner at the next start, then fetches the waiting code (above) and hands it
+    on, and that person's approval matches. That is no worse than today, where
+    a preset `CB_RESPONSIBLE_HUMAN` in the same file does the same.
+    `choirbus join` with the read-only grant has no such gap: the join file
+    wins over the environment, and no sandbox writes it.
+  - **The URL's `?owner=` comes from the console.** On the environment path, a
+    taken-over console's Homes page could make join URLs that name another
+    person; whoever sets such a URL without reading the name would make that
+    person the expected owner, and that person would still need the waiting
+    code, which there stays out of the model (above) and which a steered agent
+    would have to fetch. The person's own approval is then refused, naming the
+    user expected, and the "logged in as" line names the owner. `choirbus join`
+    has no such gap: its owner is whoever logs in at the terminal, and
+    `?owner=` only narrows. In the sessions that hand the code to the model the
+    environment path takes no `?owner=` (above).
+  - **As before:** outside a sandbox an agent can rewrite the join file, behind
+    the harness's permission prompt (point 4); the join now shows the device
+    code in its own output, so there a process of the person on a
+    pseudo-terminal (`script`, `expect`; point 4's gap) can read the code as
+    well as answer the yes, the same trust as typing an owner today; and
+    whoever would approve a code
+    passed on needs an account in the realm: an insider, or anyone where the
+    realm lets people register themselves.
+  - **Unchanged:** a console breach alone still reaches no host that compares a
+    fingerprint (point 9), since the join checks the fingerprint before its
+    login; trust beyond the owner comes by invitation only (point 7).
+
+- **What the build changes (named, not designed):**
+  - `choirbus join`: the console's settings fetched and compared, the device
+    flow at the terminal, the token's checks, `?owner=` as a check, "logged in
+    as", the file's `sub` and `issuer`, the token revoked;
+  - the MCP server: the file's issuer compared with the served one; the
+    environment path's `?owner=` as the expected owner, and its refusals by
+    harness (the MCP client's name, `CLAUDE_CODE_REMOTE`; an unknown or missing
+    name fails closed); `bus_info.login`
+    without the link, the code and `tell_human` outside the cloud and the three
+    harnesses without hooks; the "logged in as" line on the hook API, and the
+    refusal that names both users;
+  - `/choirbus:join` through a `UserPromptSubmit` hook in Claude Code, after
+    the checks named *per harness*, and `/choirbus-join` in OpenCode's terminal
+    and pi's extension, each showing the join and the login and never writing;
+    `/choirbus:login` and `/choirbus-login` as aliases for one release;
+  - the docs: RT-6.34 steps 4, 5, 9 and 10; RT-6.51 steps 1, 2, 3, 5, 9 and 10
+    and its error table; RT-6.8 step 1; the README's minimal environment
+    (`CB_JOIN_URL` with `?owner=` alone, `CB_RESPONSIBLE_HUMAN` for a cloud
+    agent), and its "no login path yet" for Codex and Cursor (`README.md`,
+    `adapters/codex.md`, `adapters/cursor.md`) squared with RT-6.34, which has
+    them read `bus_info.login`; [docs/env-names.md](../env-names.md) for
+    `CB_RESPONSIBLE_HUMAN` and `CB_JOIN_URL`; the adapters' pages for Claude
+    Code, OpenCode, pi and corral; SKILL.md, the MCP instructions and both
+    runtime files; the site's quick start; the console's join page (RT-6.51
+    step 11), "Add agents" (RT-6.50 step 11) and the canvas screen "6 · Agents:
+    add an agent", whose owner question goes;
+  - a test per right (ADR-020): with a post in the agent's context, try to read
+    the waiting code from a tool result or `/choirbus:join`'s output, reset or
+    replace the recorded owner from the sandbox, become the owner by a code
+    passed on, pass the join with a login by another user than `?owner=`, and
+    start a session on the environment path without a preset in a cloud
+    session, in Cursor, Codex or Vibe, or under an unknown client name; and
+    fail.
+
+- **Alternatives to this amendment:**
+  - **A session's own first login sets the owner and pins it** (the
+    coordinator's first sketch). Rejected: under a sandbox the server can write
+    no place the sandbox cannot, so the pin would be the agent's to reset; and
+    between the start and the approval a steered agent can fetch the code
+    (*the limits that stay*), so whoever approved first would become the owner.
+  - **That pin in the session's token store** (under corral, the sandbox's
+    home). Rejected: an agent deletes it with the tokens, and the next first
+    login is open.
+  - **That pin at the login service** (a host key bound to its first owner).
+    Rejected: the host key lies in the same store (RISK-26), and a new key
+    would be a new first login.
+  - **The join's refresh token handed to the session's store,** so no second
+    approval follows. Deferred: the command does not know whether the host's
+    sessions run in a sandbox, whose store it cannot reach, and a token left in
+    the keychain for such a host would be a credential nobody uses.
+  - **The URL's `?owner=` as the expected owner in a cloud session too.**
+    Rejected for now: there every login's code passes the model, so the
+    expected owner should come from the person, not from a page the console
+    made (*the limits that stay*).
+  - **The owner typed at the join, as built.** Replaced by the owner's
+    decision; `?owner=` keeps a check where a URL names the person.
+  - **`/choirbus:join <url>` in the session that writes the join.** Rejected:
+    under corral its hook cannot write the read-only join directory, outside a
+    sandbox it has no terminal for the yes, and if a post can fire it, one post
+    would redirect the host (point 4). The session's command shows; the shell's
+    command writes.
 
 ## ADR-029: The console sets a home's ask mode, mandate and debug until ADR-025's records exist
 

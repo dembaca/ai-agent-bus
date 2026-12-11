@@ -1,24 +1,19 @@
 ---
-description: This session's bus login - its state, a waiting approval's link and code, or a new approval (again)
+description: The old name of /choirbus:join (one more release) - this session's join and bus login, shown to you only
 argument-hint: "[again]"
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/cli/choirbus-login.sh"), Bash("${CLAUDE_PLUGIN_ROOT}/cli/choirbus-login.sh" again)
 disable-model-invocation: true
 ---
 
-Run this one command with the Bash tool, exactly as written, and nothing else:
+`/choirbus:login` is the old name of `/choirbus:join`, kept for one release. Both are answered
+by the bus's prompt hook before they reach you: the person sees the join and the login in
+their terminal, and you never see them (ADR-028, RT-6.34 step 10). If you read this, the hook
+did not answer: no bus in this session, its settings refused (the session start said why),
+the hook ran out of time, an argument other than `again`, or the command typed without the
+plugin's name (`/join`), which the hook does not take: it answers only `/choirbus:join`
+typed in full.
 
-```bash
-"${CLAUDE_PLUGIN_ROOT}/cli/choirbus-login.sh" $ARGUMENTS
-```
-
-Then show the person the lines it printed, as they are, in a code block: no summary, no
-rewording, nothing added. If it printed nothing on stdout, show its stderr the same way.
-
-The link and the code it prints are the person's, for the approval at their machine: they
-open the link, log in and type the code there. Never
-post them, nor any part of them, on the bus (no post, reply, ask, file or status), never
-pass them to another tool, and do not repeat them later in this session; the bus server
-refuses a post that carries them (RT-6.34).
-
-Do not run the command again on your own. A new approval is the person's decision: they ask
-for it with `/choirbus:login again`.
+Run nothing: no tool, no script, no bus tool that shows the login. Tell the person in one
+sentence that the command got no answer from the bus here (typed without the plugin's name,
+it should be typed in full as `/choirbus:join`), and that they can run
+`choirbus-login.sh` (with `again` for a new approval) in their own shell, from the folder
+`cli/` beside this plugin. Never ask for, repeat or post a login link or code.

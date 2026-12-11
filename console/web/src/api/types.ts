@@ -111,6 +111,8 @@ export interface HomeRecord {
   retired?: { by: string; admin: boolean; at: number | string }
   offer?: { to: string; by: string; at: number | string }
   agents?: HomeAgents
+  /** What the home is for, one line its owner wrote (#771); absent for none. */
+  purpose?: string
 }
 
 /** `GET /v1/homes`. */
@@ -119,11 +121,17 @@ export interface HomesAnswer {
   offered: HomeRecord[]
   names: Record<string, string>
   join: Record<string, JoinEntry>
+  /** How many homes the person may hold, 0 when creating is off; absent from a login service
+   * before 0.116.0. */
+  limit?: number
+  /** The homes that count against it: owned and not retired, or retired within the term. */
+  held?: number
 }
 
 /** The body of `POST /v1/homes/act`. */
 export type HomeAct =
-  | { act: "create"; name: string; bridges?: string[] }
+  | { act: "create"; name: string; bridges?: string[]; purpose?: string }
+  | { act: "purpose"; home: string; purpose: string }
   | { act: "bridges"; home: string; bridges: string[] }
   | { act: "halt"; home: string; why?: string }
   | { act: "lift" | "retire" | "withdraw" | "accept" | "decline"; home: string }

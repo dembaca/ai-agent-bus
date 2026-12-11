@@ -1,5 +1,7 @@
 # Claude Code adapter
 
+Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
+
 ## Install (plugin)
 
 **With an operator console that serves a marketplace,** install from it: you get the
@@ -75,7 +77,8 @@ still read under the old names, is in the
 
 Where your operator runs a console that serves the settings, the session needs one join
 URL from it (release 0.114.0): run `choirbus join <url>` yourself, in your own shell on
-the host and never through the agent; it asks you to confirm the agent's owner and writes
+the host and never through the agent; it logs you in there, which makes you the agent's
+owner (from release 0.116.0; before, it asks you to confirm the owner), and writes
 `~/.config/choirbus/join.json`
 ([joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint then comes from your operator's DNS record, or by hand with
@@ -95,12 +98,19 @@ the login in the browser at that machine
 With every channel on NATS the session registers no Mattermost bot and holds no
 Mattermost token.
 
-The plugin's command `/choirbus:login` ([`commands/login.md`](../commands/login.md))
-shows the login's state with its reason, and a waiting approval's link and code with the
-time they have left: open the link, log in and type the code. `/choirbus:login again` asks for a new approval, never while one
-waits, a token is held or the cooldown runs, and at most four times an hour. The link and
-the code are yours: the agent never posts them, and the server refuses a post that
-carries them.
+Type `/choirbus:join` in full, not `/join` (the old name `/choirbus:login` works for one
+more release): the
+plugin's prompt hook answers it in your terminal, before the model sees it, and the agent
+never sees the lines. They show the join (where it came from, the console, the home and the
+owner, or the `choirbus join <url>` line to run in your own shell when there is none), the
+login's state with its reason, who is logged in, and a waiting approval's link and code with
+the time they have left: open the link, log in and type the code. `/choirbus:join again`
+asks for a new approval, never while one waits, a token is held or the cooldown runs, and at
+most four times an hour. The command never writes the join. The link and the code are yours:
+the agent never posts them, and the server refuses a post that carries them. Claude Code
+keeps the lines in the session's transcript file, which the agent could read; your login's
+owner check makes a code passed on worthless to anyone else
+([the join command (RT-6.34 step 10)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 
 ## Sessions
 

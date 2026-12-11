@@ -12,9 +12,9 @@ const text = { type: "object", properties: { text: { type: "string" } }, require
 export const LOGIN_RPC = {
   id: "choirbus.login",
   methods: {
-    // `/choirbus-login`: the state's lines, the script's fields (tests/vectors/login-lines.json).
+    // `/choirbus-join` (alias `/choirbus-login`): the state's lines, the script's fields (tests/vectors/login-lines.json).
     state: { input: empty, output: text },
-    // `/choirbus-login again`: a new approval, if the server allows one.
+    // `/choirbus-join again`: a new approval, if the server allows one.
     again: { input: empty, output: text },
     // The waiting line, "" when none: the TUI asks once at its start for a line emitted before it.
     pending: { input: empty, output: text },
