@@ -1069,6 +1069,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     usageCtx: -1, usageAt: 0, compacting: 0 }
   let ctx: ExtensionContext | null = null
   let bus: ReturnType<typeof hookApi> = async () => null
+  let uiReported = false // #788 (reportUi)
   let label = ""
   // The MCP instructions the server serves its model (RT-6.27, #153); "" while none came.
   let instructions = ""
@@ -1248,6 +1249,16 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
   // The listener (RT-6.27 step 5, ADR-009): one long poll of /v1/wake from
   // session_start to session_shutdown, renewed when it ends. The server
   // decides, by its gates; it only looks.
+  // #788: whether pi's UI shows the login to the person (print and RPC mode have none), told to
+  // the server from the session's start, again every RETRY until it took it (POST /v1/client/ui,
+  // a route that needs no registered session): the server waits for it only a while after the
+  // handshake (UI_WAIT_SEC), shorter than a long poll (iykn's read of #791).
+  const reportUi = async (signal: AbortSignal): Promise<void> => {
+    while (!uiReported && !closed && !signal.aborted) {
+      uiReported = !!(await bus("POST", "/v1/client/ui", { login_shown: !!ctx?.hasUI }))
+      if (!uiReported) await pause(RETRY)
+    }
+  }
   const listen = async (signal: AbortSignal) => {
     let replaced = 0
     while (!closed && !signal.aborted) {
@@ -1316,6 +1327,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     const dir = real(c.cwd) || c.cwd
     label = basename(dir).slice(0, 64) // the presence label's limit (RT-6.17)
     bus = hookApi(env, dir)
+    uiReported = false
     void loginLine() // a grant that is already waiting reaches the terminal (#198)
     // A new session reads the served text again: a reload may meet another mode (RT-6.12),
     // and before_agent_start asks lazily, so a server that is not up yet still counts.
@@ -1333,6 +1345,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     ac?.abort()
     ac = new AbortController()
     closed = false
+    void reportUi(ac.signal)
     void listen(ac.signal)
   })
 

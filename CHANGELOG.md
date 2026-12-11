@@ -37,6 +37,12 @@ before 0.5.0 are described in the git history.
 - **`bus_info.login` no longer gives the agent the login's link and code** where your harness
   shows them to you (RT-6.34 step 9): it says `shown` instead. A cloud session, Cursor, Codex
   and Vibe keep them with `tell_human`.
+- **OpenCode and pi without a UI count like a cloud session** (#788, RT-6.51 step 5, RT-6.34
+  step 9): `opencode run`, the OpenCode desktop app, an OpenCode cloud session and pi in print
+  or RPC mode show no login line, so `bus_info.login` keeps the link and code for the agent to
+  show you, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it. OpenCode's plugin tells the
+  server once its terminal called it, pi's extension its `hasUI` (`POST /v1/client/ui`); until
+  then both count as without one, and a `?owner=` join waits up to 20 s for that word.
 
 ### Fixed
 

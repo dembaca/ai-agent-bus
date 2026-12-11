@@ -6,7 +6,7 @@ import { test } from "node:test"
 
 import { LOGIN_COMMAND as SERVER_COMMAND } from "../plugin/choirbus.ts"
 import { LOGIN_RPC } from "../plugin/login-rpc.ts"
-import tui, { commandArgs, LINE_MS, LOGIN_ALIAS, LOGIN_COMMAND, setup } from "../tui.ts"
+import tui, { ATTACH, commandArgs, LINE_MS, LOGIN_ALIAS, LOGIN_COMMAND, setup } from "../tui.ts"
 
 function fakeTui(answers: Record<string, any> = {}, failing = false) {
   const calls: string[] = []
@@ -100,4 +100,18 @@ test("#622: a server plugin that does not answer: the dialog says so, nothing th
   assert.equal(f.toasts.length, 0)
   await f.command().run("")
   assert.match(f.alerts.at(-1).message, /does not answer/)
+})
+
+
+test("#788: the terminal tries its first call again while the server plugin is not up", async () => {
+  const saved = { ...ATTACH }
+  ATTACH.ms = 5
+  try {
+    const f = fakeTui({}, true)
+    await setup(f.ctx)
+    await new Promise((r) => setTimeout(r, 120))
+    assert.equal(f.calls.filter((c) => c === "pending").length, ATTACH.tries, "tried again, then given up")
+  } finally {
+    Object.assign(ATTACH, saved)
+  }
 })
