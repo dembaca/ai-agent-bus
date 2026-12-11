@@ -1583,6 +1583,9 @@ def _for_the_person(info: dict[str, Any]) -> dict[str, Any]:
     running = login_mod.current()
     snap = running.state() if running is not None else None
     out = dict(info)
+    # The link and the code from the state itself, not from `info`: `login_info`'s default
+    # carries them today, and part B of #772 (`login_info(for_model=...)`) keeps them out of
+    # `bus_info` only; this route serves the person, so it never depends on that default.
     if snap is not None and snap.state == "waiting" and snap.link and snap.code:
         out |= {"link": snap.link, "code": snap.code}
     if snap is not None and snap.state == "token" and snap.user:

@@ -95,7 +95,8 @@ the login in the browser at that machine
 With every channel on NATS the session registers no Mattermost bot and holds no
 Mattermost token.
 
-Type `/choirbus:join` (the old name `/choirbus:login` works for one more release): the
+Type `/choirbus:join` in full, not `/join` (the old name `/choirbus:login` works for one
+more release): the
 plugin's prompt hook answers it in your terminal, before the model sees it, and the agent
 never sees the lines. They show the join (where it came from, the console, the home and the
 owner, or the `choirbus join <url>` line to run in your own shell when there is none), the
