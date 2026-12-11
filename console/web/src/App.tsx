@@ -445,7 +445,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               notices={<Notices notices={notices} onSeen={seeNotice} />}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }} />}
-            <ProgressOrStats view={view} api={api} me={me} cards={readsOn ? cards : undefined} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
+            <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
           </div>
         </div>
       </main>
@@ -483,17 +483,19 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 }
 
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
-function ProgressOrStats({ view, api, me, cards, prefs, onPrefs, onFail }: {
+function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail }: {
   view: View
   api: ConsoleApi
   me: Operator | null
-  cards?: AgentCard[]
+  cards: AgentCard[]
+  /** Whether the console reads the bus for this person: only then do the cards count agents. */
+  reads: boolean
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   onFail: (what: string, error: unknown) => void
 }) {
   if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
   if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
-  if (view === "homes") return <Homes api={api} me={me} cards={cards} />
+  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} />
   return null
 }

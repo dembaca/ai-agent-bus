@@ -5,7 +5,7 @@ import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AddAgents, AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, NO_RECORD_TEXT, OFF_TEXT, RETIRE_TEXT, RUN_TEXT, personName, Tabs } from "./Homes"
+  HomeActions, HomeRow, Inbox, NO_RECORD_TEXT, OFF_TEXT, RETIRE_TEXT, RUN_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { mockApi } from "../api/mock"
 
 type Props = { children?: ReactNode; [k: string]: unknown }
@@ -129,14 +129,37 @@ describe("the Homes page", () => {
 
   it("says how many homes count against the limit", () => {
     expect(countText(3, 5)).toBe("3 of 5 · you are the owner")
+    expect(countText(5, 5)).toContain("5 of 5: the limit, a retired home counts until its term ends")
     expect(countText(0, 0)).toContain("creating homes is off")
     expect(countText(undefined, undefined)).toBe("you are the owner")
   })
 
+  it("offers New home under the limit, holds it back at the limit, and drops it while creating is off", () => {
+    const card = (limit: number | undefined, held: number | undefined, newOpen = true) => renderToStaticMarkup(
+      <YourHomes data={{ owned: [], offered: [], names: {}, join: {}, limit, held }} newOpen={newOpen} onNew={noop}
+        form={<span>the form</span>} />)
+    const under = card(5, 3)
+    expect(under).toMatch(/<button[^>]*aria-expanded="true"[^>]*>New home</)
+    expect(under).not.toMatch(/<button[^>]*disabled[^>]*>New home</)
+    expect(under).toContain("the form")
+    expect(under).toContain("You own no home yet.")
+    const full = card(5, 5)
+    expect(full).toMatch(/<button[^>]*disabled[^>]*>New home</)
+    expect(full).not.toContain("the form")
+    const off = card(0, 0)
+    expect(off).not.toContain("New home")
+    expect(off).not.toContain("the form")
+    const older = card(undefined, undefined, false)
+    expect(older).toContain(">New home<")
+    expect(older).toContain("you are the owner")
+    expect(renderToStaticMarkup(<YourHomes data={null} newOpen={false} onNew={noop} form={null} />)).toContain("Loading…")
+  })
+
   it("counts a home's live agents from the cards, offline ones left out; nothing without cards", () => {
     const card = (home: string, state: AgentCard["state"]) => ({ home, state }) as AgentCard
-    const count = agentCounts([card("~alpha", "working"), card("~alpha", "offline"), card("~alpha", "idle"), card("~beta", "waiting")])!
-    expect([count("alpha"), count("beta"), count("gamma")]).toEqual([2, 1, 0])
+    // the server's cards carry the bare channel (fleet.home_of); the mock writes "~": both count
+    const count = agentCounts([card("alpha", "working"), card("alpha", "offline"), card("~alpha", "idle"), card("beta", "waiting")])!
+    expect([count("alpha"), count("beta"), count("gamma"), count("~beta")]).toEqual([2, 1, 0, 1])
     expect(agentCounts(undefined)).toBeUndefined()
     expect([agentsText(0), agentsText(1), agentsText(4), agentsText(undefined)]).toEqual(["no agent yet", "1 agent", "4 agents", null])
   })

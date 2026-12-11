@@ -416,11 +416,13 @@ export const ADMIN_TEXT =
   "An administrator's acts stay on the command line (authd dir) until the log and a second administrator's consent exist: " +
   "offering a home without an owner, locking a person out, cutting or reconnecting a chat mirror, and the log."
 
-/** "3 of 5 · you are the owner"; that creating is off at limit 0; only the owner where the
- * login service does not say its limit (one before 0.116.0). */
+/** "3 of 5 · you are the owner"; at the limit, that a retired home counts until its term ends;
+ * that creating is off at limit 0; only the owner where the login service does not say its limit
+ * (one before 0.116.0). */
 export function countText(held: number | undefined, limit: number | undefined): string {
   if (limit === undefined || held === undefined) return "you are the owner"
   if (limit === 0) return "creating homes is off on this bus · you are the owner"
+  if (held >= limit) return `${held} of ${limit}: the limit, a retired home counts until its term ends · you are the owner`
   return `${held} of ${limit} · you are the owner`
 }
 
@@ -451,13 +453,49 @@ export function Tabs({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
   )
 }
 
-/** Live agents per home from the console's cards (`~name`), offline ones left out; undefined
- * without cards (a person outside the operators group reads none). */
+/** A channel's name without a leading "~": the cards carry the bare name (`fleet.home_of`), the
+ * mock and a host's settings may write it with one. */
+const bare = (name: string) => name.replace(/^~/, "")
+
+/** Live agents per home from the console's cards, offline ones left out; undefined without cards
+ * (a person outside the operators group reads none). */
 export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => number) | undefined {
   if (cards === undefined) return undefined
   const by = new Map<string, number>()
-  for (const c of cards) if (c.state !== "offline") by.set(c.home, (by.get(c.home) ?? 0) + 1)
-  return (home) => by.get(`~${home}`) ?? 0
+  for (const c of cards) if (c.state !== "offline") by.set(bare(c.home), (by.get(bare(c.home)) ?? 0) + 1)
+  return (home) => by.get(bare(home)) ?? 0
+}
+
+/** The "Your homes" card: the count line, "New home" (gone while creating is off, held back at
+ * the limit), the create form behind it, and the rows. No hooks. */
+export function YourHomes({ data, newOpen, onNew, form, children }: {
+  data: HomesAnswer | null
+  newOpen: boolean
+  onNew: () => void
+  form: ReactNode
+  children?: ReactNode
+}) {
+  const limit = data?.limit
+  const off = limit === 0
+  const full = !off && limit !== undefined && (data?.held ?? 0) >= limit
+  return (
+    <section className="homes-card" aria-label="Your homes">
+      <div className="homes-card__head">
+        <div className="homes-card__title">
+          <h2>Your homes</h2>
+          <span className="homes-card__sub">{countText(data?.held, limit)}</span>
+        </div>
+        {!off && (
+          <button type="button" className="homes-primary" aria-expanded={newOpen && !full} disabled={full}
+            onClick={onNew}>New home</button>
+        )}
+      </div>
+      {newOpen && !off && !full && <div className="homes-card__panel">{form}</div>}
+      {data === null ? <p className="homes-note homes-card__body">Loading…</p> : data.owned.length === 0
+        ? <p className="homes-note homes-card__body">You own no home yet.</p>
+        : <ul className="homes-list">{children}</ul>}
+    </section>
+  )
 }
 
 /** The Homes page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
@@ -506,7 +544,6 @@ function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: 
   }, [])
 
   const count = agentCounts(cards)
-  const canCreate = data?.limit !== 0
   return (
     <>
       <div className="page-head">
@@ -522,38 +559,19 @@ function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: 
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
-          <section className="homes-card" aria-label="Your homes">
-            <div className="homes-card__head">
-              <div className="homes-card__title">
-                <h2>Your homes</h2>
-                <span className="homes-card__sub">{data ? countText(data.held, data.limit) : "you are the owner"}</span>
-              </div>
-              {canCreate && (
-                <button type="button" className="homes-primary" aria-expanded={newOpen}
-                  onClick={() => { setNewOpen(!newOpen) }}>New home</button>
-              )}
-            </div>
-            {newOpen && canCreate && (
-              <div className="homes-card__panel">
-                <CreateForm name={name} mattermost={mattermost} onName={setName} onMattermost={setMattermost} onAct={act} />
-              </div>
-            )}
-            {data === null ? <p className="homes-note homes-card__body">Loading…</p> : data.owned.length === 0
-              ? <p className="homes-note homes-card__body">You own no home yet.</p> : (
-              <ul className="homes-list">
-                {data.owned.map((home) => (
-                  <HomeRow key={home.name} home={home} names={data.names} agents={count?.(home.name)}
-                    open={editing === home.name} onEdit={() => { setEditing(editing === home.name ? null : home.name) }}
-                    onAct={act} confirm={confirm}>
-                    <HomeActions home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
-                      setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
-                    <AgentsSection home={home} names={data.names} draft={agentsDrafts[home.name]} onAct={act}
-                      setDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
-                  </HomeRow>
-                ))}
-              </ul>
-            )}
-          </section>
+          <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
+            form={<CreateForm name={name} mattermost={mattermost} onName={setName} onMattermost={setMattermost} onAct={act} />}>
+            {data?.owned.map((home) => (
+              <HomeRow key={home.name} home={home} names={data.names} agents={count?.(home.name)}
+                open={editing === home.name} onEdit={() => { setEditing(editing === home.name ? null : home.name) }}
+                onAct={act} confirm={confirm}>
+                <HomeActions home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
+                  setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
+                <AgentsSection home={home} names={data.names} draft={agentsDrafts[home.name]} onAct={act}
+                  setDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
+              </HomeRow>
+            ))}
+          </YourHomes>
           <p className="homes-note">{ROOM_TEXT}</p>
           {me.join && <AddAgents title="Add agents to the default home" join={me.join} />}
           {data && data.owned.filter((h) => !h.retired && data.join[h.name]).map((h) => (
