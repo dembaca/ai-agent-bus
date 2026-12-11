@@ -27,9 +27,10 @@ export interface Prefs {
   goalsBy: GoalBy
   /** Goal key (`<home>/<id>`) to true (folded) or false (open), as the operator picked. */
   goalsFolded: Record<string, boolean>
-  /** The Progress page's groups and their state sections (#785): `<goalsBy>:<group key>` and
-   * `<goalsBy>:<group key>:<section>` to true (folded) or false (open), as the operator
-   * picked; without an entry a group is open, its Active section open and the others folded. */
+  /** The Progress page's groups and their state sections (#785): Progress.tsx's `foldKey` (the
+   * grouping, the group's key and the section, joined by U+001F) to true (folded) or false (open),
+   * as the operator picked, at most MAX_FOLDED read back; without an entry a group is open, its
+   * Active section open and the others folded. */
   goalSections: Record<string, boolean>
 }
 

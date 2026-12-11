@@ -138,15 +138,22 @@ export function sectionsOf(group: GoalGroup): { section: Section; goals: Goal[] 
     .filter((s) => s.goals.length > 0)
 }
 
+/** The key of a group's or a section's fold (#785): the grouping, the group's key and the section,
+ * joined by U+001F, which no home, repo or owner holds (a home name may hold ":"). The stored
+ * folds are bounded where they are read (prefs.ts, MAX_FOLDED). */
+export function foldKey(by: GoalBy, group: string, section?: Section): string {
+  return section === undefined ? `${by}\u001f${group}` : `${by}\u001f${group}\u001f${section}`
+}
+
 /** A group's fold (#785): open unless the operator folded it. */
 export function groupFolded(prefs: Prefs, group: string): boolean {
-  return prefs.goalSections[`${prefs.goalsBy}:${group}`] ?? false
+  return prefs.goalSections[foldKey(prefs.goalsBy, group)] ?? false
 }
 
 /** A section's fold (#785): Active open, the others folded, unless the operator picked; a
  * section with a goal that waits on the operator opens. */
 export function sectionFolded(prefs: Prefs, group: string, section: Section, goals: readonly Goal[]): boolean {
-  return prefs.goalSections[`${prefs.goalsBy}:${group}:${section}`]
+  return prefs.goalSections[foldKey(prefs.goalsBy, group, section)]
     ?? !(section === "active" || goals.some((g) => (g.waitsOnYou ?? 0) > 0))
 }
 
@@ -199,7 +206,7 @@ export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
   const { answer, now } = useGoals(api, prefs, onFail, initial)
   const fold = (key: string, folded: boolean) => onPrefs({ goalsFolded: { ...prefs.goalsFolded, [key]: folded } })
   const foldSection = (key: string, folded: boolean) =>
-    onPrefs({ goalSections: { ...prefs.goalSections, [`${prefs.goalsBy}:${key}`]: folded } })
+    onPrefs({ goalSections: { ...prefs.goalSections, [key]: folded } })
   const shown = answer ? answer.groups.reduce((n, g) => n + g.goals.length, 0) : 0
   return (
     <>
@@ -296,7 +303,7 @@ function GoalGroups({ answer, prefs, now, fold, foldSection }: {
           <section key={group.key} className="goal-group" aria-label={group.label}>
             {answer.by !== "none" && (
               <button type="button" className="goal-group__head" aria-expanded={!folded}
-                onClick={() => foldSection(group.key, !folded)}>
+                onClick={() => foldSection(foldKey(answer.by, group.key), !folded)}>
                 <span className={"goal-chev" + (folded ? "" : " goal-chev--open")} aria-hidden="true">›</span>
                 <span className="goal-group__name">{group.label}</span>
                 <span className="goal-group__count">{countText(group.goals)}</span>
@@ -308,14 +315,13 @@ function GoalGroups({ answer, prefs, now, fold, foldSection }: {
                 <div key={section} className={`goal-section goal-section--${section}`}>
                   <button type="button" className="goal-section__head" aria-expanded={!shut}
                     aria-label={`${SECTION_LABEL[section]} in ${group.label}`}
-                    onClick={() => foldSection(`${group.key}:${section}`, !shut)}>
+                    onClick={() => foldSection(foldKey(answer.by, group.key, section), !shut)}>
                     <span className={"goal-chev" + (shut ? "" : " goal-chev--open")} aria-hidden="true">›</span>
                     {SECTION_LABEL[section]} <span className="goal-group__count">{goals.length}</span>
                   </button>
                   {!shut && goals.map((goal) => (
                     <GoalCard key={goal.key} goal={goal} by={answer.by} now={now}
-                      folded={sectionOf(goal.state) === "active" ? goalFolded(prefs, goal, goal.key === first)
-                        : prefs.goalsFolded[goal.key] ?? true}
+                      folded={goalFolded(prefs, goal, goal.key === first)}
                       onFold={(f) => fold(goal.key, f)} />
                   ))}
                 </div>
@@ -412,12 +418,18 @@ function GoalHead({ goal, by, now, folded, onFold }: {
  * lines (#684); the whole step shows in an overlay on hover and on keyboard focus, and a tap
  * picks it, so its detail below says it in full. */
 function StepBoxes({ steps, sel, onPick }: { steps: GoalStep[]; sel: number; onPick: (i: number) => void }) {
+  // Esc hides the overlay until the pointer or the focus leaves that step (WCAG 1.4.13)
+  const [tipOff, setTipOff] = useState<number | null>(null)
   if (steps.length === 0) return null
   return (
     <div className="goal__steps">
       {steps.map((s, i) => (
-        <button key={i} type="button" className="goal-step" style={{ flexGrow: s.weight }}
+        <button key={i} type="button" style={{ flexGrow: s.weight }}
+          className={"goal-step" + (tipOff === i ? " goal-step--tipless" : "")
+            + (i === 0 ? " goal-step--first" : "") + (i === steps.length - 1 ? " goal-step--last" : "")}
           aria-label={`Step ${i + 1}: ${s.name}, ${STEP_LABEL[s.state]}`} aria-pressed={i === sel}
+          onKeyDown={(e) => { if (e.key === "Escape") setTipOff(i) }}
+          onMouseLeave={() => setTipOff(null)} onBlur={() => setTipOff(null)}
           onClick={() => onPick(i)}>
           <span className={`goal-step__box goal-step__box--${s.state}` + (i === sel ? " goal-step__box--on" : "")}>
             {i + 1}

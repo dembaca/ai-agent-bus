@@ -8,7 +8,7 @@ import { mockApi } from "../api/mock"
 import type { Goal } from "../api/types"
 import { DEFAULT_PREFS } from "../prefs"
 import {
-  GoalCard, Progress, byText, countText, currentStep, endNote, endText, goalFolded, groupFolded, linkText, sectionFolded,
+  GoalCard, Progress, byText, countText, currentStep, endNote, endText, foldKey, goalFolded, groupFolded, linkText, sectionFolded,
   sectionOf, sectionsOf, startText, stateChip, stepAsk, waitsText, whereOf,
 } from "./Progress"
 
@@ -207,11 +207,15 @@ describe("Progress (#326)", () => {
     expect(sectionFolded(DEFAULT_PREFS, "dev", "done", [byId("release-0-105")])).toBe(true)
     // a section with a step that waits on the operator opens
     expect(sectionFolded(DEFAULT_PREFS, "dev", "paused", [{ ...paused[0], waitsOnYou: 1 }])).toBe(false)
-    const picked = { ...DEFAULT_PREFS, goalSections: { "home:dev": true, "home:dev:paused": false, "repo:dev": false } }
+    const picked = { ...DEFAULT_PREFS, goalSections: {
+      [foldKey("home", "dev")]: true, [foldKey("home", "dev", "paused")]: false, [foldKey("repo", "dev")]: false } }
     expect(groupFolded(picked, "dev")).toBe(true)
     expect(sectionFolded(picked, "dev", "paused", paused)).toBe(false)
     expect(groupFolded({ ...picked, goalsBy: "repo" }, "dev")).toBe(false)  // per grouping
-    const html = renderToStaticMarkup(<Progress api={mockApi()} prefs={{ ...picked, scope: "everyone", goalSections: { "home:dev:paused": false } }}
+    // a home name may hold ":": its keys never meet another group's
+    expect(foldKey("home", "a:b")).not.toBe(foldKey("home", "a", "b" as never))
+    const html = renderToStaticMarkup(<Progress api={mockApi()} prefs={{ ...picked, scope: "everyone",
+      goalSections: { [foldKey("home", "dev", "paused")]: false } }}
       onPrefs={() => {}} onFail={() => {}} initial={answer} />)
     expect(html).toContain("Organisation patterns per home")
   })
@@ -233,6 +237,7 @@ describe("Progress (#326)", () => {
     expect(html).toContain('class="goal-step__tip" role="tooltip"')
     expect(html).toContain('<span class="goal-step__tip-meta">in progress · dion · 1 link</span>')
     expect(html).toContain('aria-label="Step 1: A very long step name')
-    expect(html).not.toMatch(/class="goal-step"[^>]*title=/)  // the overlay, not the browser's title
+    expect(html).not.toMatch(/class="goal-step[^"]*"[^>]*title=/)  // the overlay, not the browser's title
+    expect(html).toContain("goal-step goal-step--first goal-step--last")  // kept inside the card's edges
   })
 })

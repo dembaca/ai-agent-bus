@@ -92,6 +92,11 @@
   text-align: left; flex-direction: column; gap: 3px; pointer-events: none;
 }
 .goal-step:hover .goal-step__tip, .goal-step:focus-visible .goal-step__tip { display: flex; }
+.goal-step--tipless .goal-step__tip { display: none !important; }
+/* the first and the last step keep the overlay inside the card's edge */
+.goal-step--first .goal-step__tip { left: 0; transform: none; }
+.goal-step--last .goal-step__tip { left: auto; right: 0; transform: none; }
+.goal-step--first.goal-step--last .goal-step__tip { left: 0; right: auto; }
 .goal-step__tip-name { font-size: 12px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .goal-step__tip-meta { font-size: 11px; color: var(--muted); }
 .goal-step:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
