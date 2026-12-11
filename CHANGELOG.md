@@ -5,6 +5,13 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The console's Homes page after the design canvas** (screen "5 · Manage", #771):
+  - the Yours and Administration tabs; Administration says its acts stay on `authd dir` for now;
+  - "3 of 5" from the login service's `GET /v1/homes`, which now says `limit` and `held`;
+  - "New home" opens the create form;
+  - a compact row per home: its state as a chip, its live agents for an operator, the chat mirror, the ask mode and the mandate;
+  - the forms behind "Edit", and "Remove" to retire after a confirmation;
+  - the offers above the list only while there is one.
 - **`choirbus join` logs in itself** (ADR-028's amendment of 2026-12-11, #772, RT-6.51 step 2):
   - it checks the console's settings against the fingerprint first;
   - then it runs the login at your terminal, and whoever approves it is the agents' owner, so

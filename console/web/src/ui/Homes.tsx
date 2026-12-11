@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react"
-import type { AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, Operator } from "../api/types"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
+import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import "./Homes.css"
 
@@ -202,13 +202,13 @@ export function AddAgents({ title, join }: { title: string; join: JoinEntry }) {
   )
 }
 
-/** The buttons and fields of one own home that is not retired. No hooks: the drafts live in the page. */
-export function HomeActions({ home, draft, setDraft, onAct, confirm }: {
+/** The buttons and fields of one own home that is not retired, behind its Edit. Retiring is the
+ * row's Remove. No hooks: the drafts live in the page. */
+export function HomeActions({ home, draft, setDraft, onAct }: {
   home: HomeRecord
   draft: Draft
   setDraft: (patch: Partial<Draft>) => void
   onAct: Act
-  confirm: (text: string) => boolean
 }) {
   const h = home.name
   const people = namesOf(draft.members)
@@ -251,74 +251,128 @@ export function HomeActions({ home, draft, setDraft, onAct, confirm }: {
             onClick={() => { onAct({ act: "handover", home: h, to: draft.to.trim() }) }}>Hand over</button>
         </div>
       )}
-      <div className="homes-field">
-        <button type="button" className="homes-danger" aria-label={`Retire ${h}`}
-          onClick={() => { if (confirm(RETIRE_TEXT)) onAct({ act: "retire", home: h }) }}>Retire</button>
-      </div>
     </div>
   )
 }
 
-/** One own home: name and owner, state, members, bridges, an offer out, and its actions. */
-export function OwnHome({ home, names, draft, setDraft, onAct, confirm, agentsDraft, setAgentsDraft, now }: {
+type ChipKind = "ok" | "wait" | "idle"
+
+/** A state word as a chip (the canvas's chips: green, orange, grey). */
+export function Chip({ kind, children }: { kind: ChipKind; children: ReactNode }) {
+  return <span className={`homes-chip homes-chip--${kind}`}>{children}</span>
+}
+
+/** A home's state as a chip: active, halted (with its reason, and whether an administrator
+ * halted it) or retired. */
+export function StateChip({ home }: { home: HomeRecord }) {
+  const state = stateOf(home)
+  const kind: ChipKind = state === "active" ? "ok" : state === "halted" ? "wait" : "idle"
+  return (
+    <Chip kind={kind}>
+      {state}
+      {state === "halted" && home.halt?.why ? `: ${home.halt.why}` : ""}
+      {state === "halted" && home.halt?.admin ? " (by an administrator)" : ""}
+    </Chip>
+  )
+}
+
+/** "no agent yet", "1 agent", "n agents"; null where the console does not know (a person
+ * outside the operators group reads no agents). */
+export function agentsText(count: number | undefined): string | null {
+  if (count === undefined) return null
+  return count === 0 ? "no agent yet" : count === 1 ? "1 agent" : `${count} agents`
+}
+
+/** The chat mirror's summary: the bound chat, or none. Its live state is a later step. */
+export function mirrorText(home: HomeRecord): string {
+  const bound = Object.keys(home.bindings ?? {})
+  return bound.length === 0 ? "no chat channel" : bound.map((b) => b === "mattermost" ? "Mattermost" : b).join(", ")
+}
+
+/** One own home as the canvas's compact row: name, state and agents, the three summary cells
+ * (chat mirror, ask mode, mandate), Edit and Remove; its forms open below on Edit. No hooks. */
+export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, children }: {
   home: HomeRecord
   names: Record<string, string>
-  draft: Draft
-  setDraft: (patch: Partial<Draft>) => void
-  agentsDraft?: AgentsDraft
-  setAgentsDraft?: (patch: Partial<AgentsDraft>) => void
-  now?: number
+  agents?: number
+  open: boolean
+  onEdit: () => void
   onAct: Act
   confirm: (text: string) => boolean
+  children?: ReactNode
 }) {
-  const state = stateOf(home)
+  const h = home.name
+  const retired = stateOf(home) === "retired"
   const members = (home.members ?? []).map((m) => personName(names, m))
-  const bridges = Object.keys(home.bindings ?? {})
+  const count = agentsText(agents)
+  const a = home.agents
   return (
-    <li className="home" aria-label={`Home ${home.name}`}>
-      <div className="home__head">
-        <span className="home__name">{home.name}</span>
-        <span className="home__owner">owner {personName(names, home.owner)}</span>
-        <span className={`home__state home__state--${state}`}>
-          {state}
-          {state === "halted" && home.halt?.why ? `: ${home.halt.why}` : ""}
-          {state === "halted" && home.halt?.admin ? " (by an administrator)" : ""}
-        </span>
+    <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${h}`}>
+      <div className="home-row__main">
+        <div className="home-row__id">
+          <span className="home__name">{h}</span>
+          <span className="home-row__sub">
+            <StateChip home={home} />
+            {count && <span>{count}</span>}
+            <span>members: {members.length > 0 ? members.join(", ") : "none"}</span>
+            {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
+          </span>
+        </div>
+        <div className="home-row__cell">
+          <span className="home-row__label">Chat mirror</span>
+          <span className="home-row__value">
+            <span className={`homes-dot${Object.keys(home.bindings ?? {}).length > 0 ? " homes-dot--on" : ""}`} aria-hidden="true" />
+            {mirrorText(home)}
+          </span>
+        </div>
+        <div className="home-row__cell">
+          <span className="home-row__label">Ask mode</span>
+          <span className="home-row__value">{a?.ask_mode ?? "not set"}</span>
+        </div>
+        <div className="home-row__cell">
+          <span className="home-row__label">Mandate</span>
+          <span className="home-row__value">{a?.mandate ? mandateText(a.mandate) : "off"}</span>
+        </div>
+        {!retired && (
+          <div className="home-row__acts">
+            <button type="button" aria-expanded={open} aria-label={`Edit ${h}`} onClick={onEdit}>Edit</button>
+            <button type="button" className="homes-danger" aria-label={`Remove ${h}`}
+              onClick={() => { if (confirm(RETIRE_TEXT)) onAct({ act: "retire", home: h }) }}>Remove</button>
+          </div>
+        )}
       </div>
-      <div className="home__meta">
-        <span>Members: {members.length > 0 ? members.join(", ") : "none"}</span>
-        <span>Bridges: {bridges.length > 0 ? bridges.join(", ") : "none"}</span>
-        {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
-      </div>
-      {state !== "retired" && <HomeActions home={home} draft={draft} setDraft={setDraft} onAct={onAct} confirm={confirm} />}
-      {state !== "retired" && (
-        <AgentsSection home={home} names={names} draft={agentsDraft} setDraft={setAgentsDraft} onAct={onAct} now={now} />
-      )}
+      {open && !retired && <div className="home-row__edit">{children}</div>}
     </li>
   )
 }
 
-/** "Offered to you": each offered home, who offers it and its owner, with Accept and Decline. */
+/** "Offered to you": each offered home, who offers it and its owner, with Accept and Decline.
+ * The page shows it above Your homes only while something is offered. */
 export function Inbox({ offered, names, onAct }: { offered: HomeRecord[]; names: Record<string, string>; onAct: Act }) {
   return (
-    <section className="homes-section" aria-label="Offered to you">
-      <h2>Offered to you</h2>
-      {offered.length === 0 ? <p className="homes-note">Nothing is offered to you.</p> : (
+    <section className="homes-card" aria-label="Offered to you">
+      <div className="homes-card__head">
+        <h2>Offered to you</h2>
+        <span className="homes-card__sub">a home becomes yours once you accept it</span>
+      </div>
+      {offered.length === 0 ? <p className="homes-note homes-card__body">Nothing is offered to you.</p> : (
         <ul className="homes-list">
           {offered.map((home) => (
-            <li key={home.name} className="home" aria-label={`Offered home ${home.name}`}>
-              <div className="home__head">
-                <span className="home__name">{home.name}</span>
-                <span className="home__owner">owner {personName(names, home.owner)}</span>
-              </div>
-              <div className="home__meta">
-                <span>offered by {home.offer ? personName(names, home.offer.by) : "someone"}</span>
-              </div>
-              <div className="homes-field">
-                <button type="button" aria-label={`Accept ${home.name}`}
-                  onClick={() => { onAct({ act: "accept", home: home.name }) }}>Accept</button>
-                <button type="button" aria-label={`Decline ${home.name}`}
-                  onClick={() => { onAct({ act: "decline", home: home.name }) }}>Decline</button>
+            <li key={home.name} className="home-row" aria-label={`Offered home ${home.name}`}>
+              <div className="home-row__main">
+                <div className="home-row__id">
+                  <span className="home__name">{home.name}</span>
+                  <span className="home-row__sub">
+                    <span>owner {personName(names, home.owner)}</span>
+                    <span>offered by {home.offer ? personName(names, home.offer.by) : "someone"}</span>
+                  </span>
+                </div>
+                <div className="home-row__acts">
+                  <button type="button" className="homes-primary" aria-label={`Accept ${home.name}`}
+                    onClick={() => { onAct({ act: "accept", home: home.name }) }}>Accept</button>
+                  <button type="button" aria-label={`Decline ${home.name}`}
+                    onClick={() => { onAct({ act: "decline", home: home.name }) }}>Decline</button>
+                </div>
               </div>
             </li>
           ))}
@@ -328,7 +382,7 @@ export function Inbox({ offered, names, onAct }: { offered: HomeRecord[]; names:
   )
 }
 
-/** The create form: a name and, optionally, the Mattermost bridge. */
+/** The create form behind "New home": a name and, optionally, the Mattermost bridge. */
 export function CreateForm({ name, mattermost, onName, onMattermost, onAct }: {
   name: string
   mattermost: boolean
@@ -342,11 +396,14 @@ export function CreateForm({ name, mattermost, onName, onMattermost, onAct }: {
       e.preventDefault()
       if (valid) onAct(mattermost ? { act: "create", name, bridges: ["mattermost"] } : { act: "create", name })
     }}>
-      <input type="text" aria-label="Name of the new home" placeholder="home name" value={name}
-        aria-invalid={name !== "" && !valid} onChange={(e) => { onName(e.target.value) }} />
-      <label><input type="checkbox" checked={mattermost}
-        onChange={(e) => { onMattermost(e.target.checked) }} /> Mattermost</label>
-      <button type="submit" disabled={!valid}>Create</button>
+      <label className="homes-create__field">
+        <span>Name</span>
+        <input type="text" aria-label="Name of the new home" placeholder="home name" value={name}
+          aria-invalid={name !== "" && !valid} onChange={(e) => { onName(e.target.value) }} />
+      </label>
+      <label className="homes-create__check"><input type="checkbox" checked={mattermost}
+        onChange={(e) => { onMattermost(e.target.checked) }} /> Mirror into Mattermost: the bridge sets up the channel</label>
+      <button type="submit" className="homes-primary" disabled={!valid}>Create</button>
       {name !== "" && !valid && (
         <span className="homes-note">Lowercase letters, digits, "_" and "-"; at most 64 characters, starting with a letter or digit.</span>
       )}
@@ -354,13 +411,100 @@ export function CreateForm({ name, mattermost, onName, onMattermost, onAct }: {
   )
 }
 
-/** The Homes page. */
-/** The Homes page once `/v1/me` answered; nothing before. */
-export function Homes({ api, me }: { api: ConsoleApi; me: Operator | null }) {
-  return me === null ? null : <HomesPage api={api} me={me} />
+export const ROOM_TEXT = "A home is a room: making, halting or handing one over never changes whom an agent trusts."
+export const ADMIN_TEXT =
+  "An administrator's acts stay on the command line (authd dir) until the log and a second administrator's consent exist: " +
+  "offering a home without an owner, locking a person out, cutting or reconnecting a chat mirror, and the log."
+
+/** "3 of 5 · you are the owner"; at the limit, that a retired home counts until its term ends;
+ * that creating is off at limit 0; only the owner where the login service does not say its limit
+ * (one before 0.116.0). */
+export function countText(held: number | undefined, limit: number | undefined): string {
+  if (limit === undefined || held === undefined) return "you are the owner"
+  if (limit === 0) return "creating homes is off on this bus · you are the owner"
+  if (held >= limit) return `${held} of ${limit}: the limit, a retired home counts until its term ends · you are the owner`
+  return `${held} of ${limit} · you are the owner`
 }
 
-function HomesPage({ api, me }: { api: ConsoleApi; me: Operator }) {
+/** The Administration tab: nothing to do here yet, and why. */
+export function AdminLater() {
+  return (
+    <section className="homes-card" aria-label="Administration">
+      <div className="homes-banner">
+        <Chip kind="idle">later</Chip>
+        <span>{ADMIN_TEXT}</span>
+      </div>
+    </section>
+  )
+}
+
+export type Tab = "yours" | "administration"
+
+/** The Yours / Administration toggle, top right as in the canvas. */
+export function Tabs({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
+  const tabs: [Tab, string][] = [["yours", "Yours"], ["administration", "Administration"]]
+  return (
+    <div role="tablist" aria-label="View" className="homes-tabs">
+      {tabs.map(([id, label]) => (
+        <button key={id} type="button" role="tab" aria-selected={tab === id}
+          className={tab === id ? "homes-tab homes-tab--on" : "homes-tab"} onClick={() => { onTab(id) }}>{label}</button>
+      ))}
+    </div>
+  )
+}
+
+/** A channel's name without a leading "~": the cards carry the bare name (`fleet.home_of`), the
+ * mock and a host's settings may write it with one. */
+const bare = (name: string) => name.replace(/^~/, "")
+
+/** Live agents per home from the console's cards, offline ones left out; undefined without cards
+ * (a person outside the operators group reads none). */
+export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => number) | undefined {
+  if (cards === undefined) return undefined
+  const by = new Map<string, number>()
+  for (const c of cards) if (c.state !== "offline") by.set(bare(c.home), (by.get(bare(c.home)) ?? 0) + 1)
+  return (home) => by.get(bare(home)) ?? 0
+}
+
+/** The "Your homes" card: the count line, "New home" (gone while creating is off, held back at
+ * the limit), the create form behind it, and the rows. No hooks. */
+export function YourHomes({ data, newOpen, onNew, form, children }: {
+  data: HomesAnswer | null
+  newOpen: boolean
+  onNew: () => void
+  form: ReactNode
+  children?: ReactNode
+}) {
+  const limit = data?.limit
+  const off = limit === 0
+  const full = !off && limit !== undefined && (data?.held ?? 0) >= limit
+  return (
+    <section className="homes-card" aria-label="Your homes">
+      <div className="homes-card__head">
+        <div className="homes-card__title">
+          <h2>Your homes</h2>
+          <span className="homes-card__sub">{countText(data?.held, limit)}</span>
+        </div>
+        {!off && (
+          <button type="button" className="homes-primary" aria-expanded={newOpen && !full} disabled={full}
+            onClick={onNew}>New home</button>
+        )}
+      </div>
+      {newOpen && !off && !full && <div className="homes-card__panel">{form}</div>}
+      {data === null ? <p className="homes-note homes-card__body">Loading…</p> : data.owned.length === 0
+        ? <p className="homes-note homes-card__body">You own no home yet.</p>
+        : <ul className="homes-list">{children}</ul>}
+    </section>
+  )
+}
+
+/** The Homes page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
+ * for the agent count per home. */
+export function Homes({ api, me, cards }: { api: ConsoleApi; me: Operator | null; cards?: AgentCard[] }) {
+  return me === null ? null : <HomesPage api={api} me={me} cards={cards} />
+}
+
+function HomesPage({ api, me, cards }: { api: ConsoleApi; me: Operator; cards?: AgentCard[] }) {
   const on = me.homes !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -368,6 +512,9 @@ function HomesPage({ api, me }: { api: ConsoleApi; me: Operator }) {
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
   const [name, setName] = useState("")
   const [mattermost, setMattermost] = useState(false)
+  const [tab, setTab] = useState<Tab>("yours")
+  const [newOpen, setNewOpen] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -383,7 +530,7 @@ function HomesPage({ api, me }: { api: ConsoleApi; me: Operator }) {
     void (async () => {
       try {
         await api.homesAct(body)
-        if (body.act === "create") { setName(""); setMattermost(false) }
+        if (body.act === "create") { setName(""); setMattermost(false); setNewOpen(false) }
         setDrafts((was) => "home" in body ? { ...was, [body.home]: EMPTY } : was)
         if (body.act === "agents") setAgentsDrafts((was) => ({ ...was, [body.home]: AGENTS_EMPTY }))
       } catch (e: unknown) {
@@ -396,38 +543,37 @@ function HomesPage({ api, me }: { api: ConsoleApi; me: Operator }) {
     try { return window.confirm(text) } catch { return false }
   }, [])
 
+  const count = agentCounts(cards)
   return (
     <>
       <div className="page-head">
         <div className="page-head__title">
           <h1>Homes</h1>
-          <span className="page-head__sub">the homes you own, the offers to you, and how to add agents</span>
+          <span className="page-head__sub">
+            {tab === "yours" ? "your homes, the offers to you, and how to add agents" : "what an administrator may do, and nothing more"}
+          </span>
         </div>
+        {on && <Tabs tab={tab} onTab={setTab} />}
       </div>
-      {!on ? <p className="homes-note">{OFF_TEXT}</p> : (
+      {!on ? <p className="homes-note">{OFF_TEXT}</p> : tab === "administration" ? <div className="homes"><AdminLater /></div> : (
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
+          {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
+          <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
+            form={<CreateForm name={name} mattermost={mattermost} onName={setName} onMattermost={setMattermost} onAct={act} />}>
+            {data?.owned.map((home) => (
+              <HomeRow key={home.name} home={home} names={data.names} agents={count?.(home.name)}
+                open={editing === home.name} onEdit={() => { setEditing(editing === home.name ? null : home.name) }}
+                onAct={act} confirm={confirm}>
+                <HomeActions home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
+                  setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
+                <AgentsSection home={home} names={data.names} draft={agentsDrafts[home.name]} onAct={act}
+                  setDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
+              </HomeRow>
+            ))}
+          </YourHomes>
+          <p className="homes-note">{ROOM_TEXT}</p>
           {me.join && <AddAgents title="Add agents to the default home" join={me.join} />}
-          <section className="homes-section" aria-label="Your homes">
-            <h2>Your homes</h2>
-            {data === null ? <p className="homes-note">Loading…</p> : data.owned.length === 0
-              ? <p className="homes-note">You own no home yet.</p> : (
-              <ul className="homes-list">
-                {data.owned.map((home) => (
-                  <OwnHome key={home.name} home={home} names={data.names}
-                    draft={drafts[home.name] ?? EMPTY} onAct={act} confirm={confirm}
-                    agentsDraft={agentsDrafts[home.name]}
-                    setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }}
-                    setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
-                ))}
-              </ul>
-            )}
-          </section>
-          <section className="homes-section" aria-label="Create a home">
-            <h2>Create a home</h2>
-            <CreateForm name={name} mattermost={mattermost} onName={setName} onMattermost={setMattermost} onAct={act} />
-          </section>
-          <Inbox offered={data?.offered ?? []} names={data?.names ?? {}} onAct={act} />
           {data && data.owned.filter((h) => !h.retired && data.join[h.name]).map((h) => (
             <AddAgents key={h.name} title={`Add agents to ${h.name}`} join={data.join[h.name]} />
           ))}

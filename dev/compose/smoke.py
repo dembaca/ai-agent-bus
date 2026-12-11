@@ -1474,6 +1474,9 @@ async def row14() -> None:
     _status, body = homes_list(b)
     url = ((body.get("join") or {}).get(home) or {}).get("url", "") if isinstance(body, dict) else ""
     check(row, url == f"{CONSOLE}/join/{home}?owner={WALK_PERSON}", "\"Add agents\" gives the home's join URL", url)
+    limit, held = (body.get("limit"), body.get("held")) if isinstance(body, dict) else (None, None)
+    check(row, isinstance(limit, int) and isinstance(held, int) and 1 <= held <= limit,
+          "the list says the limit and what counts against it, the new home among it (#771)", (limit, held))
 
     fingerprint = operator_fingerprint()
     fresh_walker_home()

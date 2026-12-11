@@ -277,7 +277,9 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		h.storeError(w, err)
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered, "names": names})
+	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
+	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered, "names": names,
+		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)})
 }
 
 // namesOf maps every `sub` the records name (owner, members, the halt's,
