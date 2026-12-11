@@ -5,6 +5,12 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **After a re-login the console returns to the page and the ask you were on** (#793, RT-6.43
+  step 1), not to the Agents page: the browser app sends its address with the login
+  (`/login?back=…`), the console keeps it with the login's state and returns there after the
+  callback. Only the web app's own address (`/` and its query) is taken, never another host, a
+  server route or a target in the callback's query, so the login is no open redirect.
+
 - **A paused goal, and the Progress page by group and state** (#785, #684):
   - a goal's state `paused`, with its reason in `why` (one line, at most 200 characters). The 👑
     pauses a goal whose work stops on purpose and names it in the next hourly check

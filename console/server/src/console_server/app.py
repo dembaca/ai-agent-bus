@@ -32,7 +32,7 @@ import httpx
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from choirbus.served import Refused
 
@@ -1013,7 +1013,7 @@ class Console:
         dropped, held = held[:-FLOWS_PER_BROWSER], held[-FLOWS_PER_BROWSER:]
         self._make_room(now, browser)
         login = _Login(verifier, now + STATE_TTL, _b64u_cookie(), browser,
-                       query.get("restarted") == "1")
+                       query.get("restarted") == "1", auth.return_path(query.get("back")))
         self._pending[state] = login
         response = httpd.Response.see(url)
         response.headers = response.headers + (
@@ -1091,7 +1091,7 @@ class Console:
             # browser's: a fresh login of its own person, never this code
             reason = "no matching flow cookie"
         else:
-            return await self._finish(query["code"], row.verifier, headers, done)
+            return await self._finish(query["code"], row.verifier, headers, done, row.back)
         return self._restart(reason, row, headers, done)
 
     def _restart(self, reason: str, row: _Login | None, headers: dict[str, str],
@@ -1105,7 +1105,9 @@ class Console:
             log.warning("console login: %s, again after a restart: the error page", reason)
             return self._error_page(400, "The login could not be completed.", done)
         log.warning("console login: %s: starting the login once more", reason)
-        response = httpd.Response.see("/login?restarted=1")
+        # #793: the restart keeps where the login started from, while the server still holds it
+        back = auth.return_path(row.back if row is not None else None)
+        response = httpd.Response.see("/login?restarted=1" + (f"&back={quote(back, safe='')}" if back != "/" else ""))
         response.headers = response.headers + (*done, self._guard(True))
         return response
 
@@ -1122,7 +1124,7 @@ class Console:
                               headers=API_HEADERS + (*done, self._guard(False)))
 
     async def _finish(self, code: str, verifier: str, headers: dict[str, str],
-                      done: tuple[tuple[str, str], ...]) -> httpd.Response:
+                      done: tuple[tuple[str, str], ...], back: str = "/") -> httpd.Response:
         """The code for tokens, the tokens for an operator, the operator for a
         session. None of these failures restarts: a fresh login would not fix
         them, or (a refused code) would only loop."""
@@ -1153,7 +1155,9 @@ class Console:
             # a login from a browser that still holds a session ends that one
             self.sessions.drop(presented)
         token = self._open_session(operator, tokens)
-        response = httpd.Response.see("/")
+        # #793: back to the page and the ask the login started from, a path of the web app only,
+        # kept with the state at /login and checked again here, never read from this callback
+        response = httpd.Response.see(auth.return_path(back))
         response.headers = response.headers + (
             ("Set-Cookie", self._cookie(COOKIE, token, int(s.session_sec))),
             *done, self._guard(False))
@@ -1238,6 +1242,7 @@ class _Login(NamedTuple):
     flow: str          # the flow cookie's value, compared whole
     browser: str       # FLOW_LIST's random id: the browser's own logins
     restarted: bool    # started by a restart: its failure shows the page
+    back: str = "/"    # the web app's address to return to (#793, auth.return_path)
 _ERROR_WORD = re.compile(r"[a-z_]{1,40}")     # Keycloak's error=, else not logged
 
 

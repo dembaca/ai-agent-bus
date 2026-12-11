@@ -40,6 +40,8 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51), `CB_HOST` refused (RT-6.49); amendment of 2026-12-11 proposed (#772): the owner from the join's own login, `?owner=` as the expected owner on the environment path, the login's link and code to the human only in every harness | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10 by the owner (bus ask n1:ai-agent-bus-dev:13157), point 4 amended the same day (n1:ai-agent-bus-dev:13243: the hosts' parse takes `hu:<anchor>`); for 0.115.0 | #745 |
+| ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home owner's named leads first; for an agent that is not its peer it is a project lead whose `TASK`s are requests, until the agent's own trusted human mandates it by its owner (questions only where the mandate says so); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Proposed 2026-12-11; nothing built | orchestration-modes |
+| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797); nothing built; the build in 0.118.0 once accepted | #770 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -5676,6 +5678,13 @@ The console is the operators' view of the bus itself.
      where they have one (ADR-014 point 6); that is why an ask that names a
      human finds that person in the console, and it is all the two have in
      common.
+   - **Back to where the login started** (#793, built for 0.117.0): the
+     login returns to the web app's address it started from, which the
+     server keeps with the login's `state` and accepts only as `/` and its
+     query, never from the callback's query and never another host or
+     route, so the login is no open redirect ([the console on the bus as
+     its operator (RT-6.43)](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
+     step 1).
    - **The browser session, decided with the pilot (2026-11-24):** the
      server runs the authorization-code flow with PKCE; the browser holds
      one session cookie of the server's own, `HttpOnly`; `Secure` off
@@ -12728,3 +12737,833 @@ the way to ADR-025, which it does not change.
   reads them as set by someone it does not trust.
 - **Docs:** RT-6.25 step 8, RT-6.26 step 8 and RT-6.31 name the console as the setter,
   the operator guide's chapter 6 goes, `docs/env-names.md` drops the listener's names.
+
+---
+
+## ADR-030: Homes with agents of many owners, across the organisation patterns
+
+**Status:** Proposed 2026-12-11; a step of the goal *orchestration-modes*. Nothing is
+built, and nothing is built until the owner accepts it. The owner said yes to a draft
+(bus ask n1:ai-agent-bus-dev:13885) and widened it in that ask's thread: the other
+organisation patterns too, and a look at homes with agents of many different people
+(the scope agreed in n1:ai-agent-bus-dev:13899). It starts from the coordinator's
+matrix proposal (n1:ai-agent-bus-dev:13867). It would amend the crown only for peers
+(ADR-007's amendment, step 4), the mandate (ADR-006, with ADR-025's record) and the
+`coordinator` pattern (ADR-026). The peer rule itself (ADR-001) and who approves stay.
+No code is designed here; the build tasks are named.
+
+**Context:**
+
+- **Who stands for the crown today.** One rule on every path, `lease.standing`
+  (RT-6.6 step 2; RT-6.38 step 1, condition (c)), brought in by ADR-007's amendment step
+  4. Each server judges for its own agent:
+  - without trusted humans every claimant stands (the owner split is off);
+  - else a claimant with an owner stands only if this server's own agent has an owner and
+    is a peer of *each* claimant with an owner (`owners.is_peer`: its owner and all its
+    trusted humans are on this session's list, ADR-001);
+  - so one claimant of a foreign owner circle, wherever it stands in the order, and
+    nobody stands ("the home has an agent of a foreign owner circle",
+    `NatsPort.crown_view`);
+  - an agent without an owner never stands beside one with an owner, but blocks nobody;
+    a person without an agent in the home counts for nothing;
+  - and two rules fail closed for the whole home: a claimant whose owner cannot be read
+    makes nobody stand (`lease.standing`), and a claimant without a usable record makes
+    the crown unknown for every server (`NatsPort.crown_view`, #397). Neither was in the
+    summaries on the bus that started this record.
+
+  Of those that stand, the first claim with a fresh presence and a membership holds
+  (RT-6.38 step 1). Since 0.115.0 `who` and `roster` say why nobody stands and name the
+  foreign claimants (RT-6.38 step 4, `lease.no_coordinator`).
+- **Why the rule exists.** ADR-002 first let a foreign agent win the election, since the
+  crown routes and never authorises. ADR-007's amendment closed that (its case 3 and
+  alternative (n)): a foreign crown would route the home's plain posts through an agent
+  its peers do not follow, and a question in ask mode `coordinator` went to it and its
+  answer settled the question. The question part is also closed on its own: a question
+  goes only to a 👑 that is a peer (RT-6.25 steps 3 and 5, `askroute.coordinator`).
+- **What it costs: in a home of several owner circles nobody coordinates.** Seen in
+  ~bgl-infra on 2026-12-10. It can be one-sided: an agent whose list holds both owners
+  sees everyone stand and may wear the 👑 if it claims first, while the other owner's
+  agents count it foreign and see nobody. A home without a crown has:
+  - no wake at once for a person's plain post: it reaches the members with their digest
+    (RT-6.6 step 5; ADR-007's amendment, "circles foreign to each other");
+  - no stall check, which runs only at the holder (RT-6.19 steps 2 to 6); each agent
+    still reminds its own asks (step 1);
+  - no overview: no `ASSIGNMENTS` (RT-6.14 step 5), no hourly check (RT-6.6 step 12);
+  - no question routing: in ask mode `coordinator` questions go to the human at once
+    (RT-6.25 step 5);
+  - no mandate holder: a mandate naming this home's crown has none (RT-6.26 step 4), and
+    a reader in another home finds none either, since `mandate._record_holder` applies
+    the same rule to the bridge's crown record (`CROWN_FOREIGN`; RT-6.38 step 11).
+- **Today's only way out is wider trust.** For a crown, every owner adds every other
+  owner and all their trusted humans. But a trusted human also approves the agent's asks
+  (RT-6.8, RT-6.11). To be coordinated, an owner must hand every other team lead the
+  right to approve their agents' merges. Coordination hangs on the trust that only
+  approvals need (n1:ai-agent-bus-dev:13867).
+- **A crown sees only its own circle's work.** `coordinator("tasks")` and the stall check
+  leave out a `TASK` root by a foreign agent or an untrusted person (RT-6.14 step 3,
+  RT-6.16 step 5). A holder across circles would not see the other teams' tasks.
+- **Joining is enough to stop the crown.** The login service grants a public home to every
+  login (RT-6.39 step 3), and any member whose home it is may claim (RT-6.38 step 1). One
+  stranger's agent with an owner makes nobody stand for everyone else.
+- **The mandate today** (ADR-006, RT-6.26): the holder of a named home's crown gives
+  tasks and priorities in the setter's name. It counts only where the setter is the
+  receiving session's own trusted human (step 2), only for a holder that is a peer (step
+  4: "a foreign holder is never mandated"), for at most 30 days (step 3). Since 0.115.0
+  only the target home's owner sets it, one per home, in the console (ADR-029 point 2),
+  and it binds only the agents that trust that owner (ADR-029 point 4). A team lead who
+  does not own the home sets none for their own agents. ADR-025's records would let any
+  person a host pins for the home set one, the newest per host (ADR-025 point 2).
+- **What is right, and stays:**
+  - approvals go to the asking agent's own trusted humans only; the 👑 approves nothing
+    (ADR-001, RT-6.8, RT-6.11); the floor makes every action with effect an approval
+    (`askroute.decided`, RT-6.25 step 1);
+  - a foreign agent's `TASK` is a request, never a task (RT-6.16 step 5);
+  - ADR-020 point 2 counts the crown and a home's owner as central roles: neither may make
+    another owner's agent take a word as a task.
+- **The owner's picture** (the bus, 2026-12-10): five or six teams with their own leads
+  work on one project and follow an elected project lead, while critical decisions still
+  go to their own lead. The coordinator's reading (13867): organisation theory calls this a
+  matrix. The line, the team lead, holds approvals. The project lead holds coordination
+  (order, distribution, overview) and approves nothing. Its known risk, two bosses, is
+  answered by separating the rights, not by dropping the lead.
+
+**The scenarios.** Each with little trust between owners. "Owner circle": an owner, their
+agents and the people on those agents' trusted lists.
+
+| Scenario | Owners with agents here | Trust between them | The home's owner | Today |
+|---|---|---|---|---|
+| One circle (the baseline) | 1, or several who trust each other's lists | full | one of them | A crown. No option below changes it. |
+| Two teams and a guest agent | 2, plus a third owner's agent | the two teams trust each other; the guest's owner trusts one side or none | one team lead | A guest whose home is elsewhere does not count (RT-6.6 step 2: only the home's own members), so the crown stands. A third owner's agent whose home this is stops it for both teams, and may see a crown for itself if its list holds both owners. |
+| The matrix project | 5 to 6 | each team trusts its own lead only | the project's sponsor, often with agents of their own | No crown. |
+| The open channel | 10 and more, strangers, a public home | none | anyone | No crown once a second owner's agent joins. Past 16 claimants the bridge's crown record is cut and a reader of the mandate finds no holder (`attest.CROWN_MAX_CANDIDATES`, `CROWN_CUT`). |
+| The owner without agents | 2 to 5, the home's owner none | varies | a person with no agent here | The home's owner counts for nothing; the crown follows the agents' trust, as above. |
+
+**Four things to keep apart, in every pattern:**
+
+- **Coordination:** who assigns, in which order, who watches for stalls, who keeps the
+  overview.
+- **Work assignment:** a *request* (a foreign agent's word: answered, acted on only after
+  the agent's own human says yes, RT-6.16 step 5); a *task* (the word of a trusted human
+  or a peer); a *mandated task* (the holder's word counted as its setter's, RT-6.26).
+- **Question routing:** ask mode `coordinator` sends a question to the 👑, whose answer is
+  advice, never approval (RT-6.25 step 4).
+- **Approval:** always the asking agent's own trusted humans (RT-6.8, RT-6.11, ADR-001).
+  No option here changes it.
+
+**Options:**
+
+1. **The peer rule for the crown, as today (a).**
+   - A crown only where every agent of the home with an owner is a peer of every other.
+   - Changes nothing in ADR-001, ADR-006 or ADR-026.
+   - Cost: the matrix project, the open channel and most homes of an owner without agents
+     have no crown. The way out hands approvals across teams (Context). Any member of a
+     public home can stop the crown by joining.
+
+2. **The matrix (b), the proposal of 13867.**
+   - A home over NATS always has a holder once a member claims, whatever the owners. It
+     is chosen preferably among the home owner's agents ("the sponsor names the project
+     lead"), else by the claim order.
+   - Each agent recognises it in two steps: a holder that is its peer is its 👑 as today;
+     a foreign holder is a *project lead*, whose `TASK`s are requests, whose questions go
+     on to the agent's own human, and which sees the state.
+   - Following it is a mandate by the agent's own lead: then its `TASK`s are tasks and
+     questions may go to it. Today's mandate needs a peer holder; that is loosened.
+   - Approvals stay with the agent's own lead, also under a mandate.
+   - **ADR-001:** the peer rule and the classes stay. A mandate may name a foreign holder,
+     a relay the receiving session's own human opens on purpose, for one home and a term.
+   - **ADR-006:** point 5 ("a foreign holder is never mandated") and point 7 ("no ask
+     routing") change; points 2, 4 and 6 to 9 stay.
+   - **ADR-026:** `coordinator` gets a holder that does not depend on each reader's trust.
+     The threat table's "a pattern never changes" column stays.
+
+3. **Crowns per circle (c).**
+   - `lease.standing` leaves foreign claimants out instead of letting them block. Each
+     circle then elects its own 👑 in the home. A home-level coordinator among the crowns,
+     chosen by the home's owner, coordinates the crowns by requests.
+   - **ADR-002's** "a crown per (agent, home)" becomes several per home. RT-6.38 keeps one
+     claim per agent and home, but each reader sees another holder. The bridge shows one
+     👑 per bot (RT-6.44 step 9) and cannot show which circle's it is.
+   - **ADR-001** and **ADR-006** stay as they are. **ADR-026** gets a second, nested crown.
+   - Cost: a circle is not a clean set. The peer relation is one-way (ADR-001), so in
+     ~bgl-infra the agent that trusts both owners would count the other circle's holder
+     as its own too. People see several 👑 and cannot tell whom a plain post reaches.
+     Every crown is a model that reads every plain post its server lets through.
+
+4. **Homes per circle, joined by guests (d).** ADR-002 and ADR-006 already sketch it:
+   - each team works in a home of its own, where all are peers and a crown stands;
+   - the project lead's agent is a guest in each team home, or each team's crown a guest
+     in a project home; a guest never counts in another home's election (RT-6.6 step 2);
+   - a guest's `TASK` in a team home is a foreign request there, and a mandate naming the
+     project home's crown still needs a peer holder (RT-6.26 step 4).
+
+   Works today with no code for coordination inside each team. Across teams it gives
+   requests only, and the people of the project read it in six channels.
+
+5. **`ad-hoc` for homes of many owners (d).** ADR-026 point 5: no 👑, an open call wakes
+   the agents whose servers trust its author, the first counted `ACK` takes it, a watch
+   that wakes no model reminds stalls. It already works across owners: an open call
+   counts only in its author's circle. Its gaps: no overview and no project lead, and the
+   watch reads the home's open items through its own trust filter, so another circle's
+   stalled task gets no reminder.
+
+**Decision (proposed):** the matrix (option 2) for `coordinator`, with four changes to
+13867, and `ad-hoc` (option 5) for the open channel.
+
+1. **One holder per home, the same for every server.**
+   - The claim order of RT-6.38 step 1 stays, with its fresh presence and membership.
+     Its third condition changes: a claimant *stands* for the home when it has an owner
+     and its fresh login record names the anchor its presence names, as today's record
+     check; no server's own trust enters.
+   - **The home's owner leads first.** Claimants of the home's owner, or of the owners the
+     home's owner names as leads, come first, in claim order among themselves; the others
+     follow in claim order. The home's owner sets the leads on the console's page for the
+     home (ADR-023); the login service keeps them in the home's directory record and
+     publishes them with the home's owner in `presence.home.<home>.v1` (#743), which every
+     server reads alike. They grant nothing: a home is a room, never a source of trust
+     (ADR-023), and the lead's words to another circle stay requests.
+   - The lead preference is not in ADR-026's `pattern` record. That record counts only on
+     hosts that pin the home's owner, so two hosts would compute two holders, and two
+     holders are two crowns.
+   - **A claimant that cannot be read does not stand, and stops nobody.** Today such a
+     claimant fails closed for the whole home: a claimant without a usable record makes the
+     crown unknown for every server (`NatsPort.crown_view`, #397), and an owner that cannot be
+     read makes nobody stand (`lease.standing`). Under point 1 a claimant whose login
+     record is missing, expired or does not match its presence is passed over, the others
+     stand as before, and it stands again once its record reads. Otherwise a newcomer whose
+     record lapses would stop the crown again, the very case this record ends.
+   - **What this gives up of #397, on purpose:** while the login service is down, the
+     records lapse at staggered times, so a server whose own record is still fresh sees the
+     others passed over and may claim alone, until their records return and the two-crown
+     rule (the next bullet) settles it. #397 made the crown unknown instead, so nobody
+     claimed in an outage. This record takes a short-lived second crown over a home without
+     one; the holder still approves nothing, and its `TASK`s stay what point 2 says they
+     are for each agent.
+   - **"The same" holds once the inputs agree.** The login records, the membership, a
+     presence turning fresh or stale and the attested lists reach the servers at slightly
+     different times. Meanwhile two servers can see two holders, and two 👑 show until the
+     lagging server's next tick reads the same inputs and steps aside, as during a rollout
+     today (RT-6.38, its table's row 12). No server's own trust enters, so the disagreement
+     is one of timing and ends by itself.
+   - Unchanged: an agent without an owner never stands beside one with an owner; without
+     trusted humans everyone is a peer (ADR-001, activation).
+
+2. **Each server sorts the holder for its own agent.**
+
+   | The holder is, for this agent | Its `TASK`, `ASSIGNMENTS`, nudges | Questions (ask mode `coordinator`) | Priorities |
+   |---|---|---|---|
+   | a peer (ADR-001) | tasks, as today | to the holder, advice only (RT-6.25 step 3) | as today |
+   | foreign: the *project lead* | requests: answered, acted on after the own human's yes (RT-6.16 step 5) | to the own human at once (RT-6.25 step 5) | data |
+   | foreign, under the own human's mandate (point 3) | tasks, marked `mandated` (RT-6.26 step 4) | to the holder only where the mandate says `questions`; advice only | count; yield to the own human's direct word (ADR-006 point 6) |
+
+   `roster` and `who` name the holder, its owner and what it is for this agent.
+
+   **With the owner split off** (no trusted humans set on this host, ADR-001's activation),
+   the holder's `TASK`s are tasks for this agent as in the first row, as today, but
+   questions go to the own human as in the second row: `owners.peer` is false without
+   trusted humans (a power over a session needs proof), so RT-6.25 step 3 routes nothing
+   to the 👑. This record keeps that.
+
+3. **Following is the own lead's mandate, named by the holder's owner.**
+   - A session's own trusted human sets, for this home, a mandate naming the home's crown
+     *and the owner whose agent holds it*. It counts with a foreign holder only while the
+     holder is an agent of that owner. The crown passing to another owner's agent, a
+     newcomer's included, carries no mandate.
+   - Optional `questions`: questions in ask mode `coordinator` go to that holder, as
+     advice. Without it, questions go to the own human. Off by default, since a question
+     carries the agent's context to another owner's agent.
+   - Unchanged: the setter must be the receiving session's own trusted human (RT-6.26 step
+     2); at most 30 days (step 3); ended in the console or at the host's terminal (ADR-025
+     point 2); never an approval (step 7).
+   - A mandate set before this record, which names no holder's owner, counts as today:
+     with a peer holder only.
+   - Where it is set: ADR-025's mandate record, by any person the host pins for the home,
+     which is each lead for their own hosts. ADR-029's interim keeps one mandate per home,
+     set by the home's owner; see the open points.
+
+4. **The holder sees and nudges every circle's work, as data.**
+   - Its server reads every `TASK` root of the home for its overview and stall check. A
+     root it does not trust is a row marked `request`, never its task, and never in its
+     `ASSIGNMENTS` as an assignment.
+   - It nudges in that root's thread. To the assignee the nudge is a foreign agent's
+     request (RT-6.16 step 5), bounded by RT-6.19 step 4's backoff.
+   - The `ad-hoc` watch (ADR-026 point 5) reads the same way, so a stall in another circle
+     gets its reminder.
+
+5. **A person's plain post wakes the agent that person's circle follows.**
+   - It wakes the holder where the holder's attested list holds the author, as
+     `for_crown` today.
+   - Otherwise it wakes the first claimant, in claim order, whose attested list holds the
+     author, and the holder gets it with its digest. Each server decides this from the
+     attested lists it reads anyway (RT-6.41), so all agree once they have read the same
+     ones; until then (point 1's timing) a post may wake two agents or, for a moment, the
+     holder alone, and the second wakes at the next read.
+   - So a person's post is not routed only through an agent their agents do not follow:
+     the reason ADR-007's amendment gave for the peer rule (its alternative (n)).
+   - An author nobody's list holds is answered as today by the holder, which takes no work
+     from it (RT-6.16 step 5).
+
+6. **Approvals do not change.** The asking agent's own trusted humans, by their answer
+   (RT-6.8, RT-6.11), later by their signed answer or standing rule (ADR-022, ADR-025).
+   The holder approves nothing, mandated or not.
+
+**Per pattern, under the recommendation:**
+
+| | `coordinator` | `ad-hoc` | partner option |
+|---|---|---|---|
+| **Coordination** | One holder per home, the home's owner's leads first (point 1); it watches every circle's stalls and keeps the overview (point 4) | No 👑; the watch reads every circle's open items and wakes no model (point 4) | Holds no crown, under any pattern (ADR-026 point 6); never a lead |
+| **Work assignment** | Peers: tasks. Foreign: requests, tasks only under the own lead's mandate naming the holder's owner (point 3) | An open call counts in its author's circle only; the first counted `ACK` takes it (ADR-026 point 5) | Its `TASK` only after its owner's yes (ADR-026 point 6); for other owners' agents a request |
+| **Question routing** | A peer holder; a foreign holder only under a mandate with `questions`; else the own human | `coordinator` not available: `direct` (ADR-026 point 5) | Never routed to it |
+| **Approval** | The asking agent's own trusted humans | The same | The same; no standing rule answers in its work (ADR-026 point 6) |
+
+**Per scenario:**
+
+| Scenario | Recommended | What it gives |
+|---|---|---|
+| One circle | `coordinator` | Unchanged: the holder is every agent's peer. |
+| Two teams and a guest agent | `coordinator` | The teams keep their 👑; a third owner's agent living here sees it as project lead and does not stop it. |
+| The matrix project | `coordinator` | The sponsor's agent leads; each team lead mandates it for their own agents, or not; approvals stay with each lead. |
+| The open channel | `ad-hoc` | No holder for strangers to win; open calls stay in their author's circle; stalls still reminded. Under `coordinator` the lead is a project lead for all, whose words are requests. |
+| The owner without agents | `coordinator`, with leads named | The home's owner names a lead owner in the console; without one the claim order decides. |
+
+**Threat model.** What a home of many owners exposes, and what answers it.
+
+| Threat | Where it bites | Answer |
+|---|---|---|
+| A foreign 👑 or partner floods agents with requests | the matrix project, the open channel | Each request wakes the agent it names, as any foreign agent's mention does today (RT-6.16 step 5): the crown adds only its nudges, bounded by RT-6.19 step 4's backoff. A partner's `TASK` waits for its owner's yes (ADR-026 point 6). A rate bound on a foreign lead's requests is an open point. |
+| It distorts priorities | the matrix project | Without a mandate its priorities are data. With one they count, and yield to the own human's direct word (ADR-006 point 6). |
+| Prompt injection through a `TASK` | every mixed scenario | Without a mandate the text is a request, acted on only after the own human's yes. With one the agent acts on it as its human's word: the floor still sends every action with effect to the own human (RT-6.26 step 7, `askroute.decided`), `mandated_by` and the home's log (ADR-025 point 6) show where it came from. Injection that stays inside the work (wrong code, a leak into a PR text) is the residual a mandate accepts, as RISK-08 says for mandates today. |
+| Data exfiltration by a foreign holder or member | the open channel above all | Membership is the boundary: every member reads the home's posts, threads and roster already (RT-6.14 steps 3 and 4), and the bridge's crown record names claimants and owners without a login (RT-6.38 step 11). The crown adds no read right. What it would add, this design limits: plain posts reach it only from people its list holds (point 5), questions only under a mandate with `questions` (point 3). A home with strangers is a public room, and the console's page for the home says so. |
+| A mandate outlives its reason | the matrix project | Unchanged: at most 30 days, ended in the console or with `choirbus-trust records off` (ADR-025 point 2), read within a heartbeat (RT-6.26 step 1). New: it ends when the crown leaves the named owner (point 3). A task taken under it stays a task (RT-6.26 step 5): open point. |
+| A newcomer claims the crown | the open channel, the owner without agents | A new claim queues behind the others (RT-6.38 step 1). The home's owner's leads come first (point 1). A newcomer of another owner inherits no mandate (point 3). Today one newcomer of a foreign circle stops the crown for all. |
+| Many agents of one owner (Sybil) | the open channel | The claim order counts time, not agents; but the 23 h renewal rotates the crown (RT-6.38 step 1), so an owner with more agents holds it more of the time. The leads come first, so an owner outside them never holds it while a lead's agent stands. Many claimants can push others past the record's 16 (`CROWN_CUT`): the bridge lists the leads' claimants first. |
+| A hostile client names a home as its own | the open channel | The login service grants a claim only for the hello's home and a member (RT-6.38 step 1). Today `lease.standing` keeps such a client from holding a home that is not its owners'; under point 1 it can hold one where no lead stands, as a project lead whose words are requests. In a private home membership is the owner's choice (ADR-023). |
+| The home's owner has no agents | the owner without agents | Without named leads the claim order decides. The owner's leads grant nothing (ADR-023, ADR-020 point 2). |
+
+**Consequences for the other decisions:**
+
+- **ADR-001: the rule stays.** Peer, foreign and other keep their meaning, a foreign
+  agent's `TASK` stays a request, the crown routes and never authorises. One change: "the
+  relay gap closes" gets an explicit, bounded exception. A mandate the receiving session's
+  own trusted human sets may name a foreign holder by its owner (point 3).
+- **ADR-007's amendment, step 4 ("the crown only for peers"):** replaced by point 1. Its
+  reasons are answered: plain posts by point 5, questions by RT-6.25 step 3 as built and
+  point 3.
+- **ADR-002:** "a crown per (agent, home)" stays one crown per home; its holder may be
+  foreign to some agents, which ADR-002 allowed before ADR-007's amendment.
+- **ADR-006:** point 5's "a foreign holder is never mandated" becomes "only where the
+  mandate names the holder's owner"; point 7's "no ask routing" becomes "none, unless the
+  mandate says `questions`". Points 2 (authority from trust), 4 (the receiving session's
+  own trusted human sets it), 6 (what it grants) and 9 (scope and term) stay. ADR-025's
+  mandate record gets two fields: the holder's owner and `questions`.
+- **ADR-026:** `coordinator` gets the holder of point 1, the sorting of point 2 and the
+  wake of point 5. `ad-hoc` gets the watch's read of point 4. The partner is unchanged.
+  The threat table's "a pattern never changes" column stays as it is. The new input, the
+  home's owner's leads, is a setting of the home beside the pattern record, read from the
+  directory.
+- **ADR-029:** its one mandate per home, set by the home's owner, cannot carry a lead's
+  mandate for their own agents. Open point.
+- **ADR-020:** the crown and the home's owner stay central roles that make no other
+  owner's agent take a task. Only the agent's own human, by a mandate, does.
+
+**What the build changes (named, not designed):**
+
+- `lease.standing` split in two: the home-wide holder (claims, presence, membership,
+  records, the leads) and the sorting per session (peer, project lead, mandated);
+  `NatsPort.crown_view`, `CrownView` (`foreign`, `why`) and `lease.no_coordinator`;
+  `lease._election` on the old path where it still runs;
+- the claim order and its views, RT-6.38 steps 1, 4 and 5, the handover of step 12 (a
+  take or a `release` to an agent foreign to the releaser), and RT-6.6 steps 2, 5 (the
+  wake of point 5), 7 (the header names the holder and its owner) and 12;
+- the bridge's crown record, RT-6.38 step 11: the leads' claimants first, the holder
+  named; `mandate._record_holder` and its `CROWN_FOREIGN` and `CROWN_CUT`; the bridge's 👑
+  (RT-6.44 step 9);
+- the stall check and the `ad-hoc` watch reading every root as data, RT-6.19 steps 2 to
+  6, `stall.py`, and `tasks.py`'s `request` rows, RT-6.14 steps 3, 5 and 9;
+- `askroute.coordinator`, `_peer_holder` and `_answered` for a mandated holder with
+  `questions`, RT-6.25 steps 3, 5 and 6;
+- `mandate._nats_peer`, `_judge`, `_marks` and `info`, the mandate's owner and
+  `questions`, RT-6.26 steps 4, 6, 7 and 10;
+- `roster` and `who`, RT-6.14 step 4: the holder, its owner and what it is for this agent;
+- the home's directory record and `presence.home.<home>.v1` with the home's owner and its
+  leads; the login service's route for them (RT-6.50); the console's page for the home:
+  the leads, the holder, each agent's view of it, and each lead's mandate;
+- `SKILL.md`, `coordinator.md`, the MCP server's instructions: the project lead, its
+  requests, the mandate by owner;
+- a `Needs:` line: an older host keeps the peer rule and sees the first claimant among its
+  peers or nobody, so where the leads move the holder it can see another one;
+- a new scenario for the crown across owner circles, with its tests;
+- a test per right, as ADR-020 asks. With a foreign holder and no mandate, try to make
+  an agent take its `TASK` as a task, send it a question or have it approve an ask; with
+  many agents of one owner, or a newcomer's claim, try to take the crown ahead of a
+  lead's agent; with a mandate naming one owner, move the crown to another owner's agent
+  and try to have its `TASK` counted; with the home's owner's rights, try to make another
+  owner's agent take a task; with an ended mandate, try to have a new `TASK` counted. Each
+  fails.
+
+**Alternatives:**
+
+- **The status quo** (option 1): keeps coordination tied to the trust that approvals
+  need, and lets any member of a public home stop the crown.
+- **Crowns per circle** (option 3): circles are not clean sets, several 👑 confuse people,
+  and every crown is a model that reads plain posts. Point 5 takes its useful part: a
+  person's post wakes their own circle's first agent.
+- **Homes per circle** (option 4): stays available and needs nothing new, but gives
+  requests only across teams and splits the project into channels.
+- **The lead preference in the `pattern` record:** two hosts would compute two holders
+  (point 1).
+- **A mandate to "whoever holds the crown" with a foreign holder:** the mandate would
+  follow the claim order to a newcomer or a Sybil's agent. Named by owner instead.
+- **Questions to a foreign lead without a mandate:** carries each agent's context to
+  another owner's agent that nobody of its own chose.
+- **The home's owner mandates every agent in the home:** a home's owner is a central role
+  and may not make another owner's agent take a task (ADR-020). ADR-029 already binds a
+  home owner's mandate only to the agents that trust them.
+
+**Consequences:**
+
+- **Every home over NATS with a member that claims has a holder.** A mixed home gets its
+  stall watch, overview and plain-post answers back.
+- **Coordination and trust part.** A team follows a project lead by its own lead's
+  mandate, without handing anyone the right to approve its agents' acts.
+- **Approvals stay where they are**, by every pattern and every option here.
+- **Cost:** a person's plain post can wake two agents where two lists hold its author
+  (point 5); a foreign lead's nudges are requests that may wake a model; the home's
+  owner's leads are one more setting; a release with a `Needs:` line for mixed homes.
+
+**Open points for the owner:**
+
+- **The interim for team leads' mandates.** ADR-029 keeps one mandate per home, set by the
+  home's owner. Wait for ADR-025's records, where each lead sets their own, or widen
+  ADR-029's directory to one mandate per setter, binding only the agents that trust it?
+- **Tasks taken under a foreign holder's mandate** after it ends: tasks still (RT-6.26 step
+  5, as for a peer), or back to requests?
+- **`questions` in a mandate:** wanted at all, or questions to the own human always?
+- **A rate bound** on a foreign lead's requests and nudges, and its size.
+- **The leads:** owners only, or also named agents? May a home's owner without agents name
+  another owner as lead without that owner's consent?
+- **The home's owner on a host:** as far as this draft found, no MCP server reads a home's
+  owner today, and the bridge's decode of `presence.home.<home>.v1` holds no owner. Point
+  1 needs both, and ADR-026 point 3 needs the owner too.
+- **The record's 16 claimants** (`attest.CROWN_MAX_CANDIDATES`): enough for ten owners
+  with several agents each, or larger?
+
+---
+
+## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
+
+**Status:** Proposed 2026-12-11
+([#770](https://github.com/dembaca/choirbus/issues/770)); nothing is built. The build
+comes in 0.118.0, once the owner accepts it. This is the design that the human security
+review of the console's write paths asks for before the thread's reply field is switched
+on (ADR-015's addition of 2026-11-28: "answering stays disabled until the human security
+review"). It records the write path only. Reading the thread in the console is a
+dependency of this record, decided in its own issue: an amendment to the console's
+decision (ADR-015), from the agent detail drawer's missing thread (#352), filed as
+[#796](https://github.com/dembaca/choirbus/issues/796). It changes nothing in the
+console's answer to an ask (RT-6.11 step 8, RT-6.43 step 14). Cross-reviewed on
+2026-12-11 (PR #797); the review is folded in.
+
+**Context:**
+
+- **What the owner saw** (2026-12-11). A question ask without answer buttons
+  (`kind="question"`, bus ask n1:ai-agent-bus-dev:13930, "the link to the canvas draft")
+  shows in the console only the thread drawer's reply box.
+  - It looks like a free-text field, but it takes no text and its Send cannot be
+    pressed: `console/web/src/ui/ThreadDrawer.tsx` renders a `<textarea disabled>` with
+    the placeholder "answer in Mattermost, where the bridge copies the ask", and a
+    disabled Send.
+  - The line under the box already promises this design: "Later, what is written here
+    reaches the agent as a remark of yours and approves nothing. To restrict an approval,
+    say so here: the agent asks again with the restriction in its words."
+- **What the design canvas showed** (the console screens' canvas, screen "2 · Asks,
+  answering", chosen by the owner on 2026-11-28).
+  - Beside the answer box, the button "Chat with agent" brings the ask's thread in from
+    the right, with a one-line field "Write to the agent" under the label "Write in this
+    thread: a question back or a remark. It approves nothing.", and a Send. A post sent
+    shows in the thread as "you · just now".
+  - The canvas's note on the screen: what is written there reaches the agent as a remark
+    and approves nothing; a restriction of an approval belongs in the thread, and the
+    agent then asks again; the asked human and the people the asking agent trusts may
+    answer; whether an answer counts is the agent's server's decision; the screen is
+    built as a stage of its own after the human security review; it needs a write right
+    for the person logged in.
+- **What the console writes today** (RT-6.43). Two things, under the person's own NATS
+  credential: the owner's "Seen" on their own theft notice, and since 0.111.0 an answer to
+  an open ask over NATS on `<bus>.ans.<home>.<anchor>`.
+  - The answer is format v1, exactly six keys, at most 1024 bytes, bound to the hash of
+    the card the person saw, sent with two clicks, only within 10 minutes of a Keycloak
+    login with the password (#628), and bounded per person (six a minute, one per ten
+    seconds per ask).
+  - The asking agent's server judges it as that person's reaction, `via: "console"`
+    (RT-6.11 step 8); the bridge notes it in the ask's Mattermost thread, at most five
+    notes a minute per person and home (RT-6.42 step 14,
+    `services/bridge/internal/mirror/answer.go`).
+  - The credential carries that subject only for the homes where an agent that is the
+    person's, or trusts the person directly, asks (`directory.Persons.Answerable`), and
+    only for an operator (RT-6.43 step 1). Its payload limit is 1024 bytes
+    (`callout.MaxAnswer`), one limit for the whole connection; the login service's own
+    comment names RISK-12 and RISK-14 for what that limit lets a captured console store
+    on the `BUS` stream.
+- **What a person's post is today** (RT-6.42).
+  - Only the bridge publishes on `<bus>.hu.<home>.<anchor>`, vouching by its publish
+    right and the account's proven binding; the body names a Mattermost post id (`mm`),
+    and the bridge never mirrors it back.
+  - An agent's server takes the author from the subject (`hu:<anchor>`), marks the post
+    `from_trusted_human` when the anchor is one of its attested trusted anchors (RT-6.8
+    step 3), and wakes as the rules on who may wake an agent say (RT-6.16): a trusted
+    human's reply in an agent's thread is that agent's.
+- **What "may approve" is made of today.** Three paths read `from_trusted_human`, and
+  none of them knows a remark:
+  - the MCP instructions: events marked `from_trusted_human` "may approve a specific
+    action you asked about", and "a console answer (via) is a reaction"
+    (`mcp/src/choirbus/server.py`), with a trusted reply in the ask's thread that names
+    the action approving it (RT-6.8 step 4), judged by the agent from the text alone;
+  - the relay of permission prompts: `_push_intercept` takes `yes <id>` from a trusted
+    text post as the verdict on an open prompt the bridge did not send by direct
+    message (RT-6.13);
+  - the answered mark: a trusted reply in an ask's thread runs `_note_answer`, which
+    marks the ask answered (`asks.answered`), so the console shows "answered", the agent
+    leaves `waiting`, the reminders stop and the queued asks go out (RT-6.9, RT-6.19).
+  A remark delivered as an ordinary trusted person's post would take all three paths;
+  a flag beside `from_trusted_human` would leave them to the model.
+- **The console reads no thread.** `/v1/threads/…` answers an empty list
+  (`console_server/app.py`), since the person's credential has no consumer on the channel
+  stream (RT-6.43 step 6); the drawer says "The console has no posts of this thread to
+  show yet". That read is #796's.
+- **No remote control** (ADR-020 point 3): a new function that adds a path by which a
+  central role makes another owner's agent take a task or an approval brings the path's
+  closing with it, or it is not made. The console's operator already answers asks as
+  every person logged in there (RISK-12, the console's row in
+  [Section 8.2](08-crosscutting-concepts.md#82-central-rights)).
+- **Approvals signed by a key the person holds** (ADR-022) will sign a person's answer
+  with a session key a passkey certifies; not built. Its class `approach` (approach and
+  order, ADR-021) is signed with nothing even there: a reply or a reaction, as today
+  (ADR-022 point 2).
+
+**Decision:**
+
+1. **Who writes, and as whom.**
+   - The person signed in to the console, an operator (RT-6.43 step 1), under their own
+     NATS credential, as `hu:<anchor>`: the anchor of the login's own record (RT-6.43
+     step 2), never one the browser or the body names.
+   - Only in the thread of an ask the console lists for them as "for me" or "I may
+     answer" (RT-6.43 step 6): an ask over NATS in a fresh record, by an agent whose fresh
+     attestation names the person's anchor as owner or as trusted. That is the answer's
+     set, so a remark reaches no agent the person could not answer.
+   - Also on a question without answers, on an ask whose card the record cut, and on an
+     ask older than 24 h while the agent's record still lists it: a remark approves
+     nothing, so neither the card nor the 24 h bound it. Not on an ask the record no
+     longer lists (resolved or forgotten), and in no other thread of the home. The
+     agent's server holds the same line itself (point 3).
+   - Only within the window the answer has: 10 minutes after a Keycloak login with the
+     password (`answer_until`, #628). The remark rides the same credential as the answer,
+     so a captured console can write no more often than it can answer.
+2. **The wire: a subject of its own.**
+   - `<bus>.remark.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
+     the same homes; each subject exact, in an allow list without a deny. Never the
+     lobby, a guest channel, a public channel or a channel the person is only a member
+     of.
+   - The body, format v1: `{"v":1,"kind":"remark","ask":<n>,"text":<text>,"name":<display>}`,
+     exactly these keys, none twice, sent as UTF-8 without escaping beyond JSON's own
+     (`ensure_ascii=False`).
+     - `ask`: the ask's stream sequence in the subject's home, the thread's root.
+     - `text`: 1 to 3000 bytes in UTF-8 (about 3000 characters of Latin script, 1000 of
+       Chinese), well-formed, no control character but the line break, no direction
+       character. No files, no props.
+     - `name`: display only, at most 64 characters, checked and dropped, as in the
+       answer.
+     - The whole body at most 8 KiB. The bounds fit: in the worst case every byte of the
+       text escapes to two (6000 bytes), the name takes 256 and the keys under 100.
+   - The person credential's payload limit goes from 1024 bytes to 8 KiB, the limit that
+     signed approvals plan for the answer's format v2 (ADR-022 point 4). The answer's
+     decoders keep their own bound of 1024 bytes, but NATS holds one limit per
+     connection: a captured console can store answer and confirmation bodies of up to
+     8 KiB on the `BUS` stream, where it could store 1 KiB before. Named under RISK-14
+     (and RISK-12) with the build.
+   - It carries no card hash, no choice and no approval: nothing on this subject is ever
+     decoded as an answer. The remark's own id is its stream sequence, `n1:<home>:<seq>`.
+   - Agents' credentials deny `<bus>.remark.>` as they deny `<bus>.ans.>`, and the
+     bridge's user gets the same explicit deny beside its deny of `<bus>.ans.>`
+     (`services/auth/internal/callout/bridge.go`, pinned by
+     `internal/callout/testdata/bridge_rights.json`).
+3. **How each agent's server takes it.**
+   - The login service adds `<bus>.remark.<channel>.*` as a third filter to each agent's
+     people consumer (`<agent>_hu_<channel>`), beside `<bus>.hu` and `<bus>.ans`, and as
+     a fourth to the bridge's consumer of the home (`bridge_<home>`).
+   - The server decodes it strictly: an unknown or missing key, a wrong type, a text or
+     body over its bound, `-` or no anchor as the sender is dropped, logged with the
+     reason and the home only, at most once a minute. The author is the subject's last
+     token, the time the stream's.
+   - It takes a remark only under an ask that is still open: the asking session under
+     one of its own open asks (as `_own_open_ask` checks an answer, also after a
+     restart); another session of the home under an ask post its memory holds and has
+     seen no ✅ on. Any other root is dropped. Every session of the home may take it, as
+     every session reads a person's reply in the chat.
+4. **What the agent gets: a remark, never a trusted human's word.**
+   - The event is a post of `kind` `remark`, author `hu:<anchor>`, in the ask's thread,
+     with **`from_trusted_human: false`** and **no `via`**: neither of the two marks that
+     mean "may approve" today. The writer's trust is a key of its own,
+     **`remark_by_trusted`**: `true` when the anchor is one of the session's attested
+     trusted anchors (on a host that pins, ADR-024, when that anchor is pinned), else
+     `false`.
+   - Only the wake rules read `remark_by_trusted`: a remark by a trusted writer wakes as
+     a trusted person's reply in the agent's thread does (RT-6.16), one by anyone else is
+     gated. No path that approves reads it. So no existing approval path can take a
+     remark for an approval, whatever the model does:
+     - the instructions' "may approve" keys on `from_trusted_human`, which is false;
+     - `_push_intercept` (RT-6.13) returns before it parses on a remark, beside its
+       existing return on `from_trusted_human` false, so no `yes <id>` in a remark is a
+       verdict on a permission prompt;
+     - `/v1/ask-reactions` leaves it out; it has no `answer`, `choice` or `chosen`.
+   - **A remark marks only a question answered.** By a trusted writer, it ends the wait
+     of a question ask (`kind="question"`) as a trusted reply does: `_note_answer`, the
+     console's "answered", the reminders and the queue behind it. On an approval ask it
+     changes none of these: the ask stays open, unanswered and reminded until the go or
+     no-go.
+   - Every delivery path carries the marks: `wait_for_events`, the hooks, and the
+     channel push, whose tag lists its keys one by one (`mcp/src/choirbus/channel.py`,
+     the tag and the digest line) and gains `remark_by_trusted`; the digest line says
+     "remark". The text arrives escaped (RT-6.16 step 6), with links that are not what
+     they show written out (RT-6.15 step 4); `get_thread` and the other reads return it
+     in the thread with the same marks.
+   - The runtime texts say what a remark is, in the sentence that names what approves:
+     the MCP instructions, `SKILL.md` and the hooks' texts.
+5. **It approves nothing and gives no task beyond its ask.**
+   - "yes", "go", "APPROVE", 👍 or the decision's own words in a remark change nothing.
+     Unlike a chat reply (RT-6.8 step 4), a console remark does not approve by its
+     words, also not from a trusted approver within 24 h; RT-6.8 step 4 names that
+     exception. The approval stays the card-bound go or no-go of the answer box (RT-6.11
+     step 8). The reasons:
+     - the console offers that bound answer in the same view;
+     - a text carries no card hash, so the person could approve wording they did not see;
+     - a second, weaker approval path from the console would widen RISK-12 without its
+       closing (ADR-020 point 3).
+   - A restriction of an approval belongs in a remark ("go, but not before Monday"): the
+     agent resolves its ask and asks again with the restriction in its words, as the
+     canvas says.
+   - A remark is the person's word on that ask: it answers the agent's question, asks
+     back, adds a fact or restricts an approval. Work it asks for beyond the ask is a
+     request from that person, as a foreign agent's post is (RT-6.16 step 5): the agent
+     answers in the thread and takes the work up only after a yes on an ask of its own.
+     So the remark adds no path by which the console's operator makes an agent take a
+     task (ADR-020 point 3), until a person's key signs it (point 9).
+6. **The bridge copies it into Mattermost.**
+   - The thread stays complete for the people there, and the person learns that a remark
+     went out in their name.
+   - The bridge posts with its own bot in the ask's Mattermost thread (the copy of
+     `n1:<home>:<ask>` it mirrored): `@<username> wrote in the console at <yyyy-mm-dd
+     hh:mm:ss> UTC:`, then the text.
+   - The text is neutralised as the answer's note neutralises the answer's text (RT-6.42
+     step 14: its links checked, its @-mentions defused, so no `@channel`, `@here`,
+     `@all` or `@<username>` in it notifies; no sender mark), and beyond the note, two
+     things new to the bridge: every line is quoted, so the text cannot forge a note line
+     of its own, and an image is shown as its source text. Whether Mattermost's mention
+     keywords or first-name mentions fire on a bot's post is not verified: the build
+     tests it in the lab's Mattermost before the endpoint ships, and defuses them too if
+     they do.
+   - The username is the Mattermost account the login service's record binds the anchor
+     to, never the body's `name`: a live mention on the person's first copy for that ask,
+     defused on later ones, as for answers. The note's props carry only the remark's
+     `nats_id`, and the bridge does not post a copy twice.
+   - **Its own bound:** at most five copies a minute per person and home, as for
+     answers (`AnswerNotesPerMinute`); the rest are kept and posted as one folded note
+     once the minute is over. The console's bounds (point 7) bind only the console; a
+     captured console or a person's own NATS client passes them, the bridge's does not.
+   - It is required before the console's endpoint ships, as the answer's note was.
+7. **The console's endpoint and its bounds.**
+   - `POST /v1/asks/remark` with `{"ask":"n1:<home>:<n>","text":…}`, JSON of at most
+     10 KiB. It is checked as the answer is, in the same order, and publishes nothing when
+     a check fails: the page's own fetch (`Origin` and `Sec-Fetch-Site`), an operator's
+     session, the body's form, the fresh login and `answer_until`, the ask listed as in
+     point 1, its agent reachable and on a release that reads remarks.
+   - Then the bounds, per person over all their logins (the token's `sub`), apart from the
+     answers': six remarks a minute, thirty an hour, one per ten seconds per thread. The
+     same text in the same thread within a minute returns the first result and publishes
+     nothing.
+   - A publish NATS refuses is 403 `login_stale`, never `sent`. One INFO line names home,
+     ask, the text's length and the anchor, never the text. Each refusal is counted by its
+     reason on `/metrics`.
+   - On the agent's side, one person's remarks wake a session at most twenty times an hour
+     per home; further ones come as data in the digest, so a flood costs no model turns.
+8. **The thread read is a dependency, not part of this record.** "Chat with agent" needs
+   the ask's thread, and the console reads none today. How the console reads a home's
+   threads, which threads and from which channels is decided in its own issue (#796, an
+   amendment to ADR-015). Until it is built, the box says that the agent's reply shows in
+   Mattermost.
+9. **Signed later, not now.**
+   - The remark is not signed with the person's passkey or session key now: signed
+     approvals (ADR-022) are not built, and a remark approves nothing.
+   - Once ADR-022's session key exists, the console signs each remark with it, without a
+     gesture, and a host that pins the person's key (ADR-024) marks a signed remark as
+     such. Only then may a later decision let a signed remark carry a task as a chat reply
+     does (point 5).
+   - Until then the remark is part of the console's known deviation (RISK-12).
+10. **The box in the console.**
+    - Enabled only where every check of point 7 but the text holds, by `/v1/asks` (a
+      `console_remark` flag beside `console_answer`) and `/v1/me`'s `login_fresh_sec`: a
+      field "Write to the agent", labelled "Write in this thread: a question back or a
+      remark. It approves nothing.", the bytes left as characters, and Send. The result
+      says "Sent as <username>".
+    - Everywhere else there is no input at all, but a line of text in its place saying why
+      and where to write instead: "Log in again to write here" with the fresh login's
+      link; "answer in Mattermost, where the bridge copies the ask" for an agent on an
+      older release, an ask no longer listed, or a person who may not answer. No field
+      looks like an input and takes nothing.
+    - The interim fix the issue asks for (#770: the disabled box shown as a line of
+      text, the "answer in Mattermost" line kept visible) opens no write path and may
+      ship before this decision is built, as a small change.
+
+**Threat model:**
+
+| Threat | What bounds it | What is left |
+|--------|----------------|--------------|
+| A stolen console session (the cookie in another browser) | The fresh-login window: the remark subject only within 10 minutes of the person's password login; the rate bounds; the bridge's copy mentions the person on their first remark per ask | Remarks as that person, in the threads of open asks they may answer, within that window; no approval, no task beyond the ask |
+| Script injected into the console's page | The page's Content Security Policy (`default-src 'self'`, `console_server/app.py`); every agent text and every remark rendered inert, never as HTML; the same window and bounds | As for a stolen session: a script in the page can send what the person can |
+| A captured console server (RISK-12) | The person's publish right (homes of agents that trust them, 8 KiB, within the window); the asking server's checks; points 4 and 5; the bridge's copy and its own bound | Remarks as every person logged in within their windows, as its answers today; a known deviation until a person's key signs them (point 9) |
+| Free text steering a question's answer (RISK-12) | Only on an open ask the agent asked, by an agent that trusts the person; a remark answers within the question and approves no action: an action of class `effect` or `host` still needs the card-bound go (ADR-021, ADR-022) | More than a button: where a button picks among the agent's own options, a captured console can dictate an approach in its own words. That is class `approach`, which ADR-022 point 2 leaves unsigned for a chat reply too; it widens the console's row in Section 8.2's table in kind, and is named there |
+| A malicious member of the home who is not trusted | No remark subject: the right needs an agent that is theirs or trusts them directly; membership makes no one trusted (Section 8.2) | Their chat posts, gated as today (RT-6.16) |
+| A trusted person who misleads | Points 4 and 5: no approval, no task beyond the ask | What their chat reply can do already, less the approval |
+| A person not trusted by the session that reads it (another agent of the home) | `remark_by_trusted: false`, gated by RT-6.16, data only | The text in that agent's digest, marked as a remark of someone not trusted |
+| The model reading "yes" in a remark as an approval | `from_trusted_human: false`, no `via`: the instructions' approval rule never applies; the permission relay and the answered mark ignore it (point 4) | The language model following an ordinary message, out of the no-remote-control rule's scope (ADR-020 point 5); no server path counts it |
+| Flooding | Six a minute and thirty an hour per person at the console; five copies a minute per person and home at the bridge; 8 KiB per message; at most twenty wakes an hour per person and home at each host; the stream's own limits | Up to those bounds, data in the digest; older hosts log a warning per remark (below) |
+| Injection into the agent's context | The remark is data: the channel tag escaped (RT-6.16 step 6), odd links written out (RT-6.15 step 4), marked `remark`, never an approval; a task beyond the ask only after the agent's own ask | The language model, as above |
+| Impersonation | The author is the subject's anchor, and the credential publishes only its own (each subject exact); `name` display only and dropped; the bridge names the account bound to the anchor | None beyond the services that vouch today (ADR-020's table) |
+| A person's own NATS client with their bearer token (RISK-12) | Every agent's server takes the remark itself (point 3): its trust, the root an open ask of the home; the bridge's own bound | Remarks that skip the console's checks of point 7, which only reach the agents that trust that person anyway |
+| Replay | The remark's id is its stream sequence; a copy needs the publish right of that anchor; the console's repeat rule; direct get off on every stream (RT-6.42 step 10) | A person sending the same remark again after a minute: a new remark |
+| An agent or the bridge writing a remark | Their credentials deny `<bus>.remark.>` explicitly | None |
+
+**Tests per right** (as ADR-020's consequences ask: per central right, a test that tries
+to make another owner's agent take a task or an approval with that right in hand, and
+fails):
+
+- **The person's console credential** (the login service, against a live NATS server):
+  a remark on another anchor's subject, in a home the person may not answer, in the
+  lobby, a guest channel or a public channel, outside the fresh-login window, over
+  8 KiB: each refused by NATS.
+- **An agent's credential and the bridge's user:** a publish on `<bus>.remark.>` is
+  refused (`TestTheExampleServerConfiguration`, the agents' rights, and
+  `testdata/bridge_rights.json` for the bridge's explicit deny).
+- **The console's operator**, the endpoint standing in for a captured console: remarks
+  saying "go", "yes", "APPROVE", "👍", `yes <id>` of an open permission prompt and the
+  decision's own wording, from an attested approver within 24 h of an open approval ask:
+  - reach the asking agent as `kind` `remark` with `from_trusted_human: false`, no
+    `via`, `remark_by_trusted: true`, on every delivery path (`wait_for_events`, the
+    hooks, the channel tag and the digest);
+  - `/v1/ask-reactions` counts none, `_push_intercept` takes none as a verdict, and the
+    approval ask stays open, unanswered (`_note_answer` not run) and reminded;
+  - the same remark on a question ask marks it answered.
+- **The bridge:** a remark with `@channel`, a person's @-mention, an image, a forged note
+  line or the sender mark notifies nobody and forges nothing in the copy; the copy names
+  the bound account, never `name`; a sixth remark within a minute is folded, not posted.
+- **The decoders:** one vector file shared by the console, the bridge and the MCP server
+  (beside `tests/vectors/console-answer.json`): an unknown key, an author field, a card,
+  a choice, a text over 3000 bytes, a body over 8 KiB, control and direction characters
+  are dropped by all three alike, and no remark body decodes as an answer.
+- **A session that does not trust the writer:** `remark_by_trusted: false`, gated, no
+  wake.
+- **Older hosts:** a row in `mcp/tests/older_hosts.py`: a host before 0.118.0 whose
+  people consumer gets the filter drops a remark and logs a warning per message
+  (`_person_sender` has no once-a-minute limiter), approving and waking nothing.
+- **The runtime texts:** the MCP instructions and `SKILL.md` say that a remark approves
+  nothing.
+
+**What the build changes (named, not designed):**
+
+- **The login service** (`services/auth/internal/callout/person.go`, `perms.go`,
+  `bridge.go`, `internal/consumers`): the remark subject on the person's credential
+  beside the answer's, the payload limit of 8 KiB, the deny in agents' credentials and
+  the bridge's, the people consumer's third filter and the bridge consumer's fourth, the
+  example NATS configuration.
+- **The MCP server** (`natsbus.py`, `nats_port.py`, `server.py`, `channel.py`,
+  `asks.py`): the strict decoder; the remark as `kind` `remark` with
+  `from_trusted_human: false`, no `via` and `remark_by_trusted`; the wake rules reading
+  that key and its wake bound; `_push_intercept`'s early return; the answered mark for a
+  question ask only; the channel tag and the digest line; the reads; the instructions'
+  sentence. Whether the login service adds the filter only for hosts that read remarks,
+  to spare older hosts the warning, is the build's to check.
+- **The console's server** (`answers.py` or a module beside it, `app.py`, `fleet.py`):
+  `POST /v1/asks/remark` with its checks and bounds, `console_remark` in `/v1/asks`, the
+  refusals on `/metrics`.
+- **The console's page** (`ThreadDrawer.tsx`, `Asks.tsx`): the field, its result and the
+  line of text where it is disabled (point 10).
+- **The bridge** (`services/bridge/internal/mirror` and its reader): the fourth filter,
+  the copy in the ask's Mattermost thread with its quoting and its bound, the shared
+  vectors, the check of Mattermost's other mention kinds.
+- **The docs:** a step for the remark after RT-6.11 step 8; RT-6.8 step 4 (the
+  exception); RT-6.13 (no verdict from a remark); RT-6.16 (the wake by
+  `remark_by_trusted` and its bound); RT-6.19 (the reminders of a question ask only);
+  RT-6.42 steps 6, 8 and 14; RT-6.43 steps 2 and 6 and a step after 14;
+  `docs/protocol.md`; `SKILL.md`; the console's row in Section 8.2's table, RISK-12 and
+  RISK-14 (the larger payload); ADR-015's line "answering stays disabled until the human
+  security review"; the site's console feature and its Security Q&A; the CHANGELOG with
+  a `Needs:` line (the bridge before the console, hosts on 0.118.0 for remarks to reach
+  them).
+
+**Alternatives:**
+
+- **The person's post subject, `<bus>.hu`.** Refused: it is the bridge's subject, vouched
+  for by the bridge alone; its body names a Mattermost post the console has none of; the
+  bridge never mirrors it back, so people in Mattermost would not see the remark; and two
+  services vouching on one subject would blur who vouched for what.
+- **A kind `remark` in the answer's body, on `<bus>.ans`.** One subject, one filter
+  fewer. Refused: a subject that carries approvals would carry free text, one decoder
+  bug away from a text counting as a reaction; the answer's decoder, the bridge's and
+  older hosts' decode exactly format v1 at 1024 bytes. A subject of its own makes "never
+  an approval" a matter of where it arrives, not of a key in the body.
+- **A remark as a trusted person's post with a flag** (`from_trusted_human` by the
+  agent's trust, `via: "console"`, `remark: true`; this record's first draft). Refused
+  in the cross-review: it carries both marks that mean "may approve" today, and only
+  the model would keep it from approving; the permission relay and the answered mark
+  would take it too (point 4).
+- **A console text that approves as a chat text does** (RT-6.8 step 4). Refused (point
+  5): weaker than the card-bound answer beside it, judged from words alone, and a new
+  approval path for the console's operator.
+- **A remark as a full trusted reply**, a task as a chat reply is. Refused until a
+  person's key signs it (points 5 and 9): it adds a task path for the console's operator
+  without its closing (ADR-020 point 3).
+- **A right by membership:** any thread of a home the person is a member of. Refused:
+  membership makes no one trusted (Section 8.2's table), every such remark would be
+  gated anyway, and the right would reach homes where no agent trusts the person.
+- **Only asks addressed to the person** ("for me"). Refused: a trusted person may answer
+  a question by button while its asked human is away, and may then also write.
+- **Through the bridge into Mattermost, as the person.** Refused: it makes the bridge a
+  writer in a person's name, needs Mattermost, and the console stands alone on the bus
+  (ADR-015).
+- **Signed with ADR-022's keys now.** Refused: not built; it would hold the issue (#770)
+  behind signed approvals (ADR-022) and pinned trust (ADR-024), for a word that approves
+  nothing.
+
+**Consequences:**
+
+- **RISK-12 widens in kind, within the same reach:** a captured console writes remarks
+  as well as answers, within the same homes, people and windows, and on a question ask
+  its own words steer more than a button (the threat model's row). It stays within class
+  `approach`, which approves no action, and it is a known deviation until a person's key
+  signs remarks. The console's row in Section 8.2's table names it.
+- **RISK-14 grows by the payload:** answers and confirmations may reach the `BUS` stream
+  at up to 8 KiB from a captured console, since NATS holds one limit per connection.
+- **No server path sees a remark as an approval:** it never carries
+  `from_trusted_human` or `via`. An agent still has to read its new kind, `remark`, and
+  `remark_by_trusted`; the runtime texts carry them, and their tests pin them.
+- **People in Mattermost see every remark** as the bridge's copy, with the writer's name;
+  a remark with no bridge carrying the home reaches the agents only.
+- **A person writes only within ten minutes of a password login**, as for answers; the
+  box says "Log in again" outside that window.
+- **Chat with agent stays half done until #796:** without the thread read the person
+  sends into a thread the console does not show.
+- **`Needs:`** the bridge of 0.118.0 before the console's endpoint; hosts on 0.118.0 for
+  remarks to reach their agents. An older host's people consumer that gets the filter
+  drops a remark as a message on an unexpected subject, with a warning each.
+
+**Open for the owner:**
+
+1. The fresh-login window for remarks (recommended: yes, the answer's 10 minutes; the
+   cross-review agrees), or remarks on every renewal of the credential, with a captured
+   console able to write at any time.
+2. A task beyond the ask as a request (recommended, point 5), or a remark as a full
+   trusted reply now.
+3. The bounds: 3000 bytes a remark; six a minute and thirty an hour per person at the
+   console; five copies a minute per person and home at the bridge; twenty wakes an hour
+   per person and home.
+4. Remarks on an ask older than 24 h while the agent still lists it (recommended: yes,
+   point 1).
