@@ -571,8 +571,9 @@ export interface AgentStatsRow {
 /** How the Progress page groups its goals (#326): as the agents list, without status. */
 export type GoalBy = "home" | "repo" | "owner" | "none"
 
-/** A goal's state, as its record states it (the goal record of #364). */
-export type GoalState = "proposed" | "active" | "done" | "dropped"
+/** A goal's state, as its record states it (the goal record of #364; paused since 0.117.0, #785). */
+export type GoalState = "proposed" | "active" | "paused" | "done" | "dropped"
+export const GOAL_STATES: readonly GoalState[] = ["proposed", "active", "paused", "done", "dropped"]
 
 /** A step's five states, named neutrally (#326). */
 export type StepState = "open" | "in-progress" | "in-check" | "waits-human" | "done"
@@ -616,6 +617,8 @@ export interface Goal {
   ownerKey: string | null
   title: string
   state: GoalState
+  /** A paused goal's reason (#785); null for every other state. */
+  why: string | null
   start: string | null
   /** null: no estimate, shown as n/a — never 0. */
   estimate: GoalEstimate | null
@@ -638,14 +641,14 @@ export interface Goal {
 
 export interface GoalGroup { key: string; label: string; goals: Goal[] }
 
-/** `GET /v1/goals?by=&scope=`: the goals of the homes in view, grouped by the server; the done
- * and dropped ones apart. `reading.reason` says why there is nothing (none arrived, none read). */
+/** `GET /v1/goals?by=&scope=`: the goals of the homes in view, grouped by the server, every
+ * state in its group (#785: active, proposed, paused, done, dropped). `reading.reason` says why
+ * there is nothing (none arrived, none read). */
 export interface GoalsAnswer {
   by: GoalBy
   scope: Scope
   counts: Record<Scope, number>
   groups: GoalGroup[]
-  finished: Goal[]
   reading: { records: number; refused: number; reason: string | null }
 }
 

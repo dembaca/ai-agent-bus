@@ -3,8 +3,8 @@ import type { GoalBy, GroupBy, RangeKey, Scope } from "./api/types"
 // What the console remembers per person (#283): whether the "At a glance"
 // panel is open or folded, the grouping, the folded groups, the scope, the Stats page's
 // time range (#284), whether the graph strip beside the list is unfolded (#353), and the
-// Progress page's grouping, its folded goals and its list of finished goals (#326; the
-// scope is the agents list's, one switch for both pages).
+// Progress page's grouping, its folded goals, and its folded groups and state sections (#326,
+// #785; the scope is the agents list's, one switch for both pages).
 // Kept in this browser's localStorage under the operator's name (the login's
 // own, so two people on one browser keep their own); storage can be missing
 // or throw (a private window, blocked site data): then nothing is remembered
@@ -27,13 +27,16 @@ export interface Prefs {
   goalsBy: GoalBy
   /** Goal key (`<home>/<id>`) to true (folded) or false (open), as the operator picked. */
   goalsFolded: Record<string, boolean>
-  /** The list of done and dropped goals at the bottom: folded at start. */
-  finished: "open" | "folded"
+  /** The Progress page's groups and their state sections (#785): Progress.tsx's `foldKey` (the
+   * grouping, the group's key and the section, joined by U+001F) to true (folded) or false (open),
+   * as the operator picked, at most MAX_FOLDED read back; without an entry a group is open, its
+   * Active section open and the others folded. */
+  goalSections: Record<string, boolean>
 }
 
 export const DEFAULT_PREFS: Prefs = {
   panel: null, by: "home", scope: "mine", folded: {}, range: "7d", graph: "folded",
-  goalsBy: "home", goalsFolded: {}, finished: "folded",
+  goalsBy: "home", goalsFolded: {}, goalSections: {},
 }
 
 const BYS: readonly string[] = ["home", "repo", "owner", "status", "none"]
@@ -70,7 +73,7 @@ export function loadPrefs(person: string | null): Prefs {
       graph: r.graph === "open" ? "open" : "folded",
       goalsBy: typeof r.goalsBy === "string" && GOAL_BYS.includes(r.goalsBy) ? r.goalsBy as GoalBy : DEFAULT_PREFS.goalsBy,
       goalsFolded: flags(r.goalsFolded),
-      finished: r.finished === "open" ? "open" : "folded",
+      goalSections: flags(r.goalSections),
     }
   } catch {
     return DEFAULT_PREFS

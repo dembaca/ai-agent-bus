@@ -130,8 +130,11 @@ image.
     over the updates and one line on how the end moved. A click on the head
     folds the card. Percent and end are the record's own estimate, n/a
     without one, never 0: the page computes no percent; the server's only
-    numbers are counts of the stated steps (those waiting on you, the pace). Done and dropped goals
-    sit in a folded list at the bottom.
+    numbers are counts of the stated steps (those waiting on you, the pace). The grouping is
+    the top level, each group folding; inside it Active (with the proposed goals), Paused
+    (with its reason), Done and Dropped, Active open and the others folded with their count,
+    remembered per person (#785). A step's name is cut at two lines, the whole step in an
+    overlay on hover or focus (#684).
   - **Asks** with *for you* / *may answer*, and **Stats** (formerly Reports) —
     one time range at the top right (24 h, 7, 30, 90 days, 12 months) for
     every card, the first card the activity chart (stacked bars of the agents'

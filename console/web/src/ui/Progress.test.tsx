@@ -8,16 +8,17 @@ import { mockApi } from "../api/mock"
 import type { Goal } from "../api/types"
 import { DEFAULT_PREFS } from "../prefs"
 import {
-  GoalCard, Progress, byText, currentStep, endNote, endText, goalFolded, linkText, startText, stepAsk, waitsText, whereOf,
+  GoalCard, Progress, byText, countText, currentStep, endNote, endText, foldKey, goalFolded, groupFolded, linkText, sectionFolded,
+  sectionOf, sectionsOf, startText, stateChip, stepAsk, waitsText, whereOf,
 } from "./Progress"
 
 const AT = Date.parse("2026-11-29T12:00:00Z")
 const answer = mockGoals("home", "everyone", AT)
 const all: Goal[] = answer.groups.flatMap((g) => g.goals)
-const byId = (id: string): Goal => [...all, ...answer.finished].find((g) => g.id === id) as Goal
+const byId = (id: string): Goal => all.find((g) => g.id === id) as Goal
 
 describe("Progress (#326)", () => {
-  it("draws one card per goal in its group, the legend and the finished list folded", () => {
+  it("draws one card per goal in its group, the legend, and the paused and done sections folded (#785)", () => {
     const html = renderToStaticMarkup(<Progress api={mockApi()} prefs={{ ...DEFAULT_PREFS, scope: "everyone" }}
       onPrefs={() => {}} onFail={() => {}} initial={answer} />)
     expect(html).toContain("<h1>Progress</h1>")
@@ -26,10 +27,13 @@ describe("Progress (#326)", () => {
     }
     expect(html).toContain("Plan B: agents without a Mattermost bot")
     expect(html).toContain("Security assessment of the login service")
-    // the done goal is in the folded list at the bottom, not shown as a card
-    expect(html).toContain("Done and dropped")
+    // the paused and the done goal are in their folded sections of dev, not shown as cards
+    expect(html).toMatch(/aria-label="Paused in dev">.*Paused <span class="goal-group__count">1</)
+    expect(html).toMatch(/aria-label="Done in dev">.*Done <span class="goal-group__count">1</)
     expect(html).not.toContain("Release 0.105.0")
-    expect(html).toContain('seg__btn--on">Everyone<span class="seg__count"> 3</span>')
+    expect(html).not.toContain("Organisation patterns per home")
+    expect(html).toContain('aria-label="Active in dev"')
+    expect(html).toContain('seg__btn--on">Everyone<span class="seg__count"> 4</span>')
     expect(html).toContain("not a measurement")
   })
 
@@ -180,6 +184,60 @@ describe("Progress (#326)", () => {
     const byRepo = mockGoals("repo", "everyone", AT)
     expect(byRepo.groups.map((g) => g.label).sort()).toEqual(["acme/agent-bus", "no repo"])
     expect(mockGoals("none", "mine", AT).groups.map((g) => g.label)).toEqual(["All goals"])
-    expect(mockGoals("home", "mine", AT).counts).toEqual({ mine: 2, trusting: 2, everyone: 3 })
+    expect(mockGoals("home", "mine", AT).counts).toEqual({ mine: 3, trusting: 3, everyone: 4 })
+  })
+
+  it("sorts a group's goals into Active, Paused, Done and Dropped, proposed with the active (#785)", () => {
+    const dev = answer.groups.find((g) => g.key === "dev")!
+    expect(sectionsOf(dev).map((x) => [x.section, x.goals.map((g) => g.id)])).toEqual([
+      ["active", ["console-redesign", "plan-b"]],  // by title, as the server sorts
+      ["paused", ["org-patterns"]],
+      ["done", ["release-0-105"]],
+    ])
+    expect(sectionOf("proposed")).toBe("active")
+    expect(countText(dev.goals)).toMatch(/goals · 1 paused$/)
+    expect(countText([byId("release-0-105")])).toBe("nothing open")
+  })
+
+  it("folds groups and sections per person: groups open, Active open, the rest folded (#785)", () => {
+    const paused = [byId("org-patterns")]
+    expect(groupFolded(DEFAULT_PREFS, "dev")).toBe(false)
+    expect(sectionFolded(DEFAULT_PREFS, "dev", "active", [byId("plan-b")])).toBe(false)
+    expect(sectionFolded(DEFAULT_PREFS, "dev", "paused", paused)).toBe(true)
+    expect(sectionFolded(DEFAULT_PREFS, "dev", "done", [byId("release-0-105")])).toBe(true)
+    // a section with a step that waits on the operator opens
+    expect(sectionFolded(DEFAULT_PREFS, "dev", "paused", [{ ...paused[0], waitsOnYou: 1 }])).toBe(false)
+    const picked = { ...DEFAULT_PREFS, goalSections: {
+      [foldKey("home", "dev")]: true, [foldKey("home", "dev", "paused")]: false, [foldKey("repo", "dev")]: false } }
+    expect(groupFolded(picked, "dev")).toBe(true)
+    expect(sectionFolded(picked, "dev", "paused", paused)).toBe(false)
+    expect(groupFolded({ ...picked, goalsBy: "repo" }, "dev")).toBe(false)  // per grouping
+    // a home name may hold ":": its keys never meet another group's
+    expect(foldKey("home", "a:b")).not.toBe(foldKey("home", "a", "b" as never))
+    const html = renderToStaticMarkup(<Progress api={mockApi()} prefs={{ ...picked, scope: "everyone",
+      goalSections: { [foldKey("home", "dev", "paused")]: false } }}
+      onPrefs={() => {}} onFail={() => {}} initial={answer} />)
+    expect(html).toContain("Organisation patterns per home")
+  })
+
+  it("shows a paused goal's reason in its chip (#785)", () => {
+    const paused = byId("org-patterns")
+    expect(stateChip(paused)).toBe("paused: waits for the release of 0.116.0 and the ADR on homes with many owners")
+    expect(stateChip(byId("plan-b"))).toBeNull()
+    expect(stateChip(byId("login-assessment"))).toBe("proposed")
+    const html = renderToStaticMarkup(<GoalCard goal={paused} by="home" now={AT} folded={true} onFold={() => {}} />)
+    expect(html).toContain('goal-chip goal-chip--paused">paused: waits for the release of 0.116.0')
+  })
+
+  it("cuts a step's name and shows the whole step in an overlay on hover or focus (#684)", () => {
+    const plan = byId("plan-b")
+    const long: Goal = { ...plan, steps: [{ name: "A very long step name ".repeat(6).trim(), state: "in-progress",
+      weight: 1, who: "dion", links: ["https://github.com/acme/agent-bus/pull/1"] }] }
+    const html = renderToStaticMarkup(<GoalCard goal={long} by="home" now={AT} folded={false} onFold={() => {}} />)
+    expect(html).toContain('class="goal-step__tip" role="tooltip"')
+    expect(html).toContain('<span class="goal-step__tip-meta">in progress · dion · 1 link</span>')
+    expect(html).toContain('aria-label="Step 1: A very long step name')
+    expect(html).not.toMatch(/class="goal-step[^"]*"[^>]*title=/)  // the overlay, not the browser's title
+    expect(html).toContain("goal-step goal-step--first goal-step--last")  // kept inside the card's edges
   })
 })

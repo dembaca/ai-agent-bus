@@ -19,6 +19,20 @@ before 0.5.0 are described in the git history.
   callback. Only the web app's own address (`/` and its query) is taken, never another host, a
   server route or a target in the callback's query, so the login is no open redirect.
 
+- **A paused goal, and the Progress page by group and state** (#785, #684):
+  - a goal's state `paused`, with its reason in `why` (one line, at most 200 characters). The 👑
+    pauses a goal whose work stops on purpose and names it in the next hourly check
+    (coordinator.md). The bridge checks it, the console shows it as "paused: <why>";
+  - the Progress page's grouping is its top level, each group folding. Inside a group the goals
+    stand in Active (with the proposed ones), Paused, Done and Dropped; Active is open and the
+    others folded with their count. The console remembers per person which groups and sections
+    are open. `GET /v1/goals` now keeps every state in its group (no `finished` list);
+  - a step's name under its box is cut at two lines, and the whole step shows in an overlay on
+    hover or keyboard focus (#684);
+  - a bridge before 0.117.0 refuses a paused goal (the 👑 keeps it active), and a console before
+    it refuses the whole record of its home. The release's entry carries the line
+    `Needs: the console and the bridge at 0.117.0 before a goal is paused.`
+
 ## 0.116.0
 
 Needs: the login service at 0.116.0 before the console and the hosts.
@@ -95,6 +109,17 @@ hand-set responsible human that differs from the join URL's `?owner=` keeps the 
   (`/choirbus:login`, `/choirbus-login`) stay aliases for one release. The command never writes
   the join. Claude Code keeps the lines in the session's transcript file, which the agent could
   read: named under ADR-028's limits that stay, harmless with the owner pinned.
+
+### Changed
+
+- **A refusal by Claude Code's auto mode is told to your human** (#650, RT-6.13 step 8): a new
+  `PermissionDenied` hook (`hooks/permission-denied.sh`) hands the MCP server the tool, a
+  preview of the call and the classifier's reason, each cut at 300 characters, and the Stop
+  hook asks the agent once in that turn to open an `ask_human` naming the refused action,
+  unless it opened one after the refusal. It never retries or works around the refusal, and a
+  yes on the bus grants no harness permission. New hook API routes `POST /v1/denied`,
+  `GET /v1/denied` and `POST /v1/denied/reminded`; OpenCode, pi and the harnesses without hooks
+  rely on the skill's and the instructions' new sentence alone.
 
 ### Fixed
 

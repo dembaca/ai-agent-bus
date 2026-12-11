@@ -42,7 +42,7 @@ log = logging.getLogger("console.goals")
 GOALS_STREAM = "GOALS"
 GOALS_PREFIX = "goals"
 BY = ("home", "repo", "owner", "none")
-GOAL_STATES = ("proposed", "active", "done", "dropped")
+GOAL_STATES = ("proposed", "active", "paused", "done", "dropped")  # paused: #785, 0.117.0
 STEP_STATES = ("open", "in-progress", "in-check", "waits-human", "done")
 FINISHED = ("done", "dropped")
 STALE_SEC = 2 * 3600.0      # an estimate older than two hours shows as stale
@@ -70,7 +70,7 @@ _HOME_RE = re.compile(r"[^.*>\s]{1,64}")   # one subject token
 _BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
 
 _RECORD_KEYS = {"v", "home", "by", "at", "goals"}
-_GOAL_KEYS = {"id", "title", "repo", "state", "start", "estimate", "steps"}
+_GOAL_KEYS = {"id", "title", "repo", "state", "why", "start", "estimate", "steps"}
 _ESTIMATE_KEYS = {"percent", "end", "by", "at"}
 _STEP_KEYS = {"name", "state", "weight", "who", "links"}
 
@@ -215,6 +215,13 @@ def _decode_goal(g: Any, where: str, ids: set[str], by: str, at: float) -> dict[
         raise Refused(f"{where}: the repo is no owner/name")
     if g["state"] not in GOAL_STATES:
         raise Refused(f"{where}: an unknown state")
+    # #785: a paused goal says why, as the bridge checks it; no other state carries one
+    if g["state"] == "paused":
+        why: str | None = _text(g.get("why"), f"{where}'s why")
+    elif "why" in g:
+        raise Refused(f"{where}: only a paused goal has a why")
+    else:
+        why = None
     start = _str(g, "start", where)
     est = _decode_estimate(g["estimate"], where, by, at) if g.get("estimate") is not None else None
     steps = [_decode_step(s, where) for s in _list(g, "steps", STEPS_MAX, where)]
@@ -223,6 +230,7 @@ def _decode_goal(g: Any, where: str, ids: set[str], by: str, at: float) -> dict[
         "title": _text(g["title"], f"{where}'s title"),
         "repo": repo or None,
         "state": g["state"],
+        "why": why,
         "start": _day(start, f"{where}'s start") if start else None,
         "estimate": est,
         "steps": steps,
@@ -398,6 +406,8 @@ def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], points: list[_Point
         "ownerKey": owner_key or None,
         "title": g["title"],
         "state": g["state"],
+        # a paused goal's reason (#785), shown on its card; null for every other state
+        "why": g["why"],
         "start": g["start"],
         # the coordinator's estimate, never the console's: null is n/a
         "estimate": None if est is None else {
@@ -432,7 +442,9 @@ def _key(goal: dict[str, Any], by: str) -> tuple[str, str]:
     return "all", "All goals"
 
 
-_STATE_ORDER = {"active": 0, "proposed": 1}
+# within a group (#785): active first, then proposed, paused, done, dropped; the page shows them
+# in sections of that order
+_STATE_ORDER = {"active": 0, "proposed": 1, "paused": 2, "done": 3, "dropped": 4}
 
 
 def answer(book: GoalBook, *, visible: Collection[str],
@@ -441,7 +453,7 @@ def answer(book: GoalBook, *, visible: Collection[str],
            name: Callable[[str], str], now: float, reading: str = "reading",
            alias: Callable[[str], str] = lambda _agent: "") -> dict[str, Any]:
     """`/v1/goals`: the goals of the homes in view, grouped by `by` over the homes of
-    `scope` (each scope's homes, None for every home in view), the finished ones apart.
+    `scope` (each scope's homes, None for every home in view), every state in its group (#785).
     `visible`: the homes this login may see (Fleet.channels); a record of any other is left
     out. `owners`: agent -> (owner's anchor token, owner's name). `reading`: the state of
     the session's reader (View.bus). `name` and `alias`: an agent's shown and readable
@@ -465,30 +477,29 @@ def answer(book: GoalBook, *, visible: Collection[str],
         return [g for g in shown if homes is None or g["home"] in homes]
 
     counts = {s: sum(1 for g in within(s) if g["state"] not in FINISHED) for s in scope_homes}
-    groups, finished = _grouped(within(scope), by)
-    return {"by": by, "scope": scope, "counts": counts, "groups": groups, "finished": finished,
+    groups = _grouped(within(scope), by)
+    return {"by": by, "scope": scope, "counts": counts, "groups": groups,
             "reading": {"records": records, "refused": book.refused,
                         "reason": _why_empty(reading, records, book.refused)}}
 
 
-def _grouped(goals: list[dict[str, Any]], by: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The unfinished goals in groups of `by`, the groups with a step that waits on the operator
-    first, then by name; and the finished ones, the newest write first."""
+def _grouped(goals: list[dict[str, Any]], by: str) -> list[dict[str, Any]]:
+    """Every goal in groups of `by` (#785: the finished ones too, the page shows each group's
+    goals by state), each group by state, the unfinished by title and the finished newest write
+    first; the groups with a step that waits on the operator first, then those with an
+    unfinished goal, then by name."""
     keyed: dict[str, tuple[str, list[dict[str, Any]]]] = {}
-    finished = []
     for g in goals:
-        if g["state"] in FINISHED:
-            finished.append(g)
-            continue
         key, label = _key(g, by)
         keyed.setdefault(key, (label, []))[1].append(g)
     groups: list[dict[str, Any]] = []
     for key, (label, members) in keyed.items():
-        members.sort(key=lambda g: (_STATE_ORDER.get(g["state"], 2), g["title"].lower()))
+        members.sort(key=lambda g: (_STATE_ORDER.get(g["state"], 5),
+                                    -g["writtenAt"] if g["state"] in FINISHED else 0, g["title"].lower()))
         groups.append({"key": key, "label": label, "goals": members})
-    groups.sort(key=lambda gr: (not any(g["waitsOnYou"] for g in gr["goals"]), gr["label"].lower()))
-    finished.sort(key=lambda g: -g["writtenAt"])
-    return groups, finished
+    groups.sort(key=lambda gr: (not any(g["waitsOnYou"] for g in gr["goals"]),
+                                all(g["state"] in FINISHED for g in gr["goals"]), gr["label"].lower()))
+    return groups
 
 
 def _why_empty(reading: str, records: int, refused: int) -> str | None:

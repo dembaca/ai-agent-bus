@@ -375,7 +375,7 @@
   },
   "activity": {
     "id": "activity",
-    "title": "Activity \u00b7 what the agents posted",
+    "title": "Activity · what the agents posted",
     "window": "7 d",
     "fields": [],
     "activity": {
@@ -482,7 +482,7 @@
   },
   "activity24h": {
     "id": "activity",
-    "title": "Activity \u00b7 what the agents posted",
+    "title": "Activity · what the agents posted",
     "window": "24 h",
     "fields": [],
     "activity": {
@@ -755,7 +755,7 @@
   },
   "activityNoHours": {
     "id": "activity",
-    "title": "Activity \u00b7 what the agents posted",
+    "title": "Activity · what the agents posted",
     "window": "24 h",
     "fields": [],
     "activity": {
@@ -1018,6 +1018,7 @@
             "foreign": false,
             "title": "Plan B in the lab",
             "state": "active",
+            "why": null,
             "start": "2025-11-20",
             "estimate": {
               "percent": 64,
@@ -1063,7 +1064,6 @@
         ]
       }
     ],
-    "finished": [],
     "reading": {
       "records": 1,
       "refused": 0,
