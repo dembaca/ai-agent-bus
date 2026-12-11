@@ -984,4 +984,8 @@ func TestAnErrorsTextLeavesOutTheRequestID(t *testing.T) {
 	if !errors.As(err1, &se) || se.Status != http.StatusNotFound {
 		t.Errorf("not the status error: %v", err1)
 	}
+	// a body cut at 512 bytes inside the value loses the rest of it too
+	if got := errorBody([]byte(`{"id":"x","request_id":"r1xk`)); got != `{"id":"x"` {
+		t.Errorf("a cut request id: %q", got)
+	}
 }

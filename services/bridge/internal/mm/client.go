@@ -1006,8 +1006,9 @@ func decodeBody(body io.Reader, out any) error {
 }
 
 // requestIDRE is the request_id Mattermost writes into every error body, new
-// for each request.
-var requestIDRE = regexp.MustCompile(`,?\s*"request_id"\s*:\s*"[^"]*"`)
+// for each request; its closing quote optional, for a body cut at 512 bytes
+// inside the value.
+var requestIDRE = regexp.MustCompile(`,?\s*"request_id"\s*:\s*"[^"]*"?`)
 
 // errorBody is an error body as an error's text, without its request_id: left
 // in, the same trouble reads as a new error at every retry, and a warning
