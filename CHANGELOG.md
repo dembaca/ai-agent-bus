@@ -5,6 +5,14 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **"Add agent" in the console: a drawer on the Agents page and the Homes page** (#799, canvas
+  screen 6, RT-6.50 step 11): choose the home, see yourself as the owner, copy the join URL,
+  and follow the steps for your harness (Claude Code from this console's marketplace and its
+  pinned release, OpenCode, pi, a cloud agent's environment); "waiting for your agent" turns
+  green when it says HELLO in that home (for an operator); the quick try and "check before you
+  trust" are folded. The Homes page's "Add agents" cards are gone for an "Add agent" button in
+  its header and in each home's row. `/v1/me`'s `join` names the pinned `release` and the
+  `marketplace`.
 - **After a re-login the console returns to the page and the ask you were on** (#793, RT-6.43
   step 1), not to the Agents page: the browser app sends its address with the login
   (`/login?back=…`), the console keeps it with the login's state and returns there after the

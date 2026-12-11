@@ -206,6 +206,22 @@ describe("the Homes page", () => {
   })
 })
 
+describe("Add agent on the Homes page", () => {
+  it("has no join URL cards, but the buttons call onAddAgent with the home", () => {
+    const me = { username: "ann", displayName: "ann", groups: [], build: { version: null, revision: null },
+      join: { url: "https://c.example/join?owner=ann", record: null, commands: ["x"], base: "b", owner: "ann" } }
+    const calls: string[] = []
+    const page = renderToStaticMarkup(<Homes api={mockApi()} me={me} onAddAgent={(h) => calls.push(h)} />)
+    expect(page).not.toContain("Add agents to")
+    expect(page).not.toContain("https://c.example/join")
+    expect(page).toContain('aria-label="Add agent"')
+    const tree = <HomeRow home={home()} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true}
+      onAddAgent={(h) => calls.push(h)} />
+    ;(button(tree, "Add agent to alpha").props.onClick as () => void)()
+    expect(calls).toEqual(["alpha"])
+  })
+})
+
 describe("what the buttons post", () => {
   const run = (h: HomeRecord, draft = { members: "ann, bob  cy", why: " too loud ", to: " bob " }) => {
     const sent: HomeAct[] = []
