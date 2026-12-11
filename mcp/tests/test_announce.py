@@ -190,6 +190,28 @@ def test_the_presence_states_the_last_posts_time_only(monkeypatch):
     assert server._last_post_sec("", home) is None
 
 
+def test_the_presence_names_the_hello_post_of_this_home_and_the_capabilities(monkeypatch):
+    """#352: the card's `hello` is the HELLO post the own post's record keeps for this home, as a
+    NATS post id only (none for a Mattermost id, a record of another channel, or no home), and
+    `capabilities` the last announce's names."""
+    from choirbus import ownpost, stats
+    from choirbus.model import Post
+    me, home = "b" * 26, "dev"
+    monkeypatch.setattr(server, "_hello", {"capabilities": "gh, docker"})
+    monkeypatch.setattr(stats, "_client_name", "opencode")
+    monkeypatch.setattr(stats, "_uid", me)
+    assert server._presence_card(home).hello is None
+    assert server._presence_card(home).capabilities == "gh, docker"
+    ownpost.record(me, home, Post(id="n1:dev:4211", channel_id=home, user_id=me,
+                                  message="HELLO · the drawer", create_at=1763980700123))
+    assert server._presence_card(home).hello == "n1:dev:4211"
+    assert server._presence_card("ops").hello is None  # the record is of another home
+    assert server._presence_card().hello is None  # the home's id not read
+    ownpost.record(me, home, Post(id="p" * 26, channel_id=home, user_id=me,
+                                  message="HELLO · on Mattermost", create_at=1763980800123))
+    assert server._presence_card(home).hello is None  # no NATS post id
+
+
 def test_the_presence_states_when_the_bus_started(monkeypatch):
     """RT-6.37 step 6 (#367): the card's `since` is when this process wired its NATS bus,
     taken once and kept (a second wiring moves it not); none before the bus starts."""

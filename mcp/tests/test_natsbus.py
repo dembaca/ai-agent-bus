@@ -2513,6 +2513,20 @@ async def test_the_membership_is_announced_once_synced_renewed_and_after_a_recon
 
 # --- the agent card's data in the presence (RT-6.37, ADR-015) ---------------------------
 
+def test_the_card_carries_the_hello_post_and_the_capabilities_bounded() -> None:
+    """#352: `hello` is the HELLO post in the home, a NATS post id or nothing; `capabilities`
+    the announce's names as one bounded line. Older readers read keys and skip these."""
+    card = PresenceCard(hello="n1:dev:4211", capabilities="gh, docker")
+    body = encode_presence("online", BOT, card=card)
+    assert json.loads(body)["hello"] == "n1:dev:4211" and json.loads(body)["capabilities"] == "gh, docker"
+    assert decode_presence_card(body) == card
+    for bad in ("n1:@dm:7", "n1:dev:0", "abc", 7, "n1:Dev:1"):
+        assert decode_presence_card(json.dumps({"v": 1, "status": "online", "hello": bad}).encode()).hello is None
+    long = decode_presence_card(json.dumps({"v": 1, "status": "online", "capabilities": "x" * 500}).encode())
+    assert long.capabilities is not None and len(long.capabilities) <= natsbus.CARD_CAPABILITIES_MAX
+    assert decode_presence(body) == "online"
+
+
 def test_the_presence_carries_the_card_and_older_readers_keep_reading_it() -> None:
     """RT-6.37: harness, model, task, branch and open asks ride the presence; the status,
     bot and name readers (and every older one: they read keys, never reject unknown ones)

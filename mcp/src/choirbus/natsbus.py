@@ -501,9 +501,17 @@ class PresenceCard:
     # CARD_BACKGROUND_MAX, sent as `{"subagents": n, "jobs": m}`; None when none runs, for an
     # older server, or once the report is a lease old (background.py). Numbers only.
     background: tuple[int, int] | None = None
+    # The agent's HELLO post in its home (`n1:<home>:<n>`, ids.NATS_POST), for the console's
+    # HELLO thread (#352); None for an older server, before the first HELLO, or a post of
+    # another home. A pointer only: the console reads no post through it (#796).
+    hello: str | None = None
+    # The capabilities the last announce named (names only, the HELLO's `can:`), bounded as
+    # text (#352): the agent's own word, like `task`.
+    capabilities: str | None = None
 
 
 CARD_USAGE_MAX = 80
+CARD_CAPABILITIES_MAX = 120  # characters, one line, as the task
 CARD_BACKGROUND_MAX = 99
 CARD_RELEASE_MAX = 40
 
@@ -600,6 +608,11 @@ def card_epoch(v: object) -> int | None:
     return v
 
 
+def card_hello(v: object) -> str | None:
+    """A NATS post id `n1:<channel>:<n>` (ids.NATS_POST); None for anything else (#352)."""
+    return v if isinstance(v, str) and ids.NATS_POST.fullmatch(v) else None
+
+
 CARD_STATES = ("working", "listening", "idle", "bus")
 
 
@@ -617,11 +630,13 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         since=card_epoch(card.since),
                         usage=card_text(card.usage, CARD_USAGE_MAX) or None,
                         release=card_text(card.release, CARD_RELEASE_MAX) or None,
-                        state=card_state(card.state), background=card_background(card.background))
+                        state=card_state(card.state), background=card_background(card.background),
+                        hello=card_hello(card.hello),
+                        capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project", "since", "background")
+              "state", "project", "since", "background", "hello", "capabilities")
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",

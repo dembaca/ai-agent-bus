@@ -73,6 +73,18 @@ def person_id(token: str) -> str:
     return "person:" + hmac.new(_PERSON_KEY, token.encode(), hashlib.sha256).hexdigest()[:20]
 
 
+def _announced(stated: natsbus.PresenceCard, crown: bool) -> dict[str, Any]:
+    """The card's facts of the announce and the claims (#352): `role` coordinator for the home's
+    crown holder by the claims (RT-6.38), else member; `capabilities` the last announce's names
+    as its presence states them, the agent's own word like `task`; `helloPostId` its HELLO post
+    in the home, a pointer for the drawer whose thread GET /v1/threads does not read yet (#796)."""
+    return {
+        "role": "coordinator" if crown else "member",
+        "capabilities": [c.strip() for c in (stated.capabilities or "").split(",") if c.strip()],
+        "helloPostId": stated.hello or "",
+    }
+
+
 def last_post_at(stated: int | None, presence_at: float) -> int | None:
     """The card's ``lastPostAt`` in ms: the stated epoch seconds (bounded by
     ``natsbus.clean_card``), at most the presence's server time; None when not
@@ -486,11 +498,11 @@ class Fleet:
             "harness": stated.harness,
             "model": stated.model or "",
             "task": stated.task or "",
-            "role": "member",
+            **_announced(stated, agent in crowns),
             "for": record.owner_name if record else self._owners.get(agent, ""),
             "autonomous": False,
             "trusts": [name for _anchor, name in record.trusted] if record else [],
-            "capabilities": [],
+
             # the repository the agent's HELLO states (#473): the agent's own word, as
             # `task` and `branch` are, and read the same way for a session without a bot
             "project": stated.project or "",
@@ -518,7 +530,7 @@ class Fleet:
             # only, null when none runs or an older MCP server states none
             "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}
                            if stated.background else None),
-            "helloPostId": "",
+
             "tasks": [],
         }
 

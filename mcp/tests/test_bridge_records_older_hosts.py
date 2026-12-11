@@ -47,7 +47,9 @@ PROVEN = {
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal":
         "3c3578b4bb408919d42489ec68f8fc64f855937e99e04b695fd87f5ede054090",
     "requests.py _decode_answer":
-        "12769d631d8ce16920efdca7f80dc374baee68db599ff95267cb99194494bfd9",
+        # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
+        # from here; the older readers pass with the tags, so only the digest moves
+        "5eadd2465a24f72a44ac978bb8dcc908af00f67b5b5959f1fa61cce3ea48c00f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         "58ff7b0c1d2665a391284cfe5a5f17ddde10a2b8a53bbae878ef91c064919062",
     "bridge_records/bot_record_gone.json":
