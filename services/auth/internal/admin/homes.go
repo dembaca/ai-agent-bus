@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -38,6 +39,7 @@ func (h *handler) homeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/homes", h.auth(anyPerson, h.listHomes))
 	mux.HandleFunc("PUT /v1/homes/{name}/bridges", h.auth(anyPerson, h.homeBridges))
 	mux.HandleFunc("PUT /v1/homes/{name}/agents", h.auth(anyPerson, h.homeAgents))
+	mux.HandleFunc("PUT /v1/homes/{name}/purpose", h.auth(anyPerson, h.homePurpose))
 	mux.HandleFunc("POST /v1/homes/{name}/halt", h.auth(anyPerson, h.haltHome))
 	mux.HandleFunc("DELETE /v1/homes/{name}/halt", h.auth(anyPerson, h.liftHalt))
 	mux.HandleFunc("POST /v1/homes/{name}/retire", h.auth(anyPerson, h.retireHome))
@@ -208,7 +210,11 @@ func (h *handler) checkBridges(bridges []string) *deny {
 type homeBody struct {
 	Name    string   `json:"name"`
 	Bridges []string `json:"bridges"`
+	Purpose string   `json:"purpose"`
 }
+
+// purposeWhy is the refusal of a purpose that is not ValidPurpose.
+const purposeWhy = "purpose: at most 200 characters, no control characters"
 
 func (h *handler) createHome(w http.ResponseWriter, r *http.Request, id token.Identity) {
 	if h.cfg.HomesPerPerson == 0 {
@@ -225,6 +231,10 @@ func (h *handler) createHome(w http.ResponseWriter, r *http.Request, id token.Id
 	}
 	if d := h.checkBridges(b.Bridges); d != nil {
 		fail(w, d.code, d.msg)
+		return
+	}
+	if b.Purpose = strings.TrimSpace(b.Purpose); !directory.ValidPurpose(b.Purpose) {
+		fail(w, http.StatusBadRequest, purposeWhy)
 		return
 	}
 	// The count and the write go together under the lock: two creates of one
@@ -246,7 +256,7 @@ func (h *handler) newHome(id token.Identity, b homeBody) homeStep {
 			return d, err
 		}
 		*c = directory.Channel{Name: b.Name, Owner: id.Subject, Members: []string{id.Subject},
-			PlanB: slices.Clone(h.cfg.HomesPlanB)}
+			PlanB: slices.Clone(h.cfg.HomesPlanB), Purpose: b.Purpose}
 		for _, p := range b.Bridges {
 			if c.Bindings == nil {
 				c.Bindings = map[string]string{}
@@ -321,6 +331,33 @@ func (h *handler) namesOf(ctx context.Context, chs []directory.Channel) (map[str
 
 type bridgesBody struct {
 	Bridges []string `json:"bridges"`
+}
+
+type purposeBody struct {
+	Purpose *string `json:"purpose"`
+}
+
+// homePurpose sets what the owner's home is for (#771); "" clears it. Also
+// while the home is halted: it names the home, it lets nothing through.
+func (h *handler) homePurpose(w http.ResponseWriter, r *http.Request, id token.Identity) {
+	var b purposeBody
+	if !h.decode(w, r, &b) {
+		return
+	}
+	if b.Purpose == nil {
+		fail(w, http.StatusBadRequest, "purpose: a string, \"\" clears it")
+		return
+	}
+	purpose := strings.TrimSpace(*b.Purpose)
+	if !directory.ValidPurpose(purpose) {
+		fail(w, http.StatusBadRequest, purposeWhy)
+		return
+	}
+	h.writeHome(w, r, id, r.PathValue("name"), "home purpose set", map[string]any{"purpose": purpose},
+		h.ownerStep(id, func(_ context.Context, c *directory.Channel, _ bool) (*deny, error) {
+			c.Purpose = purpose
+			return nil, nil
+		}))
 }
 
 func (h *handler) homeBridges(w http.ResponseWriter, r *http.Request, id token.Identity) {

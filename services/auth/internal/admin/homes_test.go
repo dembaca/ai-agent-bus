@@ -196,6 +196,46 @@ func TestHomesOffSetting(t *testing.T) {
 	}
 }
 
+// A home's purpose (#771): given at the create, trimmed, changed and cleared
+// by the owner only, kept over a halt and over an administrator's PUT, refused
+// when longer than 200 characters or with a control character.
+func TestHomePurpose(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"mine","purpose":"  research on the chat  "}`, 201)
+	if p := e.home(t, "mine").Purpose; p != "research on the chat" {
+		t.Fatalf("purpose %q", p)
+	}
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"two","purpose":"a\nb"}`, 400)
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"two","purpose":"`+strings.Repeat("x", 201)+`"}`, 400)
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.bob, `{"purpose":"mine now"}`, 404) // private: bob sees no such home
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.carol, `{}`, 400)
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.carol, `{"purpose":"x","other":1}`, 400)
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.carol, `{"purpose":"tab\there"}`, 400)
+	e.send(t, "POST", "/v1/homes/mine/halt", e.carol, `{}`, 200)
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.carol, `{"purpose":"the lab's notes"}`, 200)
+	if p := e.home(t, "mine").Purpose; p != "the lab's notes" {
+		t.Fatalf("purpose %q", p)
+	}
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.console("carol", false), `{"purpose":"from the console"}`, 200)
+	var list struct{ Owned []directory.Channel }
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", e.carol, "", 200)), &list); err != nil || len(list.Owned) != 1 || list.Owned[0].Purpose != "from the console" {
+		t.Fatalf("list %+v %v", list, err)
+	}
+	_, _, hd := e.do(t, "GET", "/v1/directory/channels/mine", e.admin, "")
+	code, out, _ := e.do(t, "PUT", "/v1/directory/channels/mine", e.admin, `{"owner":"sub-carol","public":true}`, "If-Match", hd.Get("ETag"))
+	want(t, "an administrator's PUT", code, 200, out)
+	if p := e.home(t, "mine").Purpose; p != "from the console" {
+		t.Fatalf("an administrator's PUT dropped the purpose: %q", p)
+	}
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.bob, `{"purpose":"mine now"}`, 403) // public now: seen, not owned
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.carol, `{"purpose":""}`, 200)
+	if p := e.home(t, "mine").Purpose; p != "" {
+		t.Fatalf("not cleared: %q", p)
+	}
+	e.send(t, "POST", "/v1/homes/mine/retire", e.carol, "", 200)
+	e.send(t, "PUT", "/v1/homes/mine/purpose", e.carol, `{"purpose":"late"}`, 409)
+}
+
 // The list says the limit and what counts against it (#771): a retired home
 // within the term counts, an offer to the caller does not.
 func TestHomeListSaysTheLimit(t *testing.T) {

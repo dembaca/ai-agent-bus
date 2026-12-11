@@ -318,7 +318,18 @@ async def test_each_act_goes_to_its_one_route(secure: Console) -> None:
              ({"act": "agents", "home": "dev",
                "debug": {"categories": ["crown", "wake"], "for_sec": 60}},
               ("PUT", "/v1/homes/dev/agents"),
-              {"debug": {"categories": ["crown", "wake"], "for_sec": 60}})]
+              {"debug": {"categories": ["crown", "wake"], "for_sec": 60}}),
+             # a home's purpose (#771): at the create, and set or cleared on its own route
+             ({"act": "create", "name": "dev", "purpose": "the lab's notes"},
+              ("POST", "/v1/homes"), {"name": "dev", "purpose": "the lab's notes"}),
+             ({"act": "purpose", "home": "dev", "purpose": "p" * 200},
+              ("PUT", "/v1/homes/dev/purpose"), {"purpose": "p" * 200}),
+             ({"act": "purpose", "home": "dev", "purpose": ""},
+              ("PUT", "/v1/homes/dev/purpose"), {"purpose": ""}),
+             # the login service's rule: only control characters are refused, not a
+             # no-break space or a joiner, which isprintable() would refuse
+             ({"act": "purpose", "home": "dev", "purpose": "a\u00a0b\u200dc"},
+              ("PUT", "/v1/homes/dev/purpose"), {"purpose": "a\u00a0b\u200dc"})]
     for body, route, sent in cases:
         authd.calls.clear()
         status, _doc = await post(secure, "/v1/homes/act", body, cookie, origin=site)
@@ -350,6 +361,11 @@ async def test_an_act_is_checked_before_it_leaves(secure: Console) -> None:
                  {"act": "handover", "home": "dev", "to": "a b"},
                  {"act": "members", "home": "dev"},
                  {"act": "halt", "home": "dev", "why": "x" * 201},
+                 {"act": "purpose", "home": "dev"},
+                 {"act": "purpose", "home": "dev", "purpose": None},
+                 {"act": "purpose", "home": "dev", "purpose": "x" * 201},
+                 {"act": "purpose", "home": "dev", "purpose": "two\nlines"},
+                 {"act": "create", "name": "dev", "purpose": "\tx"},
                  {"act": "agents", "home": "dev"},
                  {"act": "agents", "home": "dev", "ask_mode": "none"},
                  {"act": "agents", "home": "dev", "ask_mode": None},
