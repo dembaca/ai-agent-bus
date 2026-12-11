@@ -1142,7 +1142,7 @@ async def _(a: Audit) -> None:
     out = await asyncio.to_thread(a.shell, "choirbus-login.sh", [])
     assert out.returncode == 0, out.stderr
     lines = out.stdout.decode().splitlines()
-    state = next(i for i, line in enumerate(lines) if line.startswith("Login state: "))
+    state = next((i for i, line in enumerate(lines) if line.startswith("Login state: ")), -1)
     assert state > 0 and lines[0].startswith("Join: "), lines
 
 
