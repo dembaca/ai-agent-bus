@@ -943,9 +943,16 @@ class Console:
                 made = self._join()
             except Refused:
                 return None
-        return {"base": self.settings.public_url.strip().rstrip("/") + join.PATH,
+        site = self.settings.public_url.strip().rstrip("/")
+        market = self._market
+        return {"base": site + join.PATH,
                 "owner": made.owner, "record": made.record or None,
-                "url": made.url, "commands": self._join_commands(made)}
+                "url": made.url, "commands": self._join_commands(made),
+                # #799: the Agents page's "Add agent" names the release this console pinned
+                # and verified, and its marketplace where it serves one (null otherwise)
+                "release": self.pin.tag if self.pin.verified else None,
+                "marketplace": (site + marketplace.MARKETPLACE_PATH
+                                if market is not None and market.status == 200 else None)}
 
     def _join_page(self, home: str, query: dict[str, str],
                    headers: dict[str, str]) -> httpd.Response:
