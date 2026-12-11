@@ -151,7 +151,7 @@ code and how long they are good for; `/choirbus-join again` asks for a new appro
 (not while one waits, a token is held or a cooldown runs; at most four an hour), as the
 Claude Code command `/choirbus:join` does ([RT-6.34 step 10](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 Its lines go to pi's notification alone, never into the model's context; without a UI
-(print or RPC mode) it only logs that it ran. From 0.116.0 `bus_info`'s `login` carries neither the link nor the code in pi (it says `shown`; RT-6.34 step 9).
+(print or RPC mode) it only logs that it ran. From 0.116.0 `bus_info`'s `login` carries neither the link nor the code in pi with a UI (it says `shown`; RT-6.34 step 9); the extension tells the server its `hasUI` once the server answers (`POST /v1/client/ui`, #788), so in print or RPC mode the agent gets them to show you, and a `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it.
 With every channel on NATS the session registers no Mattermost bot and holds no
 Mattermost token.
 

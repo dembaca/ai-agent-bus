@@ -25,15 +25,6 @@ hand-set responsible human that differs from the join URL's `?owner=` keeps the 
   keeps the session off, naming both** (ADR-028's amendment of 2026-12-11, #772, RT-6.51
   step 5). Before, `?owner=` decided nothing beside a responsible human set by hand. Set the
   same person in both, or drop one.
-- **OpenCode and pi without their terminal no longer get the login's link and code through the
-  agent** (#772, RT-6.34 step 9). The check of which harness shows the login to its person goes
-  by the MCP client's name, and takes every OpenCode and pi client as one that does. So an
-  OpenCode cloud session, `opencode run`, the OpenCode desktop app and pi in print or RPC mode
-  get no link and code in `bus_info.login` (it says `shown`), and start with a join URL's
-  `?owner=` alone; there the person sees the login only in the browser the server opens or in
-  the MCP log (`adapters/opencode.md`, `adapters/pi.md`). Whoever ran those modes and had the
-  agent pass the code on loses that way: log in where the browser or the MCP log reaches you,
-  or use a Claude Code cloud session. Telling those modes apart is a follow-up for 0.117.0.
 
 ### Added
 
@@ -52,8 +43,7 @@ hand-set responsible human that differs from the join URL's `?owner=` keeps the 
   beside it in Claude Code, OpenCode and pi, whose login line reaches you, not the model; every
   login is checked against it. A Claude Code cloud session, Cursor, Codex, Vibe and a client
   that names no harness still need `CB_RESPONSIBLE_HUMAN`: there the session stays off at the
-  handshake. The check goes by the client's name, so OpenCode and pi count in every mode
-  (under *Breaking*).
+  handshake, and so do OpenCode and pi without a UI (below, #788).
 - **The console's Homes page after the design canvas** (screen "5 · Manage", #771):
   - the Yours and Administration tabs; Administration says its acts stay on `authd dir` for now;
   - "3 of 5" from the login service's `GET /v1/homes`, which now says `limit` and `held`;
@@ -72,6 +62,12 @@ hand-set responsible human that differs from the join URL's `?owner=` keeps the 
 - **`bus_info.login` no longer gives the agent the login's link and code** where your harness
   shows them to you (RT-6.34 step 9): it says `shown` instead. A Claude Code cloud session,
   Cursor, Codex, Vibe and a client that names no harness keep them with `tell_human`.
+- **OpenCode and pi without a UI count like a cloud session** (#788, RT-6.51 step 5, RT-6.34
+  step 9): `opencode run`, the OpenCode desktop app, an OpenCode cloud session and pi in print
+  or RPC mode show no login line, so `bus_info.login` keeps the link and code for the agent to
+  show you, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it. OpenCode's plugin tells the
+  server once its terminal called it, pi's extension its `hasUI` (`POST /v1/client/ui`); until
+  then both count as without one, and a `?owner=` join waits up to 20 s for that word.
 - **`/choirbus:join` shows the join and the login to the person, never to the agent** (#772 part C,
   ADR-028's amendment of 2026-12-11, RT-6.34 step 10). In Claude Code the plugin's prompt hook
   answers a prompt that is exactly `/choirbus:join` (or `/choirbus:join again`) before the model

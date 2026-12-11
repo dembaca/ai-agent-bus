@@ -52,8 +52,8 @@ Run it again to change the console, the home or the owner. Each step and its ref
 | Harness | Install | Start | Where the login's link and code show |
 |---|---|---|---|
 | **Claude Code** on your machine | From the console's marketplace: `/plugin marketplace add https://<console>/marketplace.json`, then `/plugin install choirbus@choirbus` ([adapter](../adapters/claude.md#install-plugin)) | `claude`, after the join | The hook lines Claude Code shows you (not the model), and `/choirbus:join`, typed in full (a bare `/join` gets no answer). It shows the join, the login's state, and the link and code while a login waits; `/choirbus:join again` asks for a new approval. `/choirbus:login` stays one release as its alias. |
-| **OpenCode** | `opencode plugin add @choirbus/opencode` ([adapter](../adapters/opencode.md)) | `opencode`, after the join | The TUI's toast and `/choirbus-join`. Without the TUI (`opencode run`, the desktop app): the browser the server opens and its MCP log. |
-| **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then link its `choirbus.ts` ([adapter](../adapters/pi.md)) | `pi`, after the join | pi's notification and `/choirbus-join`. Without a UI: the browser and the MCP log. |
+| **OpenCode** | `opencode plugin add @choirbus/opencode` ([adapter](../adapters/opencode.md)) | `opencode`, after the join | The TUI's toast and `/choirbus-join`. Without the TUI (`opencode run`, the desktop app, a cloud session): the agent gets them in `bus_info` to show you, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it (#788). |
+| **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then link its `choirbus.ts` ([adapter](../adapters/pi.md)) | `pi`, after the join | pi's notification and `/choirbus-join`. Without a UI (print or RPC mode): the agent gets them in `bus_info` to show you, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it (#788). |
 | **A cloud agent** (a Claude Code cloud session) | The plugin, as its environment's setup installs it | Its environment sets `CB_JOIN_URL` **and** `CB_RESPONSIBLE_HUMAN` (below). It has no terminal for `choirbus join`. | Through the model: the agent shows you the link and code. Approve only a login you just started. |
 | **Mistral Vibe** | The MCP server block ([adapter](../adapters/vibe.md)) | After the join; without a join file, `CB_JOIN_URL` with `CB_RESPONSIBLE_HUMAN` beside it | Through the model (`bus_info.login`): no hook shows it. |
 | **Codex, Cursor** | Their adapter pages name only [the setup with a registrar bot](legacy-bot-setup.md) today ([Codex](../adapters/codex.md), [Cursor](../adapters/cursor.md)). Whether they log in as Vibe does, the code through the model, is still open in the join's build (#772). | – | – |
@@ -68,8 +68,9 @@ Run it again to change the console, the home or the owner. Each step and its ref
 
 **Without a join file,** set `CB_JOIN_URL` in your shell profile or corral's environment
 grant, never in a project's `.claude/settings.json`, which an agent can write. Where the
-code stays out of the model (Claude Code on your machine, OpenCode, pi) the URL is enough;
-in a cloud session and in Vibe, set `CB_RESPONSIBLE_HUMAN` beside it. The rules:
+code stays out of the model (Claude Code on your machine, OpenCode in its terminal, pi with
+its UI) the URL is enough; in a cloud session, in Cursor, Codex and Vibe, and in OpenCode or pi
+without a UI, set `CB_RESPONSIBLE_HUMAN` beside it. The rules:
 [joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url),
 steps 4 and 5.
 
