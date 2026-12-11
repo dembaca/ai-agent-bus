@@ -21,23 +21,25 @@ describe("what the console remembers per person (#283)", () => {
 
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
     savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded",
-      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, finished: "open" })
+      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false } })
     expect(loadPrefs("dion")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
       folded: { "owner:carol": false }, range: "7d", graph: "folded",
-      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, finished: "open" })
+      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false } })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser
     expect(loadPrefs(null)).toEqual(DEFAULT_PREFS)     // not known yet
   })
 
-  it("remembers the Progress page's grouping, folded goals and finished list per person (#326)", () => {
+  it("remembers the Progress page's grouping, folded goals, groups and sections per person (#326, #785)", () => {
     expect(DEFAULT_PREFS.goalsBy).toBe("home")
-    expect(DEFAULT_PREFS.finished).toBe("folded")
+    expect(DEFAULT_PREFS.goalSections).toEqual({})
     window.localStorage.setItem("choirbus.console.x", JSON.stringify({
-      goalsBy: "status", goalsFolded: { "dev/a": true, "dev/b": "yes" }, finished: "wide" }))
+      goalsBy: "status", goalsFolded: { "dev/a": true, "dev/b": "yes" }, finished: "open",
+      goalSections: { "home:dev": true, "home:dev:done": "open" } }))
     const got = loadPrefs("x")
     expect(got.goalsBy).toBe("home")           // status is no grouping of goals
     expect(got.goalsFolded).toEqual({ "dev/a": true })
-    expect(got.finished).toBe("folded")
+    expect(got.goalSections).toEqual({ "home:dev": true })
+    expect(got).not.toHaveProperty("finished")  // the list of 0.116.0 and before is gone
   })
 
   it("remembers the Stats range per person, 7 d by default, and drops an unknown one (#284)", () => {

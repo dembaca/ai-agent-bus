@@ -150,7 +150,7 @@ async def test_goals_answer_empty_with_a_reason_and_refuse_an_unknown_grouping(c
     answer is empty and says why, never a goal at 0; an unknown grouping or scope is a 400."""
     status, _headers, body = await get(console, "/v1/goals?by=home&scope=everyone")
     doc = json.loads(body)
-    assert status == 200 and doc["groups"] == [] and doc["finished"] == []
+    assert status == 200 and doc["groups"] == [] and "finished" not in doc
     assert doc["reading"]["reason"]
     for bad in ("/v1/goals?by=status", "/v1/goals?scope=all"):
         status, _headers, _body = await get(console, bad)

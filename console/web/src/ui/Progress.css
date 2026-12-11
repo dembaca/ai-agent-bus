@@ -17,7 +17,18 @@
 .goal-note { font-size: 12px; }
 
 .goal-group { display: flex; flex-direction: column; gap: 14px; }
-.goal-group__head { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+.goal-group__head {
+  display: flex; align-items: baseline; gap: 10px; margin-top: 6px; padding: 0; border: 0;
+  background: none; color: inherit; font: inherit; cursor: pointer; text-align: left;
+}
+/* #785: the state sections inside a group */
+.goal-section { display: flex; flex-direction: column; gap: 14px; }
+.goal-section__head {
+  display: flex; align-items: baseline; gap: 8px; padding: 0 0 0 4px; border: 0;
+  background: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .05em; cursor: pointer; text-align: left;
+}
+.goal-group__head:focus-visible, .goal-section__head:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .goal-group__name { font-weight: 600; }
 .goal-group__count { color: var(--muted); font-size: 12px; font-weight: 400; }
 
@@ -47,6 +58,7 @@
 .goal-chip--you { background: var(--ask-fill); color: var(--on-ask); }
 .goal-chip--stale { border: 1px solid var(--ask-text); color: var(--ask-text); }
 .goal-chip--proposed, .goal-chip--done, .goal-chip--dropped { border: 1px solid var(--line); color: var(--text); font-weight: 500; }
+.goal-chip--paused { background: var(--idle-bg); color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
 
 .goal__bar-row { display: flex; align-items: center; gap: 14px; }
 .goal__bar { flex: 1; height: 26px; background: var(--accent-soft); border-radius: 3px; overflow: hidden; display: flex; }
@@ -58,6 +70,7 @@
 
 .goal__steps { display: flex; gap: 4px; align-items: flex-start; }
 .goal-step {
+  position: relative;
   flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 5px;
   padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: center;
 }
@@ -67,7 +80,21 @@
 .goal-step__box--done, .goal-step__box--in-progress { color: var(--on-step); }
 .goal-step__box--waits-human, .goal-step__box--in-check { color: var(--on-ask); }
 .goal-step__box--on { box-shadow: 0 0 0 2px var(--accent); }
-.goal-step__name { font-size: 11px; line-height: 1.25; overflow-wrap: break-word; hyphens: auto; color: var(--muted); }
+/* #684: a name is cut at two lines; the whole step shows in the overlay below */
+.goal-step__name {
+  font-size: 11px; line-height: 1.25; overflow-wrap: break-word; hyphens: auto; color: var(--muted);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.goal-step__tip {
+  display: none; position: absolute; z-index: 5; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(320px, 80vw); padding: 8px 10px; border-radius: 3px;
+  background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--line);
+  text-align: left; flex-direction: column; gap: 3px; pointer-events: none;
+}
+.goal-step:hover .goal-step__tip, .goal-step:focus-visible .goal-step__tip { display: flex; }
+.goal-step__tip-name { font-size: 12px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.goal-step__tip-meta { font-size: 11px; color: var(--muted); }
+.goal-step:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .goal-step[aria-pressed="true"] .goal-step__name { color: var(--ink); font-weight: 600; }
 
 .goal__below {
@@ -89,11 +116,6 @@
 /* n/a: a full-height dashed outline, never a short bar that reads as 0 % */
 .goal-trend__bar--na { background: none; border: 1px dashed var(--line); box-sizing: border-box; }
 
-.goal-finished { display: flex; flex-direction: column; gap: 14px; }
-.goal-finished__head {
-  display: flex; align-items: baseline; gap: 10px; margin-top: 6px; padding: 0; border: 0;
-  background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-align: left;
-}
 
 @media (max-width: 640px) {
   .goal { padding: 12px; }

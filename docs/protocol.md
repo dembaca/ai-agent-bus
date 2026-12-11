@@ -602,7 +602,8 @@ left out, the estimates' `by`/`at` the bridge's):
               "links": ["https://github.com/dembaca/choirbus/pull/329"]}]}]}
 ```
 
-A goal's state is `proposed`, `active`, `done` or `dropped`; a step's is `open`,
+A goal's state is `proposed`, `active`, `paused` (since 0.117.0, with its reason in `why`),
+`done` or `dropped`; a step's is `open`,
 `in-progress`, `in-check`, `waits-human` or `done`. Percent and end are the
 coordinator's estimate, never a measurement; a goal without one is n/a. The home's
 agents read the current record through `<name>_goals` on `deliver.<name>.goals`.

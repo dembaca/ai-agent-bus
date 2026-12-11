@@ -502,7 +502,8 @@ def test_static_budget():
     # + 1,050: the goal record and its update rule (RT-6.46)
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
-    assert len((skill / "coordinator.md").read_text()) <= 10_340  # + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    # + 220: a paused goal and its why, named in the hourly check (#785)
+    assert len((skill / "coordinator.md").read_text()) <= 10_560  # + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -639,7 +640,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #772 part C (RT-6.34 step 10): hooks.json's description says the prompt hook answers
 # /choirbus:join to the person alone, before the model sees it.
 # Both together (#783 merged with #784):
-_MODEL_TEXT_SHA256 = "87a19b76995ca6806ec72cb466f50d449fe93578fad52bbccb90011636a57f17"
+# #785 (RT-6.46): coordinator.md names the goal state paused, its why, and when to pause.
+_MODEL_TEXT_SHA256 = "b8528acf5ffd9e9ce589f90f037fa25362d66a218c238a5de66a7b4ea56cbaab"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
