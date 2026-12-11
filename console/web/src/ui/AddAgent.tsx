@@ -87,7 +87,7 @@ function ClaudeInstall({ me }: { me: Operator }) {
   return (
     <Step n={1} title="Install the plugin — once per machine, in Claude Code">
       <Copyable label="Copy the marketplace command" text={`/plugin marketplace add ${mp || "dembaca/choirbus"}`} />
-      <Copyable label="Copy the install command" text="/plugin install choirbus@choirbus" />
+      <Copyable label="Copy the install command" text={`/plugin install choirbus@${mp ? me.join?.marketplace_name || "choirbus" : "choirbus"}`} />
       {mp
         ? release && note(`From this console you get the release it pinned and verified: ${release}.`)
         : note(NO_MARKETPLACE_TEXT)}
@@ -99,8 +99,9 @@ function OpenCodeInstall({ release }: { release?: string | null }) {
   const v = noV(release)
   return (
     <Step n={1} title="Install the plugin — once per machine">
-      <Copyable label="Copy the install command" text="opencode plugin add @choirbus/opencode" />
-      {v && note(`published from the signed tag, version ${v}`)}
+      <Copyable label="Copy the install command" text={`opencode plugin add @choirbus/opencode${v ? `@${v}` : ""}`} />
+      {note(v ? `The version this console pinned, published from the signed tag.`
+              : "This console pins no verified release: name the version your operator gives you (@choirbus/opencode@<version>).")}
     </Step>
   )
 }
@@ -110,6 +111,9 @@ function PiInstall({ release }: { release?: string | null }) {
     <Step n={1} title="Install the plugin — once per machine">
       <Copyable label="Copy the install command"
         text={`npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@${noV(release) ?? "<version>"}`} />
+      <Copyable label="Copy the link command"
+        text="ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts" />
+      {note("Then pi loads the extension in every project (adapters/pi.md).")}
     </Step>
   )
 }
@@ -137,7 +141,7 @@ function CloudBody({ me, entry }: { me: Operator; entry: JoinEntry }) {
     `CB_JOIN_URL=${urlWithoutOwner(entry.url)}`,
     `CB_RESPONSIBLE_HUMAN=${me.username}`,
     `CB_TRUSTED_HUMANS=${me.username}`,
-    "CB_SETTINGS_FINGERPRINT=<from your operator>",
+    "CB_SETTINGS_FINGERPRINT=<from your operator, only where they publish no TXT record>",
   ].join("\n")
   return (
     <div>
@@ -293,11 +297,16 @@ function Body({ me, choices, cards, home }: { me: Operator; choices: Choice[]; c
 }
 
 /** "Add an agent": a drawer from the right. `home`: the preselected home ("" = the default). */
-export function AddAgent({ me, homes, cards, home, onClose }: {
+export const HOMES_FAILED_TEXT = "Your own homes could not be read just now: only the default home is listed. "
+  + "Close and open this again in a while."
+
+export function AddAgent({ me, homes, cards, home, homesFailed = false, onClose }: {
   me: Operator
   homes: HomesAnswer | null
   cards?: AgentCard[]
   home?: string
+  /** `GET /v1/homes` failed: say so instead of listing the default home alone in silence. */
+  homesFailed?: boolean
   onClose: () => void
 }) {
   useEffect(() => {
@@ -315,6 +324,7 @@ export function AddAgent({ me, homes, cards, home, onClose }: {
         </button>
       </div>
       <p className="addagent__lede">An agent on your machine joins a home on this console and works for you.</p>
+      {homesFailed && <p className="addagent__note" role="status">{HOMES_FAILED_TEXT}</p>}
       {choices.length === 0
         ? <p>{NO_HOME_TEXT}</p>
         : <Body key={homes === null ? "none" : "homes"} me={me} choices={choices} cards={cards} home={home} />}
@@ -328,17 +338,19 @@ export function AddAgent({ me, homes, cards, home, onClose }: {
 export function useAddAgent(api: ConsoleApi) {
   const [home, setHome] = useState<string | null>(null)
   const [homes, setHomes] = useState<HomesAnswer | null>(null)
+  const [failed, setFailed] = useState(false)
   const open = home !== null
   useEffect(() => {
     if (!open) return
     let gone = false
     setHomes(null)
-    api.homes().then((h) => { if (!gone) setHomes(h) }, () => {})
+    setFailed(false)
+    api.homes().then((h) => { if (!gone) setHomes(h) }, () => { if (!gone) setFailed(true) })
     return () => { gone = true }
   }, [api, open])
   const openAt = useCallback((h: string) => { setHome(h) }, [])
   const close = useCallback(() => { setHome(null) }, [])
-  return { home, homes, openAt, close }
+  return { home, homes, failed, openAt, close }
 }
 
 /** The drawer where the App renders it: nothing while closed or before /v1/me answered. */
@@ -350,7 +362,8 @@ export function AddAgentDrawer({ state, me, cards, reads }: {
   reads: boolean
 }) {
   if (state.home === null || me === null) return null
-  return <AddAgent me={me} homes={state.homes} cards={reads ? cards : undefined} home={state.home} onClose={state.close} />
+  return <AddAgent me={me} homes={state.homes} cards={reads ? cards : undefined} home={state.home}
+    homesFailed={state.failed} onClose={state.close} />
 }
 
 /** The "Add agent" button of a page header; none where the page gives no way to open it. */

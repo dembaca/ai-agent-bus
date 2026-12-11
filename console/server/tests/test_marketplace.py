@@ -253,3 +253,17 @@ def _repositories_of_package_start() -> Any:
 
 def test_the_allow_list_is_the_packages_list() -> None:
     assert config.MARKETPLACE_REPOSITORIES == _repositories_of_package_start()
+
+
+async def test_add_agent_names_the_pinned_release_and_this_consoles_marketplace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#799: /v1/me's join (`_join_info`) gives the drawer the verified tag, the marketplace's
+    address and its name, where the console serves one."""
+    verified(monkeypatch)
+    c = await started(dataclasses.replace(with_repo(plain(), "team-bus"), public_url="https://console.example"))
+    try:
+        info = c._join_info("pat")
+        assert info is not None
+        assert info["release"] == "v0.111.0" and info["marketplace_name"] == "team-bus"
+        assert info["marketplace"] == "https://console.example/marketplace.json"
+    finally:
+        await c.stop()

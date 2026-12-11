@@ -89,6 +89,8 @@ export interface JoinInfo extends JoinEntry {
   release?: string | null
   /** The marketplace's address on this console; null where it serves none. */
   marketplace?: string | null
+  /** The marketplace's name (CB_CONSOLE_MARKETPLACE_NAME), for `/plugin install choirbus@<name>`. */
+  marketplace_name?: string
 }
 
 /** Who set a home's agent setting, and when (`at`: RFC3339). */

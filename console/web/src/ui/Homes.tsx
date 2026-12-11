@@ -7,9 +7,6 @@ import "./Homes.css"
 export const HOME_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
 export const OFF_TEXT = "The Homes page is off on this console: its operator has not set the login service's address."
-export const RUN_TEXT = "Run it in your own shell on the host, not inside a sandbox and not through an agent."
-export const NO_RECORD_TEXT =
-  "This console has no DNS name: ask your operator for the fingerprint by another way than this console."
 export const RETIRE_TEXT = "Retire this home? This cannot be undone."
 
 /** A person by name; a missing name falls back to the sub's first 8 characters and "…". */
@@ -172,33 +169,6 @@ export function AgentsSection({ home, draft, setDraft, onAct, now = Date.now() }
       <AskModeSetting {...p} />
       <MandateSetting {...p} />
       <DebugSetting {...p} now={now} />
-    </section>
-  )
-}
-
-/** Add agents for one home: the join URL with a Copy button, the commands, and what the
- * host checks. Never a fingerprint: the host gets that from DNS or from the operator. */
-export function AddAgents({ title, join }: { title: string; join: JoinEntry }) {
-  const [copied, setCopied] = useState(false)
-  const copy = () => {
-    try {
-      void navigator.clipboard.writeText(join.url).then(() => { setCopied(true) }, () => {})
-    } catch { /* no clipboard here: the URL stays selectable */ }
-  }
-  return (
-    <section className="homes-add" aria-label={title}>
-      <h3 className="homes-add__title">{title}</h3>
-      <div className="homes-add__row">
-        <pre className="homes-code"><code>{join.url}</code></pre>
-        <button type="button" onClick={copy} aria-label="Copy the join URL">{copied ? "Copied" : "Copy"}</button>
-      </div>
-      {join.commands.map((c) => <pre key={c} className="homes-code"><code>{c}</code></pre>)}
-      <p className="homes-note">{RUN_TEXT}</p>
-      <p className="homes-note">
-        {join.record
-          ? `The host checks this console's settings against the fingerprint your operator publishes in DNS at ${join.record}.`
-          : NO_RECORD_TEXT}
-      </p>
     </section>
   )
 }

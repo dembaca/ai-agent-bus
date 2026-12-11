@@ -513,7 +513,7 @@ class Console:
                           headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/homes` (RT-6.50 step 4): the person's own homes, those offered to
         them and their people's names, as the login service answers; each own home that
-        is not retired with its "Add agents" join URL and commands (ADR-028 point 6)."""
+        is not retired with its "Add agent" join URL and commands (ADR-028 point 6)."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
             return got
@@ -778,7 +778,7 @@ class Console:
                  "operator": operator.operator,
                  # the Homes page (RT-6.50): on when the login service's address is set
                  "homes": bool(s.directory_api),
-                 # "Add agents" (ADR-028 point 6): the join URL's form for this person,
+                 # "Add agent" (ADR-028 point 6, #799): the join URL's form for this person,
                  # with their username as ?owner= and the TXT record's name; never a
                  # fingerprint (RT-6.48 step 2)
                  "join": self._join_info(operator.username)},
@@ -931,7 +931,7 @@ class Console:
         return join.command(made, pinned, self.settings.marketplace_repo)
 
     def _join_info(self, username: str) -> dict[str, Any] | None:
-        """What "Add agents" needs for this person (ADR-028 point 6): the join URL of the
+        """What "Add agent" needs for this person (ADR-028 point 6): the join URL of the
         console's default home with ?owner=, the TXT record's name and the commands; the
         page puts a home's name in with the same form. None when the console's address
         or the username cannot make a join URL the host takes (an http console in a
@@ -951,6 +951,7 @@ class Console:
                 # #799: the Agents page's "Add agent" names the release this console pinned
                 # and verified, and its marketplace where it serves one (null otherwise)
                 "release": self.pin.tag if self.pin.verified else None,
+                "marketplace_name": self.settings.marketplace_name,
                 "marketplace": (site + marketplace.MARKETPLACE_PATH
                                 if market is not None and market.status == 200 else None)}
 

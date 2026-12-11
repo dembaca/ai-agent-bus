@@ -10,7 +10,7 @@ const JOIN = {
   commands: ["uvx choirbus@0.116.0 join 'https://c.example/join?owner=ann'", "second"],
   base: "https://c.example", owner: "ann",
 }
-const me = (join: Partial<typeof JOIN> & { release?: string | null; marketplace?: string | null } | null = {
+const me = (join: Partial<typeof JOIN> & { release?: string | null; marketplace?: string | null; marketplace_name?: string } | null = {
   release: "v0.116.0", marketplace: "https://c.example/marketplace.json" }): Operator => ({
   username: "ann", displayName: "ann", groups: [], build: { version: null, revision: null },
   join: join === null ? null : { ...JOIN, ...join },
@@ -102,12 +102,14 @@ describe("the tabs", () => {
   })
   it("OpenCode", () => {
     const o = body("opencode")
-    expect(o).toContain("opencode plugin add @choirbus/opencode")
-    expect(o).toContain("published from the signed tag, version 0.116.0")
+    expect(o).toContain("opencode plugin add @choirbus/opencode@0.116.0")
+    expect(o).toContain("The version this console pinned, published from the signed tag.")
     expect(o).toContain("not in OpenCode")
     expect(o).toContain("<code>opencode</code>")
     expect(o).toContain("opencode run")
-    expect(body("opencode", me({ release: null }))).not.toContain("signed tag")
+    const unpinned = body("opencode", me({ release: null }))
+    expect(unpinned).toContain("opencode plugin add @choirbus/opencode<")
+    expect(unpinned).toContain("This console pins no verified release")
   })
   it("pi: the version from the release, or the word", () => {
     expect(body("pi")).toContain("npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@0.116.0")
@@ -118,7 +120,7 @@ describe("the tabs", () => {
   it("Cloud agent: four lines, the URL without its owner", () => {
     const c = body("cloud")
     expect(c).toContain("CB_JOIN_URL=https://c.example/join\nCB_RESPONSIBLE_HUMAN=ann\nCB_TRUSTED_HUMANS=ann\n"
-      + "CB_SETTINGS_FINGERPRINT=&lt;from your operator&gt;")
+      + "CB_SETTINGS_FINGERPRINT=&lt;from your operator, only where they publish no TXT record&gt;")
     expect(c).toContain("No terminal on the host")
     expect(urlWithoutOwner("https://c/join?home=a&owner=b")).toBe("https://c/join?home=a")
     expect(urlWithoutOwner("https://c/join?owner=b&home=a")).toBe("https://c/join?home=a")
@@ -183,5 +185,23 @@ describe("Copy", () => {
   })
   it("the buttons are there", () => {
     expect(drawer()).toContain(">Copy<")
+  })
+})
+
+
+describe("#801's read", () => {
+  const body = (tab: "claude" | "opencode" | "pi" | "cloud", who: Operator = me()) =>
+    html(<TabBody tab={tab} me={who} entry={who.join ?? JOIN} />)
+  it("installs from this console's marketplace by its own name, and the repo's as choirbus", () => {
+    const named = body("claude", me({ release: "v0.116.0", marketplace: "https://c.example/marketplace.json", marketplace_name: "team-bus" }))
+    expect(named).toContain("/plugin install choirbus@team-bus")
+    expect(body("claude", me({ release: null, marketplace: null, marketplace_name: "team-bus" }))).toContain("/plugin install choirbus@choirbus")
+  })
+  it("pi links the extension after the install", () => {
+    expect(body("pi")).toContain("ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts")
+  })
+  it("says so when the homes could not be read", () => {
+    const d = renderToStaticMarkup(<AddAgent me={me()} homes={null} homesFailed home="" onClose={NOOP} />)
+    expect(d).toContain("Your own homes could not be read just now")
   })
 })
