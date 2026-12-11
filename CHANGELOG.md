@@ -11,7 +11,75 @@ before 0.5.0 are described in the git history.
   - "New home" opens the create form;
   - a compact row per home: its state as a chip, its live agents for an operator, the chat mirror, the ask mode and the mandate;
   - the forms behind "Edit", and "Remove" to retire after a confirmation;
-  - the offers above the list only while there is one.
+  - the offers above the list only while there is one;
+  - **what a home is for**: one line its owner writes at the create or behind "Edit", shown under the
+    home's name. The login service keeps it as the directory record's `purpose` (`POST /v1/homes`
+    takes it, `PUT /v1/homes/<name>/purpose` sets or clears it, at most 200 characters, one line). It
+    is not in the home record, so no bridge or host reads it. A login service rolled back before
+    0.116.0 drops it at its next write of that home.
+- **`choirbus join` logs in itself** (ADR-028's amendment of 2026-12-11, #772, RT-6.51 step 2):
+  - it checks the console's settings against the fingerprint first;
+  - then it runs the login at your terminal, and whoever approves it is the agents' owner, so
+    nobody types an owner any more; a URL's `?owner=` refuses a login by anyone else;
+  - the join file records the login's `sub` and issuer, and a session whose login issuer
+    differs stays off until you join again;
+  - the join keeps no token, so a session's first start asks for one more approval;
+  - without a TXT record or `--fingerprint`, the join ends before its login and writes
+    nothing;
+  - a server before 0.116.0 still reads the new join file, only without the issuer check.
+- **The join URL's `?owner=` is enough on your own machine** (ADR-028's amendment, #772,
+  RT-6.51 step 5): `CB_JOIN_URL` from the console's Homes page needs no `CB_RESPONSIBLE_HUMAN`
+  beside it in Claude Code, OpenCode and pi, whose login line reaches you, not the model; every
+  login is checked against it. A cloud session, Cursor, Codex, Vibe and a client that names no
+  harness still need `CB_RESPONSIBLE_HUMAN`: there the session stays off at the handshake.
+  Breaking: a hand-set `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs from `?owner=` now
+  keeps the session off, naming both (before, `?owner=` decided nothing).
+- **`bus_info.login` no longer gives the agent the login's link and code** where your harness
+  shows them to you (RT-6.34 step 9): it says `shown` instead. A cloud session, Cursor, Codex
+  and Vibe keep them with `tell_human`.
+
+### Fixed
+
+- **The login service's directory listings survive a NATS restart without a refused publish**
+  (#767, RT-6.35). nats.go remakes a key listing's ordered consumer when its subscription
+  stalls; when that falls into a reconnect it reads no server version and takes the legacy
+  create subject `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY`, without name and filter. The
+  service's JetStream user held only `…KV_BUS_DIRECTORY.>`, so the server logged a `Publish
+  Violation` and the listing running then (in the lab: the trust index's cleanup) failed. The
+  example config, `services/auth/README.md` and the runtime and deployment views now grant
+  the bare subject too; it creates the same consumer on the same bucket, nothing wider.
+  `TestTheDocumentedMinimalRightsSuffice` makes a consumer that way. The release's `Needs:` line
+  names the new right for the server's configuration.
+
+### Fixed
+
+- **The bridge warns once about a home whose Mattermost channel is missing, not every few
+  seconds** (#766, RT-6.50). The home keeper logs a home's trouble once until its text changes,
+  but Mattermost writes a new `request_id` into every error body, so each retry of the channel
+  lookup read as a new error (in the lab: the 404 for `agent-playground`, logged every 5 s). The
+  bridge's Mattermost client now leaves the request id out of an error's text; the rest of the
+  body (its `id`, `message` and `status_code`) stays. The keeper still retries at every pass.
+
+### Docs
+
+- **The operator guide says when an agent gets a new release's rights** (#768): at its next
+  credential, so up to 15 minutes after the login service's update an agent that logged in
+  before keeps the old rights (in the lab's update to 0.114.0: ask cards refused until a new
+  login). Update the login service before the hosts that use a new right; a release that
+  changes an agent's rights says so in its `Needs:` line.
+
+### Fixed
+
+- **The 👑's stall alarm no longer lists expired asks from before a home went over NATS** (#769,
+  RT-6.19 step 2). In a home over NATS, `resolve_ask` refuses an ask with a Mattermost id (its
+  ✅ would not reach Mattermost), and the alarm left such an ask out only once its agent had
+  left the roster. So an agent still there kept its old asks on the list for ever, and the alarm
+  woke the 👑 every 10 to 20 minutes for nothing it could act on (in the lab 49 asks of
+  2026-12-06 to 08, here 17, among them the bridge's copies of ask posts). Now an expired ask
+  with a Mattermost id is left out in a channel over NATS whoever its agent is, in the alarm,
+  `coordinator("tasks")` and the overview alike, and counted in `gone_asks`. Within its 24 h it
+  is listed as before; in a channel on Mattermost (the home or a guest) nothing changes. Hosts
+  on 0.116.0 do this.
 
 ## 0.115.0
 

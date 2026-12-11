@@ -6,10 +6,14 @@ On the machine that runs the row that would be the person's own ~/.config/choirb
 under corral the command refuses to run at all. So the walk runs here, as the container's
 own user, in a home that is a volume the row makes anew.
 
-    walk.py join <url> [--fingerprint <fp>] [--owner <answer>] [--confirm <answer>]
-        runs `choirbus join` on a pseudo-terminal (its yes is read from /dev/tty only),
-        answers its two questions and prints one JSON line: the exit code, what it showed,
-        the join file, its mode and its directory's, and whether the mark lies there.
+    walk.py join <url> [--fingerprint <fp>] [--confirm <answer>]
+        runs `choirbus join` on a pseudo-terminal (its yes is read from /dev/tty only). The
+        command logs in itself (ADR-028's amendment of 2026-12-11): once it shows the login's
+        link and code, this prints `LOGIN <link> <code>` at once, so the smoke script answers
+        that login from the machine (approve.py) as the person it names; then it answers the
+        yes and prints one JSON line: the exit code, what it showed, the join file, its mode
+        and its directory's, and whether the mark lies there. With WALK_TXT set, the join's
+        own TXT lookup asks the same DNS stub as `serve`.
     walk.py serve
         the MCP server over stdio (`python3 -m choirbus`), as a host's harness starts it.
         In the loopback namespace localhost:4222 is not NATS: a forwarder on it passes the
@@ -27,6 +31,7 @@ import argparse
 import json
 import os
 import pty
+import re
 import select
 import socket
 import sys
@@ -69,19 +74,28 @@ def _mode(path: Path) -> str | None:
         return None
 
 
-def join(url: str, fingerprint: str, owner: str, confirm: str) -> dict:
+_LOGIN = re.compile(rb"open (https://\S+)\s.*?type the code ([A-Za-z0-9-]+)\.", re.S)
+
+
+def join(url: str, fingerprint: str, confirm: str) -> dict:
     argv = ["join", url] + (["--fingerprint", fingerprint] if fingerprint else [])
+    txt = os.environ.pop("WALK_TXT", "")
     pid, fd = pty.fork()
     if pid == 0:  # the child: a session of its own with the pty as its terminal
-        os.execv(sys.executable, [sys.executable, "-c",
-                                  "import sys; from choirbus.joincmd import main; sys.exit(main())",
-                                  *argv])
+        if txt:
+            stub = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            stub.bind(("127.0.0.1", DNS_PORT))
+            threading.Thread(target=_dns, args=(stub, txt), daemon=True).start()
+            _ask_stub()
+        sys.argv = ["choirbus", *argv]
+        from choirbus.joincmd import main
+        os._exit(main())
     buf = bytearray()
-    asked_owner = _read_until(fd, buf, b"Owner, your login's username", 30)
-    if asked_owner:
-        _read_until(fd, buf, b": ", 5)
-        os.write(fd, owner.encode() + b"\n")
-    asked_yes = asked_owner and _read_until(fd, buf, b"Type yes: ", 15)
+    shown = _read_until(fd, buf, b"type the code ", 30) and _read_until(fd, buf, b"min.", 5)
+    m = _LOGIN.search(bytes(buf)) if shown else None
+    if m:
+        print(f"LOGIN {m.group(1).decode()} {m.group(2).decode()}", flush=True)
+    asked_yes = bool(m) and _read_until(fd, buf, b"Type yes: ", 150)
     if asked_yes:
         os.write(fd, confirm.encode() + b"\n")
     _read_until(fd, buf, b"\x00never", 15)  # to the end of its output
@@ -93,7 +107,7 @@ def join(url: str, fingerprint: str, owner: str, confirm: str) -> dict:
         content = json.loads(path.read_text())
     except (OSError, ValueError):
         pass
-    return {"rc": os.waitstatus_to_exitcode(status), "asked_owner": asked_owner, "asked_yes": asked_yes,
+    return {"rc": os.waitstatus_to_exitcode(status), "login": bool(m), "asked_yes": asked_yes,
             "shown": buf.decode("utf-8", "replace")[-3000:], "file": content, "path": str(path),
             "file_mode": _mode(path), "dir_mode": _mode(path.parent),
             "mark": joinfile.mark_path().exists()}
@@ -187,12 +201,11 @@ def main() -> int:
     j = sub.add_parser("join")
     j.add_argument("url")
     j.add_argument("--fingerprint", default="")
-    j.add_argument("--owner", default="", help="the answer to the owner's question ('' takes ?owner=)")
     j.add_argument("--confirm", default="yes")
     sub.add_parser("serve")
     args = ap.parse_args()
     if args.cmd == "join":
-        print(json.dumps(join(args.url, args.fingerprint, args.owner, args.confirm)))
+        print(json.dumps(join(args.url, args.fingerprint, args.confirm)))
         return 0
     serve()
     return 0

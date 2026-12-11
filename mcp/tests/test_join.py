@@ -5,18 +5,20 @@ right the rule against remote control asks (ADR-020): with a post, the console o
 page in hand, nobody sets a host's join URL or logs in as another person."""
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
 import re
 import stat
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
 
 from choirbus import (config, dnsfp, entry, hookapi, hostjoin, hostsettings, joincmd, joinfile,
-                      keystore, release, served)
+                      keystore, login, release, served, server, stats)
 
 URL = "https://console.example.org/join/payments-dev?owner=alice"
 SIX = {
@@ -47,9 +49,11 @@ def zone(*values: str) -> dnsfp.Resolve:
     return resolve
 
 
-def joined(url: str = URL, owner: str = "alice", fingerprint: str = "") -> Path:
-    """The join file as `choirbus join` writes it, with its mark."""
-    return joinfile.write(joinfile.record(joinfile.parse_url(url), owner, fingerprint),
+def joined(url: str = URL, owner: str = "alice", fingerprint: str = "", issuer: str = "") -> Path:
+    """The join file as `choirbus join` writes it, with its mark; with `issuer`, as the
+    command writes it since 0.116.0 (the owner from its login)."""
+    sub = f"sub-of-{owner}" if issuer else ""
+    return joinfile.write(joinfile.record(joinfile.parse_url(url), owner, fingerprint, sub, issuer),
                           mark=fingerprint != "tls-only")
 
 
@@ -239,20 +243,81 @@ def test_the_file_wins_over_the_environment_and_says_so(tmp_path):
 
 
 def test_the_environment_path_needs_a_responsible_human_set_by_hand(tmp_path):
-    env = {"CB_JOIN_URL": URL}
-    state = boot(env, tmp_path)
-    assert state.reason.startswith("CB_JOIN_URL is set without a responsible human")
+    bare = "https://console.example.org/join/payments-dev"
+    state = boot({"CB_JOIN_URL": bare}, tmp_path)
+    assert "is set without an owner" in state.reason
     for hand in ({"CB_RESPONSIBLE_HUMAN": "bob"}, {"CB_OWNER": "bob"}, {"CB_TRUSTED_HUMANS": "bob"}):
-        env = {"CB_JOIN_URL": URL, **hand}
+        env = {"CB_JOIN_URL": bare, **hand}
         state = boot(env, tmp_path)
         assert state.reason == "" and env["CB_MM_PROJECT_CHANNEL"] == "payments-dev"
         assert "CB_RESPONSIBLE_HUMAN" not in env or env["CB_RESPONSIBLE_HUMAN"] == "bob"
-        assert "alice" not in env.get("CB_TRUSTED_HUMANS", "")  # ?owner= decides nothing
+        assert "alice" not in env.get("CB_TRUSTED_HUMANS", "")
     assert hostjoin.info()["source"] == "env" and hostjoin.info()["owner"] is None
 
 
+def test_the_urls_owner_is_the_expected_owner_on_the_environment_path(tmp_path):
+    env = {"CB_JOIN_URL": URL}
+    state = boot(env, tmp_path)
+    assert state.reason == ""
+    assert env["CB_RESPONSIBLE_HUMAN"] == "alice" and env["CB_TRUSTED_HUMANS"] == "alice"
+    assert (hostjoin.state().owner, hostjoin.state().owner_from) == ("alice", "url")
+    assert hostjoin.info(env)["owner"] == "alice" and hostjoin.info(env)["owner_from"] == "url"
+
+
+def test_the_urls_owner_goes_first_among_the_trusted_humans(tmp_path):
+    env = {"CB_JOIN_URL": URL, "CB_TRUSTED_HUMANS": "bob"}
+    assert boot(env, tmp_path).reason == ""
+    assert env["CB_RESPONSIBLE_HUMAN"] == "alice" and env["CB_TRUSTED_HUMANS"] == "alice,bob"
+
+
+def test_a_responsible_human_set_by_hand_beside_the_urls_owner_is_a_preset(tmp_path):
+    env = {"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}
+    assert boot(env, tmp_path).reason == ""
+    assert hostjoin.state().owner_from == "preset"
+    assert hostjoin.info(env)["owner_from"] == "preset"
+
+
+@pytest.mark.parametrize("hand", ["CB_RESPONSIBLE_HUMAN", "CB_OWNER"])
+def test_a_hand_set_human_other_than_the_urls_owner_names_both(tmp_path, hand):
+    state = boot({"CB_JOIN_URL": URL, hand: "bob"}, tmp_path)
+    assert state.reason.startswith("CB_JOIN_URL's ?owner= is alice")
+    assert "bob" in state.reason and hostsettings.gate() == state.reason
+
+
+@pytest.mark.parametrize("name,remote,expected", [
+    ("claude-code", None, True), ("claude-code/2.1", None, True), ("opencode", None, True),
+    ("pi", None, True), ("", None, False), ("  ", None, False), ("cursor", None, False),
+    ("codex", None, False), ("vibe", None, False), ("something-else", None, False),
+    ("claude-code", "true", False), ("claude-code", "TRUE", False),
+    ("claude-code", "false", True),
+])
+def test_only_some_harnesses_show_the_code_outside_the_model(name, remote, expected):
+    environ = {} if remote is None else {"CLAUDE_CODE_REMOTE": remote}
+    assert hostjoin.keeps_code_out(name, environ) is expected
+
+
+@pytest.mark.parametrize("name,remote,closed", [
+    ("cursor", None, True), ("", None, True), ("claude-code", "true", True),
+    ("claude-code", None, False), ("opencode", None, False),
+])
+def test_a_client_that_hands_the_code_to_the_model_closes_the_gate(tmp_path, name, remote, closed):
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    environ = {} if remote is None else {"CLAUDE_CODE_REMOTE": remote}
+    reason = hostjoin.client_named(name, environ)
+    assert bool(reason) is closed
+    assert hostjoin.state().reason == reason and hostsettings.gate() == reason
+
+
+def test_a_client_is_not_asked_when_the_owner_came_from_a_file_or_a_preset(tmp_path):
+    joined()
+    boot({}, tmp_path)
+    assert hostjoin.client_named("cursor", {}) == "" and hostsettings.gate() == ""
+    boot({"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}, tmp_path)
+    assert hostjoin.client_named("cursor", {}) == "" and hostsettings.gate() == ""
+
+
 def test_a_bad_environment_value_keeps_the_session_off(tmp_path):
-    state = boot({"CB_JOIN_URL": URL + "#x", "CB_RESPONSIBLE_HUMAN": "bob"}, tmp_path)
+    state = boot({"CB_JOIN_URL": URL + "#x", "CB_RESPONSIBLE_HUMAN": "alice"}, tmp_path)
     assert state.reason == "CB_JOIN_URL: a join URL carries no fragment: a fingerprint never comes with it"
 
 
@@ -295,6 +360,37 @@ def test_a_failed_lookup_on_a_joined_host_is_no_fingerprint(tmp_path):
 
 # --- the join file's guards -----------------------------------------------------------------
 
+def test_the_joins_owner_is_bound_to_its_logins_issuer(tmp_path):
+    joined(issuer=SIX["CB_LOGIN_ISSUER"])
+    env: dict[str, str] = {}
+    assert boot(env, tmp_path).reason == ""
+    info = hostjoin.info(env)
+    assert info["owner"] == "alice" and info["owner_from"] == "login"
+
+
+def test_a_session_whose_login_issuer_differs_from_the_joins_stays_off(tmp_path):
+    joined(issuer=SIX["CB_LOGIN_ISSUER"])
+    env = {"CB_LOGIN_ISSUER": "https://other.example.org/realms/bus"}  # set by hand: it wins
+    reason = boot(env, tmp_path).reason
+    assert "the join file's owner alice logged in at https://id.example.org/realms/bus" in reason
+    assert "run `choirbus join <url>` again" in reason and hostsettings.gate() == reason
+
+
+def test_a_join_file_from_before_the_login_reads_as_a_typed_owner(tmp_path):
+    joined()  # no sub, no issuer: written by a command before 0.116.0
+    env: dict[str, str] = {"CB_LOGIN_ISSUER": "https://other.example.org/realms/bus"}
+    assert boot(env, tmp_path).reason == "" and hostjoin.info(env)["owner_from"] == "typed"
+
+
+@pytest.mark.parametrize("extra", [{"issuer": 1}, {"sub": "a b"}, {"issuer": "x" * 513},
+                                   {"issuer": "https://id.example.org/realms/b\u00fcs"}])
+def test_a_sub_or_issuer_that_is_no_plain_text_keeps_the_session_off(tmp_path, extra):
+    path = joined()
+    path.write_text(json.dumps({**json.loads(path.read_text()), **extra}))
+    state = hostjoin.start({})
+    assert "join.json" in state.reason and state.url is None
+
+
 def test_a_join_file_others_may_write_or_a_link_is_refused(tmp_path):
     path = joined()
     path.chmod(0o622)
@@ -325,7 +421,7 @@ def test_a_join_file_that_cannot_be_looked_at_is_said_and_the_environment_may_se
     folder.mkdir(parents=True)
     folder.chmod(0)
     try:
-        env = {"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "bob"}
+        env = {"CB_JOIN_URL": URL.split("?")[0], "CB_RESPONSIBLE_HUMAN": "bob"}
         state = boot(env, tmp_path, resolve=zone(f"v=cb1 fp={FP}"))
     finally:
         folder.chmod(0o700)
@@ -357,40 +453,163 @@ def test_the_entry_point_joins_before_it_reads_the_settings(monkeypatch, capsys)
 
 # --- choirbus join at the host's terminal ---------------------------------------------------
 
-def command(argv: list[str], answers: str) -> tuple[int, str, str]:
+ISSUER = SIX["CB_LOGIN_ISSUER"]
+
+
+def jwt(user: str = "alice", **over: object) -> str:
+    claims = {"iss": ISSUER, "azp": SIX["CB_LOGIN_CLIENT_ID"], "preferred_username": user,
+              "sub": f"sub-of-{user}", "realm_access": {"roles": ["offline_access"]},
+              "iat": 1, "exp": 4_000_000_000} | over
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    return f"h.{body}.s"
+
+
+class Keycloak:
+    """A realm that answers the join's device flow: `pending` errors first, then a token for
+    `user` with `claims` over the defaults; it records the refresh tokens revoked."""
+
+    def __init__(self, user: str = "alice", pending: tuple[str, ...] = (), **claims: object) -> None:
+        self.user, self.pending, self.claims = user, list(pending), claims
+        self.revoked: list[str] = []
+        self.paths: list[str] = []
+
+    def transport(self) -> httpx.MockTransport:
+        def handle(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            self.paths.append(path)
+            if path.endswith("/.well-known/openid-configuration"):
+                return httpx.Response(200, json={
+                    "issuer": ISSUER,
+                    "device_authorization_endpoint": f"{ISSUER}/protocol/openid-connect/auth/device",
+                    "token_endpoint": f"{ISSUER}/protocol/openid-connect/token",
+                    "revocation_endpoint": f"{ISSUER}/protocol/openid-connect/revoke"})
+            if path.endswith("/auth/device"):
+                return httpx.Response(200, json={
+                    "device_code": "dc-1", "user_code": "WXYZ-ABCD", "expires_in": 600, "interval": 5,
+                    "verification_uri": f"{ISSUER}/device",
+                    "verification_uri_complete": f"{ISSUER}/device?user_code=WXYZ-ABCD"})
+            if path.endswith("/token"):
+                if self.pending:
+                    return httpx.Response(400, json={"error": self.pending.pop(0)})
+                return httpx.Response(200, json={"access_token": jwt(self.user, **self.claims),
+                                                 "refresh_token": "rt-1", "expires_in": 300})
+            if path.endswith("/revoke"):
+                self.revoked.append(dict(parse_qsl(request.content.decode()))["token"])
+                return httpx.Response(200)
+            return httpx.Response(404)
+        return httpx.MockTransport(handle)
+
+
+def world(realm: Keycloak | None = None, records: tuple[str, ...] = (f"v=cb1 fp={FP}",),
+          opened: list[str] | None = None) -> joincmd.World:
+    return joincmd.World(console=answering(), resolve=zone(*records),
+                         keycloak=(realm or Keycloak()).transport(), sleep=lambda s: None,
+                         browser=lambda u: (opened.append(u) if opened is not None else None) or True)
+
+
+def command(argv: list[str], answers: str, realm: Keycloak | None = None,
+            w: joincmd.World | None = None) -> tuple[int, str, str]:
     tty, out = io.StringIO(answers), io.StringIO()
     tty_out: list[str] = []
     tty.write = lambda s: tty_out.append(s) or len(s)  # type: ignore[method-assign]
-    code = joincmd.run(argv, tty, out)
+    code = joincmd.run(argv, tty, out, w or world(realm))
     return code, "".join(tty_out), out.getvalue()
 
 
-def test_the_command_shows_the_console_asks_the_owner_and_writes_on_yes():
-    code, shown, out = command(["join", URL], "\nyes\n")
+def test_the_command_logs_in_and_writes_the_approver_as_the_owner_on_yes():
+    realm, opened = Keycloak(), []
+    code, shown, out = command(["join", URL], "yes\n", w=world(realm, opened=opened))
     assert code == 0, out
     assert "Console:     https://console.example.org" in shown and "Home:        payments-dev" in shown
-    assert "TXT record _choirbus.console.example.org" in shown and "Owner, your login's username [alice]: " in shown
+    assert "TXT record _choirbus.console.example.org" in shown
+    # the plain link and the code at the terminal; the browser gets the plain link only
+    assert f"open {ISSUER}/device" in shown and "type the code WXYZ-ABCD" in shown
+    assert opened == [f"{ISSUER}/device"] and "user_code=" not in shown
+    assert "Logged in as alice · console https://console.example.org · home payments-dev" in shown
+    assert f"Join URL: {URL}" in shown and "Owner, your login" not in shown
     data = json.loads(joinfile.file_path().read_text())
     assert data["url"] == URL and data["owner"] == "alice" and "fingerprint" not in data
+    assert data["sub"] == "sub-of-alice" and data["issuer"] == ISSUER
     assert joinfile.mark_path().exists() and "providers:" in out
     assert stat.S_IMODE(joinfile.file_path().stat().st_mode) == 0o600
     assert stat.S_IMODE(joinfile.directory().stat().st_mode) == 0o700
+    # the join keeps no token
+    assert realm.revoked == ["rt-1"] and "The join's login is revoked" in out
 
 
-def test_the_command_takes_another_owner_typed_at_the_terminal():
-    assert command(["join", URL], "bob\nyes\n")[0] == 0
+def test_without_owner_in_the_url_the_login_alone_decides():
+    code, shown, _ = command(["join", "https://console.example.org/join"], "yes\n", Keycloak("bob"))
+    assert code == 0 and "Logged in as bob" in shown
     assert json.loads(joinfile.file_path().read_text())["owner"] == "bob"
 
 
-@pytest.mark.parametrize("answers", ["\nno\n", "\ny\n", "\n", ""])
-def test_without_a_typed_yes_nothing_is_written(answers):
-    code, _, _ = command(["join", URL], answers)
+def test_a_login_by_another_person_than_the_urls_owner_is_refused_and_revoked():
+    realm = Keycloak("mallory")
+    code, shown, out = command(["join", URL], "yes\n", realm)
+    assert code == 1 and "this URL is for alice, but mallory approved the login: nothing written" in out
+    assert "Logged in as" not in shown and not joinfile.file_path().exists()
+    assert not joinfile.mark_path().exists() and realm.revoked == ["rt-1"]
+
+
+def test_the_urls_owner_is_compared_ignoring_case():
+    assert command(["join", URL], "yes\n", Keycloak("Alice"))[0] == 0
+    assert json.loads(joinfile.file_path().read_text())["owner"] == "Alice"
+
+
+@pytest.mark.parametrize("answers", ["no\n", "y\n", "\n", ""])
+def test_without_a_typed_yes_nothing_is_written_and_the_login_is_revoked(answers):
+    realm = Keycloak()
+    code, _, _ = command(["join", URL], answers, realm)
     assert code != 0 and not joinfile.file_path().exists() and not joinfile.mark_path().exists()
+    assert realm.revoked == ["rt-1"]
 
 
-def test_without_an_owner_nothing_is_written():
-    code, _, out = command(["join", "https://console.example.org/join"], "\nyes\n")
-    assert code == 2 and "a login username" in out and not joinfile.file_path().exists()
+@pytest.mark.parametrize("claims,match", [
+    ({"iss": "https://other.example.org/realms/bus"}, "another issuer"),
+    ({"azp": "other-client"}, "another client"),
+    ({"realm_access": {"roles": []}}, "realm role offline_access"),
+    ({"preferred_username": ""}, "names no preferred_username"),
+    ({"preferred_username": "no spaces allowed"}, "a login username"),
+])
+def test_a_token_that_fails_its_checks_writes_nothing_and_is_revoked(claims, match):
+    realm = Keycloak(**claims)
+    code, _, out = command(["join", URL if "preferred" not in claims else "https://console.example.org/join"],
+                           "yes\n", realm)
+    assert code == 1 and match in out and not joinfile.file_path().exists()
+    assert realm.revoked == ["rt-1"]
+
+
+@pytest.mark.parametrize("pending,code,match", [
+    (("authorization_pending", "slow_down"), 0, ""),
+    (("access_denied",), 1, "the approval was declined"),
+    (("expired_token",), 1, "the device code expired"),
+])
+def test_the_poll_waits_and_ends_as_a_sessions_does(pending, code, match):
+    got, _, out = command(["join", URL], "yes\n", Keycloak(pending=pending))
+    assert got == code and match in out
+
+
+@pytest.mark.parametrize("records,match", [
+    ((f"v=cb1 fp={'0' * 64}",), "do not match the fingerprint"),
+    (("v=cb1 tls-only",), "which the join does not take from DNS"),
+    ((), "holds no v=cb1 record"),
+])
+def test_settings_that_do_not_match_end_the_join_before_any_login(records, match):
+    realm = Keycloak()
+    code, shown, out = command(["join", URL], "yes\n", w=world(realm, records))
+    assert code == 1 and match in out and "type the code" not in shown
+    assert realm.paths == [] and not joinfile.file_path().exists()
+
+
+def test_a_console_without_a_login_ends_the_join(monkeypatch):
+    def bare(request: httpx.Request) -> httpx.Response:
+        settings = {**ALL, "CB_LOGIN_ISSUER": "", "CB_LOGIN_CLIENT_ID": ""}
+        return httpx.Response(200, json={"form": 1, "settings": settings,
+                                         "pin": {"tag": f"v{release.VERSION}", "commit": "a" * 40}})
+    w = joincmd.World(console=httpx.MockTransport(bare), resolve=zone(),
+                      keycloak=Keycloak().transport(), sleep=lambda s: None, browser=lambda u: False)
+    code, _, out = command(["join", URL, "--fingerprint", "tls-only"], "yes\n", w=w)
+    assert code == 1 and "the console serves no login" in out and not joinfile.file_path().exists()
 
 
 @pytest.mark.parametrize("argv,match", [
@@ -398,15 +617,18 @@ def test_without_an_owner_nothing_is_written():
     (["join", URL, "--fingerprint", "abc"], "64 hex characters"),
 ])
 def test_the_command_refuses_a_fragment_or_a_bad_fingerprint_before_it_asks(argv, match):
-    code, shown, out = command(argv, "\nyes\n")
+    realm = Keycloak()
+    code, shown, out = command(argv, "yes\n", realm)
     assert code == 2 and match in out and shown == "" and not joinfile.file_path().exists()
+    assert realm.paths == []
 
 
 def test_the_command_records_a_fingerprint_and_tls_only_without_the_mark():
-    assert command(["join", URL, "--fingerprint", FP.upper()], "\nyes\n")[0] == 0
+    assert command(["join", URL, "--fingerprint", FP.upper()], "yes\n")[0] == 0
     assert json.loads(joinfile.file_path().read_text())["fingerprint"] == FP
     joinfile.mark_path().unlink()
-    assert command(["join", URL, "--fingerprint", "tls-only"], "\nyes\n")[0] == 0
+    assert command(["join", URL, "--fingerprint", "tls-only"], "yes\n",
+                   w=world(records=("v=cb1 tls-only",)))[0] == 0
     assert json.loads(joinfile.file_path().read_text())["fingerprint"] == "tls-only"
     assert not joinfile.mark_path().exists()
 
@@ -419,16 +641,20 @@ def test_the_command_writes_the_mark_before_the_file_and_says_so_when_the_file_f
             raise OSError(28, "No space left on device")
         return real_replace(src, dst)
     monkeypatch.setattr(os, "replace", failing)
-    code, _, out = command(["join", URL], "\nyes\n")
+    realm = Keycloak()
+    code, _, out = command(["join", URL], "yes\n", realm)
     assert code == 1 and "the join file was not written (No space left on device) (the mark was written)" in out
     assert joinfile.mark_path().exists() and not joinfile.file_path().exists()
     assert [p.name for p in joinfile.directory().iterdir()] == [joinfile.MARK]  # no stray temp file
+    assert realm.revoked == ["rt-1"]
 
 
 def test_the_command_refuses_inside_the_sandbox(monkeypatch):
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    code, shown, out = command(["join", URL], "\nyes\n")
+    realm = Keycloak()
+    code, shown, out = command(["join", URL], "yes\n", realm)
     assert code == 2 and "never inside the sandbox" in out and not joinfile.file_path().exists()
+    assert realm.paths == []
 
 
 def test_the_commands_yes_comes_only_from_the_terminal(monkeypatch, capsys):
@@ -436,7 +662,7 @@ def test_the_commands_yes_comes_only_from_the_terminal(monkeypatch, capsys):
     def no_tty(*a, **k):
         raise OSError("no tty")
     monkeypatch.setattr(joincmd, "terminal", no_tty)
-    monkeypatch.setattr("sys.stdin", io.StringIO("\nyes\n"))
+    monkeypatch.setattr("sys.stdin", io.StringIO("yes\n"))
     assert joincmd.main(["join", URL]) == 2
     assert "needs your terminal (/dev/tty)" in capsys.readouterr().err
     assert not joinfile.file_path().exists()
@@ -633,5 +859,77 @@ def test_a_tls_only_join_writes_the_file_before_the_mark_goes(monkeypatch):
 
 
 def test_the_command_says_what_the_yes_means():
-    _, shown, _ = command(["join", URL], "\nyes\n")
+    _, shown, _ = command(["join", URL], "yes\n")
     assert "take their login, NATS address and record keys from this console" in shown
+
+
+class _Running:
+    def state(self) -> login.LoginState:
+        return login.LoginState("waiting", by="link", left=300,
+                                link="https://id.example.org/device", code="WXYZ-ABCD")
+
+
+@pytest.fixture
+def waiting(monkeypatch):
+    monkeypatch.setattr(login, "current", lambda: _Running())
+    monkeypatch.setattr(stats, "_client_name", "")
+    monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
+
+
+def test_bus_info_keeps_the_code_from_the_model_where_the_harness_shows_it(waiting):
+    stats.set_client("claude-code")
+    out = server.login_info(for_model=True)
+    assert not {"link", "code", "tell_human"} & out.keys()
+    assert out["shown"] == server.SHOWN_ELSEWHERE
+    full = server.login_info()
+    assert full["link"] and full["code"] == "WXYZ-ABCD"
+
+
+@pytest.mark.parametrize("name", ["cursor", ""])
+def test_bus_info_keeps_the_code_for_a_harness_that_has_no_other_way(waiting, name):
+    stats.set_client(name)
+    out = server.login_info(for_model=True)
+    assert out["link"] and out["code"] == "WXYZ-ABCD" and out["tell_human"]
+    assert "shown" not in out
+
+
+def test_the_handshake_closes_the_gate_and_ends_a_waiting_login(tmp_path, monkeypatch):
+    """RT-6.51 step 5: server._join_client runs at the MCP handshake (_note_client)."""
+    stopped: list[bool] = []
+    monkeypatch.setattr(login, "stop", lambda: stopped.append(True))
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    server._join_client("claude-code")
+    assert hostsettings.gate() == "" and stopped == []
+    server._join_client("cursor")
+    assert "cursor hands them to the model" in hostsettings.gate() and stopped == [True]
+
+
+@pytest.mark.parametrize("name,closed", [("claude-code", False), ("cursor", True)])
+def test_a_join_by_the_urls_owner_starts_its_login_only_once_the_client_named_itself(
+        tmp_path, monkeypatch, name, closed):
+    """iykn's read of #784: no grant waits, and no hook hands its code on, before the handshake
+    says whether the client keeps the code from the model."""
+    import asyncio
+    seen: list[str] = []
+    monkeypatch.setattr(login, "start", lambda get_client: seen.append(hostsettings.gate()) or None)
+    monkeypatch.setattr(server, "_client_named", False)
+    monkeypatch.setattr(server, "_deferred_login", None)
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+
+    async def run() -> None:
+        task = server._start_login()
+        assert task is not None
+        await asyncio.sleep(0.2)
+        assert seen == []  # not before the client named itself
+        monkeypatch.setattr(server, "_client_named", True)  # as _name_client sets it
+        server._join_client(name)
+        await asyncio.wait_for(task, 2)
+    asyncio.run(run())
+    assert len(seen) == 1 and bool(seen[0]) is closed  # login.start reads a closed gate there
+
+
+def test_a_join_with_a_preset_starts_its_login_at_once(tmp_path, monkeypatch):
+    seen: list[bool] = []
+    monkeypatch.setattr(login, "start", lambda get_client: seen.append(True) or None)
+    boot({"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}, tmp_path)
+    assert server._start_login() is None and seen == [True]

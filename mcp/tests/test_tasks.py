@@ -363,6 +363,28 @@ async def test_a_gone_agents_expired_ask_is_counted_not_listed(bus, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_over_nats_an_expired_mattermost_ask_is_counted_not_listed(bus, monkeypatch):
+    """#769 (RT-6.19 step 2): in a home over NATS an expired ask with a Mattermost id is left out
+    and counted in `gone_asks` though its agent is on the roster, as the stall check does:
+    resolve_ask refuses that id there. Within its 24 h it stays listed."""
+    bus([P("q", A, "\U0001F64B @dembaca — **Merge #57?**", at=40)])
+    first = json.loads(await server.coordinator("tasks"))
+    roster = [RosterEntry(first["asks"][0]["by"], "idle")]
+
+    async def rows(_client):
+        return roster
+    monkeypatch.setattr(server.lease, "roster", rows)
+    monkeypatch.setattr(server.lease, "nats_visibility", lambda: "the home runs over NATS")
+    assert [a["ask"] for a in json.loads(await server.coordinator("tasks"))["asks"]] == ["q"]
+    monkeypatch.setattr(server.time, "time", lambda: (NOW + 2 * 86_400_000) / 1000)
+    out = json.loads(await server.coordinator("tasks"))
+    assert out["asks"] == [] and out["gone_asks"] == 1
+    monkeypatch.setattr(server.lease, "nats_visibility", lambda: "")  # on Mattermost: listed
+    on_mm = json.loads(await server.coordinator("tasks"))
+    assert [a["ask"] for a in on_mm["asks"]] == ["q"] and "gone_asks" not in on_mm
+
+
+@pytest.mark.asyncio
 async def test_coordinator_roster(bus, monkeypatch):
     """RT-6.14 step 4: lease rows from lease.roster (RT-6.6), cards from HELLO."""
     bus(_leitstand_thread())
@@ -612,7 +634,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.38 step 4: coordinator's docstring says no_coordinator names why nobody may take a crown
 # (a foreign owner circle in the home), in place of "takes it on its own", at the same length.
 # Both of the above together (#761 merged with #763):
-_MODEL_TEXT_SHA256 = "51bdbf7799663babf19ffa6fc686aa36a67f3637c238b9b77ea6c69f1697421b"
+# ADR-028's amendment of 2026-12-11 (#772 part B, RT-6.34 step 9): bus_info's docstring says
+# its login's link and code are given only where the harness has no other way, shorter than before:
+_MODEL_TEXT_SHA256 = "2a582611ae4465de88e80a0fdc03cc76b25f67f78a98be72666cd147f5c8e159"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

@@ -119,7 +119,7 @@ MCP server beyond the quick start:
 
 | Variable | Purpose |
 |----------|---------|
-| `CB_JOIN_URL` | The join URL, read only where the person's join file (`choirbus join`) is missing, with `CB_RESPONSIBLE_HUMAN` set beside it ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)); `CB_HOST` is removed in 0.114.0 and refuses the start ([RT-6.49](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)) |
+| `CB_JOIN_URL` | The join URL, read only where the person's join file (`choirbus join`) is missing; its `?owner=` names the owner where the harness keeps the login's code from the model (from 0.116.0), else with `CB_RESPONSIBLE_HUMAN` set beside it ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)); `CB_HOST` is removed in 0.114.0 and refuses the start ([RT-6.49](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)) |
 | `CB_NATS_CA_FILE` | An extra CA for the NATS server's certificate (readable in the sandbox under corral) |
 | `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([RT-6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
 | `CB_LISTEN_SEC` | Listen window after a turn in a project channel, seconds (default 5400, max 7200, `0` = off; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
@@ -149,14 +149,19 @@ Without a project channel the lobby is the agent's home.
 
 From 0.114.0 a host, a cloud agent's included, needs the join URL your operator's console
 makes, and nothing else where the operator publishes the settings' fingerprint in DNS.
-On a machine of your own, run `choirbus join <url>` in your own shell; it records you as
+On a machine of your own, run `choirbus join <url>` in your own shell; it logs you in and records you as
 the owner ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
-Where no terminal is at hand (a cloud agent's environment, set by its person), the
-environment does it:
+For a quick try on your own machine (from 0.116.0, in Claude Code, OpenCode or pi), the
+join URL from the console's Homes page alone does it, in your own shell's environment:
+`CB_JOIN_URL='https://bus.example.org/join/payments-dev?owner=alex' claude`. Its `?owner=`
+is the owner every login is checked against, since those harnesses show the login's code to
+you, never to the model; it is weaker than `choirbus join`, as an environment an agent can
+write could change it. Where no terminal is at hand (a cloud agent's environment, set by
+its person), the person names the owner themselves:
 
 ```bash
 CB_JOIN_URL=https://bus.example.org/join/payments-dev   # the console and the home
-CB_RESPONSIBLE_HUMAN=alex          # needed beside CB_JOIN_URL: whose login is kept
+CB_RESPONSIBLE_HUMAN=alex          # needed beside CB_JOIN_URL in a cloud session: whose login is kept
 CB_TRUSTED_HUMANS=alex             # whose yes counts
 ```
 
