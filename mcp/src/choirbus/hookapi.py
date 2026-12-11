@@ -1572,6 +1572,23 @@ async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[
     return 200, {}
 
 
+async def client_ui(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The harness's plugin says whether a UI shows the login's line to its person (#788,
+    ADR-028's amendment, RT-6.51 step 5): OpenCode's server plugin once its terminal called the
+    login RPC, pi's extension with its `hasUI`. `{"login_shown": true|false}`. Until one comes,
+    OpenCode and pi count as clients that reach their person only through the model
+    (hostjoin.keeps_code_out fails closed). Any local process of the person can send it, as it
+    can read the waiting code here (GET /v1/login): it decides only where the code is shown,
+    never who may approve."""
+    from . import hostjoin
+
+    shown = body.get("login_shown")
+    if not isinstance(shown, bool):
+        return 400, {"error": "login_shown: true or false"}
+    hostjoin.ui_reported(shown)
+    return 200, {"login_shown": shown}
+
+
 def _for_the_person(info: dict[str, Any]) -> dict[str, Any]:
     """The login state as `/choirbus:join` shows it to the person (#772, RT-6.34 step 10):
     `bus_info.login`'s keys, the link and the code while a grant waits, `logged_in_as` while a
@@ -1658,6 +1675,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/instructions"): instructions,
     ("GET", "/v1/login"): login_link,
     ("POST", "/v1/login/shown"): login_shown,
+    ("POST", "/v1/client/ui"): client_ui,
     ("GET", "/v1/login/state"): login_state,
     ("POST", "/v1/login/again"): login_again,
     ("POST", "/v1/notice/shown"): notice_shown,
@@ -1666,7 +1684,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
-                               login_again})
+                               login_again, client_ui})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
 _LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.

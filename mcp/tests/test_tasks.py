@@ -640,8 +640,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #772 part C (RT-6.34 step 10): hooks.json's description says the prompt hook answers
 # /choirbus:join to the person alone, before the model sees it.
 # Both together (#783 merged with #784):
+# #788: runtime-no-hooks.md says "no UI of yours shows it" for when bus_info.login holds the link
+# and code (OpenCode and pi without a UI join Cursor, Codex, Vibe and cloud), shorter than the list:
 # #785 (RT-6.46): coordinator.md names the goal state paused, its why, and when to pause.
-_MODEL_TEXT_SHA256 = "b8528acf5ffd9e9ce589f90f037fa25362d66a218c238a5de66a7b4ea56cbaab"
+_MODEL_TEXT_SHA256 = "11200ccdc61b1c7fa86f242a71b7ae182c107ec7bebc75a111463f9caf4c65ac"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

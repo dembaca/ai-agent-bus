@@ -285,8 +285,8 @@ def test_a_hand_set_human_other_than_the_urls_owner_names_both(tmp_path, hand):
 
 
 @pytest.mark.parametrize("name,remote,expected", [
-    ("claude-code", None, True), ("claude-code/2.1", None, True), ("opencode", None, True),
-    ("pi", None, True), ("", None, False), ("  ", None, False), ("cursor", None, False),
+    ("claude-code", None, True), ("claude-code/2.1", None, True), ("opencode", None, False),
+    ("pi", None, False), ("", None, False), ("  ", None, False), ("cursor", None, False),
     ("codex", None, False), ("vibe", None, False), ("something-else", None, False),
     ("claude-code", "true", False), ("claude-code", "TRUE", False),
     ("claude-code", "false", True),
@@ -298,7 +298,7 @@ def test_only_some_harnesses_show_the_code_outside_the_model(name, remote, expec
 
 @pytest.mark.parametrize("name,remote,closed", [
     ("cursor", None, True), ("", None, True), ("claude-code", "true", True),
-    ("claude-code", None, False), ("opencode", None, False),
+    ("claude-code", None, False), ("opencode", None, True), ("pi", None, True),
 ])
 def test_a_client_that_hands_the_code_to_the_model_closes_the_gate(tmp_path, name, remote, closed):
     boot({"CB_JOIN_URL": URL}, tmp_path)
@@ -922,6 +922,7 @@ def test_a_join_by_the_urls_owner_starts_its_login_only_once_the_client_named_it
         await asyncio.sleep(0.2)
         assert seen == []  # not before the client named itself
         monkeypatch.setattr(server, "_client_named", True)  # as _name_client sets it
+        monkeypatch.setattr(stats, "_client_name", name)
         server._join_client(name)
         await asyncio.wait_for(task, 2)
     asyncio.run(run())
@@ -933,3 +934,90 @@ def test_a_join_with_a_preset_starts_its_login_at_once(tmp_path, monkeypatch):
     monkeypatch.setattr(login, "start", lambda get_client: seen.append(True) or None)
     boot({"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}, tmp_path)
     assert server._start_login() is None and seen == [True]
+
+
+@pytest.mark.parametrize("name", ["opencode", "pi"])
+@pytest.mark.parametrize("report,shows", [(None, False), (True, True), (False, False)])
+def test_opencode_and_pi_show_the_login_only_where_their_plugin_reports_a_ui(name, report, shows):
+    """#788: `opencode run`, the desktop app, a cloud session and pi in print or RPC mode have no UI
+    that shows the login; the plugin's report (POST /v1/client/ui) says which it is."""
+    hostjoin.start({})
+    if report is not None:
+        hostjoin.ui_reported(report)
+    assert hostjoin.keeps_code_out(name, {}) is shows
+
+
+def test_the_handshake_leaves_opencode_undecided_until_its_plugin_reports(tmp_path):
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    assert hostjoin.awaits_ui("opencode")
+    assert hostjoin.client_named("opencode", {}, final=False) == "" and hostsettings.gate() == ""
+    hostjoin.ui_reported(True)
+    assert not hostjoin.awaits_ui("opencode") and hostjoin.client_named("opencode", {}) == ""
+    assert hostsettings.gate() == ""
+
+
+def test_without_a_report_opencode_fails_closed_and_names_the_missing_ui(tmp_path):
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    reason = hostjoin.client_named("pi", {})
+    assert "pi without a UI that shows the login (none reported)" in reason and hostsettings.gate() == reason
+
+
+@pytest.mark.parametrize("report,closed", [(True, False), (None, True), (False, True)])
+def test_the_deferred_login_waits_for_the_plugins_report(tmp_path, monkeypatch, report, closed):
+    import asyncio
+    seen: list[str] = []
+    monkeypatch.setattr(login, "start", lambda get_client: seen.append(hostsettings.gate()) or None)
+    monkeypatch.setattr(server, "_client_named", False)
+    monkeypatch.setattr(server, "_deferred_login", None)
+    monkeypatch.setattr(server, "UI_WAIT_SEC", 0.5)
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+
+    async def run() -> None:
+        task = server._start_login()
+        monkeypatch.setattr(stats, "_client_name", "opencode")
+        monkeypatch.setattr(server, "_client_named", True)
+        server._join_client("opencode")
+        assert hostsettings.gate() == ""  # undecided at the handshake
+        await asyncio.sleep(0.2)
+        assert seen == []  # still waiting for the report
+        if report is not None:
+            hostjoin.ui_reported(report)
+        await asyncio.wait_for(task, 2)
+    asyncio.run(run())
+    assert len(seen) == 1 and bool(seen[0]) is closed
+
+
+def test_bus_info_hands_opencode_the_code_until_a_ui_is_reported(waiting):
+    hostjoin.start({})
+    stats.set_client("opencode")
+    assert server.login_info(for_model=True)["code"] == "WXYZ-ABCD"
+    hostjoin.ui_reported(True)
+    assert "code" not in server.login_info(for_model=True)
+
+
+@pytest.mark.parametrize("body,status", [({"login_shown": True}, 200), ({"login_shown": False}, 200),
+                                         ({"login_shown": "yes"}, 400), ({}, 400)])
+def test_the_hook_api_takes_the_plugins_report(body, status):
+    import asyncio
+    hostjoin.start({})
+    got, _ = asyncio.run(hookapi.client_ui(None, {}, body))  # type: ignore[arg-type]
+    assert got == status
+    if status == 200:
+        assert hostjoin.keeps_code_out("opencode", {}) is body["login_shown"]
+
+
+def test_a_late_false_after_the_decision_changes_nothing(tmp_path):
+    """iykn's read of #791: decided open on a UI, a later `false` must not hand the code to the model
+    under the URL's owner, nor reopen anything."""
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    hostjoin.ui_reported(True)
+    assert hostjoin.client_named("pi", {}) == "" and hostsettings.gate() == ""
+    hostjoin.ui_reported(False)
+    assert hostjoin.keeps_code_out("pi", {}) and hostsettings.gate() == ""
+
+
+def test_a_late_true_after_a_closed_decision_reopens_nothing(tmp_path):
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    reason = hostjoin.client_named("opencode", {})
+    hostjoin.ui_reported(True)
+    assert hostsettings.gate() == reason and not hostjoin.keeps_code_out("opencode", {})

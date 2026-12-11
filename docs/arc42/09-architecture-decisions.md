@@ -12458,11 +12458,20 @@ stand. No code is designed here; the build tasks are named.
     could start would let one post redirect the host, which point 4 rules out.
     Setting or changing the join stays `choirbus join <url>` in the person's
     own shell.
-  - **OpenCode:** with its terminal, the toast and the dialog (#622). Without
-    it (`opencode run`, the desktop app), the browser the server opens and its
-    stderr; no longer `bus_info.login`, which closes the gap
-    `adapters/opencode.md` names.
-  - **pi:** `ctx.ui.notify` (#555); without a UI, the browser and the MCP log.
+  - **OpenCode:** with its terminal, the toast and the dialog (#622); no longer
+    `bus_info.login`, which closes the gap `adapters/opencode.md` names.
+  - **pi:** with its UI, `ctx.ui.notify` (#555).
+  - **OpenCode and pi without a UI count as no way but the model** (#788, found in
+    the cross-review of the 0.116.0 bump, built in 0.116.0): `opencode run`, the
+    desktop app, an OpenCode cloud session and pi's print and RPC mode show the
+    person no login line, only the browser the server opens (none on a remote
+    machine) and the MCP log. Their client name does not tell them apart, so their
+    plugin does: OpenCode's server plugin once its terminal called the login RPC,
+    pi's extension with its `hasUI`, over the hook API (`POST /v1/client/ui`).
+    Until that word comes they count as below, failing closed; at the handshake a
+    `?owner=` join waits for it up to 20 s, then decides. The word is the
+    plugin's, which any local process of the person could also send: it decides
+    where the code is shown, never who may approve.
   - **No way but the model, so the code stays there,** and the expected owner
     must come from the join's login or a preset (*the environment path*
     above):
@@ -12474,6 +12483,8 @@ stand. No code is designed here; the build tasks are named.
     - **Cursor, Codex and Vibe:** no hook shows a line, and the code reaches
       the person only through the MCP log or the model; `bus_info.login` keeps
       both with `tell_human`.
+    - **OpenCode and pi without a UI** (above): `bus_info.login` keeps both with
+      `tell_human`, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it.
   - **The outbound check** (RT-6.34 step 11) stays as the second line
     everywhere.
   - **The page where the person approves names the host and the home** (point

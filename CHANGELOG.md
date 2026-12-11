@@ -19,18 +19,31 @@ before 0.5.0 are described in the git history.
     it refuses the whole record of its home. The release's entry carries the line
     `Needs: the console and the bridge at 0.117.0 before a goal is paused.`
 
-- **The console's Homes page after the design canvas** (screen "5 · Manage", #771):
-  - the Yours and Administration tabs; Administration says its acts stay on `authd dir` for now;
-  - "3 of 5" from the login service's `GET /v1/homes`, which now says `limit` and `held`;
-  - "New home" opens the create form;
-  - a compact row per home: its state as a chip, its live agents for an operator, the chat mirror, the ask mode and the mandate;
-  - the forms behind "Edit", and "Remove" to retire after a confirmation;
-  - the offers above the list only while there is one;
-  - **what a home is for**: one line its owner writes at the create or behind "Edit", shown under the
-    home's name. The login service keeps it as the directory record's `purpose` (`POST /v1/homes`
-    takes it, `PUT /v1/homes/<name>/purpose` sets or clears it, at most 200 characters, one line). It
-    is not in the home record, so no bridge or host reads it. A login service rolled back before
-    0.116.0 drops it at its next write of that home.
+## 0.116.0
+
+Needs: the login service at 0.116.0 before the console and the hosts.
+Needs: the bare consumer create subject of the directory bucket for the login service in the nats config.
+
+**The release of the join that logs you in and of the Homes page after the design:**
+`choirbus join` checks the console's settings against the fingerprint and then logs you in at
+your own terminal: whoever approves that login is the agents' owner, a join URL's `?owner=` only
+narrows, and the join file binds the owner to that login's issuer (ADR-028's amendment of
+2026-12-11, #772). On your own machine the console's join URL alone, as `CB_JOIN_URL`, names the
+owner in Claude Code, OpenCode and pi; `/choirbus:join` shows the join and the login to you, never
+to the agent, and `bus_info.login` no longer hands the agent the link and code where your harness
+shows them. The console's Homes page follows the design canvas, with what a home is for (#771).
+The login service's JetStream user needs one more consumer-create subject (#767). Breaking: a
+hand-set responsible human that differs from the join URL's `?owner=` keeps the session off.
+
+### Breaking
+
+- **A hand-set `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs from `CB_JOIN_URL`'s `?owner=`
+  keeps the session off, naming both** (ADR-028's amendment of 2026-12-11, #772, RT-6.51
+  step 5). Before, `?owner=` decided nothing beside a responsible human set by hand. Set the
+  same person in both, or drop one.
+
+### Added
+
 - **`choirbus join` logs in itself** (ADR-028's amendment of 2026-12-11, #772, RT-6.51 step 2):
   - it checks the console's settings against the fingerprint first;
   - then it runs the login at your terminal, and whoever approves it is the agents' owner, so
@@ -44,13 +57,44 @@ before 0.5.0 are described in the git history.
 - **The join URL's `?owner=` is enough on your own machine** (ADR-028's amendment, #772,
   RT-6.51 step 5): `CB_JOIN_URL` from the console's Homes page needs no `CB_RESPONSIBLE_HUMAN`
   beside it in Claude Code, OpenCode and pi, whose login line reaches you, not the model; every
-  login is checked against it. A cloud session, Cursor, Codex, Vibe and a client that names no
-  harness still need `CB_RESPONSIBLE_HUMAN`: there the session stays off at the handshake.
-  Breaking: a hand-set `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs from `?owner=` now
-  keeps the session off, naming both (before, `?owner=` decided nothing).
+  login is checked against it. A Claude Code cloud session, Cursor, Codex, Vibe and a client
+  that names no harness still need `CB_RESPONSIBLE_HUMAN`: there the session stays off at the
+  handshake, and so do OpenCode and pi without a UI (below, #788).
+- **The console's Homes page after the design canvas** (screen "5 · Manage", #771):
+  - the Yours and Administration tabs; Administration says its acts stay on `authd dir` for now;
+  - "3 of 5" from the login service's `GET /v1/homes`, which now says `limit` and `held`;
+  - "New home" opens the create form;
+  - a compact row per home: its state as a chip, its live agents for an operator, the chat mirror, the ask mode and the mandate;
+  - the forms behind "Edit", and "Remove" to retire after a confirmation;
+  - the offers above the list only while there is one;
+  - **what a home is for**: one line its owner writes at the create or behind "Edit", shown under the
+    home's name. The login service keeps it as the directory record's `purpose` (`POST /v1/homes`
+    takes it, `PUT /v1/homes/<name>/purpose` sets or clears it, at most 200 characters, one line). It
+    is not in the home record, so no bridge or host reads it. A login service rolled back before
+    0.116.0 drops it at its next write of that home.
+
+### Changed
+
 - **`bus_info.login` no longer gives the agent the login's link and code** where your harness
-  shows them to you (RT-6.34 step 9): it says `shown` instead. A cloud session, Cursor, Codex
-  and Vibe keep them with `tell_human`.
+  shows them to you (RT-6.34 step 9): it says `shown` instead. A Claude Code cloud session,
+  Cursor, Codex, Vibe and a client that names no harness keep them with `tell_human`.
+- **OpenCode and pi without a UI count like a cloud session** (#788, RT-6.51 step 5, RT-6.34
+  step 9): `opencode run`, the OpenCode desktop app, an OpenCode cloud session and pi in print
+  or RPC mode show no login line, so `bus_info.login` keeps the link and code for the agent to
+  show you, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it. OpenCode's plugin tells the
+  server once its terminal called it, pi's extension its `hasUI` (`POST /v1/client/ui`); until
+  then both count as without one, and a `?owner=` join waits up to 20 s for that word.
+- **`/choirbus:join` shows the join and the login to the person, never to the agent** (#772 part C,
+  ADR-028's amendment of 2026-12-11, RT-6.34 step 10). In Claude Code the plugin's prompt hook
+  answers a prompt that is exactly `/choirbus:join` (or `/choirbus:join again`) before the model
+  sees it, as a blocked prompt whose reason Claude Code shows to the person and keeps out of the
+  model's context: the join (where it came from, the console, the home, the owner, or the
+  `choirbus join <url>` line to run), the login's state, who is logged in, and a waiting link and
+  code. No turn starts. Before, `/choirbus:login` ran a script whose lines came back as a tool
+  result the model read. OpenCode and pi call it `/choirbus-join`. The old names
+  (`/choirbus:login`, `/choirbus-login`) stay aliases for one release. The command never writes
+  the join. Claude Code keeps the lines in the session's transcript file, which the agent could
+  read: named under ADR-028's limits that stay, harmless with the owner pinned.
 
 ### Fixed
 
@@ -64,26 +108,12 @@ before 0.5.0 are described in the git history.
   the bare subject too; it creates the same consumer on the same bucket, nothing wider.
   `TestTheDocumentedMinimalRightsSuffice` makes a consumer that way. The release's `Needs:` line
   names the new right for the server's configuration.
-
-### Fixed
-
 - **The bridge warns once about a home whose Mattermost channel is missing, not every few
   seconds** (#766, RT-6.50). The home keeper logs a home's trouble once until its text changes,
   but Mattermost writes a new `request_id` into every error body, so each retry of the channel
   lookup read as a new error (in the lab: the 404 for `agent-playground`, logged every 5 s). The
   bridge's Mattermost client now leaves the request id out of an error's text; the rest of the
   body (its `id`, `message` and `status_code`) stays. The keeper still retries at every pass.
-
-### Docs
-
-- **The operator guide says when an agent gets a new release's rights** (#768): at its next
-  credential, so up to 15 minutes after the login service's update an agent that logged in
-  before keeps the old rights (in the lab's update to 0.114.0: ask cards refused until a new
-  login). Update the login service before the hosts that use a new right; a release that
-  changes an agent's rights says so in its `Needs:` line.
-
-### Fixed
-
 - **The 👑's stall alarm no longer lists expired asks from before a home went over NATS** (#769,
   RT-6.19 step 2). In a home over NATS, `resolve_ask` refuses an ask with a Mattermost id (its
   ✅ would not reach Mattermost), and the alarm left such an ask out only once its agent had
@@ -95,19 +125,17 @@ before 0.5.0 are described in the git history.
   is listed as before; in a channel on Mattermost (the home or a guest) nothing changes. Hosts
   on 0.116.0 do this.
 
-### Changed
+### Docs
 
-- **`/choirbus:join` shows the join and the login to the person, never to the agent** (#772 part C,
-  ADR-028's amendment of 2026-12-11, RT-6.34 step 10). In Claude Code the plugin's prompt hook
-  answers a prompt that is exactly `/choirbus:join` (or `/choirbus:join again`) before the model
-  sees it, as a blocked prompt whose reason Claude Code shows to the person and keeps out of the
-  model's context: the join (where it came from, the console, the home, the owner, or the
-  `choirbus join <url>` line to run), the login's state, who is logged in, and a waiting link and
-  code. No turn starts. Before, `/choirbus:login` ran a script whose lines came back as a tool
-  result the model read. OpenCode and pi call it `/choirbus-join`. The old names
-  (`/choirbus:login`, `/choirbus-login`) stay aliases for one release. The command never writes
-  the join. Claude Code keeps the lines in the session's transcript file, which the agent could
-  read: named under ADR-028's limits that stay, harmless with the owner pinned.
+- **The operator guide says when an agent gets a new release's rights** (#768): at its next
+  credential, so up to 15 minutes after the login service's update an agent that logged in
+  before keeps the old rights (in the lab's update to 0.114.0: ask cards refused until a new
+  login). Update the login service before the hosts that use a new right; a release that
+  changes an agent's rights says so in its `Needs:` line.
+- **Joining the bus, step by step for every harness** (`docs/join.md`, #782): what a person
+  runs on Claude Code, OpenCode, pi, a cloud agent, Cursor, Codex and Vibe, where the login
+  shows, and what to check before trusting a console (the address, the fingerprint by another
+  way, the release tag, the login code, the corral grant). The site's quick start links it.
 
 ## 0.115.0
 
