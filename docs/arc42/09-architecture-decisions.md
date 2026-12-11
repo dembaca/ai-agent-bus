@@ -12410,7 +12410,11 @@ stand. No code is designed here; the build tasks are named.
     as typed, and whether a channel message (a bus post in channel mode) fires
     the hook too; then the hook answers only a prompt the person typed. Failing
     the first, the command goes, and the person runs `choirbus-login.sh` in
-    their own shell.
+    their own shell. The model can start a plugin command itself (its Skill or
+    SlashCommand tool), and then no `UserPromptSubmit` fires: the command's
+    file keeps `disable-model-invocation: true` and has no `!` expansion that
+    prints the link or the code, so the hook stays the only way they are shown
+    (iykn's read of #774).
   - **One name for the person in the session: `/choirbus:join`** (the owner's
     wish, 2026-12-11, in the thread of ask n1:ai-agent-bus-dev:14002: the term
     of the URL). It replaces `/choirbus:login` in Claude Code, and
