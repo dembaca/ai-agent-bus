@@ -21,7 +21,8 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 		}
 	}
 	if len(p.Pub.Allow) != 9 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
-		len(p.Pub.Deny) != 2 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
+		len(p.Pub.Deny) != 3 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
+		!p.Pub.Deny.Contains("bus.remark.>") || // the console's remarks (#770)
 		!p.Pub.Deny.Contains("bus.relay.>") { // the DM relay's replies (#460, RT-6.47)
 		t.Errorf("pub %v, sub %v", p.Pub, p.Sub)
 	}

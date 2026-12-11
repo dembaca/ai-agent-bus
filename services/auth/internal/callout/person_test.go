@@ -253,9 +253,9 @@ func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 		!slices.Equal(p.Sub.Allow, natsjwt.StringList{"deliver.person." + login + ".>"}) || len(p.Sub.Deny) != 0 || p.Resp != nil {
 		t.Fatalf("permissions %+v", p)
 	}
-	// RISK-12: it publishes confirmations and answers (issue 285), so the
-	// larger of the two is all it may send
-	if uc.Limits.Payload != MaxAnswer || uc.Limits.Subs != maxPersonSubs {
+	// RISK-12: it publishes confirmations, answers (issue 285) and remarks (#770), so the
+	// largest of them is all it may send
+	if uc.Limits.Payload != MaxPersonPayload || uc.Limits.Subs != maxPersonSubs {
 		t.Fatalf("limits %+v", uc.Limits)
 	}
 	// A person's login stays on the standard listener; only agents' credentials allow the
@@ -284,10 +284,10 @@ func TestAnOperatorsCredentialIsRefusedOnTheWebsocketListener(t *testing.T) {
 }
 
 // RISK-12, the review of #386: through the real server, a person's login
-// publishes at most MaxAnswer bytes (an answer, issue 285; a confirmation is
-// held to notices.MaxRequest by the service itself) — more closes the login
-// before the service sees it — while what is delivered to it may be larger:
-// the limit is on its publishes only.
+// publishes at most MaxPersonPayload bytes (a remark, #770; an answer is held to
+// MaxAnswer by its decoders, a confirmation to notices.MaxRequest by the service
+// itself) — more closes the login before the service sees it — while what is
+// delivered to it is not bound by it: the limit is on its publishes only.
 func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
 	c, _ := personLab(t)
 	key := newHost()
@@ -305,7 +305,7 @@ func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
 	login := loginToken(key)
 	// the server tells the login its limit in the INFO it sends after the
 	// first PONG, which may come in after Connect returned
-	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == MaxAnswer })
+	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == MaxPersonPayload })
 	got := c.listen(a, "deliver.person."+login+".presence")
 	big := []byte(`{"v":1,"pad":"` + strings.Repeat("x", 3072) + `"}`) // within PRESENCE's 4096
 	if err := c.nc.Publish("presence.alice.agent-x", big); err != nil {
@@ -317,10 +317,10 @@ func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
 		case m := <-got:
 			delivered = m.Subject == "presence.alice.agent-x" && len(m.Data) == len(big)
 		case <-deadline:
-			t.Fatal("a presence larger than the publish limit was not delivered")
+			t.Fatal("a presence was not delivered")
 		}
 	}
-	over := []byte(`{"v":1,"key":"` + strings.Repeat("z", MaxAnswer) + `"}`)
+	over := []byte(`{"v":1,"key":"` + strings.Repeat("z", MaxPersonPayload) + `"}`)
 	subject := notices.ConfirmSubject("ann~k", login)
 	if err := nc.Publish(subject, over); !errors.Is(err, nats.ErrMaxPayload) {
 		t.Fatalf("the client sent %d bytes: %v", len(over), err)

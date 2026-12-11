@@ -5,6 +5,19 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The login service grants a person's remark in an ask's thread** (ADR-031, #770, part one): the
+  person credential publishes `<bus>.remark.<home>.<anchor>` for the homes and within the window
+  of its answers, its payload limit grows from 1024 bytes to 8 KiB, agents' and the bridge's
+  credentials deny `<bus>.remark.>`, and each agent's people consumer and the bridge's home
+  consumer gain the `<bus>.remark.<channel>.*` filter (added in place to the consumers there).
+  Nothing publishes a remark yet: the agent's side, the bridge's copy and the console's endpoint
+  follow.
+
+For the release entry (`Needs:` lines go there, not here):
+
+- `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
+  console's endpoint ships.)
+
 ### Changed
 
 - **The bus skill's crown text split between members and the holder** (#806, text only, no
