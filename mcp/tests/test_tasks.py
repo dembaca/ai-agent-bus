@@ -640,10 +640,13 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #772 part C (RT-6.34 step 10): hooks.json's description says the prompt hook answers
 # /choirbus:join to the person alone, before the model sees it.
 # Both together (#783 merged with #784):
+# #788: runtime-no-hooks.md says "no UI of yours shows it" for when bus_info.login holds the link
+# and code (OpenCode and pi without a UI join Cursor, Codex, Vibe and cloud), shorter than the list:
 # #650 (RT-6.13): the instructions, SKILL.md and runtime-claude-code.md say a refusal by auto mode is
 # told to the human with an ask, hooks.json's description and the Stop hook's reason name it, and
 # hooks/permission-denied.sh is one more hook file:
-_MODEL_TEXT_SHA256 = "f9b0813fed1492bf93161fc66b1a443732f8b2fde58c4ac73121287319438333"
+# Both together (#792 merged with #791):
+_MODEL_TEXT_SHA256 = "6d9680c60f44fde1a81b80e3b715da03416a049b6a5573adfec3eb44045272ba"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

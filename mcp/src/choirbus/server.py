@@ -281,6 +281,11 @@ def _start_login() -> asyncio.Task[None] | None:
     return _deferred_login
 
 
+# How long the login of a ?owner= join waits after the handshake for an OpenCode or pi plugin's
+# report that a UI shows the login (#788); without one it fails closed.
+UI_WAIT_SEC = 20.0
+
+
 async def _login_after_name(timeout: float | None = None) -> None:
     """The deferred login.start: after the initialize handshake named the client; none when it
     named itself in no time (the gate stays as it is, and no login runs)."""
@@ -291,7 +296,15 @@ async def _login_after_name(timeout: float | None = None) -> None:
             log.warning("join: the client did not name itself in %.0f s: no login starts", wait)
             return
         await asyncio.sleep(0.05)
-    login.start(_bus_client)
+    # #788: OpenCode and pi show the login only with a UI, which their plugin reports over the
+    # hook API; the decision waits for it a while, then fails closed
+    name = stats.client_name()
+    ui_deadline = time.monotonic() + UI_WAIT_SEC
+    while hostjoin.awaits_ui(name) and time.monotonic() < ui_deadline:
+        await asyncio.sleep(0.1)
+    if why := hostjoin.client_named(name):
+        log.warning("join: %s", why)
+    login.start(_bus_client)  # reads the gate: closed above, it starts nothing
 
 
 async def _nats_start() -> None:
@@ -1153,7 +1166,7 @@ async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
 def _join_client(name: str) -> None:
     """RT-6.51 step 5: CB_JOIN_URL's ?owner= counts only where this client keeps the login's code
     from the model; elsewhere the session stays off and a login under way ends."""
-    why = hostjoin.client_named(name)
+    why = hostjoin.client_named(name, final=False)  # OpenCode, pi: decided once their plugin reports
     if not why:
         return
     log.warning("join: %s", why)

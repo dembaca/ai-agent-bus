@@ -67,14 +67,31 @@ export async function setup(ctx: Plugin.Context) {
   } catch {
     // no events: the command still shows the line
   }
-  // A line emitted before this TUI attached (a session's start).
-  try {
-    await showLine(textOf(await login.pending({})))
-  } catch {
-    // the server plugin not up yet: its next emit reaches the listener above
+  // A line emitted before this TUI attached (a session's start). The call also tells the server
+  // plugin that a terminal is here, which it tells the server (#788): while the server plugin is
+  // not up yet, it is tried again a while (ATTACH), so a ?owner= join hears of the terminal.
+  const attach = async (): Promise<boolean> => {
+    try {
+      await showLine(textOf(await login.pending({})))
+      return true
+    } catch {
+      return false // the server plugin not up yet: its next emit reaches the listener above
+    }
+  }
+  if (!(await attach())) {
+    void (async () => {
+      for (let i = 1; i < ATTACH.tries; i++) {
+        await new Promise((r) => setTimeout(r, ATTACH.ms))
+        if (await attach()) return
+      }
+    })()
   }
 
   return () => off?.()
 }
+
+// How often and how far apart the terminal tries its first call while the server plugin is not up
+// (#788): 10 × 2 s covers the server's 20 s wait for the terminal's word. Tests shorten it.
+export const ATTACH = { tries: 10, ms: 2000 }
 
 export default { id: "choirbus-tui", setup } satisfies Plugin.Definition

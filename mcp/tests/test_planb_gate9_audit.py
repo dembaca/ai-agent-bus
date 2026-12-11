@@ -1064,6 +1064,15 @@ async def _(a: Audit) -> None:
     assert r.status_code == 200
 
 
+@row("hook_client_ui")
+async def _(a: Audit) -> None:
+    # #788: the plugin's word whether a UI shows the login; no chat client needed
+    r = await a.call("POST", "/v1/client/ui", body={"login_shown": True})
+    assert r.status_code == 200 and r.json() == {"login_shown": True}
+    r = await a.call("POST", "/v1/client/ui", body={"login_shown": "yes"})
+    assert r.status_code == 400
+
+
 @row("hook_login_state")
 async def _(a: Audit) -> None:
     """The login's state for the login command (RT-6.34 step 10): no chat client, no Mattermost call."""
@@ -1150,10 +1159,13 @@ async def _(a: Audit) -> None:
 
 @row("shell_login")
 async def _(a: Audit) -> None:
-    """The login command's script (RT-6.34 step 10) asks only the hook API."""
+    """The join command's script (RT-6.34 step 10, #772) asks only the hook API: the join's
+    lines first, then the login's state."""
     out = await asyncio.to_thread(a.shell, "choirbus-login.sh", [])
     assert out.returncode == 0, out.stderr
-    assert out.stdout.startswith(b"Login state: ")
+    lines = out.stdout.decode().splitlines()
+    state = next((i for i, line in enumerate(lines) if line.startswith("Login state: ")), -1)
+    assert state > 0 and lines[0].startswith("Join: "), lines
 
 
 @row("shell_statusline")
