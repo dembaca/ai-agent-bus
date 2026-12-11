@@ -242,11 +242,13 @@ export const CLIENT_HEADER = "X-Bus-Client-Session"
 export const theftKeysOf = (r: any): string[] =>
   Array.isArray(r?.theft_keys) ? r.theft_keys.filter((k: unknown): k is string => typeof k === "string") : []
 
-// The login command (RT-6.34 step 10, #555): `/choirbus-login [again]` shows this session's NATS
-// login as cli/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
+// The join command (RT-6.34 step 10, #555, #772): `/choirbus-join [again]` (`/choirbus-login` stays an
+// alias for one release) shows this session's join and NATS login as cli/choirbus-login.sh prints it
+// for Claude Code's `/choirbus:join`: only the named
 // fields of the server's answer, never the answer itself, so nothing else it might carry is shown.
 // tests/vectors/login-lines.json holds the lines all three must print for the same answer.
-export const LOGIN_COMMAND = "choirbus-login"
+export const LOGIN_COMMAND = "choirbus-join"
+export const LOGIN_ALIAS = "choirbus-login"
 export const LOGIN_USAGE = `usage: /${LOGIN_COMMAND} [again]`
 export const LOGIN_NO_SERVER = "No MCP server of this session answers, so its login state is not known here."
 const LOGIN_STATES = new Set(["token", "waiting", "cooling", "error", "starting", "none"])
@@ -257,6 +259,31 @@ export function loginField(r: any, k: string): string {
   const v = r?.[k]
   const s = typeof v === "number" ? (Number.isFinite(v) ? String(Math.floor(v)) : "") : typeof v === "string" ? v : ""
   return Array.from(s.replace(/\p{Cc}/gu, "")).slice(0, 300).join("")
+}
+
+// One field of the answer's `join` object, strings only (a number is left out), as loginField cuts it.
+function joinField(j: any, k: string): string {
+  const v = j?.[k]
+  return typeof v === "string" ? loginField({ [k]: v }, k) : ""
+}
+
+// The join lines, before the login state; none when `join` is no object.
+function joinLines(r: any): string[] {
+  const j = r?.join
+  if (typeof j !== "object" || j === null || Array.isArray(j)) return []
+  const out: string[] = []
+  const source = joinField(j, "source")
+  const file = joinField(j, "file")
+  if (source === "file") out.push(`Join: from the join file${file ? ` (${file})` : ""}`)
+  else if (source === "env") out.push("Join: from CB_JOIN_URL")
+  else if (source === "none") {
+    out.push("Join: none yet. Get a join URL from the console's \"Add agents\" and run, in your own shell on this host: choirbus join <url>")
+  }
+  for (const [k, label] of [["console", "Console"], ["home", "Home"], ["owner", "Owner"], ["reason", "Join refused"]]) {
+    const v = joinField(j, k)
+    if (v) out.push(`${label}: ${v}`)
+  }
+  return out
 }
 
 // The link and the code together, or neither: an https link and a device-flow code, as the
@@ -272,7 +299,9 @@ function linkAndCode(r: any): string[] {
 export function loginLines(r: any): string[] | null {
   const state = loginField(r, "state")
   if (!LOGIN_STATES.has(state)) return null
-  const out = [`Login state: ${state}`]
+  const out = [...joinLines(r), `Login state: ${state}`]
+  const who = typeof r?.logged_in_as === "string" ? loginField(r, "logged_in_as") : ""
+  if (who) out.push(`Logged in as: ${who}`)
   const reason = loginField(r, "reason")
   if (reason) out.push(`Reason: ${reason}`)
   const by = loginField(r, "by")
@@ -1040,6 +1069,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     usageCtx: -1, usageAt: 0, compacting: 0 }
   let ctx: ExtensionContext | null = null
   let bus: ReturnType<typeof hookApi> = async () => null
+  let uiReported = false // #788 (reportUi)
   let label = ""
   // The MCP instructions the server serves its model (RT-6.27, #153); "" while none came.
   let instructions = ""
@@ -1219,6 +1249,16 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
   // The listener (RT-6.27 step 5, ADR-009): one long poll of /v1/wake from
   // session_start to session_shutdown, renewed when it ends. The server
   // decides, by its gates; it only looks.
+  // #788: whether pi's UI shows the login to the person (print and RPC mode have none), told to
+  // the server from the session's start, again every RETRY until it took it (POST /v1/client/ui,
+  // a route that needs no registered session): the server waits for it only a while after the
+  // handshake (UI_WAIT_SEC), shorter than a long poll (iykn's read of #791).
+  const reportUi = async (signal: AbortSignal): Promise<void> => {
+    while (!uiReported && !closed && !signal.aborted) {
+      uiReported = !!(await bus("POST", "/v1/client/ui", { login_shown: !!ctx?.hasUI }))
+      if (!uiReported) await pause(RETRY)
+    }
+  }
   const listen = async (signal: AbortSignal) => {
     let replaced = 0
     while (!closed && !signal.aborted) {
@@ -1287,6 +1327,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     const dir = real(c.cwd) || c.cwd
     label = basename(dir).slice(0, 64) // the presence label's limit (RT-6.17)
     bus = hookApi(env, dir)
+    uiReported = false
     void loginLine() // a grant that is already waiting reaches the terminal (#198)
     // A new session reads the served text again: a reload may meet another mode (RT-6.12),
     // and before_agent_start asks lazily, so a server that is not up yet still counts.
@@ -1304,6 +1345,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     ac?.abort()
     ac = new AbortController()
     closed = false
+    void reportUi(ac.signal)
     void listen(ac.signal)
   })
 
@@ -1409,19 +1451,22 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     }
   })
 
-  // The login command (RT-6.34 step 10, #555), for the person at the machine: pi runs it at
+  // The join command (RT-6.34 step 10, #555), for the person at the machine: pi runs it at
   // once, also during a turn, and its lines go to ctx.ui.notify alone, never into the model's
   // context. Without a UI there is nowhere to show them: the log says the command ran.
   if (typeof (pi as any).registerCommand === "function") {
-    pi.registerCommand(LOGIN_COMMAND, {
-      description: "This session's bus login: its state, a waiting approval's link and code, or a new approval (again)",
-      getArgumentCompletions: (prefix: string) => ("again".startsWith(prefix.trim()) ? [{ value: "again", label: "again" }] : null),
-      handler: async (args: string, c: any) => {
-        const text = await loginCommand(bus, args)
-        if (c?.hasUI) c.ui.notify(text, "info")
-        else console.warn(`[${SERVER}] /${LOGIN_COMMAND} ran: no UI here to show the login state in`)
-      },
-    })
+    // /choirbus-login is the old name of /choirbus-join, an alias for one release (#772).
+    for (const name of [LOGIN_COMMAND, LOGIN_ALIAS]) {
+      pi.registerCommand(name, {
+        description: "This session's bus join and login: its state, a waiting approval's link and code, or a new approval (again)",
+        getArgumentCompletions: (prefix: string) => ("again".startsWith(prefix.trim()) ? [{ value: "again", label: "again" }] : null),
+        handler: async (args: string, c: any) => {
+          const text = await loginCommand(bus, args)
+          if (c?.hasUI) c.ui.notify(text, "info")
+          else console.warn(`[${SERVER}] /${name} ran: no UI here to show the login state in`)
+        },
+      })
+    }
   }
 
   pi.on("session_shutdown", () => {

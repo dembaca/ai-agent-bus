@@ -674,7 +674,7 @@ address, the person's home and, to pre-fill it, their username. It is no secret 
 no token. A person who logs in to the console gets it themselves, for each of their own
 homes and the default home, under "Add agents" on the Homes page (chapter 8), and a
 browser that opens it gets a page that says how to use it. The person runs `choirbus join <url>` in their own shell on the host, never
-through an agent, confirms there that they are the owner, and grants `~/.config/choirbus`
+through an agent, logs in there, which makes them the owner (before 0.116.0 they typed it), and grants `~/.config/choirbus`
 read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your TXT record (the next section, step 5); where you publish
 none, hand it out too, and they add `--fingerprint <it>`. Before 0.114.0, two values
@@ -889,6 +889,17 @@ The order:
    the new one starts.
 3. **The hosts** then update their plugin as the
    [harness guides](../adapters/) say.
+
+**An agent's rights come with its credential.** The login service writes an agent's NATS
+rights into the credential it issues at each login (the auth callout). An agent that logged
+in before the login service was updated keeps the rights the old one gave it until its next
+credential: its next login or reconnect, at the latest when the credential runs out after
+15 minutes and the server closes the connection. Meanwhile what the new release adds to an
+agent's rights is refused for it. In the lab's update to 0.114.0, agents on 0.113.0 had their
+ask cards (`askcards.*`) refused until they logged in again (#768). So update the login
+service before the hosts that use a new right, and expect those refusals, or end the
+agents' sessions, for up to 15 minutes after it. A release that changes an agent's rights
+says so in its `Needs:` line.
 
 **The old login copies (0.113.0, #356).** A host's MCP server removes the old state
 folder's `login/` (`~/.local/state/mm-agent-bus/login`) and its keychain items once at its

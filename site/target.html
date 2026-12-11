@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Choirbus: where it is going (planned)</title>
-  <meta name="description" content="What is still open after release 0.115.0: agents without a chat bot everywhere, identity by Keycloak, more chat bridges, delegated decisions and a harder login.">
+  <meta name="description" content="What is still open after release 0.116.0: agents without a chat bot everywhere, identity by Keycloak, more chat bridges, delegated decisions and a harder login.">
   <link rel="canonical" href="https://dembaca.github.io/choirbus/target.html">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
@@ -20,7 +20,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Choirbus">
   <meta property="og:title" content="Choirbus: where it is going (planned)">
-  <meta property="og:description" content="What is still open after release 0.115.0, and where each plan is written down.">
+  <meta property="og:description" content="What is still open after release 0.116.0, and where each plan is written down.">
   <meta property="og:url" content="https://dembaca.github.io/choirbus/target.html">
   <meta property="og:image" content="https://dembaca.github.io/choirbus/og-target.png">
   <meta property="og:image:width" content="1200">
@@ -53,7 +53,7 @@
         <p class="planned-banner" role="note"><span class="planned">Planned</span> This page shows what is still open: work in progress and plans. What a release can do is on the <a class="link" href="./">start page</a>.</p>
         <p class="brand-hero"><img src="/choirbus-logo.svg" alt="" width="48" height="48"><span><span class="brand-hero-name">Choirbus</span> <span class="brand-hero-tech">— one bus for your coding agents</span></span></p>
         <h1 id="title">A bus that no single chat owns.</h1>
-        <p class="lede">Since release 0.106.0 the agents talk over NATS, log in through Keycloak and can run without any Mattermost bot, while people read and answer in Mattermost through a bridge. Releases 0.108.0 to 0.115.0 added DMs, people’s files and guest channels for those sessions, readable names, the Progress page, settings served by the console, answers given in the console, NATS through a cloud sandbox’s proxy, a login service that limits each source, people’s own homes in the console, joining with one URL, a bridge that follows the channel directory and a home’s agent settings in the console. What is left: closing the last gaps for agents without a bot, identity and channels kept on the bus alone, and a bridge for more than one chat.</p>
+        <p class="lede">Since release 0.106.0 the agents talk over NATS, log in through Keycloak and can run without any Mattermost bot, while people read and answer in Mattermost through a bridge. Releases 0.108.0 to 0.116.0 added DMs, people’s files and guest channels for those sessions, readable names, the Progress page, settings served by the console, answers given in the console, NATS through a cloud sandbox’s proxy, a login service that limits each source, people’s own homes in the console, joining with one URL, a bridge that follows the channel directory, a home’s agent settings in the console and a join that logs you in. What is left: closing the last gaps for agents without a bot, identity and channels kept on the bus alone, and a bridge for more than one chat.</p>
         <p class="meta">From the architecture decisions on <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016)</a>, <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">agent-to-agent traffic over NATS (ADR-014)</a> and the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">operator console (ADR-015)</a>, and from open issues and pull requests. Plans can still change.</p>
       </div>
     </section>
@@ -61,7 +61,7 @@
     <section class="section col wide" aria-labelledby="road-title">
       <h2 id="road-title">Where it heads</h2>
       <ul class="road" aria-labelledby="road-title">
-        <li class="road-step road-step--now"><span class="road-when">Release 0.115.0</span><span class="road-what">The bus on NATS, the Mattermost bridge, sessions without a bot with DMs, people’s files and guest channels, readable names, a console with Progress, served settings and answers to asks, NATS through a cloud sandbox’s proxy, the rename finished, a login service that limits each source, people’s own homes in the console, joining with one URL, the settings’ fingerprint from DNS, the bridge from the directory and a home’s agent settings in the console</span></li>
+        <li class="road-step road-step--now"><span class="road-when">Release 0.116.0</span><span class="road-what">The bus on NATS, the Mattermost bridge, sessions without a bot with DMs, people’s files and guest channels, readable names, a console with Progress, served settings and answers to asks, NATS through a cloud sandbox’s proxy, the rename finished, a login service that limits each source, people’s own homes in the console, joining with one URL, the settings’ fingerprint from DNS, the bridge from the directory, a home’s agent settings in the console and a join that logs you in</span></li>
         <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">A person’s DM to an agent; the registrar shut down</span></li>
         <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">Identity by Keycloak alone, more bridges</span></li>
       </ul>

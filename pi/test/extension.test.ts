@@ -15,7 +15,7 @@ import { busFile as ocBusFile } from "../../opencode/plugin/choirbus.ts"
 import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
   TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
-  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE } from "../choirbus.ts"
+  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_ALIAS, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE } from "../choirbus.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = dirname(dirname(HERE))
@@ -55,7 +55,8 @@ const answerWake = (body: any) => {
 const nowSec = () => Math.floor(Date.now() / 1000)
 // The calls of a test besides the session's own: the long poll and the instructions a run
 // asks for while they are missing (RT-6.27 step 1, #153).
-const rest = () => calls.filter((c) => !c.path.startsWith("/v1/wake") && c.path !== "/v1/instructions" && c.path.split("?")[0] !== "/v1/login")
+const rest = () => calls.filter((c) => !c.path.startsWith("/v1/wake") && c.path !== "/v1/instructions" && c.path.split("?")[0] !== "/v1/login"
+                                    && c.path !== "/v1/client/ui") // #788: the session start's report
   .map((c) => c.method + " " + c.path)
 const wakes = () => calls.filter((c) => c.path.startsWith("/v1/wake"))
 const bodies = (path: string) => calls.filter((c) => c.path === path).map((c) => c.body)
@@ -121,7 +122,8 @@ beforeEach(() => {
   dropped = 0
   answers = { "/v1/presence": { ok: true }, "/v1/stat": { ok: true }, "/v1/usage": { ok: true },
               "/v1/turn-end": () => ({ action: "idle", listen_since: nowSec(), listen_until: nowSec() + 5400 }),
-              "/v1/wake": HOLD, "/v1/handoff": { context: "" }, "/v1/instructions": { instructions: "" } }
+              "/v1/wake": HOLD, "/v1/handoff": { context: "" }, "/v1/instructions": { instructions: "" },
+              "/v1/client/ui": { login_shown: true } }
   timing.minRetrySec = 0.01
 })
 
@@ -1142,7 +1144,7 @@ test("RT-6.34 step 10, #555: loginLines gives the script's lines for every share
   for (const c of LOGIN_CASES) assert.deepEqual(loginLines(c.body), c.lines, c.name)
 })
 
-test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new approval, in the UI alone", async () => {
+test("RT-6.34 step 10, #555: /choirbus-join shows the state and starts a new approval, in the UI alone", async () => {
   const f = await started()
   const cmd = f.commands[LOGIN_COMMAND]
   assert.ok(cmd, "the command is registered")
@@ -1168,7 +1170,7 @@ test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new ap
   assert.ok(f.messages.every((m) => !JSON.stringify(m).includes("BCDF-GHJK")))
 })
 
-test("RT-6.34 step 10, #555: /choirbus-login without a server or a UI", async () => {
+test("RT-6.34 step 10, #555: /choirbus-join without a server or a UI", async () => {
   const f = fakePi()
   const cmd = f.commands[LOGIN_COMMAND]
   await cmd.handler("", f.ctx) // before session_start: no hook API yet
@@ -1181,4 +1183,34 @@ test("RT-6.34 step 10, #555: /choirbus-login without a server or a UI", async ()
     warn.mock.restore()
   }
   assert.ok(warned.some((m) => m.includes(`/${LOGIN_COMMAND} ran`)), warned.join("|"))
+})
+
+test("RT-6.34 step 10, #772: /choirbus-login is an alias of /choirbus-join with the same handler", async () => {
+  const f = await started()
+  assert.equal(LOGIN_COMMAND, "choirbus-join")
+  assert.equal(LOGIN_ALIAS, "choirbus-login")
+  assert.ok(f.commands[LOGIN_COMMAND] && f.commands[LOGIN_ALIAS])
+  answers["/v1/login/state"] = LOGIN_CASES[0].body
+  await f.commands[LOGIN_ALIAS].handler("", f.ctx)
+  assert.equal(f.box.notes.at(-1), LOGIN_CASES[0].lines.join("\n"))
+  answers["/v1/login/state"] = undefined
+})
+
+test("#788: pi tells the server from the session's start whether its UI shows the login (print and RPC mode: none)", async () => {
+  for (const hasUI of [true, false]) {
+    calls = []
+    answers["/v1/client/ui"] = undefined // the server not up yet: told again until it takes it
+    const f = fakePi()
+    f.ctx.hasUI = hasUI
+    await f.emit("session_start", { reason: "startup" })
+    await until(() => calls.some((c) => c.path === "/v1/client/ui"), "the report, with no wake answered")
+    assert.deepEqual(calls.find((c) => c.path === "/v1/client/ui")!.body, { login_shown: hasUI })
+    answers["/v1/client/ui"] = { login_shown: hasUI }
+    await until(() => calls.filter((c) => c.path === "/v1/client/ui").length >= 2, "told again", 5000)
+    const n = calls.filter((c) => c.path === "/v1/client/ui").length
+    await settle(50)
+    assert.equal(calls.filter((c) => c.path === "/v1/client/ui").length, n, "then no more")
+    await f.emit("session_shutdown", { reason: "quit" })
+  }
+  answers["/v1/client/ui"] = { login_shown: true }
 })

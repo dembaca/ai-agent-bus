@@ -691,7 +691,7 @@ export function mockApi(): ConsoleApi {
     },
     homes(): Promise<HomesAnswer> {
       return Promise.resolve({
-        owned: [{ name: "main", owner: "u-dion-0001", public: false, members: ["u-ann-0002"],
+        owned: [{ name: "main", owner: "u-dion-0001", public: false, members: ["u-ann-0002"], purpose: "the shop's checkout",
                   bindings: { mattermost: "main" },
                   agents: {
                     ask_mode: "coordinator",
@@ -704,6 +704,8 @@ export function mockApi(): ConsoleApi {
         offered: [],
         names: { "u-dion-0001": "dion", "u-ann-0002": "ann" },
         join: { main: { url: "https://console.example/join?owner=dion", record: null, commands: [] } },
+        limit: 5,
+        held: 1,
       })
     },
     homesAct(_body: HomeAct): Promise<void> {

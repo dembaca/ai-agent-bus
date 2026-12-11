@@ -1,41 +1,80 @@
-/* The Homes page: the same cards as Progress and Stats (surface, shadow, muted notes). */
+/* The Homes page after the canvas screen "5 · Manage" (#771): cards with a title line,
+ * compact rows with summary cells, chips and dots, primary buttons; the forms behind Edit. */
 
-.homes { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-.homes-section { display: flex; flex-direction: column; gap: 10px; }
-.homes-section h2 {
-  margin: 0; font-size: 13px; font-weight: 600; text-transform: uppercase;
-  letter-spacing: .05em; color: var(--muted);
-}
-.homes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.homes { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .homes-note { margin: 0; color: var(--muted); font-size: 12px; }
 
-.home {
+.homes-card {
   background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius);
-  padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  display: flex; flex-direction: column; min-width: 0;
 }
-.home__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.home__name { font-size: 16px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.home__owner { color: var(--muted); }
-.home__state { font-weight: 600; font-size: 12px; margin-left: auto; }
-.home__state--active { color: var(--done); }
-.home__state--halted { color: var(--ask-text); }
-.home__state--retired { color: var(--muted); }
-.home__meta { display: flex; flex-wrap: wrap; gap: 2px 18px; color: var(--muted); font-size: 12px; }
+.homes-card__head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 16px; padding: 12px 16px;
+}
+.homes-card__title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.homes-card h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.homes-card__sub { color: var(--muted); font-size: 12px; }
+.homes-card__body { padding: 10px 16px 14px; border-top: 1px solid var(--line); }
+.homes-card__panel { padding: 12px 16px 16px; background: var(--accent-soft); border-top: 1px solid var(--line); }
+
+.homes-tabs { display: flex; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.homes .homes-tab, .page-head .homes-tab {
+  height: 32px; padding: 0 14px; border: 0; border-radius: var(--radius);
+  background: transparent; color: var(--ink); font: inherit; cursor: pointer;
+}
+.page-head .homes-tab--on { background: var(--btn); color: var(--on-btn); font-weight: 500; }
+.page-head .homes-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.homes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.home-row { border-top: 1px solid var(--line); min-width: 0; }
+.home-row--open { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.home-row__main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 16px; }
+.home-row__id { flex: 2 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.home__name {
+  font-weight: 600; color: var(--ink); overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.home-row__purpose { color: var(--ink); overflow-wrap: anywhere; }
+.home-row__sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; color: var(--muted); font-size: 12px; }
+.home-row__cell { flex: 1 1 140px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.home-row__label {
+  color: var(--muted); font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .05em;
+}
+.home-row__value { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.home-row__acts { display: flex; gap: 8px; margin-left: auto; }
+.home-row__edit { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; min-width: 0; }
+
+.homes-chip {
+  flex: none; padding: 1px 7px; border-radius: var(--radius); font-size: 12px; font-weight: 500; white-space: nowrap;
+}
+.homes-chip--ok { color: var(--done); background: var(--done-bg); }
+.homes-chip--wait { color: var(--ask-text); background: var(--ask-bg); white-space: normal; }
+.homes-chip--idle { color: var(--muted); background: var(--idle-bg); }
+.homes-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
+.homes-dot--on { background: var(--done); }
+
+.homes-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; }
 
 .homes-actions { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .homes-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .homes-field input[type="text"], .homes-create input[type="text"] {
   padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--surface); min-width: 0; width: 180px;
+  background: var(--surface); color: var(--ink); min-width: 0; width: 180px;
 }
 .homes button {
   padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--surface); cursor: pointer;
+  background: var(--surface); color: var(--ink); cursor: pointer;
 }
 .homes button:disabled { opacity: .5; cursor: default; }
 .homes button:focus-visible, .homes input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.homes .homes-primary { background: var(--btn); color: var(--on-btn); border-color: var(--btn); font-weight: 500; }
 .homes .homes-danger { color: var(--danger); border-color: var(--danger); }
-.homes-create { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.homes-create { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
+.homes-create__field { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+.homes-create__field--wide { flex: 2 1 280px; }
+.homes-create__field--wide input[type="text"], .homes-field input.homes-wide { width: 100%; max-width: 480px; }
+.homes-create__check { display: flex; align-items: center; gap: 8px; min-height: 30px; }
 
 .homes-add {
   background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius);

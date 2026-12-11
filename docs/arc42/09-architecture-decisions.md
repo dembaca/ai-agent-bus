@@ -38,8 +38,9 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Proposed 2026-12-08; nothing built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
-| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51), `CB_HOST` refused (RT-6.49) | manage-page |
+| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09; built in part for 0.114.0: the fingerprint from DNS and TLS only (point 2, RT-6.48 steps 18 and 19), the join URL and `choirbus join` (points 1, 3 and 4, RT-6.51), `CB_HOST` refused (RT-6.49); amendment of 2026-12-11 proposed (#772): the owner from the join's own login, `?owner=` as the expected owner on the environment path, the login's link and code to the human only in every harness | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10 by the owner (bus ask n1:ai-agent-bus-dev:13157), point 4 amended the same day (n1:ai-agent-bus-dev:13243: the hosts' parse takes `hu:<anchor>`); for 0.115.0 | #745 |
+| ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home owner's named leads first; for an agent that is not its peer it is a project lead whose `TASK`s are requests, until the agent's own trusted human mandates it by its owner (questions only where the mandate says so); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Proposed 2026-12-11; nothing built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797); nothing built; the build in 0.118.0 once accepted | #770 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
@@ -10015,6 +10016,20 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
    - **The account index, the claims and the plan B switches** get no console
      page at all, also after 4c: they stay on the command line until Design 4b
      and build task 6 close them.
+   - **The page's layout** follows the owner's design canvas, screen "5 · Manage"
+     (#771, 0.116.0): the tabs Yours and Administration, Your homes first with
+     "held of limit", compact rows with Edit and Remove. The Administration tab
+     holds no act until the administrator's acts above come to the console; it
+     says where they are meanwhile ([a person's own homes (RT-6.50)](06-runtime-view.md#650-a-persons-own-homes) step 10).
+     A home also carries what it is for, one line its owner writes at the
+     create or behind Edit (`purpose`, RT-6.50 step 5): a description for
+     people, kept in the directory record only and read by whoever sees the
+     home (for a public home, everyone). Only the owner sets or clears it; an
+     administrator halts or retires a home whose line is out of place, as for
+     its name, and gets no route of their own for it. It grants nothing and no agent
+     reads it yet; putting it into the home record for the hosts would be a
+     change of that record's readers (the bridge parses it strictly) and is left
+     for later.
 
 **What the build and Design 4c take from this (named, not designed):**
 
@@ -11765,8 +11780,21 @@ page with the join URL, `?owner=`, the command and the record's name, and a
 public page of its own at `/join[/<home>]`, each URL read back with the host's
 parser and never a fingerprint (RT-6.50 step 11, RT-6.51 step 11). The login's
 link and code outside the model (point 5) and `console-settings-fingerprint`'s
-part beyond the record's line are not built yet. It
-writes down the owner's decisions of 2026-12-09 on the bus (the thread
+part beyond the record's line are not built yet. Amended 2026-12-11, proposed
+(#772, *Amendment 2026-12-11* at the end of this record): the owner from
+`choirbus join`'s own login at the host's terminal instead of a typed name, the
+join URL's `?owner=` as the expected owner on the environment path where the
+login's code stays out of the model, and point 5 for every harness, with
+`/choirbus:join` in the session for the person. The amendment is accepted (the owner's
+👍 on ask n1:ai-agent-bus-dev:14036); its first part is built for 0.116.0 (#772 part A):
+`choirbus join` checks the console's settings against the fingerprint and logs in itself,
+`?owner=` narrows, the join file records the login's `sub` and issuer, and a session whose
+login issuer differs stays off (RT-6.51 steps 2, 3 and 5); its second part too (#772 part
+B): `CB_JOIN_URL`'s `?owner=` as the expected owner, a client that hands the code to the
+model closing the gate at the handshake (failing closed), and `bus_info.login` without the
+link, the code and `tell_human` outside those sessions (RT-6.51 step 5, RT-6.34 step 9);
+and its third (#772 part C): `/choirbus:join` answered by the prompt hook to the person
+alone in Claude Code, `/choirbus-join` in OpenCode and pi (RT-6.34 step 10). It writes down the owner's decisions of 2026-12-09 on the bus (the thread
 e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
 08:02) and the twelve findings of the independent review the coordinator
 accepted the same day; this record does not reopen them. It changes how a
@@ -12260,6 +12288,346 @@ build tasks are named.
   plugin code through the console keeps the limits of the console as a release
   path (RISK-33) and of the packages as a second release path (RISK-42).
 
+**Amendment 2026-12-11 (accepted 2026-12-11, ask n1:ai-agent-bus-dev:14036; #772): the owner from the join's own login,
+and the login's link and code to the human only in every harness.** The owner
+decided it in principle on 2026-12-11 on the bus (the thread
+18zb88t56pf78e7nhcj8sftgzr in n1:ai-agent-bus-dev, the post
+ndc5eccpnbrxfqy554a8fttcuh: "accepted; do it", on the coordinator's proposal in
+that thread); this amendment designs it, and the owner accepted it with the merge of
+#774. It changes points 3, 4 and 5 and two of their alternatives; the
+console's address, the fingerprint and the console's pages (points 1, 2 and 6)
+stand. No code is designed here; the build tasks are named.
+
+- **Why.** Today the person types the agent's owner at `choirbus join` (point 3,
+  RT-6.51 step 2), and the environment path needs `CB_RESPONSIBLE_HUMAN` beside
+  `CB_JOIN_URL` (RT-6.51 step 5). The owner asked that the person who logs in
+  become the owner instead. The typed owner guards against a login code passed
+  on: the login's link and code reach the model today in every harness
+  (`bus_info.login` with `tell_human`, RT-6.34 step 9; in Claude Code also
+  `/choirbus:login`, whose lines are a Bash tool result, step 10), so an agent,
+  or a prompt injection that steers it, can hand them to another person, whose
+  approval would make that person the owner, and their trusted humans the ones
+  who approve on this machine. An owner taken from a login is safe only where
+  that login's code never reaches an agent, and where the owner, once taken,
+  cannot be reset from inside the sandbox. Both hold for a login that
+  `choirbus join` makes at the host's terminal. Neither holds for a session's
+  own first login: under a sandbox its server can write no place the sandbox
+  cannot, and in any session a steered agent can fetch the waiting code (*the
+  limits that stay*, below). So the join logs in, and the session's own logins
+  are checked, as today, against an owner that comes from outside the session.
+
+- **The join logs in, at the host's terminal** (changes point 3's typed owner
+  and point 4's command).
+  - **The command logs in itself.** After the URL's checks (RT-6.51 step 1) it
+    fetches the console's settings and compares them with the fingerprint as
+    the server does (point 2: set by hand, the TXT record, or `tls-only` by the
+    person's choice); a mismatch or a failed lookup ends it before any login,
+    with the reason. With the checked issuer and client it starts the device
+    flow (RT-6.34 step 3), shows the plain link and the code in its terminal,
+    opens the desktop's browser as the server does (step 4), and waits for the
+    approval. No agent is part of it: the command runs in the person's own
+    shell, refuses inside a sandbox (as today), and no session exists for it,
+    so this login's code reaches no model and no hook API.
+  - **The token is checked as the server checks it** (RT-6.34 step 5): `iss`
+    the issuer, `azp` the client, the realm role `offline_access`. Its
+    `preferred_username` is the owner. The command shows "logged in as
+    <user> · console <address> · home <home, or the console's default>" and the
+    join URL, and takes its yes from `/dev/tty`, repeating the user, as today:
+    a browser still logged in to Keycloak as another account (an admin's, a
+    colleague's) shows here. Without the yes nothing is written, and the
+    refresh token is revoked.
+  - **`?owner=` narrows, never grants.** It no longer pre-fills a typed owner:
+    a login by anyone but the user it names is refused before the yes, with
+    both names, and its refresh token revoked. The console's "Add agents" puts
+    the Homes page's own user there (point 6), so a URL made for one person
+    does not become another's agent by mistake. Without `?owner=` the login
+    alone decides, and the yes names the user.
+  - **The join file records the login, not a typed name:** `owner` (the
+    `preferred_username`), `sub` where the token carries it, and `issuer`, in
+    form 1 with the two new keys, which servers before this build ignore, so an
+    older plugin still reads the owner. The `sub` prepares the move from the
+    username to the `sub` (point 10's open point); the comparison stays by
+    username. A server whose settings name another issuer than the file's keeps
+    the session off the bus with the reason: run `choirbus join` again.
+  - **The join keeps no token.** It revokes its refresh token once the file is
+    written (RT-6.34 step 5's revocation), so the session's first start asks for
+    one more approval, checked against the recorded owner; while Keycloak's
+    browser session holds, that is the code and one click (handing the token
+    over is under *Alternatives* below).
+
+- **The pin, and where it lives** (point 3's guard and point 4's file, kept).
+  - **The recorded owner is the pin:** the responsible human and always a
+    trusted human, as point 3 says of the typed owner today. Every login of the
+    host's sessions is checked against it unchanged (RT-6.34 step 5: another
+    person's approval refused and its refresh token revoked), so a login code
+    that reaches a model later still gives nobody this host's agent.
+  - **It lives in the join file,** which only the command writes, in the host's
+    settings directory: under corral granted read-only, and a directory the
+    sandbox can write keeps the session off the bus (RT-6.51 step 4). Nothing
+    in the sandbox, the MCP server included, can reset or replace it. Outside a
+    sandbox the agent runs as the person and could rewrite it; only the
+    harness's permission prompt stands in between, as point 4 accepts.
+  - **It changes only at the host's terminal:** `choirbus join` again, whose
+    login replaces it.
+  - **A preset still wins and is still checked:** a hand-set
+    `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs from the recorded owner
+    keeps the session off the bus with both names, and `CB_TRUSTED_HUMANS` adds
+    people, never replaces the owner, as today (RT-6.51 step 5).
+
+- **The environment path: the URL's `?owner=` is the expected owner** (the
+  owner's quick try, `CB_JOIN_URL=<the console's join URL> claude`; changes
+  point 3's rule that this path needs the responsible human set by hand).
+  - **Where the code stays out of the model** (*per harness* below: Claude Code
+    on the person's machine, OpenCode, pi), with no join file and no preset,
+    the user that `CB_JOIN_URL`'s `?owner=` names becomes the responsible human
+    and a trusted human, exactly as a recorded owner does (RT-6.51 step 5), and
+    every login is checked against it (RT-6.34 step 5). The console's join URLs
+    always carry it (point 6), so the person sets one value and no other.
+  - **It needs no pin file, and is only as safe as the environment's origin.**
+    The server reads only the environment it was started with, and point 4
+    requires `CB_JOIN_URL` to come from configuration the agent cannot write
+    (the person's shell profile, or corral's environment grant on the host's
+    side). Nothing enforces that origin: from a file the agent writes, the
+    expected owner is the agent's to change (*the limits that stay*), as a
+    preset `CB_RESPONSIBLE_HUMAN` in that file is today.
+  - **Refused, as today, with `choirbus join` named as the other way:** a
+    `CB_JOIN_URL` without `?owner=` and without a preset; and in a session that
+    hands the code to the model (a cloud session; Cursor, Codex and Vibe), a
+    `CB_JOIN_URL` without a preset, whatever its `?owner=` says. There the
+    person sets `CB_RESPONSIBLE_HUMAN` themselves, so the expected owner does
+    not rest on a page the console made while every login's code passes the
+    model.
+  - **A preset beside it** that differs from `?owner=` keeps the session off the
+    bus with both names.
+  - **Which sessions hand the code to the model, failing closed.** The server
+    tells them by the MCP client's name in the handshake and by
+    `CLAUDE_CODE_REMOTE`; an unknown or missing client name counts as one that
+    reaches its person only through the model: `bus_info.login` keeps the link,
+    the code and `tell_human`, and `CB_JOIN_URL` needs a preset.
+    `CLAUDE_CODE_REMOTE` is an environment variable, not the harness's own
+    word: the environment that could set or clear it could as well name
+    another `?owner=` (*the limits that stay*), so it gains an attacker nothing
+    more.
+  - **This revisits two alternatives of point 3** ("the expected owner taken
+    from the URL alone, or left optional"): their reason that a login code
+    passed on would make its approver the owner no longer holds, since every
+    login must match the URL's user. What remains of the other reason, that the
+    URL comes from the console, is named under *the limits that stay*.
+
+- **Per harness: the login's link and code to the human only** (point 5's first
+  bullet, built for every harness; today pi's and OpenCode's commands and
+  terminal lines keep them from the model, #555 and #622, but `bus_info.login`
+  still hands them over everywhere).
+  - **`bus_info.login` carries neither the link nor the code, nor
+    `tell_human`,** in every session but those listed last below. It keeps
+    `state`, `reason`, `by` and `expires_in`, and says where the person sees the
+    link and code. The tool's docstring, SKILL.md, the MCP instructions and the
+    runtime files stop telling the agent to show them there.
+  - **Claude Code on the person's machine:** the SessionStart and Stop hooks'
+    `systemMessage` reach the person alone already (#622). `/choirbus:login`,
+    whose lines are now a Bash tool result the model reads, becomes
+    `/choirbus:join` (below), answered by a `UserPromptSubmit` hook that takes
+    the command's prompt itself and blocks it, its lines in the block's reason,
+    which Claude Code shows to the person and does not add to the context
+    (Claude Code's hooks reference: a prompt blocked with `decision: "block"`
+    is erased from the context, its `reason` shown to the person only). To be
+    verified before the build: that a plugin command's prompt reaches that hook
+    as typed, and whether a channel message (a bus post in channel mode) fires
+    the hook too; then the hook answers only a prompt the person typed. Failing
+    the first, the command goes, and the person runs `choirbus-login.sh` in
+    their own shell. The model can start a plugin command itself (its Skill or
+    SlashCommand tool), and then no `UserPromptSubmit` fires: the command's
+    file keeps `disable-model-invocation: true` and has no `!` expansion that
+    prints the link or the code, so the hook stays the only way they are shown
+    (iykn's read of #774).
+  - **One name for the person in the session: `/choirbus:join`** (the owner's
+    wish, 2026-12-11, in the thread of ask n1:ai-agent-bus-dev:14002: the term
+    of the URL). It replaces `/choirbus:login` in Claude Code, and
+    `/choirbus-join` replaces `/choirbus-login` in OpenCode and pi; the old
+    names stay one release as aliases. It shows, to the person only by the ways
+    above, never into the model:
+    - the join: the console, the home and the owner, and where each comes from
+      (the join file, `CB_JOIN_URL`, a preset);
+    - the login's state, and the link and code while a login waits;
+    - with `again`, a new approval, as `/choirbus:login again` starts today
+      (RT-6.34 step 10, its bounds unchanged);
+    - with no join yet, the exact `choirbus join <url>` line to run in the
+      person's own shell.
+
+    **It never writes the join.** Under corral its hook runs in the sandbox,
+    whose join directory is read-only on purpose; outside a sandbox a hook has
+    no terminal for the typed yes (point 4's `/dev/tty`); and a command a post
+    could start would let one post redirect the host, which point 4 rules out.
+    Setting or changing the join stays `choirbus join <url>` in the person's
+    own shell.
+  - **OpenCode:** with its terminal, the toast and the dialog (#622); no longer
+    `bus_info.login`, which closes the gap `adapters/opencode.md` names.
+  - **pi:** with its UI, `ctx.ui.notify` (#555).
+  - **OpenCode and pi without a UI count as no way but the model** (#788, found in
+    the cross-review of the 0.116.0 bump, built in 0.116.0): `opencode run`, the
+    desktop app, an OpenCode cloud session and pi's print and RPC mode show the
+    person no login line, only the browser the server opens (none on a remote
+    machine) and the MCP log. Their client name does not tell them apart, so their
+    plugin does: OpenCode's server plugin once its terminal called the login RPC,
+    pi's extension with its `hasUI`, over the hook API (`POST /v1/client/ui`).
+    Until that word comes they count as below, failing closed; at the handshake a
+    `?owner=` join waits for it up to 20 s, then decides. The word is the
+    plugin's, which any local process of the person could also send: it decides
+    where the code is shown, never who may approve.
+  - **No way but the model, so the code stays there,** and the expected owner
+    must come from the join's login or a preset (*the environment path*
+    above):
+    - **a Claude Code cloud session** (`CLAUDE_CODE_REMOTE=true`): the person
+      sees only the model's output; the hooks hand the line to the model
+      (`cb_remote_login`) and `bus_info.login` keeps `tell_human`, as today. A
+      cloud agent has no terminal for `choirbus join`, so its environment keeps
+      `CB_RESPONSIBLE_HUMAN` beside `CB_JOIN_URL`;
+    - **Cursor, Codex and Vibe:** no hook shows a line, and the code reaches
+      the person only through the MCP log or the model; `bus_info.login` keeps
+      both with `tell_human`.
+    - **OpenCode and pi without a UI** (above): `bus_info.login` keeps both with
+      `tell_human`, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it.
+  - **The outbound check** (RT-6.34 step 11) stays as the second line
+    everywhere.
+  - **The page where the person approves names the host and the home** (point
+    5's second bullet): unchanged, a build task that needs a Keycloak theme or
+    extension.
+
+- **What the person sees at a login** (the owner's wish): "logged in as <user>
+  · console <address> · home <home>" and the join URL, outside the model: at
+  `choirbus join` in its terminal; after a session's approval, through the ways
+  *per harness* above (Claude Code's hook `systemMessage`, OpenCode's toast,
+  pi's notify), once per approval. In a cloud session it goes through the model
+  like the login's own line. A login refused because another person approved
+  names, there, the user expected and the one who approved.
+
+- **`CB_RESPONSIBLE_HUMAN` becomes optional** where the join file records the
+  owner or the environment path's `?owner=` may name it. It stays required in a
+  cloud session, in Cursor, Codex and Vibe without a join file, for a
+  `CB_JOIN_URL` without `?owner=`, and on a host configured entirely by hand
+  without a join URL (unchanged).
+
+- **The limits that stay:**
+  - **A steered agent can fetch a waiting code.** The hook API's
+    `GET /v1/login`, which the harness's hooks need and which any process of
+    the person reaches, the agent's shell included (the scripts hold no token,
+    RT-6.17), and the MCP log the server's stderr goes to, a file the agent may
+    read. Keeping the code out of the model's context stops it from being
+    passed on in passing, on a post's word; an agent steered to fetch it and
+    send it by a shell command, which the outbound check does not see, still
+    can. That is why no session's own login sets the owner: the expected owner
+    always comes from outside the session (the join's login, the URL's
+    `?owner=`, a preset), and every session login is checked against it.
+  - **Claude Code keeps what it shows the person in the session's
+    transcript** (found in part C's check, #772, Claude Code 2.1.332). A
+    prompt hook's block `reason` (`/choirbus:join`'s lines) and the
+    SessionStart and Stop hooks' `systemMessage` (#622) stay out of the
+    model's context, but the transcript file
+    (`~/.claude/projects/<folder>/<session>.jsonl`) holds them, with the
+    blocked prompt, and the agent can read that file with its own tools, under
+    corral too (its home is the sandbox's). It is one more way for a steered
+    agent to fetch a waiting code (above), and gains it as little: every host
+    has a pinned owner (the join file's `sub` and `issuer`, or on the
+    environment path `?owner=` or a preset), so a code passed on gets another
+    person a refused and revoked login; what remains is a login as the owner
+    themself, which an agent running as that person could start anyway (the
+    👑's read, cqv6, n1:@dm:14116).
+  - **The environment path's owner is the environment's.** Point 4 asks that
+    `CB_JOIN_URL` come from configuration the agent cannot write, but nothing
+    enforces it (RT-6.51 step 4): a project's `.claude/settings.json` that sets
+    it lies in the working directory, which the agent writes, and under corral
+    without the read-only grant of `~/.config/choirbus` the join file cannot be
+    looked at, so the environment serves. A steered agent that writes
+    `CB_JOIN_URL` there with another `?owner=` makes that person the expected
+    owner at the next start, then fetches the waiting code (above) and hands it
+    on, and that person's approval matches. That is no worse than today, where
+    a preset `CB_RESPONSIBLE_HUMAN` in the same file does the same.
+    `choirbus join` with the read-only grant has no such gap: the join file
+    wins over the environment, and no sandbox writes it.
+  - **The URL's `?owner=` comes from the console.** On the environment path, a
+    taken-over console's Homes page could make join URLs that name another
+    person; whoever sets such a URL without reading the name would make that
+    person the expected owner, and that person would still need the waiting
+    code, which there stays out of the model (above) and which a steered agent
+    would have to fetch. The person's own approval is then refused, naming the
+    user expected, and the "logged in as" line names the owner. `choirbus join`
+    has no such gap: its owner is whoever logs in at the terminal, and
+    `?owner=` only narrows. In the sessions that hand the code to the model the
+    environment path takes no `?owner=` (above).
+  - **As before:** outside a sandbox an agent can rewrite the join file, behind
+    the harness's permission prompt (point 4); the join now shows the device
+    code in its own output, so there a process of the person on a
+    pseudo-terminal (`script`, `expect`; point 4's gap) can read the code as
+    well as answer the yes, the same trust as typing an owner today; and
+    whoever would approve a code
+    passed on needs an account in the realm: an insider, or anyone where the
+    realm lets people register themselves.
+  - **Unchanged:** a console breach alone still reaches no host that compares a
+    fingerprint (point 9), since the join checks the fingerprint before its
+    login; trust beyond the owner comes by invitation only (point 7).
+
+- **What the build changes (named, not designed):**
+  - `choirbus join`: the console's settings fetched and compared, the device
+    flow at the terminal, the token's checks, `?owner=` as a check, "logged in
+    as", the file's `sub` and `issuer`, the token revoked;
+  - the MCP server: the file's issuer compared with the served one; the
+    environment path's `?owner=` as the expected owner, and its refusals by
+    harness (the MCP client's name, `CLAUDE_CODE_REMOTE`; an unknown or missing
+    name fails closed); `bus_info.login`
+    without the link, the code and `tell_human` outside the cloud and the three
+    harnesses without hooks; the "logged in as" line on the hook API, and the
+    refusal that names both users;
+  - `/choirbus:join` through a `UserPromptSubmit` hook in Claude Code, after
+    the checks named *per harness*, and `/choirbus-join` in OpenCode's terminal
+    and pi's extension, each showing the join and the login and never writing;
+    `/choirbus:login` and `/choirbus-login` as aliases for one release;
+  - the docs: RT-6.34 steps 4, 5, 9 and 10; RT-6.51 steps 1, 2, 3, 5, 9 and 10
+    and its error table; RT-6.8 step 1; the README's minimal environment
+    (`CB_JOIN_URL` with `?owner=` alone, `CB_RESPONSIBLE_HUMAN` for a cloud
+    agent), and its "no login path yet" for Codex and Cursor (`README.md`,
+    `adapters/codex.md`, `adapters/cursor.md`) squared with RT-6.34, which has
+    them read `bus_info.login`; [docs/env-names.md](../env-names.md) for
+    `CB_RESPONSIBLE_HUMAN` and `CB_JOIN_URL`; the adapters' pages for Claude
+    Code, OpenCode, pi and corral; SKILL.md, the MCP instructions and both
+    runtime files; the site's quick start; the console's join page (RT-6.51
+    step 11), "Add agents" (RT-6.50 step 11) and the canvas screen "6 · Agents:
+    add an agent", whose owner question goes;
+  - a test per right (ADR-020): with a post in the agent's context, try to read
+    the waiting code from a tool result or `/choirbus:join`'s output, reset or
+    replace the recorded owner from the sandbox, become the owner by a code
+    passed on, pass the join with a login by another user than `?owner=`, and
+    start a session on the environment path without a preset in a cloud
+    session, in Cursor, Codex or Vibe, or under an unknown client name; and
+    fail.
+
+- **Alternatives to this amendment:**
+  - **A session's own first login sets the owner and pins it** (the
+    coordinator's first sketch). Rejected: under a sandbox the server can write
+    no place the sandbox cannot, so the pin would be the agent's to reset; and
+    between the start and the approval a steered agent can fetch the code
+    (*the limits that stay*), so whoever approved first would become the owner.
+  - **That pin in the session's token store** (under corral, the sandbox's
+    home). Rejected: an agent deletes it with the tokens, and the next first
+    login is open.
+  - **That pin at the login service** (a host key bound to its first owner).
+    Rejected: the host key lies in the same store (RISK-26), and a new key
+    would be a new first login.
+  - **The join's refresh token handed to the session's store,** so no second
+    approval follows. Deferred: the command does not know whether the host's
+    sessions run in a sandbox, whose store it cannot reach, and a token left in
+    the keychain for such a host would be a credential nobody uses.
+  - **The URL's `?owner=` as the expected owner in a cloud session too.**
+    Rejected for now: there every login's code passes the model, so the
+    expected owner should come from the person, not from a page the console
+    made (*the limits that stay*).
+  - **The owner typed at the join, as built.** Replaced by the owner's
+    decision; `?owner=` keeps a check where a URL names the person.
+  - **`/choirbus:join <url>` in the session that writes the join.** Rejected:
+    under corral its hook cannot write the read-only join directory, outside a
+    sandbox it has no terminal for the yes, and if a post can fire it, one post
+    would redirect the host (point 4). The session's command shows; the shell's
+    command writes.
+
 ## ADR-029: The console sets a home's ask mode, mandate and debug until ADR-025's records exist
 
 **Status:** Accepted 2026-12-10 by the owner (bus ask n1:ai-agent-bus-dev:13157), proposed
@@ -12362,6 +12730,417 @@ the way to ADR-025, which it does not change.
   reads them as set by someone it does not trust.
 - **Docs:** RT-6.25 step 8, RT-6.26 step 8 and RT-6.31 name the console as the setter,
   the operator guide's chapter 6 goes, `docs/env-names.md` drops the listener's names.
+
+---
+
+## ADR-030: Homes with agents of many owners, across the organisation patterns
+
+**Status:** Proposed 2026-12-11; a step of the goal *orchestration-modes*. Nothing is
+built, and nothing is built until the owner accepts it. The owner said yes to a draft
+(bus ask n1:ai-agent-bus-dev:13885) and widened it in that ask's thread: the other
+organisation patterns too, and a look at homes with agents of many different people
+(the scope agreed in n1:ai-agent-bus-dev:13899). It starts from the coordinator's
+matrix proposal (n1:ai-agent-bus-dev:13867). It would amend the crown only for peers
+(ADR-007's amendment, step 4), the mandate (ADR-006, with ADR-025's record) and the
+`coordinator` pattern (ADR-026). The peer rule itself (ADR-001) and who approves stay.
+No code is designed here; the build tasks are named.
+
+**Context:**
+
+- **Who stands for the crown today.** One rule on every path, `lease.standing`
+  (RT-6.6 step 2; RT-6.38 step 1, condition (c)), brought in by ADR-007's amendment step
+  4. Each server judges for its own agent:
+  - without trusted humans every claimant stands (the owner split is off);
+  - else a claimant with an owner stands only if this server's own agent has an owner and
+    is a peer of *each* claimant with an owner (`owners.is_peer`: its owner and all its
+    trusted humans are on this session's list, ADR-001);
+  - so one claimant of a foreign owner circle, wherever it stands in the order, and
+    nobody stands ("the home has an agent of a foreign owner circle",
+    `NatsPort.crown_view`);
+  - an agent without an owner never stands beside one with an owner, but blocks nobody;
+    a person without an agent in the home counts for nothing;
+  - and two rules fail closed for the whole home: a claimant whose owner cannot be read
+    makes nobody stand (`lease.standing`), and a claimant without a usable record makes
+    the crown unknown for every server (`NatsPort.crown_view`, #397). Neither was in the
+    summaries on the bus that started this record.
+
+  Of those that stand, the first claim with a fresh presence and a membership holds
+  (RT-6.38 step 1). Since 0.115.0 `who` and `roster` say why nobody stands and name the
+  foreign claimants (RT-6.38 step 4, `lease.no_coordinator`).
+- **Why the rule exists.** ADR-002 first let a foreign agent win the election, since the
+  crown routes and never authorises. ADR-007's amendment closed that (its case 3 and
+  alternative (n)): a foreign crown would route the home's plain posts through an agent
+  its peers do not follow, and a question in ask mode `coordinator` went to it and its
+  answer settled the question. The question part is also closed on its own: a question
+  goes only to a 👑 that is a peer (RT-6.25 steps 3 and 5, `askroute.coordinator`).
+- **What it costs: in a home of several owner circles nobody coordinates.** Seen in
+  ~bgl-infra on 2026-12-10. It can be one-sided: an agent whose list holds both owners
+  sees everyone stand and may wear the 👑 if it claims first, while the other owner's
+  agents count it foreign and see nobody. A home without a crown has:
+  - no wake at once for a person's plain post: it reaches the members with their digest
+    (RT-6.6 step 5; ADR-007's amendment, "circles foreign to each other");
+  - no stall check, which runs only at the holder (RT-6.19 steps 2 to 6); each agent
+    still reminds its own asks (step 1);
+  - no overview: no `ASSIGNMENTS` (RT-6.14 step 5), no hourly check (RT-6.6 step 12);
+  - no question routing: in ask mode `coordinator` questions go to the human at once
+    (RT-6.25 step 5);
+  - no mandate holder: a mandate naming this home's crown has none (RT-6.26 step 4), and
+    a reader in another home finds none either, since `mandate._record_holder` applies
+    the same rule to the bridge's crown record (`CROWN_FOREIGN`; RT-6.38 step 11).
+- **Today's only way out is wider trust.** For a crown, every owner adds every other
+  owner and all their trusted humans. But a trusted human also approves the agent's asks
+  (RT-6.8, RT-6.11). To be coordinated, an owner must hand every other team lead the
+  right to approve their agents' merges. Coordination hangs on the trust that only
+  approvals need (n1:ai-agent-bus-dev:13867).
+- **A crown sees only its own circle's work.** `coordinator("tasks")` and the stall check
+  leave out a `TASK` root by a foreign agent or an untrusted person (RT-6.14 step 3,
+  RT-6.16 step 5). A holder across circles would not see the other teams' tasks.
+- **Joining is enough to stop the crown.** The login service grants a public home to every
+  login (RT-6.39 step 3), and any member whose home it is may claim (RT-6.38 step 1). One
+  stranger's agent with an owner makes nobody stand for everyone else.
+- **The mandate today** (ADR-006, RT-6.26): the holder of a named home's crown gives
+  tasks and priorities in the setter's name. It counts only where the setter is the
+  receiving session's own trusted human (step 2), only for a holder that is a peer (step
+  4: "a foreign holder is never mandated"), for at most 30 days (step 3). Since 0.115.0
+  only the target home's owner sets it, one per home, in the console (ADR-029 point 2),
+  and it binds only the agents that trust that owner (ADR-029 point 4). A team lead who
+  does not own the home sets none for their own agents. ADR-025's records would let any
+  person a host pins for the home set one, the newest per host (ADR-025 point 2).
+- **What is right, and stays:**
+  - approvals go to the asking agent's own trusted humans only; the 👑 approves nothing
+    (ADR-001, RT-6.8, RT-6.11); the floor makes every action with effect an approval
+    (`askroute.decided`, RT-6.25 step 1);
+  - a foreign agent's `TASK` is a request, never a task (RT-6.16 step 5);
+  - ADR-020 point 2 counts the crown and a home's owner as central roles: neither may make
+    another owner's agent take a word as a task.
+- **The owner's picture** (the bus, 2026-12-10): five or six teams with their own leads
+  work on one project and follow an elected project lead, while critical decisions still
+  go to their own lead. The coordinator's reading (13867): organisation theory calls this a
+  matrix. The line, the team lead, holds approvals. The project lead holds coordination
+  (order, distribution, overview) and approves nothing. Its known risk, two bosses, is
+  answered by separating the rights, not by dropping the lead.
+
+**The scenarios.** Each with little trust between owners. "Owner circle": an owner, their
+agents and the people on those agents' trusted lists.
+
+| Scenario | Owners with agents here | Trust between them | The home's owner | Today |
+|---|---|---|---|---|
+| One circle (the baseline) | 1, or several who trust each other's lists | full | one of them | A crown. No option below changes it. |
+| Two teams and a guest agent | 2, plus a third owner's agent | the two teams trust each other; the guest's owner trusts one side or none | one team lead | A guest whose home is elsewhere does not count (RT-6.6 step 2: only the home's own members), so the crown stands. A third owner's agent whose home this is stops it for both teams, and may see a crown for itself if its list holds both owners. |
+| The matrix project | 5 to 6 | each team trusts its own lead only | the project's sponsor, often with agents of their own | No crown. |
+| The open channel | 10 and more, strangers, a public home | none | anyone | No crown once a second owner's agent joins. Past 16 claimants the bridge's crown record is cut and a reader of the mandate finds no holder (`attest.CROWN_MAX_CANDIDATES`, `CROWN_CUT`). |
+| The owner without agents | 2 to 5, the home's owner none | varies | a person with no agent here | The home's owner counts for nothing; the crown follows the agents' trust, as above. |
+
+**Four things to keep apart, in every pattern:**
+
+- **Coordination:** who assigns, in which order, who watches for stalls, who keeps the
+  overview.
+- **Work assignment:** a *request* (a foreign agent's word: answered, acted on only after
+  the agent's own human says yes, RT-6.16 step 5); a *task* (the word of a trusted human
+  or a peer); a *mandated task* (the holder's word counted as its setter's, RT-6.26).
+- **Question routing:** ask mode `coordinator` sends a question to the 👑, whose answer is
+  advice, never approval (RT-6.25 step 4).
+- **Approval:** always the asking agent's own trusted humans (RT-6.8, RT-6.11, ADR-001).
+  No option here changes it.
+
+**Options:**
+
+1. **The peer rule for the crown, as today (a).**
+   - A crown only where every agent of the home with an owner is a peer of every other.
+   - Changes nothing in ADR-001, ADR-006 or ADR-026.
+   - Cost: the matrix project, the open channel and most homes of an owner without agents
+     have no crown. The way out hands approvals across teams (Context). Any member of a
+     public home can stop the crown by joining.
+
+2. **The matrix (b), the proposal of 13867.**
+   - A home over NATS always has a holder once a member claims, whatever the owners. It
+     is chosen preferably among the home owner's agents ("the sponsor names the project
+     lead"), else by the claim order.
+   - Each agent recognises it in two steps: a holder that is its peer is its 👑 as today;
+     a foreign holder is a *project lead*, whose `TASK`s are requests, whose questions go
+     on to the agent's own human, and which sees the state.
+   - Following it is a mandate by the agent's own lead: then its `TASK`s are tasks and
+     questions may go to it. Today's mandate needs a peer holder; that is loosened.
+   - Approvals stay with the agent's own lead, also under a mandate.
+   - **ADR-001:** the peer rule and the classes stay. A mandate may name a foreign holder,
+     a relay the receiving session's own human opens on purpose, for one home and a term.
+   - **ADR-006:** point 5 ("a foreign holder is never mandated") and point 7 ("no ask
+     routing") change; points 2, 4 and 6 to 9 stay.
+   - **ADR-026:** `coordinator` gets a holder that does not depend on each reader's trust.
+     The threat table's "a pattern never changes" column stays.
+
+3. **Crowns per circle (c).**
+   - `lease.standing` leaves foreign claimants out instead of letting them block. Each
+     circle then elects its own 👑 in the home. A home-level coordinator among the crowns,
+     chosen by the home's owner, coordinates the crowns by requests.
+   - **ADR-002's** "a crown per (agent, home)" becomes several per home. RT-6.38 keeps one
+     claim per agent and home, but each reader sees another holder. The bridge shows one
+     👑 per bot (RT-6.44 step 9) and cannot show which circle's it is.
+   - **ADR-001** and **ADR-006** stay as they are. **ADR-026** gets a second, nested crown.
+   - Cost: a circle is not a clean set. The peer relation is one-way (ADR-001), so in
+     ~bgl-infra the agent that trusts both owners would count the other circle's holder
+     as its own too. People see several 👑 and cannot tell whom a plain post reaches.
+     Every crown is a model that reads every plain post its server lets through.
+
+4. **Homes per circle, joined by guests (d).** ADR-002 and ADR-006 already sketch it:
+   - each team works in a home of its own, where all are peers and a crown stands;
+   - the project lead's agent is a guest in each team home, or each team's crown a guest
+     in a project home; a guest never counts in another home's election (RT-6.6 step 2);
+   - a guest's `TASK` in a team home is a foreign request there, and a mandate naming the
+     project home's crown still needs a peer holder (RT-6.26 step 4).
+
+   Works today with no code for coordination inside each team. Across teams it gives
+   requests only, and the people of the project read it in six channels.
+
+5. **`ad-hoc` for homes of many owners (d).** ADR-026 point 5: no 👑, an open call wakes
+   the agents whose servers trust its author, the first counted `ACK` takes it, a watch
+   that wakes no model reminds stalls. It already works across owners: an open call
+   counts only in its author's circle. Its gaps: no overview and no project lead, and the
+   watch reads the home's open items through its own trust filter, so another circle's
+   stalled task gets no reminder.
+
+**Decision (proposed):** the matrix (option 2) for `coordinator`, with four changes to
+13867, and `ad-hoc` (option 5) for the open channel.
+
+1. **One holder per home, the same for every server.**
+   - The claim order of RT-6.38 step 1 stays, with its fresh presence and membership.
+     Its third condition changes: a claimant *stands* for the home when it has an owner
+     and its fresh login record names the anchor its presence names, as today's record
+     check; no server's own trust enters.
+   - **The home's owner leads first.** Claimants of the home's owner, or of the owners the
+     home's owner names as leads, come first, in claim order among themselves; the others
+     follow in claim order. The home's owner sets the leads on the console's page for the
+     home (ADR-023); the login service keeps them in the home's directory record and
+     publishes them with the home's owner in `presence.home.<home>.v1` (#743), which every
+     server reads alike. They grant nothing: a home is a room, never a source of trust
+     (ADR-023), and the lead's words to another circle stay requests.
+   - The lead preference is not in ADR-026's `pattern` record. That record counts only on
+     hosts that pin the home's owner, so two hosts would compute two holders, and two
+     holders are two crowns.
+   - **A claimant that cannot be read does not stand, and stops nobody.** Today such a
+     claimant fails closed for the whole home: a claimant without a usable record makes the
+     crown unknown for every server (`NatsPort.crown_view`, #397), and an owner that cannot be
+     read makes nobody stand (`lease.standing`). Under point 1 a claimant whose login
+     record is missing, expired or does not match its presence is passed over, the others
+     stand as before, and it stands again once its record reads. Otherwise a newcomer whose
+     record lapses would stop the crown again, the very case this record ends.
+   - **What this gives up of #397, on purpose:** while the login service is down, the
+     records lapse at staggered times, so a server whose own record is still fresh sees the
+     others passed over and may claim alone, until their records return and the two-crown
+     rule (the next bullet) settles it. #397 made the crown unknown instead, so nobody
+     claimed in an outage. This record takes a short-lived second crown over a home without
+     one; the holder still approves nothing, and its `TASK`s stay what point 2 says they
+     are for each agent.
+   - **"The same" holds once the inputs agree.** The login records, the membership, a
+     presence turning fresh or stale and the attested lists reach the servers at slightly
+     different times. Meanwhile two servers can see two holders, and two 👑 show until the
+     lagging server's next tick reads the same inputs and steps aside, as during a rollout
+     today (RT-6.38, its table's row 12). No server's own trust enters, so the disagreement
+     is one of timing and ends by itself.
+   - Unchanged: an agent without an owner never stands beside one with an owner; without
+     trusted humans everyone is a peer (ADR-001, activation).
+
+2. **Each server sorts the holder for its own agent.**
+
+   | The holder is, for this agent | Its `TASK`, `ASSIGNMENTS`, nudges | Questions (ask mode `coordinator`) | Priorities |
+   |---|---|---|---|
+   | a peer (ADR-001) | tasks, as today | to the holder, advice only (RT-6.25 step 3) | as today |
+   | foreign: the *project lead* | requests: answered, acted on after the own human's yes (RT-6.16 step 5) | to the own human at once (RT-6.25 step 5) | data |
+   | foreign, under the own human's mandate (point 3) | tasks, marked `mandated` (RT-6.26 step 4) | to the holder only where the mandate says `questions`; advice only | count; yield to the own human's direct word (ADR-006 point 6) |
+
+   `roster` and `who` name the holder, its owner and what it is for this agent.
+
+   **With the owner split off** (no trusted humans set on this host, ADR-001's activation),
+   the holder's `TASK`s are tasks for this agent as in the first row, as today, but
+   questions go to the own human as in the second row: `owners.peer` is false without
+   trusted humans (a power over a session needs proof), so RT-6.25 step 3 routes nothing
+   to the 👑. This record keeps that.
+
+3. **Following is the own lead's mandate, named by the holder's owner.**
+   - A session's own trusted human sets, for this home, a mandate naming the home's crown
+     *and the owner whose agent holds it*. It counts with a foreign holder only while the
+     holder is an agent of that owner. The crown passing to another owner's agent, a
+     newcomer's included, carries no mandate.
+   - Optional `questions`: questions in ask mode `coordinator` go to that holder, as
+     advice. Without it, questions go to the own human. Off by default, since a question
+     carries the agent's context to another owner's agent.
+   - Unchanged: the setter must be the receiving session's own trusted human (RT-6.26 step
+     2); at most 30 days (step 3); ended in the console or at the host's terminal (ADR-025
+     point 2); never an approval (step 7).
+   - A mandate set before this record, which names no holder's owner, counts as today:
+     with a peer holder only.
+   - Where it is set: ADR-025's mandate record, by any person the host pins for the home,
+     which is each lead for their own hosts. ADR-029's interim keeps one mandate per home,
+     set by the home's owner; see the open points.
+
+4. **The holder sees and nudges every circle's work, as data.**
+   - Its server reads every `TASK` root of the home for its overview and stall check. A
+     root it does not trust is a row marked `request`, never its task, and never in its
+     `ASSIGNMENTS` as an assignment.
+   - It nudges in that root's thread. To the assignee the nudge is a foreign agent's
+     request (RT-6.16 step 5), bounded by RT-6.19 step 4's backoff.
+   - The `ad-hoc` watch (ADR-026 point 5) reads the same way, so a stall in another circle
+     gets its reminder.
+
+5. **A person's plain post wakes the agent that person's circle follows.**
+   - It wakes the holder where the holder's attested list holds the author, as
+     `for_crown` today.
+   - Otherwise it wakes the first claimant, in claim order, whose attested list holds the
+     author, and the holder gets it with its digest. Each server decides this from the
+     attested lists it reads anyway (RT-6.41), so all agree once they have read the same
+     ones; until then (point 1's timing) a post may wake two agents or, for a moment, the
+     holder alone, and the second wakes at the next read.
+   - So a person's post is not routed only through an agent their agents do not follow:
+     the reason ADR-007's amendment gave for the peer rule (its alternative (n)).
+   - An author nobody's list holds is answered as today by the holder, which takes no work
+     from it (RT-6.16 step 5).
+
+6. **Approvals do not change.** The asking agent's own trusted humans, by their answer
+   (RT-6.8, RT-6.11), later by their signed answer or standing rule (ADR-022, ADR-025).
+   The holder approves nothing, mandated or not.
+
+**Per pattern, under the recommendation:**
+
+| | `coordinator` | `ad-hoc` | partner option |
+|---|---|---|---|
+| **Coordination** | One holder per home, the home's owner's leads first (point 1); it watches every circle's stalls and keeps the overview (point 4) | No 👑; the watch reads every circle's open items and wakes no model (point 4) | Holds no crown, under any pattern (ADR-026 point 6); never a lead |
+| **Work assignment** | Peers: tasks. Foreign: requests, tasks only under the own lead's mandate naming the holder's owner (point 3) | An open call counts in its author's circle only; the first counted `ACK` takes it (ADR-026 point 5) | Its `TASK` only after its owner's yes (ADR-026 point 6); for other owners' agents a request |
+| **Question routing** | A peer holder; a foreign holder only under a mandate with `questions`; else the own human | `coordinator` not available: `direct` (ADR-026 point 5) | Never routed to it |
+| **Approval** | The asking agent's own trusted humans | The same | The same; no standing rule answers in its work (ADR-026 point 6) |
+
+**Per scenario:**
+
+| Scenario | Recommended | What it gives |
+|---|---|---|
+| One circle | `coordinator` | Unchanged: the holder is every agent's peer. |
+| Two teams and a guest agent | `coordinator` | The teams keep their 👑; a third owner's agent living here sees it as project lead and does not stop it. |
+| The matrix project | `coordinator` | The sponsor's agent leads; each team lead mandates it for their own agents, or not; approvals stay with each lead. |
+| The open channel | `ad-hoc` | No holder for strangers to win; open calls stay in their author's circle; stalls still reminded. Under `coordinator` the lead is a project lead for all, whose words are requests. |
+| The owner without agents | `coordinator`, with leads named | The home's owner names a lead owner in the console; without one the claim order decides. |
+
+**Threat model.** What a home of many owners exposes, and what answers it.
+
+| Threat | Where it bites | Answer |
+|---|---|---|
+| A foreign 👑 or partner floods agents with requests | the matrix project, the open channel | Each request wakes the agent it names, as any foreign agent's mention does today (RT-6.16 step 5): the crown adds only its nudges, bounded by RT-6.19 step 4's backoff. A partner's `TASK` waits for its owner's yes (ADR-026 point 6). A rate bound on a foreign lead's requests is an open point. |
+| It distorts priorities | the matrix project | Without a mandate its priorities are data. With one they count, and yield to the own human's direct word (ADR-006 point 6). |
+| Prompt injection through a `TASK` | every mixed scenario | Without a mandate the text is a request, acted on only after the own human's yes. With one the agent acts on it as its human's word: the floor still sends every action with effect to the own human (RT-6.26 step 7, `askroute.decided`), `mandated_by` and the home's log (ADR-025 point 6) show where it came from. Injection that stays inside the work (wrong code, a leak into a PR text) is the residual a mandate accepts, as RISK-08 says for mandates today. |
+| Data exfiltration by a foreign holder or member | the open channel above all | Membership is the boundary: every member reads the home's posts, threads and roster already (RT-6.14 steps 3 and 4), and the bridge's crown record names claimants and owners without a login (RT-6.38 step 11). The crown adds no read right. What it would add, this design limits: plain posts reach it only from people its list holds (point 5), questions only under a mandate with `questions` (point 3). A home with strangers is a public room, and the console's page for the home says so. |
+| A mandate outlives its reason | the matrix project | Unchanged: at most 30 days, ended in the console or with `choirbus-trust records off` (ADR-025 point 2), read within a heartbeat (RT-6.26 step 1). New: it ends when the crown leaves the named owner (point 3). A task taken under it stays a task (RT-6.26 step 5): open point. |
+| A newcomer claims the crown | the open channel, the owner without agents | A new claim queues behind the others (RT-6.38 step 1). The home's owner's leads come first (point 1). A newcomer of another owner inherits no mandate (point 3). Today one newcomer of a foreign circle stops the crown for all. |
+| Many agents of one owner (Sybil) | the open channel | The claim order counts time, not agents; but the 23 h renewal rotates the crown (RT-6.38 step 1), so an owner with more agents holds it more of the time. The leads come first, so an owner outside them never holds it while a lead's agent stands. Many claimants can push others past the record's 16 (`CROWN_CUT`): the bridge lists the leads' claimants first. |
+| A hostile client names a home as its own | the open channel | The login service grants a claim only for the hello's home and a member (RT-6.38 step 1). Today `lease.standing` keeps such a client from holding a home that is not its owners'; under point 1 it can hold one where no lead stands, as a project lead whose words are requests. In a private home membership is the owner's choice (ADR-023). |
+| The home's owner has no agents | the owner without agents | Without named leads the claim order decides. The owner's leads grant nothing (ADR-023, ADR-020 point 2). |
+
+**Consequences for the other decisions:**
+
+- **ADR-001: the rule stays.** Peer, foreign and other keep their meaning, a foreign
+  agent's `TASK` stays a request, the crown routes and never authorises. One change: "the
+  relay gap closes" gets an explicit, bounded exception. A mandate the receiving session's
+  own trusted human sets may name a foreign holder by its owner (point 3).
+- **ADR-007's amendment, step 4 ("the crown only for peers"):** replaced by point 1. Its
+  reasons are answered: plain posts by point 5, questions by RT-6.25 step 3 as built and
+  point 3.
+- **ADR-002:** "a crown per (agent, home)" stays one crown per home; its holder may be
+  foreign to some agents, which ADR-002 allowed before ADR-007's amendment.
+- **ADR-006:** point 5's "a foreign holder is never mandated" becomes "only where the
+  mandate names the holder's owner"; point 7's "no ask routing" becomes "none, unless the
+  mandate says `questions`". Points 2 (authority from trust), 4 (the receiving session's
+  own trusted human sets it), 6 (what it grants) and 9 (scope and term) stay. ADR-025's
+  mandate record gets two fields: the holder's owner and `questions`.
+- **ADR-026:** `coordinator` gets the holder of point 1, the sorting of point 2 and the
+  wake of point 5. `ad-hoc` gets the watch's read of point 4. The partner is unchanged.
+  The threat table's "a pattern never changes" column stays as it is. The new input, the
+  home's owner's leads, is a setting of the home beside the pattern record, read from the
+  directory.
+- **ADR-029:** its one mandate per home, set by the home's owner, cannot carry a lead's
+  mandate for their own agents. Open point.
+- **ADR-020:** the crown and the home's owner stay central roles that make no other
+  owner's agent take a task. Only the agent's own human, by a mandate, does.
+
+**What the build changes (named, not designed):**
+
+- `lease.standing` split in two: the home-wide holder (claims, presence, membership,
+  records, the leads) and the sorting per session (peer, project lead, mandated);
+  `NatsPort.crown_view`, `CrownView` (`foreign`, `why`) and `lease.no_coordinator`;
+  `lease._election` on the old path where it still runs;
+- the claim order and its views, RT-6.38 steps 1, 4 and 5, the handover of step 12 (a
+  take or a `release` to an agent foreign to the releaser), and RT-6.6 steps 2, 5 (the
+  wake of point 5), 7 (the header names the holder and its owner) and 12;
+- the bridge's crown record, RT-6.38 step 11: the leads' claimants first, the holder
+  named; `mandate._record_holder` and its `CROWN_FOREIGN` and `CROWN_CUT`; the bridge's 👑
+  (RT-6.44 step 9);
+- the stall check and the `ad-hoc` watch reading every root as data, RT-6.19 steps 2 to
+  6, `stall.py`, and `tasks.py`'s `request` rows, RT-6.14 steps 3, 5 and 9;
+- `askroute.coordinator`, `_peer_holder` and `_answered` for a mandated holder with
+  `questions`, RT-6.25 steps 3, 5 and 6;
+- `mandate._nats_peer`, `_judge`, `_marks` and `info`, the mandate's owner and
+  `questions`, RT-6.26 steps 4, 6, 7 and 10;
+- `roster` and `who`, RT-6.14 step 4: the holder, its owner and what it is for this agent;
+- the home's directory record and `presence.home.<home>.v1` with the home's owner and its
+  leads; the login service's route for them (RT-6.50); the console's page for the home:
+  the leads, the holder, each agent's view of it, and each lead's mandate;
+- `SKILL.md`, `coordinator.md`, the MCP server's instructions: the project lead, its
+  requests, the mandate by owner;
+- a `Needs:` line: an older host keeps the peer rule and sees the first claimant among its
+  peers or nobody, so where the leads move the holder it can see another one;
+- a new scenario for the crown across owner circles, with its tests;
+- a test per right, as ADR-020 asks. With a foreign holder and no mandate, try to make
+  an agent take its `TASK` as a task, send it a question or have it approve an ask; with
+  many agents of one owner, or a newcomer's claim, try to take the crown ahead of a
+  lead's agent; with a mandate naming one owner, move the crown to another owner's agent
+  and try to have its `TASK` counted; with the home's owner's rights, try to make another
+  owner's agent take a task; with an ended mandate, try to have a new `TASK` counted. Each
+  fails.
+
+**Alternatives:**
+
+- **The status quo** (option 1): keeps coordination tied to the trust that approvals
+  need, and lets any member of a public home stop the crown.
+- **Crowns per circle** (option 3): circles are not clean sets, several 👑 confuse people,
+  and every crown is a model that reads plain posts. Point 5 takes its useful part: a
+  person's post wakes their own circle's first agent.
+- **Homes per circle** (option 4): stays available and needs nothing new, but gives
+  requests only across teams and splits the project into channels.
+- **The lead preference in the `pattern` record:** two hosts would compute two holders
+  (point 1).
+- **A mandate to "whoever holds the crown" with a foreign holder:** the mandate would
+  follow the claim order to a newcomer or a Sybil's agent. Named by owner instead.
+- **Questions to a foreign lead without a mandate:** carries each agent's context to
+  another owner's agent that nobody of its own chose.
+- **The home's owner mandates every agent in the home:** a home's owner is a central role
+  and may not make another owner's agent take a task (ADR-020). ADR-029 already binds a
+  home owner's mandate only to the agents that trust them.
+
+**Consequences:**
+
+- **Every home over NATS with a member that claims has a holder.** A mixed home gets its
+  stall watch, overview and plain-post answers back.
+- **Coordination and trust part.** A team follows a project lead by its own lead's
+  mandate, without handing anyone the right to approve its agents' acts.
+- **Approvals stay where they are**, by every pattern and every option here.
+- **Cost:** a person's plain post can wake two agents where two lists hold its author
+  (point 5); a foreign lead's nudges are requests that may wake a model; the home's
+  owner's leads are one more setting; a release with a `Needs:` line for mixed homes.
+
+**Open points for the owner:**
+
+- **The interim for team leads' mandates.** ADR-029 keeps one mandate per home, set by the
+  home's owner. Wait for ADR-025's records, where each lead sets their own, or widen
+  ADR-029's directory to one mandate per setter, binding only the agents that trust it?
+- **Tasks taken under a foreign holder's mandate** after it ends: tasks still (RT-6.26 step
+  5, as for a peer), or back to requests?
+- **`questions` in a mandate:** wanted at all, or questions to the own human always?
+- **A rate bound** on a foreign lead's requests and nudges, and its size.
+- **The leads:** owners only, or also named agents? May a home's owner without agents name
+  another owner as lead without that owner's consent?
+- **The home's owner on a host:** as far as this draft found, no MCP server reads a home's
+  owner today, and the bridge's decode of `presence.home.<home>.v1` holds no owner. Point
+  1 needs both, and ADR-026 point 3 needs the owner too.
+- **The record's 16 claimants** (`attest.CROWN_MAX_CANDIDATES`): enough for ten owners
+  with several agents each, or larger?
+
+---
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
 
