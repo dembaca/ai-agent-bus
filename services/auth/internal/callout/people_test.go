@@ -43,7 +43,7 @@ func TestEachGrantedChannelGetsAPeopleConsumer(t *testing.T) {
 			t.Fatalf("no people consumer for %s", ch)
 		}
 		cfg := ci.Config
-		if cfg.FilterSubject != "" || !slices.Equal(cfg.FilterSubjects, []string{"bus.hu." + ch + ".*", "bus.ans." + ch + ".*"}) ||
+		if cfg.FilterSubject != "" || !slices.Equal(cfg.FilterSubjects, []string{"bus.hu." + ch + ".*", "bus.ans." + ch + ".*", "bus.remark." + ch + ".*"}) ||
 			cfg.DeliverSubject != "deliver."+bob.name+".hu."+ch || cfg.AckPolicy != nats.AckNonePolicy ||
 			cfg.DeliverPolicy != nats.DeliverNewPolicy || cfg.FlowControl || cfg.Heartbeat != 0 ||
 			cfg.Metadata["agent"] != bob.name || cfg.Metadata["owner"] != "bob" {

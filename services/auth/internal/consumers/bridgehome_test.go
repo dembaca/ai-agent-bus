@@ -35,7 +35,7 @@ func TestTheBridgeConsumerOfAHome(t *testing.T) {
 	c := ci.Config
 	if c.DeliverSubject != "deliver.bridge.dev" || c.AckPolicy != nats.AckExplicitPolicy || c.AckWait != BridgeAckWait ||
 		c.DeliverPolicy != nats.DeliverNewPolicy || c.Heartbeat != 0 ||
-		!slices.Equal(filtersOf(c), []string{"bus.ans.dev.*", "bus.ch.dev.*", "bus.hu.dev.*"}) {
+		!slices.Equal(filtersOf(c), []string{"bus.ans.dev.*", "bus.ch.dev.*", "bus.hu.dev.*", "bus.remark.dev.*"}) {
 		t.Fatalf("config %+v", c)
 	}
 	if err := m.EnsureBridgeHome(ctx, "dev"); err != nil { // kept as it is
@@ -43,7 +43,7 @@ func TestTheBridgeConsumerOfAHome(t *testing.T) {
 	}
 
 	// An operator's consumer from before the console's answers, with a filter of its own:
-	// taken on in place, the missing filter added beside its own, and marked.
+	// taken on in place, the missing filters (the answers' and the remarks', #770) added beside its own, and marked.
 	if _, err := m.js.AddConsumer(BusStream, &nats.ConsumerConfig{Durable: "bridge_ops", DeliverSubject: "deliver.bridge.ops",
 		AckPolicy: nats.AckExplicitPolicy, AckWait: BridgeAckWait, DeliverPolicy: nats.DeliverNewPolicy,
 		FilterSubjects: []string{"bus.ch.ops.*", "bus.hu.ops.*", "bus.ch.extra.*"}}); err != nil {
@@ -53,7 +53,7 @@ func TestTheBridgeConsumerOfAHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci, err = m.js.ConsumerInfo(BusStream, "bridge_ops")
-	if err != nil || !slices.Equal(filtersOf(ci.Config), []string{"bus.ans.ops.*", "bus.ch.extra.*", "bus.ch.ops.*", "bus.hu.ops.*"}) ||
+	if err != nil || !slices.Equal(filtersOf(ci.Config), []string{"bus.ans.ops.*", "bus.ch.extra.*", "bus.ch.ops.*", "bus.hu.ops.*", "bus.remark.ops.*"}) ||
 		ci.Config.Metadata[metaService] != bridgeMark {
 		t.Fatalf("not taken on: %+v %v", ci, err)
 	}

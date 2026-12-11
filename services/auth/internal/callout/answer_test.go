@@ -119,19 +119,21 @@ func TestAPersonAnswersOnlyUnderTheirOwnAnchorInATrustingHome(t *testing.T) {
 			t.Errorf("publish %s allowed", s)
 		}
 	}
-	// The credential itself: the confirmation and the one answer subject,
-	// exact, no wildcard; the payload limit an answer needs.
+	// The credential itself: the confirmation, the one answer subject and the one
+	// remark subject (#770), exact, no wildcard; the payload limit a remark needs.
 	uc := c.personClaims(t, key)
 	login := loginToken(key)
-	if !slices.Equal(uc.Permissions.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login, "bus.ans.bobhome.ann~k"}) ||
-		len(uc.Permissions.Pub.Deny) != 0 || uc.Limits.Payload != MaxAnswer || MaxAnswer != 1024 {
+	if !slices.Equal(uc.Permissions.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login, "bus.ans.bobhome.ann~k",
+		"bus.remark.bobhome.ann~k"}) ||
+		len(uc.Permissions.Pub.Deny) != 0 || uc.Limits.Payload != MaxPersonPayload || MaxAnswer != 1024 || MaxPersonPayload != 8192 {
 		t.Fatalf("permissions %+v, payload %d", uc.Permissions.Pub, uc.Limits.Payload)
 	}
 }
 
-// The payload limit (RISK-14): an answer of exactly MaxAnswer bytes is
-// taken; one byte more is refused by the client, and written past the client
-// it closes the login before anyone reads it.
+// The payload limit (RISK-14): a body of exactly MaxPersonPayload bytes (a remark's
+// bound, #770; an answer's decoders hold MaxAnswer themselves) is taken; one byte more
+// is refused by the client, and written past the client it closes the login before
+// anyone reads it.
 func TestAnAnswerOverTheLimitClosesTheLogin(t *testing.T) {
 	c, _ := answerLab(t)
 	key := newHost()
@@ -144,11 +146,11 @@ func TestAnAnswerOverTheLimitClosesTheLogin(t *testing.T) {
 	}
 	t.Cleanup(nc.Close)
 	a := &agent{name: "person-ann~k", nc: nc, errs: make(chan error, 16)}
-	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == MaxAnswer })
-	const subject = "bus.ans.bobhome.ann~k"
-	full := answerBody(MaxAnswer - len(answerBody(0)))
-	if len(full) != MaxAnswer || !c.published(t, a, subject, full) {
-		t.Fatalf("an answer of %d bytes was refused", len(full))
+	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == MaxPersonPayload })
+	const subject = "bus.remark.bobhome.ann~k"
+	full := answerBody(MaxPersonPayload - len(answerBody(0)))
+	if len(full) != MaxPersonPayload || !c.published(t, a, subject, full) {
+		t.Fatalf("a body of %d bytes was refused", len(full))
 	}
 	before := c.last("BUS")
 	over := append(full, ' ')
@@ -443,7 +445,7 @@ func TestTheAnswerWindowsEdges(t *testing.T) {
 		now := time.Now()
 		at := now.Unix() + x.off
 		uc := c.personClaimsAt(t, newHost(), c.consoleToken("ann", func(m jwt.MapClaims) { m["auth_time"] = at }), now)
-		has := len(uc.Permissions.Pub.Allow) == 2
+		has := len(uc.Permissions.Pub.Allow) == 3 // the confirmation, the answer and the remark (#770)
 		if has != x.right || (has && uc.Expires != at+600) || (!has && uc.Expires != now.Add(Lifetime).Unix()) ||
 			uc.Expires <= now.Unix() {
 			t.Errorf("auth_time %+d s: publish %v, exp %d (now %d)", x.off, uc.Permissions.Pub.Allow, uc.Expires, now.Unix())

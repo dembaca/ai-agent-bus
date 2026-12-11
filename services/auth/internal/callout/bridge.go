@@ -188,5 +188,6 @@ func (s Subjects) bridgePermissions(carried []string) jwt.Permissions {
 	}
 	p.Sub.Allow.Add(BridgeInbox+".>", DeliverPrefix+".bridge.>", s.Req+".>")
 	p.Pub.Deny.Add(s.Prefix + "." + AnswerToken + ".>")
+	p.Pub.Deny.Add(s.Prefix + "." + RemarkToken + ".>") // a person's remark (#770, ADR-031 point 2)
 	return p
 }
