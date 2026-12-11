@@ -3,6 +3,14 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+- **After a re-login the console returns to the page and the ask you were on** (#793, RT-6.43
+  step 1), not to the Agents page: the browser app sends its address with the login
+  (`/login?back=…`), the console keeps it with the login's state and returns there after the
+  callback. Only the web app's own address (`/` and its query) is taken, never another host, a
+  server route or a target in the callback's query, so the login is no open redirect.
+
 ## 0.116.0
 
 Needs: the login service at 0.116.0 before the console and the hosts.

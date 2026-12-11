@@ -5677,6 +5677,13 @@ The console is the operators' view of the bus itself.
      where they have one (ADR-014 point 6); that is why an ask that names a
      human finds that person in the console, and it is all the two have in
      common.
+   - **Back to where the login started** (#793, built for 0.117.0): the
+     login returns to the web app's address it started from, which the
+     server keeps with the login's `state` and accepts only as `/` and its
+     query, never from the callback's query and never another host or
+     route, so the login is no open redirect ([the console on the bus as
+     its operator (RT-6.43)](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
+     step 1).
    - **The browser session, decided with the pilot (2026-11-24):** the
      server runs the authorization-code flow with PKCE; the browser holds
      one session cookie of the server's own, `HttpOnly`; `Secure` off
