@@ -612,7 +612,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.38 step 4: coordinator's docstring says no_coordinator names why nobody may take a crown
 # (a foreign owner circle in the home), in place of "takes it on its own", at the same length.
 # Both of the above together (#761 merged with #763):
-_MODEL_TEXT_SHA256 = "51bdbf7799663babf19ffa6fc686aa36a67f3637c238b9b77ea6c69f1697421b"
+# #772 part C (RT-6.34 step 10): hooks.json's description says the prompt hook answers
+# /choirbus:join to the person alone, before the model sees it.
+_MODEL_TEXT_SHA256 = "75db884a9c5717bde93eebfc86e90a44613a39dca90c9b932254f51570893fec"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
