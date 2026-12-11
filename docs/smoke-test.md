@@ -76,7 +76,8 @@ in the tenant account must hold the `KV_BUS_DIRECTORY` stream rights from
 (publish `$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY`,
 `$JS.API.STREAM.INFO.KV_BUS_DIRECTORY`, `$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>`
 and `$KV.BUS_DIRECTORY.>`); without them it does not start. For the bucket's
-key listings it also needs `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>` and
+key listings it also needs `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY`,
+`$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>` and
 `$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*`; without them every operator
 credential is refused. Leave
 `CB_AUTH_DIRECTORY_IMPORTED` at `false` until the one-time import has run — set to

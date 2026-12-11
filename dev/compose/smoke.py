@@ -1460,10 +1460,14 @@ async def row14() -> None:
     status, body = homes_list(b)
     check(row, status == 200 and isinstance(body, dict), "carol (no operator) logs in at the console; the Homes page answers",
           (status, str(body)[:200]))
-    status, body = homes_act(b, {"act": "create", "name": home, "bridges": ["mattermost"]})
+    status, body = homes_act(b, {"act": "create", "name": home, "bridges": ["mattermost"],
+                                 "purpose": "the smoke's walk"})
     if not check(row, status == 201 and isinstance(body, dict) and body.get("bindings") == {"mattermost": home},
                  f"carol makes ~{home} bound to Mattermost", (status, body)):
         return
+    status, _body = homes_act(b, {"act": "purpose", "home": home, "purpose": "the smoke's walk, again"})
+    check(row, status == 200 and _owned(b, home).get("purpose") == "the smoke's walk, again",
+          "carol says what the home is for, at the create and behind Edit (#771)", (status, _owned(b, home)))
     ch = await _until(lambda: _mm_channel(home), 60)
     if not check(row, bool(ch) and ch.get("type") == "P" and home in ch.get("purpose", ""),
                  "the bridge makes the home's private Mattermost channel", ch):

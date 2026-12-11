@@ -691,7 +691,7 @@ export function mockApi(): ConsoleApi {
     },
     homes(): Promise<HomesAnswer> {
       return Promise.resolve({
-        owned: [{ name: "main", owner: "u-dion-0001", public: false, members: ["u-ann-0002"],
+        owned: [{ name: "main", owner: "u-dion-0001", public: false, members: ["u-ann-0002"], purpose: "the shop's checkout",
                   bindings: { mattermost: "main" },
                   agents: {
                     ask_mode: "coordinator",
