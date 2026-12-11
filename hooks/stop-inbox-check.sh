@@ -311,7 +311,8 @@ denied_reason_of() {
   [[ -n "$first" ]] || return 1
   printf '%s' "Before this turn ends: auto mode refused ${first}$( ((n > 1)) && printf ' and %s more' "$((n - 1))" )."
   printf '%s' " If the task still needs it and no other allowed way did it, open an ask_human for your human (an approval, go / no-go)"
-  printf '%s' " naming the refused action and the classifier's reason, then end the turn; on a yes try it once more."
+  printf '%s' " naming the refused action and the classifier's reason (never a secret in it), then end the turn; on a yes try it once more."
+  printf '%s' " Refused again after a yes: say so in the ask's thread and stop; never ask again for the same action."
   printf '%s' " Never work around a refusal; a bus approval grants no harness permission (RT-6.13)."
   printf '%s' " If it is no longer needed, end the turn."
 }
@@ -383,10 +384,11 @@ fi
 # the server, and the agent is asked once to tell its human over the bus with an ask, unless it
 # opened one after the refusal. Once a turn: the turn state notes it before the block (block
 # saves it) and the server's mark hides the refusal, so neither failing alone blocks twice. A
-# stop after another check's block in this turn still gets it; only without a turn state file
-# is a stop this hook's own block caused passed over, so nothing can loop.
+# stop after another check's block in this turn still gets it, where that block saved the turn
+# state; where none could be saved, a stop this hook's own block caused is passed over, so
+# nothing can loop.
 denied_due=1
-[[ -n "$STATE" || "$(jq -r '.stop_hook_active // false' <<<"$CB_HOOK_INPUT" 2>/dev/null)" != true ]] || denied_due=0
+[[ -f "$STATE" || "$(jq -r '.stop_hook_active // false' <<<"$CB_HOOK_INPUT" 2>/dev/null)" != true ]] || denied_due=0
 if [[ "$DENIED_ASKED" -eq 0 && "$denied_due" -eq 1 ]] &&
   cb_bus GET /v1/denied && denied_reason="$(denied_reason_of "$CB_BUS_BODY")"; then
   DENIED_ASKED=1

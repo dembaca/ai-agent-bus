@@ -30,8 +30,8 @@ def payload(tool="Bash", tool_input=None, reason="classifier: not asked for"):
 
 def test_a_bash_denial_is_posted_bounded_and_nothing_is_printed(run):
     """RT-6.13 step 8, #650: control characters dropped, newlines folded, cut at 300."""
-    cmd = "rm -rf x\n\x1b[31mecho " + "y" * 400
-    r = run(DENIED, stdin=payload(tool_input={"command": cmd}, reason="no\x00 way " + "z" * 400))
+    cmd = "rm -rf x\n\x1b[31mecho " + "y " * 200
+    r = run(DENIED, stdin=payload(tool_input={"command": cmd}, reason="no\x00 way " + "z " * 200))
     assert r.code == 0 and r.stdout == ""
     (d,) = denials.pending()
     assert d["tool"] == "Bash" and d["preview"].startswith("rm -rf x [31mecho ")
@@ -71,9 +71,15 @@ def test_the_stop_hook_blocks_once_and_names_the_refusal(run):
 
 def test_a_stop_after_another_checks_block_still_names_the_refusal(run):
     """RT-6.13 step 8, #650: a stop that follows another check's block in this turn
-    (`stop_hook_active`) still gets the refusal's block once: the turn state, not the flag,
-    keeps it to one."""
+    (`stop_hook_active`) still gets the refusal's block once, where that block saved the turn
+    state: the turn state, not the flag, keeps it to one. Without a saved turn state such a
+    stop is passed over, so nothing can loop."""
     run(DENIED, stdin=payload(tool_input={"command": "git push --force"}, reason="force push"))
+    assert run(STOP, stdin='{"stop_hook_active": true}').passed  # no turn state saved: passed over
+    denials.turn_started()
+    run(DENIED, stdin=payload(tool_input={"command": "git push --force"}, reason="force push"))
+    run.state_dir.mkdir(parents=True, exist_ok=True)
+    (run.state_dir / f"turn-{ME}.env").write_text("DRAINS=1\nSIGNOFF_ASKED=1\nBY_BUS=0\n")  # another block saved it
     r = run(STOP, stdin='{"stop_hook_active": true}')
     assert r.blocked and "auto mode refused Bash: git push --force" in r.reason
     assert run(STOP, stdin='{"stop_hook_active": true}').passed

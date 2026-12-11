@@ -643,7 +643,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #650 (RT-6.13): the instructions, SKILL.md and runtime-claude-code.md say a refusal by auto mode is
 # told to the human with an ask, hooks.json's description and the Stop hook's reason name it, and
 # hooks/permission-denied.sh is one more hook file:
-_MODEL_TEXT_SHA256 = "5d414d0aa973e176d7ff5b235a14520261d8bdbfeb6a913e6d9323005447cbd9"
+_MODEL_TEXT_SHA256 = "f9b0813fed1492bf93161fc66b1a443732f8b2fde58c4ac73121287319438333"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

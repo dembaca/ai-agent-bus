@@ -90,8 +90,7 @@ you (RT-6.13).
 
 When auto mode refuses a tool call, the PermissionDenied hook tells the MCP
 server, and the turn's end asks you once to tell your human with an
-`ask_human` naming the refused action; a yes on the bus grants no harness
-permission, and you never work around the refusal (RT-6.13, #650).
+`ask_human` naming the refused action, no secret in it (RT-6.13, #650).
 
 ## Sub-agents
 

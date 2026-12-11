@@ -8,10 +8,17 @@ bounded again here, whatever the hook sent.
 
 from __future__ import annotations
 
-from . import asks
+import re
+
+from . import asks, secret_scan
 
 MAX_KEPT = 10    # refusals kept, the oldest dropped
 FIELD_MAX = 300  # characters of tool, preview and reason
+
+# A URL's query and fragment, which often carry a token (cqv6's review of #792).
+_URL_QUERY = re.compile(r"((?:https?|wss?)://[^\s?#]+)[?#]\S*", re.IGNORECASE)
+# What a preview or reason shows when it may carry a secret (secret_scan's word gate).
+HIDDEN = "(hidden: it may carry a secret)"
 
 _kept: list[dict[str, str | int]] = []
 _reminded = False
@@ -24,9 +31,21 @@ def _bound(value: object) -> str:
     return "".join(c for c in value if c >= " " and c != "\x7f")[:FIELD_MAX]
 
 
+def _shown(value: object) -> str:
+    """A preview or reason as the agent may name it in an ask: bounded, a URL's query and
+    fragment dropped, and through the tool error lines' secret rule (secret_scan.error_text):
+    a secret's word anywhere hides it whole, every value the detectors find is redacted
+    (#650, cqv6's review: the Stop hook tells the agent to name the refused action on the bus)."""
+    text = _URL_QUERY.sub(r"\1?…", _bound(value))
+    if not text:
+        return ""
+    shown = secret_scan.error_text(text)
+    return HIDDEN if shown is None else shown
+
+
 def add(tool: object, preview: object, reason: object, now_ms: int) -> None:
-    """Keep one refusal of this turn."""
-    _kept.append({"tool": _bound(tool), "preview": _bound(preview), "reason": _bound(reason),
+    """Keep one refusal of this turn, its preview and reason fit to be named on the bus."""
+    _kept.append({"tool": _bound(tool), "preview": _shown(preview), "reason": _shown(reason),
                   "at_ms": int(now_ms)})
     del _kept[:-MAX_KEPT]
 
