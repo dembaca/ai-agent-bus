@@ -10,7 +10,7 @@ import logging
 import pytest
 
 from choirbus import stats
-from choirbus.natsbus import OpenAsk, agent_name, ask_card_sha256, encode_ask_record, encode_presence
+from choirbus.natsbus import OpenAsk, PresenceCard, agent_name, ask_card_sha256, encode_ask_record, encode_presence
 
 from console_server.fleet import ASK_EXPIRED_SEC, Fleet
 from console_server.stats_view import StatsBook
@@ -53,6 +53,28 @@ def fleet_with(*records: tuple[str, str, bytes, float]) -> Fleet:
     for i, (subject, data, at) in enumerate(rows, 1):
         f.on_delivery(subject, data, ack("PRESENCE", "console", i, at), "PRESENCE", "console")
     return f
+
+
+def test_an_ask_row_carries_the_stated_repo_and_only_an_attested_owner() -> None:
+    """#800, cqv6's review of #803: `repo` is the repository the asking agent's presence states
+    (its own word, as on its card); `owner` comes only from a fresh attestation, never from the
+    agent's own claim: an agent without one groups under no owner."""
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    card = PresenceCard(project="acme/agent-bus")
+    f.on_delivery(f"presence.dion.{A}", encode_presence("online", "", "agent-a", card),
+                  ack("PRESENCE", "console", 50, NOW), "PRESENCE", "console")
+    (row,) = f.asks()
+    assert (row["repo"], row["owner"]) == ("acme/agent-bus", "dion")
+    # an agent with no attestation: its presence names an owner of its own, which counts nothing
+    c = "c" * 25
+    g = Fleet()
+    for i, (subject, data) in enumerate([
+            (f"presence.mallory.{c}", encode_presence("online", "", "agent-c", PresenceCard(project="x/y"))),
+            (f"presence.ask.dev.{c}", rec)], 1):
+        g.on_delivery(subject, data, ack("PRESENCE", "console", i, NOW), "PRESENCE", "console")
+    (row,) = g.asks()
+    assert (row["repo"], row["owner"]) == ("x/y", None)
 
 
 def test_the_asks_list_marks_nothing_without_the_operators_own_anchor() -> None:

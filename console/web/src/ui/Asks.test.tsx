@@ -549,5 +549,10 @@ describe("Asks grouped by home, repo or owner (#800)", () => {
     const none = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}}
       prefs={{ ...DEFAULT_PREFS, asksBy: "none" }} />)
     expect(none).not.toContain("asks__group-head")
+    // cqv6's nits: a held group's button is off and says why; the repo grouping names whose word it is
+    expect(html).toMatch(/aria-label="web"><button type="button" class="asks__group-head" aria-expanded="true" disabled="" title="Stays open/)
+    const byRepo = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}}
+      prefs={{ ...DEFAULT_PREFS, asksBy: "repo" }} />)
+    expect(byRepo).toContain('title="The repository each agent states itself"')
   })
 })

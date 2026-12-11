@@ -49,10 +49,14 @@ export function groupAsks(rows: readonly Ask[], by: GoalBy): AskGroup[] {
 /** The key of a group's fold, by grouping (U+001F: no home, repo or owner holds it). */
 export const askFoldKey = (by: GoalBy, key: string): string => `${by}\u001f${key}`
 
-/** A group's fold: open unless the operator folded it; a group with an ask that waits on the
- * operator, or the ask a link pointed at, always open (#800). */
+/** Whether a group is held open (#800): an ask in it waits on the operator, or a link points at one. */
+export function askGroupHeld(group: AskGroup, focusKey: string | null): boolean {
+  return group.asks.some(waitsOnYou) || (focusKey !== null && group.asks.some((a) => askKey(a) === focusKey))
+}
+
+/** A group's fold: open unless the operator folded it; a held group always open (#800). */
 export function askGroupFolded(prefs: Prefs, group: AskGroup, focusKey: string | null): boolean {
-  if (group.asks.some(waitsOnYou) || (focusKey !== null && group.asks.some((a) => askKey(a) === focusKey))) return false
+  if (askGroupHeld(group, focusKey)) return false
   return prefs.asksFolded[askFoldKey(prefs.asksBy, group.key)] ?? false
 }
 
@@ -296,6 +300,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, row }: {
   return (
     <section className="panel asks" aria-label="Asks">
       {groups.map((group) => {
+        const held = (g: AskGroup) => askGroupHeld(g, focusKey)
         const folded = askGroupFolded(prefs, group, focusKey)
         const yours = group.asks.filter(waitsOnYou).length
         const fold = askFoldKey(prefs.asksBy, group.key)
@@ -303,6 +308,9 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, row }: {
           <div key={group.key} className="asks__group" role="group" aria-label={group.label}>
             {prefs.asksBy !== "none" && (
               <button type="button" className="asks__group-head" aria-expanded={!folded}
+                disabled={held(group)}
+                title={held(group) ? "Stays open: an ask in it waits on you, or a link points at it"
+                  : prefs.asksBy === "repo" ? "The repository each agent states itself" : undefined}
                 onClick={() => onPrefs({ asksFolded: { ...prefs.asksFolded, [fold]: !folded } })}>
                 <span className={"asks__chev" + (folded ? "" : " asks__chev--open")} aria-hidden="true">›</span>
                 <span className="asks__group-name">{group.label}</span>
