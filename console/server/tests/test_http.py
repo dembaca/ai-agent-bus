@@ -1404,7 +1404,8 @@ async def test_the_login_returns_to_the_page_and_the_ask_it_started_from(kc: Con
 
 @pytest.mark.parametrize("back", ["https://evil.example/", "//evil.example", "/\\evil.example",
                                   "/v1/homes", "/login", "/?a=b#frag", "javascript:alert(1)",
-                                  "/?" + "a" * 600, "/?x=1\n2"])
+                                  "/?" + "a" * 600, "/?x=1\n2", "/%2F%2Fevil.example",
+                                  "/?a=b\r\nSet-Cookie:x"])
 async def test_a_return_target_outside_the_web_app_is_refused(kc: Console, back: str) -> None:
     """No open redirect: anything but "/" and its query returns to "/"."""
     from urllib.parse import quote
