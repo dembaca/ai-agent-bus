@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import ssl
 from collections.abc import Callable
 from datetime import date
@@ -51,7 +52,7 @@ class Act:
 
 
 ACTS: dict[str, Act] = {
-    "create": Act("POST", "/v1/homes", frozenset({"name", "bridges"}), frozenset({"name"})),
+    "create": Act("POST", "/v1/homes", frozenset({"name", "bridges", "purpose"}), frozenset({"name"})),
     "bridges": Act("PUT", "/v1/homes/{home}/bridges", frozenset({"bridges"}), frozenset({"bridges"})),
     "halt": Act("POST", "/v1/homes/{home}/halt", frozenset({"why"})),
     "lift": Act("DELETE", "/v1/homes/{home}/halt", frozenset()),
@@ -61,6 +62,7 @@ ACTS: dict[str, Act] = {
     "accept": Act("POST", "/v1/homes/{home}/accept", frozenset()),
     "decline": Act("DELETE", "/v1/homes/{home}/offer", frozenset()),
     "agents": Act("PUT", "/v1/homes/{home}/agents", frozenset({"ask_mode", "mandate", "debug"})),
+    "purpose": Act("PUT", "/v1/homes/{home}/purpose", frozenset({"purpose"}), frozenset({"purpose"})),
     "members": Act("PATCH", "/v1/directory/channels/{home}/members",
                    frozenset({"add_names", "remove_names"})),
 }
@@ -132,6 +134,13 @@ def _why(value: Any) -> bool:
     return isinstance(value, str) and len(value) <= 200 and value.isprintable()
 
 
+def _purpose(value: Any) -> bool:
+    """The login service's rule (`directory.ValidPurpose`), as the page's: at most 200
+    characters, no control character (Unicode category Cc), so one line."""
+    return isinstance(value, str) and len(value) <= 200 and not any(
+        unicodedata.category(c) == "Cc" for c in value)
+
+
 DEBUG_CATEGORIES = frozenset({"wake", "identity", "sig", "asks", "calls", "props", "crown"})
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
@@ -183,6 +192,7 @@ def _debug(value: Any) -> bool:
 FIELDS: dict[str, Callable[[Any], bool]] = {
     "name": lambda _v: True,
     "why": _why,
+    "purpose": _purpose,
     "to": lambda v: isinstance(v, str) and USER_RE.fullmatch(v) is not None,
     "bridges": lambda v: _strings(v, 8, PRODUCT_RE),
     "add_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
@@ -192,6 +202,7 @@ FIELDS: dict[str, Callable[[Any], bool]] = {
     "debug": _debug,
 }
 WHY = {"name": "", "why": "why: at most 200 printable characters", "to": "to: a chat username",
+       "purpose": "purpose: at most 200 characters, no control character",
        "bridges": "bridges: a list of products",
        "ask_mode": 'ask_mode: "direct", "coordinator" or "" (clears it)',
        "mandate": "mandate: null, or a home, an optional until (YYYY-MM-DD) and a note of at most"

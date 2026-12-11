@@ -108,7 +108,15 @@ type Channel struct {
 	// Agents are the home's agent settings a person set (ADR-029); nil on every
 	// record without any, as every older record is.
 	Agents *Agents `json:"agents,omitempty"`
+	// Purpose is what the home is for, one line its owner writes for the
+	// people who read the Homes page (#771): ValidPurpose, "" for none, as on
+	// every older record. It is not in the home record the bridge reads.
+	Purpose string `json:"purpose,omitempty"`
 }
+
+// ValidPurpose reports whether s is a home's purpose: a mandate note's form,
+// at most MaxNote runes and no control character, so one line.
+func ValidPurpose(s string) bool { return ValidNote(s) }
 
 // Halt stops a home's traffic: By is the `sub` that did it, Admin whether as
 // an administrator (then only an administrator lifts it).

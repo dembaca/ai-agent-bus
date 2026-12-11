@@ -11,7 +11,12 @@ before 0.5.0 are described in the git history.
   - "New home" opens the create form;
   - a compact row per home: its state as a chip, its live agents for an operator, the chat mirror, the ask mode and the mandate;
   - the forms behind "Edit", and "Remove" to retire after a confirmation;
-  - the offers above the list only while there is one.
+  - the offers above the list only while there is one;
+  - **what a home is for**: one line its owner writes at the create or behind "Edit", shown under the
+    home's name. The login service keeps it as the directory record's `purpose` (`POST /v1/homes`
+    takes it, `PUT /v1/homes/<name>/purpose` sets or clears it, at most 200 characters, one line). It
+    is not in the home record, so no bridge or host reads it. A login service rolled back before
+    0.116.0 drops it at its next write of that home.
 - **`choirbus join` logs in itself** (ADR-028's amendment of 2026-12-11, #772, RT-6.51 step 2):
   - it checks the console's settings against the fingerprint first;
   - then it runs the login at your terminal, and whoever approves it is the agents' owner, so
@@ -22,6 +27,19 @@ before 0.5.0 are described in the git history.
   - without a TXT record or `--fingerprint`, the join ends before its login and writes
     nothing;
   - a server before 0.116.0 still reads the new join file, only without the issuer check.
+
+### Fixed
+
+- **The login service's directory listings survive a NATS restart without a refused publish**
+  (#767, RT-6.35). nats.go remakes a key listing's ordered consumer when its subscription
+  stalls; when that falls into a reconnect it reads no server version and takes the legacy
+  create subject `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY`, without name and filter. The
+  service's JetStream user held only `…KV_BUS_DIRECTORY.>`, so the server logged a `Publish
+  Violation` and the listing running then (in the lab: the trust index's cleanup) failed. The
+  example config, `services/auth/README.md` and the runtime and deployment views now grant
+  the bare subject too; it creates the same consumer on the same bucket, nothing wider.
+  `TestTheDocumentedMinimalRightsSuffice` makes a consumer that way. The release's `Needs:` line
+  names the new right for the server's configuration.
 
 ## 0.115.0
 
