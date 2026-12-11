@@ -12390,7 +12390,11 @@ No code is designed here; the build tasks are named.
     nobody stands ("the home has an agent of a foreign owner circle",
     `NatsPort.crown_view`);
   - an agent without an owner never stands beside one with an owner, but blocks nobody;
-    a person without an agent in the home counts for nothing.
+    a person without an agent in the home counts for nothing;
+  - and two rules fail closed for the whole home: a claimant whose owner cannot be read
+    makes nobody stand (`lease.standing`), and a claimant without a usable record makes
+    the crown unknown for every server (`NatsPort.crown_view`, #397). Neither was in the
+    summaries on the bus that started this record.
 
   Of those that stand, the first claim with a fresh presence and a membership holds
   (RT-6.38 step 1). Since 0.115.0 `who` and `roster` say why nobody stands and name the
@@ -12545,6 +12549,19 @@ agents and the people on those agents' trusted lists.
    - The lead preference is not in ADR-026's `pattern` record. That record counts only on
      hosts that pin the home's owner, so two hosts would compute two holders, and two
      holders are two crowns.
+   - **A claimant that cannot be read does not stand, and stops nobody.** Today such a
+     claimant fails closed for the whole home: a claimant without a usable record makes the
+     crown unknown for every server (`NatsPort.crown_view`, #397), and an owner that cannot be
+     read makes nobody stand (`lease.standing`). Under point 1 a claimant whose login
+     record is missing, expired or does not match its presence is passed over, the others
+     stand as before, and it stands again once its record reads. Otherwise a newcomer whose
+     record lapses would stop the crown again, the very case this record ends.
+   - **"The same" holds once the inputs agree.** The login records, the membership, a
+     presence turning fresh or stale and the attested lists reach the servers at slightly
+     different times. Meanwhile two servers can see two holders, and two 👑 show until the
+     lagging server's next tick reads the same inputs and steps aside, as during a rollout
+     today (RT-6.38, its table's row 12). No server's own trust enters, so the disagreement
+     is one of timing and ends by itself.
    - Unchanged: an agent without an owner never stands beside one with an owner; without
      trusted humans everyone is a peer (ADR-001, activation).
 
@@ -12558,6 +12575,12 @@ agents and the people on those agents' trusted lists.
 
    `roster` and `who` name the holder, its owner and what it is for this agent.
 
+   **With the owner split off** (no trusted humans set on this host, ADR-001's activation),
+   the holder's `TASK`s are tasks for this agent as in the first row, as today, but
+   questions go to the own human as in the second row: `owners.peer` is false without
+   trusted humans (a power over a session needs proof), so RT-6.25 step 3 routes nothing
+   to the 👑. This record keeps that.
+
 3. **Following is the own lead's mandate, named by the holder's owner.**
    - A session's own trusted human sets, for this home, a mandate naming the home's crown
      *and the owner whose agent holds it*. It counts with a foreign holder only while the
@@ -12569,6 +12592,8 @@ agents and the people on those agents' trusted lists.
    - Unchanged: the setter must be the receiving session's own trusted human (RT-6.26 step
      2); at most 30 days (step 3); ended in the console or at the host's terminal (ADR-025
      point 2); never an approval (step 7).
+   - A mandate set before this record, which names no holder's owner, counts as today:
+     with a peer holder only.
    - Where it is set: ADR-025's mandate record, by any person the host pins for the home,
      which is each lead for their own hosts. ADR-029's interim keeps one mandate per home,
      set by the home's owner; see the open points.
@@ -12587,7 +12612,9 @@ agents and the people on those agents' trusted lists.
      `for_crown` today.
    - Otherwise it wakes the first claimant, in claim order, whose attested list holds the
      author, and the holder gets it with its digest. Each server decides this from the
-     attested lists it reads anyway (RT-6.41), so all agree.
+     attested lists it reads anyway (RT-6.41), so all agree once they have read the same
+     ones; until then (point 1's timing) a post may wake two agents or, for a moment, the
+     holder alone, and the second wakes at the next read.
    - So a person's post is not routed only through an agent their agents do not follow:
      the reason ADR-007's amendment gave for the peer rule (its alternative (n)).
    - An author nobody's list holds is answered as today by the holder, which takes no work
