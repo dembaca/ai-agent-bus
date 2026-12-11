@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import type { ConsoleApi, Goal, GoalBy, GoalPoint, GoalsAnswer, GoalStep, Scope, StepState } from "../api/types"
+import type { ConsoleApi, Goal, GoalBy, GoalGroup, GoalPoint, GoalsAnswer, GoalState, GoalStep, Scope, StepState } from "../api/types"
 import { NATS_POST_ID, STEP_STATES } from "../api/types"
 import { since } from "../clock"
 import type { Prefs } from "../prefs"
@@ -121,6 +121,48 @@ export function goalFolded(prefs: Prefs, goal: Goal, first: boolean): boolean {
   return prefs.goalsFolded[goal.key] ?? !(first || (goal.waitsOnYou ?? 0) > 0)
 }
 
+/** The state sections inside a group (#785), in this order; Active holds the proposed goals too. */
+export type Section = "active" | "paused" | "done" | "dropped"
+export const SECTIONS: readonly Section[] = ["active", "paused", "done", "dropped"]
+export const SECTION_LABEL: Record<Section, string> = {
+  active: "Active", paused: "Paused", done: "Done", dropped: "Dropped",
+}
+
+export function sectionOf(state: GoalState): Section {
+  return state === "proposed" ? "active" : state
+}
+
+/** A group's goals by section, the empty ones left out, in SECTIONS' order. */
+export function sectionsOf(group: GoalGroup): { section: Section; goals: Goal[] }[] {
+  return SECTIONS.map((section) => ({ section, goals: group.goals.filter((g) => sectionOf(g.state) === section) }))
+    .filter((s) => s.goals.length > 0)
+}
+
+/** The key of a group's or a section's fold (#785): the grouping, the group's key and the section,
+ * joined by U+001F, which no home, repo or owner holds (a home name may hold ":"). The stored
+ * folds are bounded where they are read (prefs.ts, MAX_FOLDED). */
+export function foldKey(by: GoalBy, group: string, section?: Section): string {
+  return section === undefined ? `${by}\u001f${group}` : `${by}\u001f${group}\u001f${section}`
+}
+
+/** A group's fold (#785): open unless the operator folded it. */
+export function groupFolded(prefs: Prefs, group: string): boolean {
+  return prefs.goalSections[foldKey(prefs.goalsBy, group)] ?? false
+}
+
+/** A section's fold (#785): Active open, the others folded, unless the operator picked; a
+ * section with a goal that waits on the operator opens. */
+export function sectionFolded(prefs: Prefs, group: string, section: Section, goals: readonly Goal[]): boolean {
+  return prefs.goalSections[foldKey(prefs.goalsBy, group, section)]
+    ?? !(section === "active" || goals.some((g) => (g.waitsOnYou ?? 0) > 0))
+}
+
+/** The chip of a goal that is not simply active: its state, a paused goal's with its reason. */
+export function stateChip(goal: Goal): string | null {
+  if (goal.state === "active") return null
+  return goal.state === "paused" && goal.why ? `paused: ${goal.why}` : goal.state
+}
+
 function day(date: string): string {
   const at = Date.parse(`${date}T12:00:00Z`)
   return Number.isNaN(at) ? date : new Date(at).toLocaleDateString([], { day: "numeric", month: "short" })
@@ -163,6 +205,8 @@ export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
 }) {
   const { answer, now } = useGoals(api, prefs, onFail, initial)
   const fold = (key: string, folded: boolean) => onPrefs({ goalsFolded: { ...prefs.goalsFolded, [key]: folded } })
+  const foldSection = (key: string, folded: boolean) =>
+    onPrefs({ goalSections: { ...prefs.goalSections, [key]: folded } })
   const shown = answer ? answer.groups.reduce((n, g) => n + g.goals.length, 0) : 0
   return (
     <>
@@ -184,10 +228,7 @@ export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
       </div>
 
       <Emptiness answer={answer} shown={shown} scope={prefs.scope} />
-      {answer && <GoalGroups answer={answer} prefs={prefs} now={now} fold={fold} />}
-      {answer && answer.finished.length > 0 && (
-        <FinishedGoals answer={answer} prefs={prefs} now={now} onPrefs={onPrefs} fold={fold} />
-      )}
+      {answer && <GoalGroups answer={answer} prefs={prefs} now={now} fold={fold} foldSection={foldSection} />}
 
       <p className="goal-note">
         Every figure here is an estimate by a coordinator, not a measurement; each card says who
@@ -243,50 +284,63 @@ function Emptiness({ answer, shown, scope }: { answer: GoalsAnswer | null; shown
 
 type Fold = (key: string, folded: boolean) => void
 
-/** The groups with their cards; the first goal and those that wait on the operator are open. */
-function GoalGroups({ answer, prefs, now, fold }: { answer: GoalsAnswer; prefs: Prefs; now: number; fold: Fold }) {
-  const first = answer.groups[0]?.goals[0]?.key
+/** The groups (#785: Group by is the top level), each folding; inside each the goals by state
+ * in sections, Active open at first and the others folded with a count. The page's first
+ * active goal and those that wait on the operator are open. */
+function GoalGroups({ answer, prefs, now, fold, foldSection }: {
+  answer: GoalsAnswer
+  prefs: Prefs
+  now: number
+  fold: Fold
+  foldSection: Fold
+}) {
+  const first = answer.groups.flatMap((g) => g.goals).find((g) => sectionOf(g.state) === "active")?.key
   return (
     <>
-      {answer.groups.map((group) => (
-        <section key={group.key} className="goal-group" aria-label={group.label}>
-          {answer.by !== "none" && (
-            <div className="goal-group__head">
-              <span className="goal-group__name">{group.label}</span>
-              <span className="goal-group__count">{group.goals.length} {group.goals.length === 1 ? "goal" : "goals"}</span>
-            </div>
-          )}
-          {group.goals.map((goal) => (
-            <GoalCard key={goal.key} goal={goal} by={answer.by} now={now}
-              folded={goalFolded(prefs, goal, goal.key === first)} onFold={(f) => fold(goal.key, f)} />
-          ))}
-        </section>
-      ))}
+      {answer.groups.map((group) => {
+        const folded = answer.by !== "none" && groupFolded(prefs, group.key)
+        return (
+          <section key={group.key} className="goal-group" aria-label={group.label}>
+            {answer.by !== "none" && (
+              <button type="button" className="goal-group__head" aria-expanded={!folded}
+                onClick={() => foldSection(foldKey(answer.by, group.key), !folded)}>
+                <span className={"goal-chev" + (folded ? "" : " goal-chev--open")} aria-hidden="true">›</span>
+                <span className="goal-group__name">{group.label}</span>
+                <span className="goal-group__count">{countText(group.goals)}</span>
+              </button>
+            )}
+            {!folded && sectionsOf(group).map(({ section, goals }) => {
+              const shut = sectionFolded(prefs, group.key, section, goals)
+              return (
+                <div key={section} className={`goal-section goal-section--${section}`}>
+                  <button type="button" className="goal-section__head" aria-expanded={!shut}
+                    aria-label={`${SECTION_LABEL[section]} in ${group.label}`}
+                    onClick={() => foldSection(foldKey(answer.by, group.key, section), !shut)}>
+                    <span className={"goal-chev" + (shut ? "" : " goal-chev--open")} aria-hidden="true">›</span>
+                    {SECTION_LABEL[section]} <span className="goal-group__count">{goals.length}</span>
+                  </button>
+                  {!shut && goals.map((goal) => (
+                    <GoalCard key={goal.key} goal={goal} by={answer.by} now={now}
+                      folded={goalFolded(prefs, goal, goal.key === first)}
+                      onFold={(f) => fold(goal.key, f)} />
+                  ))}
+                </div>
+              )
+            })}
+          </section>
+        )
+      })}
     </>
   )
 }
 
-/** The done and dropped goals, in a list folded at the bottom. */
-function FinishedGoals({ answer, prefs, now, onPrefs, fold }: {
-  answer: GoalsAnswer
-  prefs: Prefs
-  now: number
-  onPrefs: (patch: Partial<Prefs>) => void
-  fold: Fold
-}) {
-  return (
-    <section className="goal-finished" aria-label="Done and dropped">
-      <button type="button" className="goal-finished__head" aria-expanded={prefs.finished === "open"}
-        onClick={() => onPrefs({ finished: prefs.finished === "open" ? "folded" : "open" })}>
-        <span className={"goal-chev" + (prefs.finished === "open" ? " goal-chev--open" : "")} aria-hidden="true">›</span>
-        Done and dropped <span className="goal-group__count">{answer.finished.length}</span>
-      </button>
-      {prefs.finished === "open" && answer.finished.map((goal) => (
-        <GoalCard key={goal.key} goal={goal} by={answer.by} now={now}
-          folded={prefs.goalsFolded[goal.key] ?? true} onFold={(f) => fold(goal.key, f)} />
-      ))}
-    </section>
-  )
+/** "3 goals · 1 paused": a group's count, the unfinished ones and how many of them are paused. */
+export function countText(goals: readonly Goal[]): string {
+  const open = goals.filter((g) => g.state !== "done" && g.state !== "dropped")
+  const paused = open.filter((g) => g.state === "paused").length
+  const n = open.length
+  const head = n === 0 ? "nothing open" : `${n} ${n === 1 ? "goal" : "goals"}`
+  return paused ? `${head} · ${paused} paused` : head
 }
 
 export function GoalCard({ goal, by, now, folded, onFold, initialStep }: {
@@ -340,7 +394,7 @@ function GoalHead({ goal, by, now, folded, onFold }: {
           <span className="goal__title">{goal.title}</span>
         </span>
         {where && <span className="goal__where">{where}</span>}
-        {goal.state !== "active" && <span className={`goal-chip goal-chip--${goal.state}`}>{goal.state}</span>}
+        {stateChip(goal) && <span className={`goal-chip goal-chip--${goal.state}`}>{stateChip(goal)}</span>}
         {waits && <span className="goal-chip goal-chip--you">{waits}</span>}
         {goal.stale && (
           <span className="goal-chip goal-chip--stale">
@@ -360,19 +414,33 @@ function GoalHead({ goal, by, now, folded, onFold }: {
   )
 }
 
-/** The steps as boxes in their state's colour, as wide as their weight. */
+/** The steps as boxes in their state's colour, as wide as their weight. A name is cut at two
+ * lines (#684); the whole step shows in an overlay on hover and on keyboard focus, and a tap
+ * picks it, so its detail below says it in full. */
 function StepBoxes({ steps, sel, onPick }: { steps: GoalStep[]; sel: number; onPick: (i: number) => void }) {
+  // Esc hides the overlay until the pointer or the focus leaves that step (WCAG 1.4.13)
+  const [tipOff, setTipOff] = useState<number | null>(null)
   if (steps.length === 0) return null
   return (
     <div className="goal__steps">
       {steps.map((s, i) => (
-        <button key={i} type="button" className="goal-step" style={{ flexGrow: s.weight }}
-          title={`${s.name}: ${STEP_LABEL[s.state]}`} aria-pressed={i === sel}
+        <button key={i} type="button" style={{ flexGrow: s.weight }}
+          className={"goal-step" + (tipOff === i ? " goal-step--tipless" : "")
+            + (i === 0 ? " goal-step--first" : "") + (i === steps.length - 1 ? " goal-step--last" : "")}
+          aria-label={`Step ${i + 1}: ${s.name}, ${STEP_LABEL[s.state]}`} aria-pressed={i === sel}
+          onKeyDown={(e) => { if (e.key === "Escape") setTipOff(i) }}
+          onMouseLeave={() => setTipOff(null)} onBlur={() => setTipOff(null)}
           onClick={() => onPick(i)}>
           <span className={`goal-step__box goal-step__box--${s.state}` + (i === sel ? " goal-step__box--on" : "")}>
             {i + 1}
           </span>
           <span className="goal-step__name">{s.name}</span>
+          <span className="goal-step__tip" role="tooltip">
+            <span className="goal-step__tip-name">{s.name}</span>
+            <span className="goal-step__tip-meta">
+              {STEP_LABEL[s.state]}{s.who ? ` · ${s.who}` : ""}{s.links.length ? ` · ${s.links.length} ${s.links.length === 1 ? "link" : "links"}` : ""}
+            </span>
+          </span>
         </button>
       ))}
     </div>

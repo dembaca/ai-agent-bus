@@ -502,7 +502,8 @@ def test_static_budget():
     # + 1,050: the goal record and its update rule (RT-6.46)
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
-    assert len((skill / "coordinator.md").read_text()) <= 10_340  # + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    # + 220: a paused goal and its why, named in the hourly check (#785)
+    assert len((skill / "coordinator.md").read_text()) <= 10_560  # + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -646,7 +647,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # told to the human with an ask, hooks.json's description and the Stop hook's reason name it, and
 # hooks/permission-denied.sh is one more hook file:
 # Both together (#792 merged with #791):
-_MODEL_TEXT_SHA256 = "6d9680c60f44fde1a81b80e3b715da03416a049b6a5573adfec3eb44045272ba"
+# #785 (RT-6.46): coordinator.md names the goal state paused, its why, and when to pause.
+_MODEL_TEXT_SHA256 = "a528fbdd86fee4efe172ced76f5f773b9e638c1b85ce54ff7dca0ccf3cf5b05e"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

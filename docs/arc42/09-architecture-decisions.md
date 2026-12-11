@@ -6005,7 +6005,7 @@ The console is the operators' view of the bus itself.
     | `GET /v1/asks` | open asks, `for_me` and `may_answer` marked | the ask rows of `coordinator("tasks")` |
     | `GET /v1/groups?by=…&scope=…` | the agents list's groups with their counts and the panel's numbers (#283) | point 6; the scopes as the per-agent rows below |
     | `GET /v1/graph?scope=…` | the people, channels and agents of the list's scope, for the graph strip (#353; removed by #283, back in part) | point 6's scopes; point 7 in part |
-    | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13) | the goal record of the home; the scopes as `/v1/groups` |
+    | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13); since 0.117.0 every state in its group, a paused goal with its `why` (#785) | the goal record of the home; the scopes as `/v1/groups` |
     | `GET /v1/stats` | the reports, filtered | `stats_report` |
     | `GET /v1/threads/<post id>` | one thread from the server's memory, paged, when the detail opens | the bus's thread of that post |
     | `POST /v1/asks/answer` (built, the addition of 2026-12-05) | the operator's answer to an open ask over NATS, `{"ask","choice","card"}`, published on `<bus>.ans.<home>.<anchor>` under that person's own credential; refused for anything that is no open ask the person may answer; a remark from the thread drawer comes later | RT-6.11 step 8, RT-6.43 step 14 |

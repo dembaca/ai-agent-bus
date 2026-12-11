@@ -173,7 +173,7 @@ def _bridge(monkeypatch, bus, *, deliver=True):
         # goal.go's tags: repo, start, steps omitempty; estimate a pointer (dropped only when
         # absent or null, an object kept with its percent, 0 when not sent); end omitempty.
         g = {k: v for k, v in g.items()
-             if not (k in ("repo", "start", "steps") and v in ("", [], None)) and not (k == "estimate" and v is None)}
+             if not (k in ("repo", "why", "start", "steps") and v in ("", [], None)) and not (k == "estimate" and v is None)}
         if "estimate" in g:
             est = {k: v for k, v in g["estimate"].items() if not (k == "end" and v == "")}
             g["estimate"] = {"percent": 0, **est, "by": bus.name, "at": at}
@@ -216,6 +216,20 @@ async def test_an_empty_or_partial_estimate_confirms(monkeypatch):
         goals = [{"id": "plan-b", "title": "Plan B", "state": "active", "estimate": est}]
         out = await _nats_port(bus).goal_write("home", goals, confirm_sec=0.5)
         assert out == {"v": 1, "stored": True, "confirmed": True}, est
+
+
+@pytest.mark.asyncio
+async def test_a_paused_goal_and_a_cleared_why_confirm(monkeypatch):
+    """#785, cqv6's review of #790: a paused goal's why is stored as sent; setting it active again
+    with the why cleared ("" or null) is stored without one (omitempty), and the read-back
+    compares what the bridge keeps, so neither is reported as not arrived."""
+    for goal in ({"state": "paused", "why": "waits for 0.116.0"}, {"state": "active", "why": ""},
+                 {"state": "active", "why": None}):
+        bus = _GoalBus()
+        _bridge(monkeypatch, bus)
+        goals = [{"id": "plan-b", "title": "Plan B", **goal}]
+        out = await _nats_port(bus).goal_write("home", goals, confirm_sec=0.5)
+        assert out == {"v": 1, "stored": True, "confirmed": True}, goal
 
 
 @pytest.mark.asyncio

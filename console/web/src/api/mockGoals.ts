@@ -8,7 +8,9 @@ import type { Goal, GoalBy, GoalGroup, GoalPoint, GoalStep, GoalsAnswer, Scope, 
 const minute = 60_000
 const hour = 60 * minute
 
-type Raw = Omit<Goal, "key" | "ownerKey" | "foreign" | "estimate" | "trend" | "writtenAt" | "stale" | "pace"> & {
+type Raw = Omit<Goal, "key" | "ownerKey" | "foreign" | "estimate" | "trend" | "writtenAt" | "stale" | "pace" | "why"> & {
+  /** A paused goal's reason (#785). */
+  why?: string
   estimate: { percent: number; end: string | null; agoMin: number } | null
   trend: [number, number | null, string | null][]   // hours ago, percent, end
   writtenAgoMin: number
@@ -81,6 +83,17 @@ function raws(): Raw[] {
       ],
     },
     {
+      id: "org-patterns", home: "dev", repo: "acme/agent-bus", owner: "dion",
+      title: "Organisation patterns per home", state: "paused",
+      why: "waits for the release of 0.116.0 and the ADR on homes with many owners", start: "2026-12-08",
+      estimate: { percent: 20, end: null, agoMin: 3 * 60 },
+      writtenBy: "q1w2e3r4t5y6u7i8o9p0a1s2d3", writtenByName: COORD, writtenAgoMin: 3 * 60,
+      waitsOnYou: 0, scopes: ["mine", "trusting", "everyone"], pace: null,
+      trend: [[72, 20, null], [3, 20, null]],
+      steps: [step("Design the patterns record", "done"), step("The ad-hoc watch", "open", { weight: 2 }),
+        step("The partner option and its standing rule", "open")],
+    },
+    {
       id: "release-0-105", home: "dev", repo: "acme/agent-bus", owner: "dion",
       title: "Release 0.105.0", state: "done", start: "2026-11-26",
       estimate: { percent: 100, end: "2026-11-28", agoMin: 26 * 60 },
@@ -97,6 +110,7 @@ function goalOf(r: Raw, at: number): Goal {
   const estAt = estimate ? at - estimate.agoMin * minute : null
   return {
     ...rest,
+    why: r.why ?? null,
     key: `${r.home}/${r.id}`,
     ownerKey: r.owner,
     foreign: !r.scopes.includes("mine"),   // an agent of an owner the mock's operator is not
@@ -121,20 +135,26 @@ function keyOf(g: Goal, by: GoalBy): [string, string] {
 const FINISHED = new Set(["done", "dropped"])
 
 // The server's order (console/server/src/console_server/goals.py, `answer`), in one place:
-// inside a group active before proposed, then by title; the groups with a step that waits
-// on the operator first, then by label; lower case compared by code point, as Python does.
-const STATE_RANK: Record<string, number> = { active: 0, proposed: 1 }
+// inside a group active, proposed, paused, done, dropped (#785), the unfinished by title and the
+// finished newest write first; the groups with a step that waits on the operator first, then
+// those with an unfinished goal, then by label; lower case compared by code point, as Python does.
+const STATE_RANK: Record<string, number> = { active: 0, proposed: 1, paused: 2, done: 3, dropped: 4 }
 const lower = (a: string, b: string): number => {
   const x = a.toLowerCase(), y = b.toLowerCase()
   return x < y ? -1 : x > y ? 1 : 0
 }
 const waits = (g: GoalGroup): boolean => g.goals.some((x) => (x.waitsOnYou ?? 0) > 0)
 
+const done = (g: GoalGroup): boolean => g.goals.every((x) => FINISHED.has(x.state))
+const written = (x: { state: string; writtenAt: number }): number => FINISHED.has(x.state) ? -x.writtenAt : 0
+
 export function inServerOrder(groups: GoalGroup[]): GoalGroup[] {
   for (const g of groups) {
-    g.goals.sort((a, b) => (STATE_RANK[a.state] ?? 2) - (STATE_RANK[b.state] ?? 2) || lower(a.title, b.title))
+    g.goals.sort((a, b) => (STATE_RANK[a.state] ?? 5) - (STATE_RANK[b.state] ?? 5)
+      || written(a) - written(b) || lower(a.title, b.title))
   }
-  return groups.sort((a, b) => Number(!waits(a)) - Number(!waits(b)) || lower(a.label, b.label))
+  return groups.sort((a, b) => Number(!waits(a)) - Number(!waits(b)) || Number(done(a)) - Number(done(b))
+    || lower(a.label, b.label))
 }
 
 export function mockGoals(by: GoalBy, scope: Scope, at: number = Date.now()): GoalsAnswer {
@@ -147,7 +167,7 @@ export function mockGoals(by: GoalBy, scope: Scope, at: number = Date.now()): Go
   }
   const shown = inScope(scope).map((r) => goalOf(r, at))
   const keyed = new Map<string, GoalGroup>()
-  for (const g of shown.filter((x) => !FINISHED.has(x.state))) {
+  for (const g of shown) {
     const [key, label] = keyOf(g, by)
     const group = keyed.get(key) ?? { key, label, goals: [] }
     group.goals.push(g)
@@ -155,7 +175,6 @@ export function mockGoals(by: GoalBy, scope: Scope, at: number = Date.now()): Go
   }
   return {
     by, scope, counts, groups: inServerOrder([...keyed.values()]),
-    finished: shown.filter((g) => FINISHED.has(g.state)).sort((a, b) => b.writtenAt - a.writtenAt),
     reading: { records: 9, refused: 0, reason: null },
   }
 }
