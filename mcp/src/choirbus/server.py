@@ -28,7 +28,7 @@ from . import config
 from . import (
     __version__, a2a, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
-    hellocard, hostsettings, keystore, lease, life, login, mandate, overhead,
+    hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
     workspace_project,
@@ -1575,8 +1575,7 @@ async def bus_info() -> str:
     whose posts are marked from_trusted_human and where that came from; if the
     list is empty, approvals over the bus are off. Off the bus (no chat URL, no
     bot yet, stale copy) it says so in on_bus/reason instead of failing.
-    login: RT-6.34; its link and code only where your harness has no other way to your human
-    (a cloud session; Cursor, Codex, Vibe): then in your reply, never on the bus.
+    login: RT-6.34; its link and code, where given: in your reply, never on the bus.
     """
     client: BusClient | None = None
     try:

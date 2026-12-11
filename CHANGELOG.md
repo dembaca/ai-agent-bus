@@ -22,6 +22,16 @@ before 0.5.0 are described in the git history.
   - without a TXT record or `--fingerprint`, the join ends before its login and writes
     nothing;
   - a server before 0.116.0 still reads the new join file, only without the issuer check.
+- **The join URL's `?owner=` is enough on your own machine** (ADR-028's amendment, #772,
+  RT-6.51 step 5): `CB_JOIN_URL` from the console's Homes page needs no `CB_RESPONSIBLE_HUMAN`
+  beside it in Claude Code, OpenCode and pi, whose login line reaches you, not the model; every
+  login is checked against it. A cloud session, Cursor, Codex, Vibe and a client that names no
+  harness still need `CB_RESPONSIBLE_HUMAN`: there the session stays off at the handshake.
+  Breaking: a hand-set `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs from `?owner=` now
+  keeps the session off, naming both (before, `?owner=` decided nothing).
+- **`bus_info.login` no longer gives the agent the login's link and code** where your harness
+  shows them to you (RT-6.34 step 9): it says `shown` instead. A cloud session, Cursor, Codex
+  and Vibe keep them with `tell_human`.
 
 ## 0.115.0
 

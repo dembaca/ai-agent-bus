@@ -158,9 +158,10 @@ def _from_env(state: State, env: MutableMapping[str, str]) -> None:
     if owner:
         # ADR-028's amendment of 2026-12-11: the URL's ?owner= is the expected owner where the
         # login's code stays out of the model; client_named closes the gate where it does not
+        preset = any(_presets(env))  # read before _apply_owner puts the owner into the environment
         _apply_owner(owner, env, f"{joinfile.ENV}'s ?owner=")
         state.owner = owner
-        state.owner_from = "preset" if any(_presets(env)) else "url"
+        state.owner_from = "preset" if preset else "url"
         return
     if not _hand_responsible(env):
         raise served.Refused(f"{joinfile.ENV} is set without an owner: use the join URL from the "
