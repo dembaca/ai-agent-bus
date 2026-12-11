@@ -379,7 +379,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
     found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,
                   me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
-                  over_nats=bool(lease.nats_visibility()))
+                  over_nats=await lease.channel_over_nats(client, chan))
     if chan:
         for i in found:
             i["channel"] = name

@@ -1130,3 +1130,27 @@ async def test_on_mattermost_an_expired_mattermost_ask_stays(bus, monkeypatch):
     monkeypatch.setattr(lease, "nats_visibility", lambda: "")
     await look(bus)
     assert len(bus.woken) == 1 and "n1:proj:7" in bus.woken[0] and pid(1) in bus.woken[0]
+
+
+async def test_the_channel_decides_whether_an_old_ask_is_left_out(monkeypatch):
+    """#769 (cqv6's review): over NATS or not is the channel's, not the session's. The home is
+    over NATS when the session is; a guest only when the port names it a NATS home, so an
+    expired ask in a guest channel on Mattermost stays listed. A port that cannot tell keeps it."""
+    class Port:
+        def __init__(self, nats: set[str] | None = None, fails: bool = False) -> None:
+            self.nats, self.fails = nats or set(), fails
+
+        async def is_nats_channel(self, channel_id: str) -> bool:
+            if self.fails:
+                raise RuntimeError("homes not known")
+            return channel_id in self.nats
+
+    monkeypatch.setattr(lease, "nats_visibility", lambda: "")
+    assert await lease.channel_over_nats(Port({"g1"})) is False
+    assert await lease.channel_over_nats(Port({"g1"}), "g1") is False
+    monkeypatch.setattr(lease, "nats_visibility", lambda: "the home runs over NATS")
+    assert await lease.channel_over_nats(Port()) is True
+    assert await lease.channel_over_nats(Port({"g1"}), "g1") is True
+    assert await lease.channel_over_nats(Port({"g1"}), "mm-guest") is False
+    assert await lease.channel_over_nats(Port(fails=True), "g1") is False
+    assert await lease.channel_over_nats(object(), "g1") is False

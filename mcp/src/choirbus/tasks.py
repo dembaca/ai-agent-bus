@@ -311,9 +311,10 @@ def gone(ask: Mapping[str, Any], by_id: Mapping[str, Post], reachable: Collectio
          now_ms: int, over_nats: bool = False) -> bool:
     """An open ask nobody can act on any more: its 24 h are over (asks.APPROVAL_SEC) and its
     agent is neither `me` nor reachable. It approves nothing and nobody resolves it for its
-    agent (RT-6.19 step 2, #651, #520). In a home over NATS (`over_nats`) an expired ask with a
-    Mattermost id is gone whoever its agent is: resolve_ask refuses it there and the bridge
-    would drop its ✅, so not even its own agent can close it (#769)."""
+    agent (RT-6.19 step 2, #651, #520). In a channel over NATS (`over_nats`) an expired ask with
+    a Mattermost id is gone whoever its agent is: resolve_ask refuses it there unless it is still
+    open in its own session, and even then the bridge drops the ✅ on a Mattermost id, so nobody
+    can close it on the bus (#769)."""
     post = by_id.get(ask["ask"])
     by = ask.get("by", "")
     if post is None or now_ms - post.create_at < asks.APPROVAL_SEC * 1000:
