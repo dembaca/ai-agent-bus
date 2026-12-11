@@ -119,6 +119,11 @@ export interface HomesAnswer {
   offered: HomeRecord[]
   names: Record<string, string>
   join: Record<string, JoinEntry>
+  /** How many homes the person may hold, 0 when creating is off; absent from a login service
+   * before 0.116.0. */
+  limit?: number
+  /** The homes that count against it: owned and not retired, or retired within the term. */
+  held?: number
 }
 
 /** The body of `POST /v1/homes/act`. */

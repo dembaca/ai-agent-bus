@@ -704,6 +704,8 @@ export function mockApi(): ConsoleApi {
         offered: [],
         names: { "u-dion-0001": "dion", "u-ann-0002": "ann" },
         join: { main: { url: "https://console.example/join?owner=dion", record: null, commands: [] } },
+        limit: 5,
+        held: 1,
       })
     },
     homesAct(_body: HomeAct): Promise<void> {

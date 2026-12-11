@@ -1,11 +1,11 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import type { HomeAct, HomeRecord } from "../api/types"
+import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
-import { AddAgents, AgentsSection, AGENTS_BIND_TEXT, CreateForm, Homes, HomeActions, Inbox, NO_RECORD_TEXT, OFF_TEXT, OwnHome, RUN_TEXT,
-  personName } from "./Homes"
+import { AddAgents, AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
+  HomeActions, HomeRow, Inbox, NO_RECORD_TEXT, OFF_TEXT, RETIRE_TEXT, RUN_TEXT, personName, Tabs } from "./Homes"
 import { mockApi } from "../api/mock"
 
 type Props = { children?: ReactNode; [k: string]: unknown }
@@ -72,29 +72,87 @@ describe("the Homes page", () => {
     expect(html).toContain(OFF_TEXT.replace(/'/g, "&#x27;"))
   })
 
-  it("lists an own home with its owner, state, members and bridges", () => {
-    const html = renderToStaticMarkup(
-      <OwnHome home={home({ halt: { by: "u-ann-0002", admin: true, at: 1, why: "audit" } })} names={names}
-        draft={{ members: "", why: "", to: "" }} setDraft={noop} onAct={noop} confirm={() => true} />)
-    expect(html).toContain("owner dion")
+  const row = (h: HomeRecord, over: { agents?: number; open?: boolean; onAct?: (b: HomeAct) => void; ok?: boolean } = {}) =>
+    <HomeRow home={h} names={names} agents={over.agents} open={over.open ?? false} onEdit={noop}
+      onAct={over.onAct ?? noop} confirm={() => over.ok ?? true}><span>the forms</span></HomeRow>
+
+  it("lists an own home as a compact row: state chip, members, the three summary cells", () => {
+    const html = renderToStaticMarkup(row(home({ halt: { by: "u-ann-0002", admin: true, at: 1, why: "audit" } }), { agents: 3 }))
+    expect(html).toContain("homes-chip--wait")
     expect(html).toContain("halted: audit (by an administrator)")
-    expect(html).toContain("Members: ann")
-    expect(html).toContain("Bridges: mattermost")
-    expect(html).not.toContain(">Lift<")
+    expect(html).toContain("members: ann")
+    expect(html).toContain("3 agents")
+    expect(html).toMatch(/Chat mirror.*homes-dot--on.*Mattermost/)
+    expect(html).toMatch(/Ask mode<\/span><span class="home-row__value">not set/)
+    expect(html).toMatch(/Mandate<\/span><span class="home-row__value">off/)
+    expect(html).toContain(">Edit<")
+    expect(html).toContain(">Remove<")
+    expect(html).not.toContain("the forms")
     expect(personName({}, "0123456789abcdef")).toBe("01234567…")
   })
 
-  it("shows no actions for a retired home, and the offer out", () => {
-    const retired = renderToStaticMarkup(
-      <OwnHome home={home({ retired: { by: "u-dion-0001", admin: false, at: 1 } })} names={names}
-        draft={{ members: "", why: "", to: "" }} setDraft={noop} onAct={noop} confirm={() => true} />)
-    expect(retired).toContain("retired")
+  it("shows the summary of the agent settings and no chat channel", () => {
+    const html = renderToStaticMarkup(row(home({ bindings: {}, agents: {
+      ask_mode: "coordinator", mandate: { home: "ops", until: "2026-12-20", by: "dion", at: "x" } } })))
+    expect(html).toContain("no chat channel")
+    expect(html).not.toContain("homes-dot--on")
+    expect(html).toContain(">coordinator<")
+    expect(html).toContain(">ops until 2026-12-20<")
+    expect(html).toContain("homes-chip--ok")
+    expect(html).not.toContain("agent")
+  })
+
+  it("opens the forms below the row on Edit", () => {
+    const html = renderToStaticMarkup(row(home(), { open: true }))
+    expect(html).toContain('aria-expanded="true"')
+    expect(html).toContain("home-row__edit")
+    expect(html).toContain("the forms")
+  })
+
+  it("removes (retires) a home only when confirmed", () => {
+    const sent: HomeAct[] = []
+    ;(button(row(home(), { onAct: (b) => sent.push(b) }), "Remove alpha").props.onClick as () => void)()
+    ;(button(row(home(), { onAct: (b) => sent.push(b), ok: false }), "Remove alpha").props.onClick as () => void)()
+    expect(sent).toEqual([{ act: "retire", home: "alpha" }])
+    expect(RETIRE_TEXT).toContain("cannot be undone")
+  })
+
+  it("shows no actions and no forms for a retired home, and the offer out", () => {
+    const retired = renderToStaticMarkup(row(home({ retired: { by: "u-dion-0001", admin: false, at: 1 } }), { open: true }))
+    expect(retired).toContain("homes-chip--idle")
+    expect(retired).toContain(">retired<")
     expect(retired).not.toContain("<button")
-    const offered = renderToStaticMarkup(
-      <OwnHome home={home({ offer: { to: "u-ann-0002", by: "u-dion-0001", at: 1 } })} names={names}
-        draft={{ members: "", why: "", to: "" }} setDraft={noop} onAct={noop} confirm={() => true} />)
+    expect(retired).not.toContain("the forms")
+    const offered = renderToStaticMarkup(row(home({ offer: { to: "u-ann-0002", by: "u-dion-0001", at: 1 } })))
     expect(offered).toContain("offered to ann")
-    expect(offered).toContain(">Withdraw<")
+  })
+
+  it("says how many homes count against the limit", () => {
+    expect(countText(3, 5)).toBe("3 of 5 · you are the owner")
+    expect(countText(0, 0)).toContain("creating homes is off")
+    expect(countText(undefined, undefined)).toBe("you are the owner")
+  })
+
+  it("counts a home's live agents from the cards, offline ones left out; nothing without cards", () => {
+    const card = (home: string, state: AgentCard["state"]) => ({ home, state }) as AgentCard
+    const count = agentCounts([card("~alpha", "working"), card("~alpha", "offline"), card("~alpha", "idle"), card("~beta", "waiting")])!
+    expect([count("alpha"), count("beta"), count("gamma")]).toEqual([2, 1, 0])
+    expect(agentCounts(undefined)).toBeUndefined()
+    expect([agentsText(0), agentsText(1), agentsText(4), agentsText(undefined)]).toEqual(["no agent yet", "1 agent", "4 agents", null])
+  })
+
+  it("has the Yours and Administration tabs, Administration saying it comes later", () => {
+    const picked: string[] = []
+    const tabs = <Tabs tab="yours" onTab={(t) => picked.push(t)} />
+    const html = renderToStaticMarkup(tabs)
+    expect(html).toContain('role="tablist"')
+    expect(html).toMatch(/aria-selected="true"[^>]*>Yours</)
+    const admin = hostElements(tabs).find((e) => e.type === "button" && e.props.children === "Administration")!
+    ;(admin.props.onClick as () => void)()
+    expect(picked).toEqual(["administration"])
+    const later = renderToStaticMarkup(<AdminLater />)
+    expect(later).toContain(">later<")
+    expect(later).toContain(ADMIN_TEXT.replace(/'/g, "&#x27;"))
   })
 
   it("shows the inbox with who offers and the owner", () => {
@@ -125,9 +183,9 @@ describe("the Homes page", () => {
 })
 
 describe("what the buttons post", () => {
-  const run = (h: HomeRecord, draft = { members: "ann, bob  cy", why: " too loud ", to: " bob " }, ok = true) => {
+  const run = (h: HomeRecord, draft = { members: "ann, bob  cy", why: " too loud ", to: " bob " }) => {
     const sent: HomeAct[] = []
-    const tree = <HomeActions home={h} draft={draft} setDraft={noop} onAct={(b) => sent.push(b)} confirm={() => ok} />
+    const tree = <HomeActions home={h} draft={draft} setDraft={noop} onAct={(b) => sent.push(b)} />
     return { sent, click: (label: string) => { (button(tree, label).props.onClick as () => void)() } }
   }
 
@@ -139,17 +197,14 @@ describe("what the buttons post", () => {
       { act: "members", home: "alpha", remove_names: ["ann", "bob", "cy"] },
     ])
   })
-  it("halts with the reason, hands over, retires only when confirmed", () => {
+  it("halts with the reason and hands over; retiring is the row's Remove", () => {
     const r = run(home())
-    r.click("Halt alpha"); r.click("Hand alpha over"); r.click("Retire alpha")
+    r.click("Halt alpha"); r.click("Hand alpha over")
     expect(r.sent).toEqual([
       { act: "halt", home: "alpha", why: "too loud" },
       { act: "handover", home: "alpha", to: "bob" },
-      { act: "retire", home: "alpha" },
     ])
-    const no = run(home(), undefined, false)
-    no.click("Retire alpha")
-    expect(no.sent).toEqual([])
+    expect(() => r.click("Retire alpha")).toThrow()
     const bare = run(home(), { members: "", why: "", to: "" })
     bare.click("Halt alpha")
     expect(bare.sent).toEqual([{ act: "halt", home: "alpha" }])
@@ -199,9 +254,7 @@ describe("the Agents section", () => {
   }
 
   it("shows the current settings, who set them and when", () => {
-    const html = renderToStaticMarkup(
-      <OwnHome home={home({ agents: set })} names={names} draft={{ members: "", why: "", to: "" }}
-        setDraft={noop} onAct={noop} confirm={() => true} now={NOW} />)
+    const html = renderToStaticMarkup(<AgentsSection home={home({ agents: set })} names={names} onAct={noop} now={NOW} />)
     expect(html).toContain("Ask mode: coordinator (set by andreas.dembach 2026-12-08T09:00:00Z)")
     expect(html).toContain("Mandate: ops until 2026-12-20, ship it (set by dion 2026-12-08T09:05:00Z)")
     expect(html).toContain("Debug: wake, asks until 2026-12-08T10:00:00Z (set by dion")
@@ -251,8 +304,10 @@ describe("the Agents section", () => {
   })
   it("shows no section for a retired home or an offered one", () => {
     const retired = renderToStaticMarkup(
-      <OwnHome home={home({ agents: set, retired: { by: "u-dion-0001", admin: false, at: 1 } })} names={names}
-        draft={{ members: "", why: "", to: "" }} setDraft={noop} onAct={noop} confirm={() => true} />)
+      <HomeRow home={home({ agents: set, retired: { by: "u-dion-0001", admin: false, at: 1 } })} names={names} open
+        onEdit={noop} onAct={noop} confirm={() => true}>
+        <AgentsSection home={home({ agents: set })} names={names} onAct={noop} now={NOW} />
+      </HomeRow>)
     expect(retired).not.toContain("Agents of alpha")
     const offered = renderToStaticMarkup(
       <Inbox offered={[home({ name: "beta", agents: set, offer: { to: "u-ann-0002", by: "u-dion-0001", at: 1 } })]}

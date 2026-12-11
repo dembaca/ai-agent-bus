@@ -3,6 +3,16 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+- **The console's Homes page after the design canvas** (screen "5 · Manage", #771):
+  - the Yours and Administration tabs; Administration says its acts stay on `authd dir` for now;
+  - "3 of 5" from the login service's `GET /v1/homes`, which now says `limit` and `held`;
+  - "New home" opens the create form;
+  - a compact row per home: its state as a chip, its live agents for an operator, the chat mirror, the ask mode and the mandate;
+  - the forms behind "Edit", and "Remove" to retire after a confirmation;
+  - the offers above the list only while there is one.
+
 ## 0.115.0
 
 Needs: CB_AUTH_BRIDGE_NKEY on the login service, and no static bridge user in the nats config.

@@ -10014,6 +10014,11 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
    - **The account index, the claims and the plan B switches** get no console
      page at all, also after 4c: they stay on the command line until Design 4b
      and build task 6 close them.
+   - **The page's layout** follows the owner's design canvas, screen "5 · Manage"
+     (#771, 0.116.0): the tabs Yours and Administration, Your homes first with
+     "held of limit", compact rows with Edit and Remove. The Administration tab
+     holds no act until the administrator's acts above come to the console; it
+     says where they are meanwhile ([a person's own homes (RT-6.50)](06-runtime-view.md#650-a-persons-own-homes) step 10).
 
 **What the build and Design 4c take from this (named, not designed):**
 
