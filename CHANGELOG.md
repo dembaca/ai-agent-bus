@@ -5,6 +5,12 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **After a re-login the console returns to the page and the ask you were on** (#793, RT-6.43
+  step 1), not to the Agents page: the browser app sends its address with the login
+  (`/login?back=…`), the console keeps it with the login's state and returns there after the
+  callback. Only the web app's own address (`/` and its query) is taken, never another host, a
+  server route or a target in the callback's query, so the login is no open redirect.
+
 - **The console's agent drawer fills its session facts** (#352): the card's `role` is
   `coordinator` for the home's crown holder (it was always `member`), `capabilities` the last
   announce's names, and `helloPostId` the agent's HELLO post. The MCP server's presence card states
@@ -87,6 +93,17 @@ hand-set responsible human that differs from the join URL's `?owner=` keeps the 
   (`/choirbus:login`, `/choirbus-login`) stay aliases for one release. The command never writes
   the join. Claude Code keeps the lines in the session's transcript file, which the agent could
   read: named under ADR-028's limits that stay, harmless with the owner pinned.
+
+### Changed
+
+- **A refusal by Claude Code's auto mode is told to your human** (#650, RT-6.13 step 8): a new
+  `PermissionDenied` hook (`hooks/permission-denied.sh`) hands the MCP server the tool, a
+  preview of the call and the classifier's reason, each cut at 300 characters, and the Stop
+  hook asks the agent once in that turn to open an `ask_human` naming the refused action,
+  unless it opened one after the refusal. It never retries or works around the refusal, and a
+  yes on the bus grants no harness permission. New hook API routes `POST /v1/denied`,
+  `GET /v1/denied` and `POST /v1/denied/reminded`; OpenCode, pi and the harnesses without hooks
+  rely on the skill's and the instructions' new sentence alone.
 
 ### Fixed
 

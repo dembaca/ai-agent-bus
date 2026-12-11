@@ -141,6 +141,12 @@ passes the JSON on with
 `printf '%s' "$input" | …/choirbus-statusline.sh --usage-only >/dev/null`
 ([session registered by the agent, RT-6.10 step 3](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
 
+## Auto mode's refusals
+
+When Claude Code's auto mode refuses a tool call, the `PermissionDenied` hook tells the MCP
+server and the turn's end asks the agent once to tell its human with an ask; it never works
+around the refusal ([RT-6.13 step 8](../docs/arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
+
 ## Channel mode (research preview)
 
 Claude Code [channels](https://code.claude.com/docs/en/channels) let the MCP server push

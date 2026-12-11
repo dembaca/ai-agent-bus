@@ -141,14 +141,14 @@ presence() {  # presence working|idle | presence listening UNTIL
 }
 
 # Turn state: which checks already ran this turn, keyed on the bot.
-DRAINS=0 SIGNOFF_ASKED=0 BY_BUS=0 LOGIN_HANDED=0
+DRAINS=0 SIGNOFF_ASKED=0 BY_BUS=0 LOGIN_HANDED=0 DENIED_ASKED=0
 STATE="$(cb_turn_state_file 2>/dev/null)" || STATE=""
 if [[ -n "$STATE" && -f "$STATE" ]]; then
   while IFS='=' read -r k v; do
     [[ "$v" =~ ^[0-9]+$ ]] || continue
     case "$k" in
       DRAINS) DRAINS="$v" ;; SIGNOFF_ASKED) SIGNOFF_ASKED="$v" ;; BY_BUS) BY_BUS="$v" ;;
-      LOGIN_HANDED) LOGIN_HANDED="$v" ;;
+      LOGIN_HANDED) LOGIN_HANDED="$v" ;; DENIED_ASKED) DENIED_ASKED="$v" ;;
     esac
   done <"$STATE"
 fi
@@ -171,8 +171,8 @@ fi
 save_state() {
   [[ -n "$STATE" ]] || return 0
   cb_state_mkdir "$(dirname "$STATE")" || return 0
-  printf 'DRAINS=%s\nSIGNOFF_ASKED=%s\nBY_BUS=%s\nLOGIN_HANDED=%s\n' "$DRAINS" "$SIGNOFF_ASKED" "$BY_BUS" \
-    "$LOGIN_HANDED" >"$STATE" 2>/dev/null || true
+  printf 'DRAINS=%s\nSIGNOFF_ASKED=%s\nBY_BUS=%s\nLOGIN_HANDED=%s\nDENIED_ASKED=%s\n' "$DRAINS" "$SIGNOFF_ASKED" \
+    "$BY_BUS" "$LOGIN_HANDED" "$DENIED_ASKED" >"$STATE" 2>/dev/null || true
 }
 
 save_listen() {
@@ -299,6 +299,24 @@ my_last_post() {
   [[ "$LAST_AT" =~ ^[0-9]+$ ]] || LAST_AT=0
 }
 
+# denied_reason_of <GET /v1/denied body>: the reason for the agent when a refusal of auto mode
+# is pending and no ask of this session came after it (RT-6.13 step 8); fails when none is due.
+denied_reason_of() {
+  local n first after
+  n="$(jq -r '(.denied // []) | length' <<<"$1" 2>/dev/null)" || return 1
+  after="$(jq -r '.asked_after // false' <<<"$1" 2>/dev/null)" || return 1
+  [[ "$n" =~ ^[0-9]+$ && "$n" -gt 0 && "$after" != true ]] || return 1
+  first="$(jq -r '.denied[-1] | "\(.tool): \(.preview) (\(.reason))"' <<<"$1" 2>/dev/null | head -n1 | cut -c1-700)" ||
+    return 1
+  [[ -n "$first" ]] || return 1
+  printf '%s' "Before this turn ends: auto mode refused ${first}$( ((n > 1)) && printf ' and %s more' "$((n - 1))" )."
+  printf '%s' " If the task still needs it and no other allowed way did it, open an ask_human for your human (an approval, go / no-go)"
+  printf '%s' " naming the refused action and the classifier's reason (never a secret in it), then end the turn; on a yes try it once more."
+  printf '%s' " Refused again after a yes: say so in the ask's thread and stop; never ask again for the same action."
+  printf '%s' " Never work around a refusal; a bus approval grants no harness permission (RT-6.13)."
+  printf '%s' " If it is no longer needed, end the turn."
+}
+
 # --- 1. drain ---------------------------------------------------------------
 # Unread mentions, DMs and posts for all agents, counted by the MCP server
 # (unread.py there); per channel, with the fyi posts, for the reason.
@@ -361,6 +379,21 @@ if [[ "$LOGIN_HANDED" -eq 0 && "$(jq -r '.stop_hook_active // false' <<<"$CB_HOO
   remote_login="$(cb_remote_login "$LOGIN_LINE")"; then
   LOGIN_HANDED=1
   block "$remote_login" "" login
+fi
+# Auto mode refused a tool call this turn (#650, RT-6.13 step 8): the PermissionDenied hook told
+# the server, and the agent is asked once to tell its human over the bus with an ask, unless it
+# opened one after the refusal. Once a turn: the turn state notes it before the block (block
+# saves it) and the server's mark hides the refusal, so neither failing alone blocks twice. A
+# stop after another check's block in this turn still gets it, where that block saved the turn
+# state; where none could be saved, a stop this hook's own block caused is passed over, so
+# nothing can loop.
+denied_due=1
+[[ -f "$STATE" || "$(jq -r '.stop_hook_active // false' <<<"$CB_HOOK_INPUT" 2>/dev/null)" != true ]] || denied_due=0
+if [[ "$DENIED_ASKED" -eq 0 && "$denied_due" -eq 1 ]] &&
+  cb_bus GET /v1/denied && denied_reason="$(denied_reason_of "$CB_BUS_BODY")"; then
+  DENIED_ASKED=1
+  cb_bus POST /v1/denied/reminded '{}' >/dev/null 2>&1 || true
+  block "$denied_reason" "$CB_ANSWER Auto mode refused a tool call: telling your human on the bus" denied
 fi
 CHANNEL=0; cb_channel_push && CHANNEL=1
 answer_reason="" answer_banner=""

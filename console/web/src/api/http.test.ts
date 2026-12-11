@@ -61,6 +61,25 @@ beforeEach(() => {
 
 afterEach(() => { vi.unstubAllGlobals() })
 
+describe("#793: the login returns to the page and the ask it started from", () => {
+  it("passes the web app's address as back, nothing else", async () => {
+    const http = await fresh()
+    vi.stubGlobal("window", { location: { assign, pathname: "/", search: "?view=asks&ask=a1&agent=x" },
+                              addEventListener: () => {} })
+    expect(http.loginHref()).toBe("/login?back=%2F%3Fview%3Dasks%26ask%3Da1%26agent%3Dx")
+    expect(http.loginHref("/login?fresh=1")).toBe("/login?fresh=1&back=%2F%3Fview%3Dasks%26ask%3Da1%26agent%3Dx")
+    http.startLogin()
+    expect(assign).toHaveBeenCalledWith("/login?back=%2F%3Fview%3Dasks%26ask%3Da1%26agent%3Dx")
+  })
+  it("leaves back out on the start page and on any other path", async () => {
+    const http = await fresh()
+    vi.stubGlobal("window", { location: { assign, pathname: "/", search: "" }, addEventListener: () => {} })
+    expect(http.loginHref()).toBe("/login")
+    vi.stubGlobal("window", { location: { assign, pathname: "/join/x", search: "?owner=a" }, addEventListener: () => {} })
+    expect(http.loginHref("/login?fresh=1")).toBe("/login?fresh=1")
+  })
+})
+
 describe("a 401 (RT-6.43 step 1, #526)", () => {
   it("redirects a visible tab once, and later polls send no request", async () => {
     const http = await fresh()

@@ -143,11 +143,21 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   })
 }
 
-/** Go to the server's `/login`, at most once per page load. */
+/** A login path that returns to this page and its ask afterwards (#793): `back` is the web app's
+ * address, "/" and its query; the server keeps it with the login's state, checks it again and
+ * never takes one from the callback. Without a place to return to, the plain path. */
+export function loginHref(base = "/login"): string {
+  if (typeof window === "undefined") return base
+  const { pathname, search } = window.location ?? {}
+  if (pathname !== "/" || !search) return base
+  return `${base}${base.includes("?") ? "&" : "?"}back=${encodeURIComponent(pathname + search)}`
+}
+
+/** Go to the server's `/login`, at most once per page load, to return here afterwards. */
 export function startLogin(): void {
   if (signedOut === "redirecting" || typeof window === "undefined") return
   setSignedOut("redirecting")
-  window.location.assign("/login")
+  window.location.assign(loginHref())
 }
 
 /** A 401: in a visible tab the login starts at once; in a hidden one it
