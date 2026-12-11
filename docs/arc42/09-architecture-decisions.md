@@ -26,7 +26,7 @@ code does today and point here where a decision will change them.
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted (2026-11-22) by the owner, with the review's recommendations; three later points open (below), none of them blocks the first NATS code. Phase 2 built; phase 3 built in part in 0.97.0: the login service with the host's Keycloak login, consumers, a home over NATS, owner, presence and crown over NATS (RT-6.34 to RT-6.38), the attestation after 0.97.0 (RT-6.41); phase 1 built in part: the fault-run rig `testrig/` runs against the bus over NATS (first finding: a hard-stopped coordinator's crown passes after 89 to 120 s, target 30 s); not built: the central adapter, the pod path, role addressing, files over NATS, signed human-origin events, shutting the registrar down; agent DMs over NATS built 2026-11-27 behind plan B's switch (#244 piece 3), and every check of a trusted human and of an agent's owner from the login service's records (#244 piece 4), and asks to humans and their answers over NATS (#244 piece 6). Amendment 2026-11-26: phase 5 as plan B (no Mattermost token in any agent), pieces in order, proposed; its switch per channel, a flag in the channel directory, decided by the owner | — |
 | ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. An agent's version and context on its card come from the presence's `release` and `usage` fields — the 5-hour window and the cost among them, shown as the card's `limits` line, so a session without a Mattermost bot carries the numbers as a bot-backed one does — its repository from the card's optional `project` (added in 0.108.0, #473: `owner/repo`, one line, shown as text and never a link, with the reach `task` and `branch` already have, and an empty one grouped as `no repo`; the list says under itself that a group is the
 exact string an agent states, so two agents saying `bus` share one and a group proves no
-common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; its six points and the reads' four proposals decided by the owner the same day | — |
+common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; its six points and the reads' four proposals decided by the owner the same day. Amendment of 2026-12-11 proposed (#796): the console reads a home's threads, for an operator only and in the channels that person may see, through an ephemeral consumer the login service makes per read on `BUS` (a home's posts and its people's, never a direct message), shown as text without props, held in the console's memory only; nothing built, the build in 0.118.0 once accepted | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
 | ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Decided 2026-12-07 by the owner (go on #673), built for 0.113.0 | #673, #356 |
@@ -6005,7 +6005,7 @@ The console is the operators' view of the bus itself.
     | `GET /v1/asks` | open asks, `for_me` and `may_answer` marked | the ask rows of `coordinator("tasks")` |
     | `GET /v1/groups?by=…&scope=…` | the agents list's groups with their counts and the panel's numbers (#283) | point 6; the scopes as the per-agent rows below |
     | `GET /v1/graph?scope=…` | the people, channels and agents of the list's scope, for the graph strip (#353; removed by #283, back in part) | point 6's scopes; point 7 in part |
-    | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13) | the goal record of the home; the scopes as `/v1/groups` |
+    | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13); since 0.117.0 every state in its group, a paused goal with its `why` (#785) | the goal record of the home; the scopes as `/v1/groups` |
     | `GET /v1/stats` | the reports, filtered | `stats_report` |
     | `GET /v1/threads/<post id>` | one thread from the server's memory, paged, when the detail opens; the card names the agent's HELLO post since 0.117.0 (`helloPostId`, #352), and the route still returns no posts until the console reads a home's threads (#796) | the bus's thread of that post |
     | `POST /v1/asks/answer` (built, the addition of 2026-12-05) | the operator's answer to an open ask over NATS, `{"ask","choice","card"}`, published on `<bus>.ans.<home>.<anchor>` under that person's own credential; refused for anything that is no open ask the person may answer; a remark from the thread drawer comes later | RT-6.11 step 8, RT-6.43 step 14 |
@@ -8149,6 +8149,274 @@ wording from its full card.**
 - The console answers with the v2 hash of the card it showed, which covers the whole
   wording, so a `cut` record is no longer a bar when a card was read; only the default
   subject prefix `askcards` is read.
+
+**Amendment 2026-12-11 (proposed; #796): the console reads a home's threads.** Status:
+proposed, not accepted; nothing is built until the owner accepts it, the build comes in
+0.118.0. It fills the row `GET /v1/threads/<post id>` of point 10, which answers an empty
+list today, and replaces the 2026-11-25 addition's "No channel consumers: stage 1 shows no
+thread text" for the threads named here. It is the dependency of the console's remark in
+an ask's thread (ADR-031 point 8). Points 1 to 9 of the decision, the answer to an ask
+(RT-6.43 step 14) and every other read stand.
+
+**Context:**
+
+- **What is missing** (found in #352). The agent detail drawer draws the agent's HELLO
+  thread and the threads of its open asks from `GET /v1/threads/<id>`
+  (`console/web/src/ui/Detail.tsx`, `ThreadDrawer.tsx`, `threadPosts.ts`: page after page
+  through `next`). The console's server answers `{"posts": [], "next": null}` to every
+  operator (`console_server/app.py`), since a person's credential has no consumer on the
+  channel stream `BUS` (RT-6.43 steps 3 and 6): the console reads presence, ask records and
+  cards, `STATS`, theft notices and goal records, never a post. The drawer says "The
+  console has no posts of this thread to show yet"; on this record's base the card's
+  `helloPostId` is always `""` (`console_server/fleet.py`). #798 (#352) adds the presence
+  card key `hello`, the agent's HELLO post id, which the console accepts only in the agent's
+  own home: the root of the HELLO thread this record reads.
+- **What was decided already.** The console shows "its thread as the bus has it: the
+  HELLO thread, a task's thread, an ask's thread" (point 6), from the server's memory,
+  paged (point 10). An operator reads agent-to-agent threads of the channels they may
+  see: the public ones, those the directory lists them as a member of, and the home and
+  guest channels of their own agents and of agents that trust them directly, never
+  transitively and never the whole tenant (open point 3, decided by the owner on
+  2026-11-23; ADR-016 point 4; `directory.Persons.Visible`; RISK-14, RISK-17). Thread
+  text passes through the console's server and goes to no disk and no log (the
+  decision's risks). Who may see what is that rule; this amendment decides the path.
+- **What the bus has.** A home's posts are `<bus>.ch.<home>.<sender>` and its people's
+  posts, which only the bridge publishes, `<bus>.hu.<home>.<anchor>` (RT-6.42), both on
+  `BUS`, kept 14 days and at most 1 GiB (`consumers.MaxHistory`, `DefaultBusMaxBytes`).
+  A post's NATS id is `n1:<home>:<seq>`, its stream sequence; a reply names its root's
+  sequence in the body (`root`, [protocol.md](../protocol.md)), not in the subject, so
+  no NATS filter selects one thread. Direct messages are `<bus>.dm.<agent>.*`,
+  `<bus>.hu.dm.<agent>.*` and `<bus>.relay.dm.<agent>.*`, read only by the named
+  agent's consumer (RT-6.35).
+
+**Decision (proposed):**
+
+1. **Who reads which threads.**
+   - An operator only (RT-6.43 step 1): no one else holds a NATS credential of the
+     person path (RT-6.43 step 2).
+   - Only in a channel of `directory.Persons.Visible` for that person, read anew at every
+     thread read, not only at the credential's renewal, so a trust record that ends or a
+     membership that goes closes the read at once.
+   - The right is per channel, since the login service reads no post: any root in such a
+     channel. The console asks only for the HELLO thread of a card it shows and the
+     threads of the asks it lists; that is the page's scope, not a bound (a captured
+     console asks for what it wants within the channels).
+   - Never a direct message: no read's filter names a `dm` subject.
+2. **The path: a read the login service makes for that login, on request.**
+   - The console asks the login service over its HTTP API as the person, with the access
+     token of their own login (as the Homes page's calls, RT-6.50), naming the login and
+     the root's NATS id; the login service checks the token as the person path does, the
+     operators' group included, that the login is a live login of that `sub` (its
+     presence consumer's metadata), the home's visibility (point 1) and the bounds
+     (point 4).
+   - It then makes one push consumer on `BUS` for that read, `<person>_<login>_thread`:
+     filters `<bus>.ch.<home>.*` and `<bus>.hu.<home>.*`, from the root's sequence (or
+     the cursor's), no ack, a delivery rate limit (point 4), the person, login, anchor
+     and `sub` in its metadata so the emergency brake's sweep finds it (#336). It
+     delivers on a subject of that read alone, `deliver.person.<login>.thread.<read>`,
+     where `<read>` is a number the login service picks and answers with the number of
+     messages pending.
+   - **A read never outlives its page.** The console subscribes to that read's subject
+     only, reads by the count, as the login service's own `lastPerSubject` read ends by
+     count (`callout/alias.go`), and unsubscribes when the count, a bound of point 4 or
+     10 s is reached, whichever comes first. The login service deletes the consumer 10 s
+     after it made it, and at the login's next read, before it makes the next one: one
+     consumer name per login, so a login holds at most one read, and a newer read
+     replaces an older one. A short inactivity threshold is the backstop for a login
+     service that restarts in between: the console's subscription is gone by then, so
+     JetStream applies it. Deliveries on another read's subject reach no subscription,
+     so two reads never mix; the console sends a login's reads one after the other.
+   - The console keeps from the deliveries only the root and the replies to it: the
+     posts whose `root` is the root's sequence, and with ADR-031's build the remarks
+     whose `ask` is. **A root in another home is the console's to find, not the login
+     service's:** the login service checks only the home the id names, since it reads no
+     post and holds no message get on `BUS` (the stream allows no direct get, and its
+     JetStream user's `$JS.API.STREAM.MSG.GET` right is for `PRESENCE` only,
+     `nats-server.example.conf`). That suffices: the consumer's filters are the bound,
+     so whatever sequence the id names, only posts of the visible home are delivered;
+     when the first delivery is not the root, the console ends the read and answers 404.
+     It answers 404 too for a root older than the stream, and the empty list for a
+     Mattermost post id, as today.
+3. **What a thread shows:** each post's NATS id, root, author, the stream's time, its
+   kind and its text with the bus word, decoded strictly. The author is the subject's
+   last token (an agent's name, or `hu:<anchor>` for a person), never a body field; the
+   display name is the presence's, as on the card. Never the raw props (`agent_card`,
+   `ask_card`, `ask_answers`, the `a2a` props), file ids or the `mm` id: the console's
+   server receives the whole body, drops these at the decoder and hands none to the
+   browser, as `/v1/threads` already carries no card (the addition of 2026-11-28).
+   Answers on `<bus>.ans` are not read: the ask's state shows them.
+4. **Bounds.**
+   - A page is at most 50 posts of the thread, 2000 messages of the home scanned or
+     4 MiB of message data received, whichever comes first; `next` is the cursor (the
+     sequence after the last message taken), so the page's loader continues and a
+     long-lived thread in a busy home is read in steps. A page cut by a bound ends early
+     with its cursor, never with an error.
+   - **The bytes reach the connection slowly enough.** Without the byte bound, 2000
+     messages of up to 64 KiB are up to 125 MiB pushed onto the person's connection
+     with no ack, past the server's slow-consumer limit (64 MiB pending by default),
+     which drops the whole connection: presence, asks and notices with it. So the
+     consumer carries a rate limit (`rate_limit_bps`, 1 MiB/s), and the console stops at
+     4 MiB; a read of 10 s delivers at most about 10 MiB. Flow control or a bound of
+     pending acks is not used: either needs the person's credential to publish
+     JetStream's replies (`$JS.FC`, `$JS.ACK`), a new publish right.
+   - Per person (`sub`) over all their logins: one read at a time per login (a newer one
+     replaces an older, point 2), at most 30 reads a minute; over it, 429 without a
+     consumer made.
+   - Each post's text as the bus carries it (at most 64 KiB a message,
+     `busMaxMsgSize`), shown whole; the build bounds the thread a session holds (below).
+5. **What the console holds, and for how long.**
+   - Per session, in memory: at most 16 threads, each at most 1000 posts (the loader's
+     20 pages), each kept 5 minutes after its last read; the oldest goes first.
+   - Dropped at the session's end, at logout, when the reading wipes its key and tokens
+     (`nats_read.PersonReader._wipe`), and when the presence consumer is made anew with
+     other channels, as the asks are (RT-6.43 step 6).
+   - An open drawer re-reads from its cursor at most every 15 s, so a reply shows within
+     that; a re-read scans only what came since.
+   - **A refused read.** A read the login service refuses because the home is no longer
+     visible (a trust record ended, a membership gone) drops the thread the session
+     holds; the drawer says that the person may no longer read that home. A read over
+     the rate (429) drops nothing: the drawer keeps the posts it shows, says that the
+     rest follows, and the loader goes on after the minute, so catching up on an old
+     root in a busy home may take several minutes.
+   - Nothing to disk, no thread text in a log line, a metric or `/v1/stats`; a log line
+     names home, root, the count and the person, never text. `/v1/threads` keeps
+     `Cache-Control: no-store` (`API_HEADERS`); the browser stores no thread text, only
+     the read count it keeps today.
+6. **Shown inert, marked as data.** Post text is rendered as text (`PostRow`'s
+   `plainText`, no HTML, no Markdown, links as their text), under the page's Content
+   Security Policy. A post that tells the reader to approve something approves nothing:
+   approvals stay the card-bound answer (RT-6.11 step 8); a person's post and an agent's
+   look different (`hu:` author).
+7. **Secrets in a thread are shown as written.** An agent's post passes no secret check
+   on the bus: `secret_scan` covers tool error lines and files `attach` refuses (#408,
+   #521), not posts. The console shows what the home's members, its agents and, through
+   the bridge, its Mattermost channel already see, **and more people than those**: with
+   the visible channels (point 1), an operator reads the homes of agents that trust
+   them without being a member, so a token an agent pasted there reaches people outside
+   the home's own audience. A partial mask would look complete where it is not
+   (`secret_scan`'s own note on #530) and break "nothing written vanishes" (the
+   addition of 2026-12-03). Open points 1 and 2.
+8. **The HELLO thread's root** is the presence card's `hello` (#798): the agent's HELLO
+   post id, the agent's word (RISK-22), which the console takes only as a post of the
+   agent's own home, else `helloPostId` stays empty. This record adds nothing to it.
+
+**Alternatives:**
+
+- **A standing consumer per login on every visible channel**, made at the credential's
+  issue as the presence consumer is (RT-6.43 step 3). Fresher, no request path. Rejected:
+  every post of every visible home flows into each console session whether or not a
+  thread is opened, up to 1 GiB a stream; a captured console then reads everything live
+  with no request the login service sees; older threads are missing anyway past the
+  start window.
+- **The bridge's history** (`services/bridge/internal/history`). Rejected: it reads
+  Mattermost on request with an agent's bridge bot and checks an agent's announced
+  membership, not a person's; it would make the bridge's Mattermost token serve people's
+  reads; it shows the Mattermost copies, defused and with Mattermost's ids, not the NATS
+  originals; a home without a bridge has none; and the console stands alone on the bus
+  without Mattermost (decided 2026-11-23).
+- **The login service serves the thread's posts itself.** One hop fewer. Rejected: post
+  text would pass through the auth service and its decoders, which today read records
+  (presence, aliases, `STATS`), never a post; the console's reads would no longer all
+  arrive the one way, on `deliver.person.<login>`.
+- **Only the readable channels** (members and public, as the goal records,
+  RT-6.46 step 4). Narrower. Not recommended: a person may answer an ask in a home they
+  are not a member of (`Answerable`, the homes of agents that trust them), and the ask's
+  thread is what the answer and the remark rest on. Open point 1.
+- **People who are no operators** (a home's members, its owner). Not here: they hold no
+  NATS credential today; it is the Homes page's next step (ADR-023), decided on its own.
+- **A consumer filtered to one thread.** Not possible: the root is in the body, not the
+  subject.
+
+**Threat model:**
+
+| Threat | What bounds it | What is left |
+|--------|----------------|--------------|
+| A captured console server (RISK-12) | The visible channels of each person logged in, checked at every read; 30 reads a minute per person; one read at a time per login; each read logged by the login service | Thread text of every visible home of every person logged in, read in steps: wider in kind than today's records, the same reach |
+| A stolen console session (the cookie) | The session's own person, their visible channels; the read bounds; the four-sessions cap; RISK-23's 10 minutes for a removed operator | That person's visible threads while the session lives |
+| An operator reading homes they are not a member of | By the owner's rule, only public homes and those of agents that are theirs or trust them directly, never transitively (RISK-14, RISK-17) | Another owner's agents' posts in such a home, as decided |
+| A secret an agent pasted into a post | The read's right (point 1); no text in logs or on disk; memory bounds (point 5) | The secret shown to the home, its Mattermost channel and also to operators who are no members of the home but read it through an agent's trust (point 7) |
+| Direct messages | No read's filter names `dm`, `hu.dm` or `relay.dm` | None |
+| Raw props or the card reaching the page | The strict decoder keeps the fields of point 3 | The console's server holds the whole body in memory for the read |
+| Script in a post (XSS) | Text only, React's escaping, the page's Content Security Policy (`default-src 'self'`) | None known |
+| Instructions in a post to the person reading | Shown as an agent's or a person's words, never as the console's; the answer stays card-bound | A person misled by text, as in the chat |
+| Mattermost copies versus NATS originals | The console reads NATS originals; people's posts as the bridge vouched for them on `hu` (RT-6.42) | What people wrote in a home not on NATS, or before the bridge carried it, is missing (RISK-13) |
+| A read's consumer turning into a live feed | A subject per read that the console leaves at the read's end; the login service deletes the consumer after 10 s and at the login's next read; an inactivity threshold as the backstop; metadata for the brake (point 2) | At most one consumer per login, for at most about 10 s |
+| A home with long posts dropping the person's connection (slow consumer) | 1 MiB/s per read, 4 MiB per page, 10 s per read (point 4) | None known |
+| Retention | `BUS` keeps 14 days and 1 GiB | An older root answers 404; a cut thread says so |
+
+**Tests per right** (as ADR-020's consequences ask: per central right, a test that tries
+to make another owner's agent take a task or an approval with that right in hand, and
+fails; the read adds no write, so each test also tries to read past the rule):
+
+- **The person's credential** (against a live NATS server): unchanged; with a thread
+  read running, a publish on `<bus>.ch`, `<bus>.hu` or `<bus>.ans` of the home, and a
+  subscribe on another login's `deliver.person.<login>.thread`, are refused.
+- **The login service's read:** a home outside `Visible`, a login of another `sub`, a
+  token without the operators' group or of the bus's client, a 31st read in a minute:
+  each refused, no consumer made; a trust record that ended closes the next read; the
+  consumer's filters never name `dm`; it carries the rate limit; it is gone 10 s after
+  it was made and when the login's next read is made, also while the console still
+  listens on the read's subject; the brake's sweep removes a running read's consumer.
+- **The console's server:** no props, `mm` or file id in `/v1/threads`; a `<script>` post
+  shown as text; a page bounded by 50 posts, 2000 scanned and 4 MiB, each ending early
+  with a cursor; a root naming another home's sequence answers 404 with nothing of that
+  home delivered; the read's subscription gone at the count, the bound or 10 s; a
+  refused read drops the thread, a 429 keeps it; no thread text in its log
+  (a captured log of a read); the threads dropped at logout, at the wipe and when the
+  channels change.
+- **Agents and the bridge:** `TestTheExampleServerConfiguration` and the bridge's rights
+  file unchanged: no new right.
+
+**What the build changes (named, not designed):**
+
+- **The login service** (`internal/consumers/person.go`, an HTTP route beside the
+  Homes page's, `internal/directory/persons.go`'s `Visible`): the read and its checks,
+  the read's consumer, its deletion and its rate limit, the bounds, the log line. Its
+  JetStream user's rights already cover making and deleting consumers on `BUS`
+  (`$JS.API.CONSUMER.*.BUS` and `.BUS.>` in `nats-server.example.conf`); it needs no
+  message get on `BUS` (point 2). The person's credential is unchanged:
+  `deliver.person.<login>.>` covers `.thread.<read>`; `maxPersonSubs` (8) holds a sixth
+  deliver subject, and the comment beside it in `callout/person.go`, which still counts
+  three, is brought up to date.
+- **The MCP server:** nothing for the HELLO's root, which #798's `hello` carries (point 8).
+- **The console's server** (`app.py`, `nats_read.py`, a module beside `askcards.py`):
+  the route, the decoder, the memory and its bounds; `fleet.py`'s `helloPostId`.
+- **The console's page** (`Detail.tsx`, `ThreadDrawer.tsx`, `threadPosts.ts`): the
+  re-read while open, a line for a cut or expired thread.
+- **The docs:** RT-6.43 steps 3 and 6 and a step for the read; ADR-015 point 10's row;
+  RISK-12, RISK-13, RISK-14; the console's row in Section 8.2's table; `docs/protocol.md`
+  (the presence field); the site's console feature and its Security Q&A.
+
+**Consequences:**
+
+- **For this decision:** point 10's row is built as written, from the read of point 2;
+  the 2026-11-25 addition's "no channel consumers" holds for standing consumers, not for
+  this read.
+- **No remote control** (ADR-020): the read adds no write and no path by which a central
+  role makes another owner's agent take a task or an approval; it is a read right of the
+  console's operator, named in the inventory of central rights (Section 8.2).
+- **RISK-12 widens in kind:** a captured console reads thread text, not only records,
+  within the same visible channels. RISK-14's "an operator reads agent-to-agent threads"
+  becomes true. RISK-13 gains the 14 days and the missing Mattermost-only posts.
+- **The remark** (ADR-031): its thread is this read. ADR-031's build adds its subject,
+  `<bus>.remark.<home>.*`, to the read's filters, so a remark shows in the thread as the
+  person's post; the drawer's re-read shows the agent's reply within 15 s.
+- **`Needs:`** the login service of 0.118.0 before the console's; a console without it
+  answers the empty list as today.
+
+**Open for the owner:**
+
+1. Which channels: the visible ones, as for presence and asks (recommended), or only the
+   readable ones (members and public), which hides the ask threads of homes the person
+   may answer in.
+2. Secrets: shown as written (recommended, point 7), or the detectors' values masked
+   with a mark, knowing the mask is incomplete. Either way a secret pasted in a home
+   reaches the operators who read it through an agent's trust, not only its members.
+3. The bounds: 50 posts, 2000 messages or 4 MiB a page, 1 MiB/s and 10 s a read, 30
+   reads a minute per person, 16 threads of 1000 posts for 5 minutes per session, a
+   re-read every 15 s.
+4. People who are no operators reading their homes' threads: not now (recommended),
+   with the Homes page's next step.
 
 ## ADR-016: The bus without a chat as its source
 

@@ -148,6 +148,12 @@ func TestRefusals(t *testing.T) {
 		{name: "too many goals", payload: payload(make([]map[string]any, MaxGoals+1)), text: "at most"},
 		{name: "a bad id", payload: payload(edit(func(g map[string]any) { g["id"] = "Plan B" })), text: "the id"},
 		{name: "an id twice", payload: payload(edit(func(g map[string]any) { g["id"] = "security-review" })), text: "twice"},
+		// #785: a paused goal says why, and only a paused one carries a why
+		{name: "paused without why", payload: payload(edit(func(g map[string]any) { g["state"] = "paused" })), text: "why"},
+		{name: "paused, why blank", payload: payload(edit(func(g map[string]any) { g["state"], g["why"] = "paused", "  " })), text: "why"},
+		{name: "paused, why two lines", payload: payload(edit(func(g map[string]any) { g["state"], g["why"] = "paused", "a\nb" })), text: "why"},
+		{name: "paused, why too long", payload: payload(edit(func(g map[string]any) { g["state"], g["why"] = "paused", strings.Repeat("x", 201) })), text: "why"},
+		{name: "active with a why", payload: payload(edit(func(g map[string]any) { g["why"] = "stale" })), text: "only a paused goal"},
 		{name: "an empty title", payload: payload(edit(func(g map[string]any) { g["title"] = "  " })), text: "empty"},
 		{name: "a title with a newline", payload: payload(edit(func(g map[string]any) { g["title"] = "a\nb" })), text: "one printable line"},
 		{name: "a bad repo", payload: payload(edit(func(g map[string]any) { g["repo"] = "no-slash" })), text: "repo"},
@@ -254,6 +260,26 @@ func TestRefusals(t *testing.T) {
 
 // The body of a request is the payload alone: a record sent back unchanged is
 // refused, since the bridge writes by and at itself.
+// A paused goal with its reason is stored as sent (#785).
+func TestAPausedGoalIsStoredWithItsWhy(t *testing.T) {
+	e := newEnv(t)
+	g := validGoals()
+	g[0]["state"], g[0]["why"] = "paused", "waits for the release of 0.116.0"
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(g))); err != nil {
+		t.Fatal(err)
+	}
+	var rec Record
+	if err := json.Unmarshal(e.pub.body, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Goals[0].State != "paused" || rec.Goals[0].Why != "waits for the release of 0.116.0" || rec.Goals[1].Why != "" {
+		t.Fatalf("goals %+v", rec.Goals)
+	}
+	if strings.Count(string(e.pub.body), `"why"`) != 1 {
+		t.Fatalf("a why on a goal that is not paused: %s", e.pub.body)
+	}
+}
+
 func TestAStoredRecordIsNoPayload(t *testing.T) {
 	e := newEnv(t)
 	stored := Record{V: 1, Home: "home", By: "agent-a", At: now.Format(time.RFC3339), Goals: nil}

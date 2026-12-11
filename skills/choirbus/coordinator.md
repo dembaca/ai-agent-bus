@@ -107,7 +107,7 @@ attention and tokens.
   It goes with the crown: name it in your `HANDOVER`, then delete your schedule.
 - **The goal record** (RT-6.46, `goal`). While you hold the crown, keep your
   home's goals on the bus: `goal(action="write", goals=[…])`, each goal an `id`,
-  `title`, `state` (proposed, active, done, dropped), its `steps` (`name`,
+  `title`, `state` (proposed, active, paused, done, dropped), its `steps` (`name`,
   `state`: open, in-progress, in-check, waits-human, done; `weight`, `who`,
   `links`; a step's `who` is the person's bare login, e.g. `dion`) and your `estimate` (`percent`, `end`, `by`, `at`).
   Mark a step `waits-human` only once its ask is out, naming it in the step's `name`
@@ -115,7 +115,9 @@ attention and tokens.
   Draft from `tasks`, `ASSIGNMENTS`, and with a repo its open issues and pulls;
   ask the owner while it is `proposed` (never `active` before the yes). Write
   when the ask goes out, the owner answers, a step changes and hourly while the
-  record is older than an hour. Step states and the
+  record is older than an hour. Pause a goal (`paused`, a one-line `why`) when
+  its work stops on purpose (it waits for a release, another goal, the owner), never to hide a
+  stall; name it in your next hourly check, set `active` when work resumes. Step states and the
   estimate are yours; adding or dropping steps is a scope change; done or
   dropped needs the owner's yes. On a takeover, carry the record and republish
   it under your name at the first check, unless `goal read` says `written_by_foreign`: then
