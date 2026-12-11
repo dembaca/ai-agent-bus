@@ -38,6 +38,12 @@ before 0.5.0 are described in the git history.
     it refuses the whole record of its home. The release's entry carries the line
     `Needs: the console and the bridge at 0.117.0 before a goal is paused.`
 
+- **The console's agent drawer fills its session facts** (#352): the card's `role` is
+  `coordinator` for the home's crown holder (it was always `member`), `capabilities` the last
+  announce's names, and `helloPostId` the agent's HELLO post. The MCP server's presence card states
+  the last two as `hello` (a NATS post id only) and `capabilities`, which an older console ignores.
+  The HELLO thread itself stays empty until the console reads a home's threads (#796).
+
 ## 0.116.0
 
 Needs: the login service at 0.116.0 before the console and the hosts.

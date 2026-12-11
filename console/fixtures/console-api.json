@@ -15,7 +15,7 @@
     "harness": "claude-code",
     "model": "Claude Code · Opus 5.5",
     "task": "console: the card's data over presence",
-    "role": "member",
+    "role": "coordinator",
     "for": "dion",
     "autonomous": false,
     "trusts": [
@@ -58,7 +58,7 @@
         "harness": "claude-code",
         "model": "Claude Code · Opus 5.5",
         "task": "console: the card's data over presence",
-        "role": "member",
+        "role": "coordinator",
         "for": "dion",
         "autonomous": false,
         "trusts": [

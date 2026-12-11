@@ -120,6 +120,7 @@ def test_crown_minimum_by_itself() -> None:
     (card,) = f.cards()
     assert card["crown"] is True
     assert card["home"] == "dev"
+    assert card["role"] == "coordinator"  # #352: the claims' holder, not a hard-coded member
 
 
 def test_attested_owner_names_the_agent() -> None:
@@ -429,6 +430,31 @@ def test_the_card_states_what_the_presence_states() -> None:
         ("other", "m" * 64, "a b", None, None)
 
 
+def test_the_card_names_the_hello_post_and_the_capabilities_the_presence_states() -> None:
+    """#352: the presence's `hello` (the HELLO post in the home, a NATS post id) and
+    `capabilities` (the last announce's names) fill the drawer; a bad id is none, and a member
+    without the crown is a member."""
+    f = Fleet()
+    card = PresenceCard(harness="claude-code", hello="n1:dev:4211", capabilities="gh, docker,  lab ")
+    feed(f, (*presence_with("agent-a", card), ack("PRESENCE", "console", 1, 1, 1000.0)))
+    c = f.card("agent-a")
+    assert c is not None
+    # no home known yet: no HELLO post, since its channel cannot be checked as the agent's home
+    assert (c["helloPostId"], c["capabilities"], c["role"]) == ("", ["gh", "docker", "lab"], "member")
+    feed(f, ("presence.member.dev.agent-a", b'{"v": 1}', ack("PRESENCE", "console", 9, 9, 1001.0)))
+    c = f.card("agent-a")
+    assert c is not None and c["home"] == "dev" and c["helloPostId"] == "n1:dev:4211"
+    # a HELLO post of another channel than the agent's home is none (cqv6's review of #798)
+    feed(f, (*presence_with("agent-a", PresenceCard(hello="n1:ops:7")), ack("PRESENCE", "console", 10, 10, 1002.0)))
+    c = f.card("agent-a")
+    assert c is not None and c["helloPostId"] == ""
+    raw = json.dumps({"v": 1, "status": "online", "hello": "n1:@dm:7", "capabilities": "a\nb"}).encode()
+    feed(f, ("presence.dion.agent-a", raw, ack("PRESENCE", "console", 2, 2, 1010.0)))
+    c = f.card("agent-a")
+    assert c is not None
+    assert (c["helloPostId"], c["capabilities"]) == ("", ["a b"])
+
+
 def test_an_older_mcp_server_leaves_the_card_unknown() -> None:
     """RT-6.37: a presence without the card's data (an MCP server before it)
     leaves every field unknown: the app shows n/a, never 0 or empty."""
@@ -439,6 +465,7 @@ def test_an_older_mcp_server_leaves_the_card_unknown() -> None:
     assert (c["harness"], c["model"], c["task"], c["branch"], c["openAsks"]) == \
         (None, "", "", None, None)
     assert c["lastPostAt"] is None
+    assert (c["helloPostId"], c["capabilities"]) == ("", [])
 
 
 def test_the_last_post_is_the_presences_word_bounded_by_its_time() -> None:
