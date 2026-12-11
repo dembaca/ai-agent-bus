@@ -8,8 +8,9 @@ database names (``pwd``), not ``$HOME``: under corral ``$HOME`` is the sandbox's
 command in the person's shell and the MCP server in the sandbox name the same directory,
 which the person grants read-only there (``providers.paths.ro``).
 
-- ``join.json``: the join URL, the expected owner the person confirmed at the terminal, and
-  a fingerprint set by hand (``--fingerprint``), if any.
+- ``join.json``: the join URL, the owner (since 0.116.0 whoever approved the join's own login,
+  with its ``sub`` and issuer; before, the name the person typed), and a fingerprint set by
+  hand (``--fingerprint``), if any.
 - ``join.fingerprint-required``, the mark: with it, a ``tls-only`` from DNS is refused
   (dnsfp, hostsettings), so a forged record cannot switch the comparison off on a host
   joined with a fingerprint required. Anything at its path counts, a link or a directory
