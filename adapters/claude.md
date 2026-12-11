@@ -95,12 +95,18 @@ the login in the browser at that machine
 With every channel on NATS the session registers no Mattermost bot and holds no
 Mattermost token.
 
-The plugin's command `/choirbus:login` ([`commands/login.md`](../commands/login.md))
-shows the login's state with its reason, and a waiting approval's link and code with the
-time they have left: open the link, log in and type the code. `/choirbus:login again` asks for a new approval, never while one
-waits, a token is held or the cooldown runs, and at most four times an hour. The link and
-the code are yours: the agent never posts them, and the server refuses a post that
-carries them.
+Type `/choirbus:join` (the old name `/choirbus:login` works for one more release): the
+plugin's prompt hook answers it in your terminal, before the model sees it, and the agent
+never sees the lines. They show the join (where it came from, the console, the home and the
+owner, or the `choirbus join <url>` line to run in your own shell when there is none), the
+login's state with its reason, who is logged in, and a waiting approval's link and code with
+the time they have left: open the link, log in and type the code. `/choirbus:join again`
+asks for a new approval, never while one waits, a token is held or the cooldown runs, and at
+most four times an hour. The command never writes the join. The link and the code are yours:
+the agent never posts them, and the server refuses a post that carries them. Claude Code
+keeps the lines in the session's transcript file, which the agent could read; your login's
+owner check makes a code passed on worthless to anyone else
+([the join command (RT-6.34 step 10)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 
 ## Sessions
 

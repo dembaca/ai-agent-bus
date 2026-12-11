@@ -12487,6 +12487,20 @@ stand. No code is designed here; the build tasks are named.
     can. That is why no session's own login sets the owner: the expected owner
     always comes from outside the session (the join's login, the URL's
     `?owner=`, a preset), and every session login is checked against it.
+  - **Claude Code keeps what it shows the person in the session's
+    transcript** (found in part C's check, #772, Claude Code 2.1.332). A
+    prompt hook's block `reason` (`/choirbus:join`'s lines) and the
+    SessionStart and Stop hooks' `systemMessage` (#622) stay out of the
+    model's context, but the transcript file
+    (`~/.claude/projects/<folder>/<session>.jsonl`) holds them, with the
+    blocked prompt, and the agent can read that file with its own tools, under
+    corral too (its home is the sandbox's). It is one more way for a steered
+    agent to fetch a waiting code (above), and gains it as little: every host
+    has a pinned owner (the join file's `sub` and `issuer`, or on the
+    environment path `?owner=` or a preset), so a code passed on gets another
+    person a refused and revoked login; what remains is a login as the owner
+    themself, which an agent running as that person could start anyway (the
+    👑's read, cqv6, n1:@dm:14116).
   - **The environment path's owner is the environment's.** Point 4 asks that
     `CB_JOIN_URL` come from configuration the agent cannot write, but nothing
     enforces it (RT-6.51 step 4): a project's `.claude/settings.json` that sets
