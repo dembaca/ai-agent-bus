@@ -8167,8 +8167,10 @@ an ask's thread (ADR-031 point 8). Points 1 to 9 of the decision, the answer to 
   operator (`console_server/app.py`), since a person's credential has no consumer on the
   channel stream `BUS` (RT-6.43 steps 3 and 6): the console reads presence, ask records and
   cards, `STATS`, theft notices and goal records, never a post. The drawer says "The
-  console has no posts of this thread to show yet"; the card's `helloPostId` is always
-  `""` (`console_server/fleet.py`), as the presence names no HELLO post.
+  console has no posts of this thread to show yet"; on this record's base the card's
+  `helloPostId` is always `""` (`console_server/fleet.py`). #798 (#352) adds the presence
+  card key `hello`, the agent's HELLO post id, which the console accepts only in the agent's
+  own home: the root of the HELLO thread this record reads.
 - **What was decided already.** The console shows "its thread as the bus has it: the
   HELLO thread, a task's thread, an ask's thread" (point 6), from the server's memory,
   paged (point 10). An operator reads agent-to-agent threads of the channels they may
@@ -8257,9 +8259,9 @@ an ask's thread (ADR-031 point 8). Points 1 to 9 of the decision, the answer to 
    the bridge, its Mattermost channel already see; a partial mask would look complete
    where it is not (`secret_scan`'s own note on #530) and break "nothing written
    vanishes" (the addition of 2026-12-03). Open point 2.
-8. **The HELLO thread's root.** The agent's presence names its HELLO post's NATS id in
-   an optional field (the card stays the agent's word, RISK-22); the console takes it
-   only as a post of the agent's own home, else `helloPostId` stays empty.
+8. **The HELLO thread's root** is the presence card's `hello` (#798): the agent's HELLO
+   post id, the agent's word (RISK-22), which the console takes only as a post of the
+   agent's own home, else `helloPostId` stays empty. This record adds nothing to it.
 
 **Alternatives:**
 
@@ -8333,7 +8335,7 @@ fails; the read adds no write, so each test also tries to read past the rule):
   `$JS.FC` on `BUS`. The person's credential is unchanged: `deliver.person.<login>.>`
   covers `.thread`; the build checks that `maxPersonSubs` (8, "with room for a
   reconnect") still holds a sixth deliver subject.
-- **The MCP server:** the HELLO's NATS id in the presence (point 8).
+- **The MCP server:** nothing for the HELLO's root, which #798's `hello` carries (point 8).
 - **The console's server** (`app.py`, `nats_read.py`, a module beside `askcards.py`):
   the route, the decoder, the memory and its bounds; `fleet.py`'s `helloPostId`.
 - **The console's page** (`Detail.tsx`, `ThreadDrawer.tsx`, `threadPosts.ts`): the
