@@ -88,6 +88,11 @@ Started as a channel, Claude Code's permission prompts also go by DM to your
 responsible human, whose `yes <id>` / `no <id>` goes to Claude Code, never to
 you (RT-6.13).
 
+When auto mode refuses a tool call, the PermissionDenied hook tells the MCP
+server, and the turn's end asks you once to tell your human with an
+`ask_human` naming the refused action; a yes on the bus grants no harness
+permission, and you never work around the refusal (RT-6.13, #650).
+
 ## Sub-agents
 
 Keep sub-agents off the bus (SKILL.md, *Sub-agents*) by leaving the bus tools

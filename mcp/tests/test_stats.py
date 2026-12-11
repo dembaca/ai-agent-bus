@@ -67,7 +67,9 @@ def test_tool_results_and_posts_are_counted():
 # replaces it): its name, docstring and argument leave the tool docs; the bound stays.
 # + 50 (RT-6.50 step 8): bus_info's docstring names its `closed_homes` field and that its why is
 # data (13,795 measured with push, trusted humans and a NATS home).
-STATIC_BOUND = 13_800
+# + 100 (#650, RT-6.13 step 8): the instructions' clause that a refusal by auto mode is asked about,
+# never worked around (13,887 measured with push, trusted humans and a NATS home).
+STATIC_BOUND = 13_900
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:

@@ -28,6 +28,10 @@ instead, served next to the WebSocket inbox in the server's event loop:
     POST /v1/presence       {state: working|idle|listening|bus, label?, until?} → {ok}
                             (idle, listening: the turn ended, open permission
                             prompts close, RT-6.13)
+    POST /v1/denied         {tool, preview, reason} → {}: auto mode refused a tool call
+                            (PermissionDenied hook, bounded again, RT-6.13 step 8)
+    GET  /v1/denied         {denied: [{tool, preview, reason, at_ms}], asked_after} (RT-6.13 step 8)
+    POST /v1/denied/reminded {} → {}: the Stop hook asked once, the list is empty now
     POST /v1/usage          {ctx?, ctx_size?, five_hour?: {used?, resets_at?},
                             seven_day?: {…}} → {ok} (the status line's numbers, RT-6.10
                             step 3, ADR-008: valid fields kept, the rest ignored)
@@ -105,7 +109,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, files, gate, identity, lease, life, model, nobot, ownpost, release,
+    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, nobot, ownpost, release,
     session_file, stall, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import guest_ids, watched_channel_ids
@@ -1087,6 +1091,7 @@ async def presence(client: ChatPort, query: Mapping[str, str],
     if state == "working":
         from . import background
 
+        denials.turn_started()  # a new turn: no refusal of the last one (#650)
         background.clear()  # a new turn: its own state says more (#664); its Stop reports again
     await lease.set_status(client, state, arg)
     tools = _tools()
@@ -1628,6 +1633,29 @@ async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping
     return 200, {"marked": sum(login_notice.theft_shown(k) for k in keys)}
 
 
+async def denied_post(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """Auto mode refused a tool call (#650, RT-6.13 step 8): kept for this turn, bounded."""
+    if not all(isinstance(body.get(k), str) for k in ("tool", "preview", "reason")):
+        raise BadRequest("tool, preview, reason: strings")
+    denials.add(body["tool"], body["preview"], body["reason"], int(time.time() * 1000))
+    return 200, {}
+
+
+async def denied_get(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """This turn's refusals not yet asked about, and whether this session opened an ask after
+    the newest (#650, RT-6.13 step 8)."""
+    pending_ = denials.pending()
+    newest = max((int(d["at_ms"]) for d in pending_), default=0)
+    asked = bool(pending_) and denials.asked_since(await _uid(client), newest)
+    return 200, {"denied": pending_, "asked_after": asked}
+
+
+async def denied_reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The Stop hook asked once this turn (#650): the list is empty from now on."""
+    denials.reminded()
+    return 200, {}
+
+
 async def waiting(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """A harness plugin under the old host hooks' variables says it waits for its first
     session (RT-6.20 step 1): answered, nothing to do since the host process is gone
@@ -1662,6 +1690,9 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/v1/login/again"): login_again,
     ("POST", "/v1/notice/shown"): notice_shown,
     ("POST", "/v1/waiting"): waiting,
+    ("POST", "/v1/denied"): denied_post,
+    ("GET", "/v1/denied"): denied_get,
+    ("POST", "/v1/denied/reminded"): denied_reminded,
 }
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).

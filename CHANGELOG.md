@@ -38,6 +38,17 @@ before 0.5.0 are described in the git history.
   shows them to you (RT-6.34 step 9): it says `shown` instead. A cloud session, Cursor, Codex
   and Vibe keep them with `tell_human`.
 
+### Changed
+
+- **A refusal by Claude Code's auto mode is told to your human** (#650, RT-6.13 step 8): a new
+  `PermissionDenied` hook (`hooks/permission-denied.sh`) hands the MCP server the tool, a
+  preview of the call and the classifier's reason, each cut at 300 characters, and the Stop
+  hook asks the agent once in that turn to open an `ask_human` naming the refused action,
+  unless it opened one after the refusal. It never retries or works around the refusal, and a
+  yes on the bus grants no harness permission. New hook API routes `POST /v1/denied`,
+  `GET /v1/denied` and `POST /v1/denied/reminded`; OpenCode, pi and the harnesses without hooks
+  rely on the skill's and the instructions' new sentence alone.
+
 ### Fixed
 
 - **The login service's directory listings survive a NATS restart without a refused publish**

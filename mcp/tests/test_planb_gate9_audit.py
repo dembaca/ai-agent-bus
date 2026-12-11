@@ -1093,6 +1093,19 @@ async def _(a: Audit) -> None:
     ).status_code == 200
 
 
+@row("hook_denied")
+async def _(a: Audit) -> None:
+    """#650 (RT-6.13 step 8): auto mode's refusals of the turn, kept in memory, no chat call."""
+    body = {"tool": "Bash", "preview": "rm x", "reason": "audit"}
+    assert (await a.call("POST", "/v1/denied", body=body)).status_code == 200
+    assert (await a.call("GET", "/v1/denied")).status_code == 200
+
+
+@row("hook_denied_reminded")
+async def _(a: Audit) -> None:
+    assert (await a.call("POST", "/v1/denied/reminded", body={})).status_code == 200
+
+
 # -- the shell clients (cli/, the token-free clients of the hook API) -------------------------------
 
 
