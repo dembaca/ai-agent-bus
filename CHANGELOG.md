@@ -13,8 +13,6 @@ before 0.5.0 are described in the git history.
   - the forms behind "Edit", and "Remove" to retire after a confirmation;
   - the offers above the list only while there is one.
 
-## Unreleased
-
 ### Docs
 
 - **The operator guide says when an agent gets a new release's rights** (#768): at its next
