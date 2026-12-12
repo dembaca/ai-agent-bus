@@ -764,6 +764,19 @@ func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
 			t.Fatalf("%v: %s", r, out)
 		}
 	}
+	// the group is read whatever the token names: no username and no group is outside it first
+	noName := e.realm.Token("mal", func(c jwt.MapClaims) {
+		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
+		c["realm_access"] = map[string]any{"roles": []string{"offline_access"}}
+		c["groups"] = []string{"other"}
+		delete(c, "preferred_username")
+	})
+	for _, r := range routes {
+		out := e.send(t, r[0], r[1], noName, r[2], 403)
+		if !strings.Contains(out, "you are not a member of the bus's group") {
+			t.Fatalf("%v: %s", r, out)
+		}
+	}
 	// a chat account the directory has never seen log in
 	check("the directory does not know you yet")
 	// the other routes that take a console token hold the same rule

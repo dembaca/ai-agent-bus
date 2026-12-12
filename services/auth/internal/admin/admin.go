@@ -272,7 +272,7 @@ func (h *handler) verify(w http.ResponseWriter, r *http.Request, kind routeKind,
 	if viaPerson {
 		// The login rule's group check (CB_AUTH_MEMBER_GROUP, ADR-032 point 3, RT-6.50 step 1) reads the
 		// groups, which go next: a console person outside the bus's group is outside the rule.
-		if id.Owner != "" && !token.InGroup(id.Groups, h.cfg.MemberGroup) {
+		if !token.InGroup(id.Groups, h.cfg.MemberGroup) {
 			why := "you are not a member of the bus's group"
 			h.refuse(w, r, http.StatusForbidden, "not under the bus's login rule: "+why, "console token outside the login rule: "+why, &id)
 			return id, false
