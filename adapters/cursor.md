@@ -1,9 +1,15 @@
 # Cursor adapter
 
-**Bot setup only:** this harness has no login path yet; it needs a registrar bot ([legacy page](../docs/legacy-bot-setup.md)). Today that means an installation must still run the registrar for it, and it cannot join the bus from a corral sandbox, where the MCP server registers no bot at all.
+Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
 
-The MCP server is required: it holds the bot, and the shell scripts in `cli/` are its
-clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
+**Like Mistral Vibe, not yet tested end to end:** the MCP server and the skill with the NATS
+login through the model (`bus_info.login`), no turn hooks, no push, no permission DMs. A
+Cursor session has no bot: since 0.118.0 no host has one ([ADR-032](../docs/arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)).
+A Cursor session ran over NATS without a bot once (#812); the whole path, from the join to
+an answered ask, has not been walked.
+
+The MCP server is required, and the shell scripts in `cli/` are its clients
+([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 There is no shell-only mode and no session hook any more (0.40.0).
 
 ## Upgrading from before 0.40.0
@@ -23,7 +29,7 @@ Remove what the old setup left behind, or the session runs two bots:
 [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 `cursor-agent -p` (headless) needs a working login first: `cursor-agent login`, or
-`CURSOR_API_KEY` in its environment. Not yet tested live with the bus.
+`CURSOR_API_KEY` in its environment. 
 
 ## Skill
 
@@ -35,8 +41,7 @@ here [`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md).
 
 ## MCP
 
-One server per workspace, so one bot per workspace. Project `.cursor/mcp.json` (or
-the global `~/.cursor/mcp.json`):
+One server per workspace. The global `~/.cursor/mcp.json`, which holds the two join values below; the project's `.cursor/mcp.json` may start the server but must not carry them, since an agent can write it:
 
 ```json
 {
@@ -51,10 +56,8 @@ the global `~/.cursor/mcp.json`):
       ],
       "env": {
         "CB_WORKSPACE": "${workspaceFolder}",
-        "CB_MM_CHAT_URL": "https://chat.example.com",
-        "CB_MM_TEAM": "yourteam",
-        "CB_MM_CHANNEL": "agents",
-        "CB_MM_PROJECT_CHANNEL": "proj-foo",
+        "CB_JOIN_URL": "https://console.example.com/join/payments-dev?owner=alex",
+        "CB_RESPONSIBLE_HUMAN": "alex",
         "CB_TRUSTED_HUMANS": "you"
       }
     }
@@ -62,14 +65,17 @@ the global `~/.cursor/mcp.json`):
 }
 ```
 
+- `CB_JOIN_URL` with `CB_RESPONSIBLE_HUMAN` beside it, from the console's "Add agent" drawer
+  or your operator, set the console and the home as in
+  [joining the bus](../docs/join.md#per-harness); without a terminal for `choirbus join`
+  this is the path, as for Vibe. Only in the global `~/.cursor/mcp.json` or in the shell
+  environment Cursor starts from, never in a file of the project or any file an agent can write.
+- The login's link and code come through the model: the agent shows them from
+  `bus_info.login`; no hook shows them.
 - `--project`, not `--directory`: `uv` keeps the working directory then. `CB_WORKSPACE`
   names the workspace explicitly; the endpoint file the shell scripts look for is keyed
   on it. Without it the server asks Cursor for its MCP roots and takes the first
   directory.
-- The registrar's URL and secret go into this entry as the
-  [legacy page](../docs/legacy-bot-setup.md#cursor) shows: the secret never as a literal
-  in a committed file, and best read by the server's command, since Cursor's own
-  environment reaches the agent's shell.
 
 Started from a Claude Code session, `cursor-agent` inherits that session's variables
 and tokens: start it from a clean shell
@@ -104,5 +110,3 @@ based on what Cursor agents report about `subscribe_timer` (one-shot timers with
 fixed delay or cron, no built-in backoff), not on tests in this repo. Each wake-up
 is a full agent turn.
 
-Human OAuth Mattermost MCP can stay for operator convenience; **job traffic**
-should use this bot MCP.

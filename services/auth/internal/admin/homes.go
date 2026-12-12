@@ -256,7 +256,7 @@ func (h *handler) newHome(id token.Identity, b homeBody) homeStep {
 			return d, err
 		}
 		*c = directory.Channel{Name: b.Name, Owner: id.Subject, Members: []string{id.Subject},
-			PlanB: slices.Clone(h.cfg.HomesPlanB), Purpose: b.Purpose}
+			Purpose: b.Purpose}
 		for _, p := range b.Bridges {
 			if c.Bindings == nil {
 				c.Bindings = map[string]string{}
