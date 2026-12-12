@@ -32,13 +32,6 @@ def test_the_list_names_the_home_first():
     assert _lib("") == ["agents"]  # no project channel: the lobby is the home
 
 
-def test_the_status_names_the_first_entry(mm, run):
-    """RT-6.6 step 1: the home in the status is the list's first entry."""
-    assert run(STATUS, "working", "x", fd_token=True, CB_MM_PROJECT_CHANNEL="team-a,guest-b",
-               LC_ALL="C", LANG="C").code == 0
-    assert mm.custom_status()["text"].endswith(" · ~team-a")
-
-
 def test_the_lobby_counts_only_what_wakes_there(mm, run):
     """RT-6.22 step 3, RT-6.2 step 1: with a project channel, MM_CHANNEL is the
     lobby: a plain post there does not hold the turn, an @channel does."""

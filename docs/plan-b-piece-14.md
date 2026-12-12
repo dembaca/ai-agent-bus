@@ -1,5 +1,10 @@
 # Plan B piece 14: registration ends, all or nothing
 
+> **Historical (2026-12-12).** This plan was written for the cutover of 2026-11-28, when
+> plan B's pieces were still switches. [ADR-032](arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)
+> (0.118.0) made plan B the only plan: no switch, no Mattermost bot or token on any host.
+> Read the sections below as the record of how the move was made, not as the current state.
+
 A plan, not a decision, for the last piece of plan B (#244; #151 step 5). The
 piece itself is specified in [ADR-014](arc42/09-architecture-decisions.md),
 phase 5 as plan B, item 14 of "The pieces, in order"; this file says how to get

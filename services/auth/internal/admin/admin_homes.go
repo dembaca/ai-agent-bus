@@ -130,7 +130,7 @@ func (h *handler) adminOffer(w http.ResponseWriter, r *http.Request, id token.Id
 			to = sub
 		}
 		if !exists {
-			*c = directory.Channel{Name: name, PlanB: append([]int(nil), h.cfg.HomesPlanB...)}
+			*c = directory.Channel{Name: name}
 		}
 		c.Offer = &directory.Offer{To: to, By: id.Subject, At: h.cfg.Now()}
 		return nil, nil

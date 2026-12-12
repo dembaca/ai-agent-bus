@@ -92,9 +92,6 @@ type Channel struct {
 	// Bindings name the channel in each chat, by product ("mattermost": its
 	// channel name there); a channel without one lives on NATS only.
 	Bindings map[string]string `json:"bindings,omitempty"`
-	// PlanB are the plan B pieces switched on in the channel (1 to MaxPiece,
-	// sorted, each once; planb.go, RT-6.39 step 5); none by default.
-	PlanB []int `json:"planb,omitempty"`
 	// ChatIDs name the same channel by the chat's own id, by product
 	// ("mattermost": its channel id). The signed records of a channel are keyed
 	// by it (ADR-014 phase 5 piece 1, RT-6.39 step 6): the session takes the id
@@ -427,11 +424,6 @@ func (s *Store) PutChannel(ctx context.Context, c Channel, rev uint64) (uint64, 
 			return 0, err
 		}
 	}
-	pieces, err := NormalPieces(c.PlanB)
-	if err != nil {
-		return 0, err
-	}
-	c.PlanB = pieces
 	for product, id := range c.ChatIDs {
 		if product != "mattermost" || !ValidChatID(id) {
 			return 0, fmt.Errorf("%w: chat id %.64q for product %.32q (only mattermost, 26 characters a-z0-9)", ErrBadKey, id, product)

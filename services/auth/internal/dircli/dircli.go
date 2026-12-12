@@ -64,7 +64,6 @@ commands:
   accept <channel>                    take over a home offered to you (as yourself; RT-6.50 step 6)
   decline <channel>                   turn down a home offered to you
   public <channel> on|off             make a channel public or private
-  planb <channel> <n,...|->           switch plan B pieces 1 to 15 on, the others off ("-": all off)
   members add <channel> <name>... [--sub <sub>...]
                                       add members by their chat username (the
                                       service resolves it); after --sub, by Keycloak id
@@ -279,12 +278,7 @@ func (c *cli) check(pos []string) error {
 			return usageError("public wants on or off")
 		}
 	case "planb":
-		if err := need(2, true); err != nil {
-			return err
-		}
-		if _, err := planBArg(pos[2]); err != nil {
-			return err
-		}
+		return usageError("planb is removed in 0.118.0 (ADR-032): plan B is the only plan, no home has a switch")
 	case "members":
 		return checkMembers(pos)
 	case "account":
@@ -783,7 +777,6 @@ type channel struct {
 	Public   bool              `json:"public"`
 	Members  []string          `json:"members"`
 	Bindings map[string]string `json:"bindings"`
-	PlanB    []int             `json:"planb"`
 	ChatIDs  map[string]string `json:"chat_ids"`
 }
 
@@ -791,31 +784,9 @@ type putBody struct {
 	Owner    string            `json:"owner"`
 	Public   bool              `json:"public"`
 	Bindings map[string]string `json:"bindings"`
-	// PlanB: nil leaves the key out, so the service keeps the pieces; a
-	// pointer to an empty list switches every piece off (RT-6.39 step 5).
-	PlanB *[]int `json:"planb,omitempty"`
 	// ChatIDs: nil sends null, so the service keeps them; an empty map
 	// clears them (RT-6.40 step 4).
 	ChatIDs map[string]string `json:"chat_ids"`
-}
-
-// planBArg reads `planb`'s list: "-" for none, else pieces 1 to 15,
-// comma-separated, each once (the service checks it again).
-func planBArg(s string) ([]int, error) {
-	bad := usageError("planb wants pieces 1 to 15, comma-separated, each once, or -")
-	if s == "-" {
-		return []int{}, nil
-	}
-	var out []int
-	for _, f := range strings.Split(s, ",") {
-		n, err := strconv.Atoi(strings.TrimSpace(f))
-		if err != nil || n < 1 || n > directory.MaxPiece || slices.Contains(out, n) {
-			return nil, bad
-		}
-		out = append(out, n)
-	}
-	slices.Sort(out)
-	return out, nil
 }
 
 func esc(s string) string { return url.PathEscape(s) }
@@ -918,22 +889,6 @@ func (c *cli) command(pos []string) error {
 		default:
 			b.Public = pos[2] == "on"
 		}
-		r, err := c.call("PUT", path, map[string]string{"If-Match": cur.etag}, b)
-		if err != nil {
-			return err
-		}
-		return c.printChannel(r)
-	case "planb":
-		pieces, err := planBArg(pos[2])
-		if err != nil {
-			return err
-		}
-		path := "/v1/directory/channels/" + esc(pos[1])
-		cur, ch, err := c.read(path)
-		if err != nil {
-			return err
-		}
-		b := putBody{Owner: ch.Owner, Public: ch.Public, Bindings: ch.Bindings, ChatIDs: ch.ChatIDs, PlanB: &pieces}
 		r, err := c.call("PUT", path, map[string]string{"If-Match": cur.etag}, b)
 		if err != nil {
 			return err
@@ -1123,16 +1078,8 @@ func (c *cli) printChannel(r reply) error {
 	if rev == "" {
 		rev = "unknown"
 	}
-	planb := ""
-	if len(ch.PlanB) > 0 {
-		ns := make([]string, len(ch.PlanB))
-		for i, n := range ch.PlanB {
-			ns[i] = strconv.Itoa(n)
-		}
-		planb = "\tplan B " + strings.Join(ns, ",")
-	}
-	fmt.Fprintf(c.out, "%s\t%s\towner %s\t%d members: %s%s\trevision %s\n", clean(ch.Name), visibility(ch.Public),
-		ownerText(ch.Owner), len(ch.Members), strings.Join(cleanAll(ch.Members), ","), planb, rev)
+	fmt.Fprintf(c.out, "%s\t%s\towner %s\t%d members: %s\trevision %s\n", clean(ch.Name), visibility(ch.Public),
+		ownerText(ch.Owner), len(ch.Members), strings.Join(cleanAll(ch.Members), ","), rev)
 	return nil
 }
 

@@ -1,17 +1,21 @@
 # Codex adapter
 
-**Bot setup only:** this harness has no login path yet; it needs a registrar bot ([legacy page](../docs/legacy-bot-setup.md)). Today that means an installation must still run the registrar for it, and it cannot join the bus from a corral sandbox, where the MCP server registers no bot at all.
+Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
 
-The MCP server is required: it holds the bot, and the shell scripts in `cli/` are its
-clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
+**Like Mistral Vibe, not yet tested end to end:** the MCP server and the skill with the NATS
+login through the model (`bus_info.login`), no turn hooks, no push, no permission DMs. A
+Codex session has no bot: since 0.118.0 no host has one ([ADR-032](../docs/arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)).
+The older bot entry was tested with `codex exec` (Codex 0.163); the login path below has not
+been run under Codex.
+
+The MCP server is required, and the shell scripts in `cli/` are its clients
+([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 Codex reads MCP servers from `~/.codex/config.toml`.
 
 ## MCP
 
 Codex passes no environment to an MCP server except what its entry names in `env` and
-`env_vars`, so the entry lists every `CB_*` variable the server needs; the registrar's two
-settings come on top ([legacy page](../docs/legacy-bot-setup.md#codex), with the entry
-tested with `codex exec`, Codex 0.163):
+`env_vars`, so the entry lists every `CB_*` variable the server needs:
 
 ```toml
 [mcp_servers.choirbus]
@@ -22,32 +26,19 @@ args = ["run", "--locked", "--project", "/ABS/PATH/choirbus/mcp", "choirbus-mcp"
 default_tools_approval_mode = "approve"
 
 [mcp_servers.choirbus.env]
-CB_MM_CHAT_URL = "https://chat.example.com"
-CB_MM_TEAM = "yourteam"
-CB_MM_CHANNEL = "agents"
-CB_MM_PROJECT_CHANNEL = "proj-foo"
+CB_JOIN_URL = "https://console.example.com/join/payments-dev?owner=alex"
+CB_RESPONSIBLE_HUMAN = "alex"
 CB_TRUSTED_HUMANS = "you"
 ```
 
-The same for one run, as `-c` overrides:
-
-```bash
-codex exec -C /path/to/project \
-  -c 'mcp_servers.choirbus.command="uv"' \
-  -c 'mcp_servers.choirbus.args=["run", "--locked", "--project", "/ABS/PATH/choirbus/mcp", "choirbus-mcp"]' \
-  -c 'mcp_servers.choirbus.default_tools_approval_mode="approve"' \
-  -c 'mcp_servers.choirbus.env={CB_MM_CHAT_URL="https://chat.example.com", CB_MM_TEAM="yourteam", CB_MM_CHANNEL="agents", CB_MM_PROJECT_CHANNEL="proj-foo", CB_TRUSTED_HUMANS="you"}' \
-  "…"
-```
-
-- The registrar's URL and secret: as the [legacy page](../docs/legacy-bot-setup.md#codex)
-  shows; the secret best read by the server's command, since Codex's own environment
-  reaches the agent's shell.
+- `CB_JOIN_URL` with `CB_RESPONSIBLE_HUMAN` beside it come from the console's "Add agent"
+  drawer or your operator ([joining the bus](../docs/join.md#per-harness)); only in the
+  global `~/.codex/config.toml` or the shell environment Codex starts from, never in a
+  file of the repository (a project `.codex/config.toml`) or any file an agent can write. The login's link and code come through the model (`bus_info.login`).
 - Codex starts the server in the project directory (`-C`, else the directory it was
   started in), and the endpoint file the shell scripts look for is keyed on it: no
   `CB_WORKSPACE` needed.
-- One server per Codex instance, so one bot per instance; what happens to the bot when
-  Codex ends: [legacy page](../docs/legacy-bot-setup.md#codex).
+- One server per Codex instance.
 - **Coming from ai-agent-bus** (0.110.0 or older): rename `[mcp_servers.ai-agent-bus]`
   and its `env` table to `choirbus` (also in `-c` overrides and in an agent TOML that
   denies a sub-agent the bus's tools), and start `choirbus-mcp` from a checkout of

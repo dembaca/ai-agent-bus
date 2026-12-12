@@ -89,20 +89,21 @@ func TestRealmSettings(t *testing.T) {
 // value refusing the start with its variable's name.
 func TestHomesSettings(t *testing.T) {
 	s, _, err := LoadSettings(env(nil))
-	if err != nil || s.HomesPerPerson != 3 || s.HomesRetiredTerm != 720*time.Hour || s.HomesPlanB != nil || s.HomesBridges != nil {
+	if err != nil || s.HomesPerPerson != 3 || s.HomesRetiredTerm != 720*time.Hour || s.HomesBridges != nil {
 		t.Fatalf("default: %+v, %v", s, err)
 	}
 	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_HOMES_PER_PERSON": "0", "CB_AUTH_HOMES_RETIRED_TERM": "1h30m",
-		"CB_AUTH_HOMES_PLANB": "3, 1", "CB_AUTH_HOMES_BRIDGES": "mattermost"}))
+		"CB_AUTH_HOMES_BRIDGES": "mattermost"}))
 	if err != nil || s.HomesPerPerson != 0 || s.HomesRetiredTerm != 90*time.Minute ||
-		!slices.Equal(s.HomesPlanB, []int{1, 3}) || !slices.Equal(s.HomesBridges, []string{"mattermost"}) {
+		!slices.Equal(s.HomesBridges, []string{"mattermost"}) {
 		t.Fatalf("read: %+v, %v", s, err)
 	}
 	for name, over := range map[string]map[string]string{
 		"CB_AUTH_HOMES_PER_PERSON":   {"CB_AUTH_HOMES_PER_PERSON": "-1"},
 		"CB_AUTH_HOMES_RETIRED_TERM": {"CB_AUTH_HOMES_RETIRED_TERM": "-1h"},
-		"CB_AUTH_HOMES_PLANB":        {"CB_AUTH_HOMES_PLANB": "99"},
-		"CB_AUTH_HOMES_BRIDGES":      {"CB_AUTH_HOMES_BRIDGES": "slack"},
+		// removed in 0.118.0 (ADR-032 point 1): set, with any value, it refuses the start
+		"CB_AUTH_HOMES_PLANB":   {"CB_AUTH_HOMES_PLANB": "3,1"},
+		"CB_AUTH_HOMES_BRIDGES": {"CB_AUTH_HOMES_BRIDGES": "slack"},
 	} {
 		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: %v", name, err)
@@ -110,7 +111,7 @@ func TestHomesSettings(t *testing.T) {
 	}
 	for _, over := range []map[string]string{
 		{"CB_AUTH_HOMES_PER_PERSON": "many"}, {"CB_AUTH_HOMES_RETIRED_TERM": "soon"},
-		{"CB_AUTH_HOMES_PLANB": "a"}, {"CB_AUTH_HOMES_BRIDGES": "mattermost,mattermost"},
+		{"CB_AUTH_HOMES_PLANB": "a"}, {"CB_AUTH_HOMES_PLANB": "99"}, {"CB_AUTH_HOMES_BRIDGES": "mattermost,mattermost"},
 	} {
 		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) {
 			t.Errorf("%v: %v", over, err)
