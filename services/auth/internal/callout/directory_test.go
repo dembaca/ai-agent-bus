@@ -243,12 +243,16 @@ func TestTheCredentialWritesTheChannelRecordWithTheChatsIds(t *testing.T) {
 		return ChannelRecord{}
 	}
 
-	// An empty directory grants nothing: the record names no channel.
-	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
-		t.Fatal(err)
+	// An empty directory grants nothing: no credential, no record (ADR-032 point 3).
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err == nil {
+		t.Fatal("a login with an empty directory connected")
 	}
-	if r := record(); r.V != 1 || len(r.Channels) != 0 || r.Exp-r.IAT != int64(Lifetime/time.Second) {
-		t.Fatalf("an empty directory: %+v", r)
+	// and it wrote nothing: no identity, no anchor, no account of that name (ADR-032 point 3)
+	if _, _, ok, err := dir.Identity(ctx5(t), "sub-alice"); err != nil || ok {
+		t.Fatalf("a refused login made an identity: %v %v", ok, err)
+	}
+	if sub, state, err := dir.ResolveName(ctx5(t), "mattermost", "alice"); err != nil || sub != "" || state == directory.NameHeld {
+		t.Fatalf("a refused login holds the name: %q %v %v", sub, state, err)
 	}
 
 	// With records: the directory grants by sub and gives the ids.
@@ -272,7 +276,7 @@ func TestTheCredentialWritesTheChannelRecordWithTheChatsIds(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := record()
-	if len(r.Channels) != 2 || r.Channels["home"] != "homeidhomeidhomeidhomeid12" || r.Channels["guest1"] != "" {
+	if len(r.Channels) != 2 || r.Channels["home"] != "homeidhomeidhomeidhomeid12" || r.Channels["guest1"] != "" || r.Exp-r.IAT != int64(Lifetime/time.Second) {
 		t.Fatalf("after the import: %+v", r)
 	}
 	if _, ok := r.Channels["secret"]; ok {

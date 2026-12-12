@@ -423,24 +423,26 @@ func TestTheAttestationNamesTheGrantedHome(t *testing.T) {
 	}
 }
 
-func TestAnAttestationWithoutAGrantedHomeStatesItEmpty(t *testing.T) {
+func TestALoginWithoutAGrantedHomeIsRefusedAndWritesNothing(t *testing.T) {
 	l := newLab(t)
 	f := &fakeAttester{}
 	l.svc.SetAttester(f)
-	// A home the human is no member of: grant drops it, so no crown claim and no home.
-	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "elsewhere"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	p, att := f.last(t)
-	if att.Home != "" || !strings.Contains(string(p.body), `"home":""`) {
-		t.Errorf("attestation %s, home %q", p.body, att.Home)
+	// ADR-032 point 3: a login granted no channel gets no credential and nothing is attested.
+	// A home the human is no member of: grant drops it.
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "elsewhere"}, nil); err == nil {
+		t.Fatal("a login without a granted home connected")
 	}
 	// A hello with no home at all.
-	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{}, nil); err != nil {
-		t.Fatal(err)
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{}, nil); err == nil {
+		t.Fatal("a hello without a home connected")
 	}
-	p, att = f.last(t)
-	if att.Home != "" || !strings.Contains(string(p.body), `"home":""`) {
-		t.Errorf("attestation %s, home %q", p.body, att.Home)
+	if !strings.Contains(l.logs.String(), ErrNoHome.Error()) {
+		t.Fatalf("no refusal %q in the log:\n%s", ErrNoHome.Error(), l.logs.String())
+	}
+	f.mu.Lock()
+	n := len(f.got)
+	f.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d record(s) were published for a refused login", n)
 	}
 }

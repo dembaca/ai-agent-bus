@@ -538,6 +538,7 @@ func TestTheMemberGroupMatchesWithOrWithoutASlash(t *testing.T) {
 	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
 		t.Fatalf("the group as the token writes it: %v", err)
 	}
+	l.chat.Channels["bob"] = []string{"home"}
 	slash := l.realm.Token("bob", func(c gojwt.MapClaims) { c["groups"] = []string{"/" + testrealm.MemberGroup} })
 	if _, err := l.connect("bob", slash, Hello{Home: "home"}, nil); err != nil {
 		t.Fatalf("the group with a slash in the token: %v", err)

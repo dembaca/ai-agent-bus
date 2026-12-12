@@ -74,6 +74,7 @@ func TestTheAliasDropsTheProjectWordBeforeTheWholeName(t *testing.T) {
 	l := newLab(t)
 	f := &fakeAlias{}
 	l.svc.SetAttester(f)
+	l.chat.Channels["bob"] = []string{"home"}
 	a, err := l.connect("bob", l.realm.Token("bob", nil), Hello{Home: "home"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +88,7 @@ func TestTheAliasDropsTheProjectWordBeforeTheWholeName(t *testing.T) {
 	f2 := &fakeAlias{}
 	l2.svc.SetAttester(f2)
 	long := "verylongownername-" + strings.Repeat("x", 20)
+	l2.chat.Channels[long] = []string{"home"}
 	if _, err := l2.connect(long, l2.realm.Token(long, nil), Hello{Home: "home", Project: "p"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -486,6 +488,7 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	// inside connect it would time the whole burst. The burst settles once,
 	// before its records are read.
 	l.noSettle = true
+	l.chat.Channels["bob"] = []string{"home"}
 	var wg sync.WaitGroup
 	errs := make(chan error, 100)
 	for i := 0; i < 50; i++ {

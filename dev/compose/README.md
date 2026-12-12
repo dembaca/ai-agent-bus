@@ -77,12 +77,13 @@ DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up     # project choirbus-dev-b, eve
 People: Mattermost's `admin` (system admin), `alice`, `bob` and `carol`; Keycloak's `alice` and
 `mallory`, from the test realm (`mcp/tests/keycloak/realm.json`) with this stack's
 own passwords, and `bob` and `carol`, made by `seed.sh` in the realm: it generates every password into
-`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`
+`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`, `DEV_KC_ERIN_PASSWORD`
 among them, git-ignored) and renders the realm with them into `secrets/realm.json`, which Keycloak
 imports. alice is in `approvers` (approves devices, administers the directory) and `/ops`
 (operates the console); bob is in `/ops` only: a second operator. mallory has no Mattermost
-account and is no operator (row 5 needs her so). carol is no operator and a member of nothing:
-she makes her own homes on the console's Homes page (row 14).
+account and is no operator (row 5 needs her so). carol is no operator and a member of the `members` group only (`CB_AUTH_MEMBER_GROUP`, ADR-032 point 3):
+she makes her own homes on the console's Homes page (row 14). erin is a realm user in no group: she gets no
+credential, as an agent or at the console (row 5).
 
 The Homes page is on (RT-6.50 step 10): the console calls the login service's admin API at
 `https://localhost:8443` in the loopback namespace they share (`CB_CONSOLE_DIRECTORY_API`, the

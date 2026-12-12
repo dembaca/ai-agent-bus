@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Answer a Keycloak device login as a person of the test realm, without a browser.
 
-    ./approve.py <verification link> [alice|mallory|bob] [--deny] [--code <user code>]
+    ./approve.py <verification link> [alice|mallory|bob|carol|erin] [--deny] [--code <user code>]
 
 The local stack's stand-in for the human at the approval page (smoke rows, the
 `authd dir` logins of dir.sh): it opens the link, types the code the server showed
@@ -32,7 +32,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 USERS = {"alice": "DEV_KC_ALICE_PASSWORD", "mallory": "DEV_KC_MALLORY_PASSWORD", "bob": "DEV_KC_BOB_PASSWORD",
-         "carol": "DEV_KC_CAROL_PASSWORD"}
+         "carol": "DEV_KC_CAROL_PASSWORD", "erin": "DEV_KC_ERIN_PASSWORD"}
 ENV = Path(__file__).resolve().parent / ".env"
 
 
