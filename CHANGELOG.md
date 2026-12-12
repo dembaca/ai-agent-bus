@@ -26,6 +26,9 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **`cli/choirbus-status.sh` only asks the session's MCP server** (ADR-032, #832, part of package C):
+  the path that wrote a Mattermost status itself with a bot token on fd 3 (the old corral host
+  hooks, gone since 0.106.0) is removed; by hand the script is the hook API's client as before.
 - **`cli/choirbus-unread.sh` is gone** (ADR-032, #832, part of package C): its only job was to mark a
   fresh bot's channels read, which no host does since 0.106.0, and it called Mattermost's API
   with a bot token. Nothing called it.
