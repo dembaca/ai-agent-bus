@@ -923,6 +923,10 @@ to Mattermost. Do these after the release, in this order:
    Piece 15 (the file ids in a person's post) is then on in every home: a host or bridge that
    does not know piece 15 reads *every* piece as off (RT-6.39 step 5), so no host or bridge
    before 0.107.0 may be left when you update the login service.
+   The same holds for a home the bridge carries: a person's post names its files' ids whenever
+   the bridge's file handler is wired, and a host before 0.107.0 drops such a post. Set
+   `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` on the bridge: without it no person's post is carried, since
+   the proof of the account binding is always required.
 2. **Check every home has a binding and an owner** (`authd dir show <home>`). A home with
    no plan B record of its own is no longer a trap; the switches are not read at all.
 3. **Retire the homes `nats-pilot`, `agents-stats` and `agent-playground`** on the console's

@@ -27,6 +27,8 @@ before 0.5.0 are described in the git history.
 
 For the release entry (`Needs:` lines go there, not here):
 
+- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or no post of a person is carried.` (#840: the
+  proof of the account binding is always required.)
 - `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
   console's endpoint ships.)
 
