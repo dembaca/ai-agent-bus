@@ -40,6 +40,12 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **The bridge runs every plan B piece in every home** (ADR-032, #833, part one): it keeps no
+  switch, no longer reads `presence.planb.<channel>.v1` and has no consumer `bridge_planb`; no home
+  waits for a first replay of switches. Its signal names pieces 6 and 7 always, 8 while its file
+  handler is wired and 10 while its permission handler is wired. A person's post binds only by the
+  proof of the account's binding (the admin token), as in a home with piece 4 on until now; without
+  `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` every person goes out under `-`.
 - **`GET /v1/pending` counts the NATS inbox in a session without a bot** (#812, ADR-032, part of
   package C): the count is what `wait_for_events` would hand over now (a DM from the DM lane, a
   mention, a reply in an own thread, a reaction on an open ask; no gated post), not a chat's unread

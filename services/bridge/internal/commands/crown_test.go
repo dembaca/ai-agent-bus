@@ -35,7 +35,8 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	claims := &presence.Claims{Clock: func() time.Time { return srv }}
 	snap := presence.New()
 	snap.Clock = func() time.Time { return srv }
-	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(),
+	records := noRecords()
+	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: records,
 		Connected: func() bool { return true },
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable {
@@ -53,6 +54,7 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 		// "~" in the subject's owner token is "." in the anchor.
 		snap.Observed(n, "anchor~"+n, "", presence.Online, srv.Add(-5*time.Second))
 		snap.ObservedMember("home", n, srv.Add(-time.Hour), 1)
+		loginRecord(records, n, "anchor."+n, 1)
 	}
 	snap.MarkMembersRead()
 	rr := get(t, read, "/register/v1/crowns/"+homeChan)
@@ -85,7 +87,7 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	}
 	// The bridge's NATS connection down (RT-6.38 step 11): 503, not the last
 	// holder nor nobody.
-	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(),
+	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: noRecords(),
 		Connected: func() bool { return false },
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable ||
@@ -93,7 +95,7 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 		t.Fatalf("NATS down: %d %s", rr.Code, rr.Body.String())
 	}
 	// A home whose id cannot be resolved: 503, not 500.
-	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(),
+	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: noRecords(),
 		Connected: func() bool { return true },
 		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ChannelID: func(context.Context, string) (string, error) { return "", errors.New("boom") }})
@@ -108,7 +110,7 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	att.Observed("someone", presence.Attestation{Owner: "anchor-x", Exp: time.Now().Add(time.Hour)}, 1)
 	att.CaughtUp()
 	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: att,
-		Switches: caughtSwitches(), Connected: func() bool { return true },
+		Connected: func() bool { return true },
 		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable ||
@@ -117,16 +119,15 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	}
 }
 
-// noRecords is an attestation replay read to its end that held none, and
-// caughtSwitches a plan B replay read to its end with no piece on (#400).
+// loginRecord writes a login record that stays fresh for the agent, naming owner
+// (the anchor its presence subject names).
+func loginRecord(a *presence.Attestations, agent, owner string, seq uint64) {
+	a.Observed(agent, presence.Attestation{Owner: owner, Trusted: []string{}, Exp: time.Now().Add(100 * 365 * 24 * time.Hour)}, seq)
+}
+
+// noRecords is an attestation replay read to its end that held none (#400).
 func noRecords() *presence.Attestations {
 	a := &presence.Attestations{Now: time.Now}
 	a.CaughtUp()
 	return a
-}
-
-func caughtSwitches() *presence.Switches {
-	s := &presence.Switches{}
-	s.Commit()
-	return s
 }

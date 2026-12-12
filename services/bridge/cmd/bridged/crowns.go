@@ -75,20 +75,20 @@ func goalWriter(set *homes.Set, cfg config.Config, claims *presence.Claims, snap
 
 // crownView is the crown records' view (RT-6.26, RT-6.38 step 11): the claims,
 // the presences and the memberships the bridge reads, the login service's
-// attestations and the plan B records (#400), and nc's state, so a record
+// attestations (#400), and nc's state, so a record
 // answers 503 while the connection is not connected.
 func crownView(set *homes.Set, claims *presence.Claims, snapshot *presence.Snapshot,
-	attests *presence.Attestations, planb *presence.Switches, nc *nats.Conn,
+	attests *presence.Attestations, nc *nats.Conn,
 	log *slog.Logger, channelID func(context.Context, string) (string, error)) *presence.CrownView {
 	return &presence.CrownView{Homes: set, Claims: claims, Presence: snapshot, Attest: attests,
-		Switches: planb, Log: log, Connected: nc.IsConnected, ChannelID: channelID}
+		Log: log, Connected: nc.IsConnected, ChannelID: channelID}
 }
 
 // unreadOnDisconnect marks the claims and the attestations unread whenever nc
 // drops (RT-6.38 step 11, #400): after a reconnect they count again only from
 // their reader's next caught-up point (an idle heartbeat with nothing lost, or
-// a new consumer's replay), never as they stood before the outage. Piece 9 and
-// the crown records both read the claims, so both say "not read yet"
+// a new consumer's replay), never as they stood before the outage. The status
+// piece and the crown records both read the claims, so both say "not read yet"
 // meanwhile; the crown records wait for the attestations too.
 func unreadOnDisconnect(nc *nats.Conn, claims *presence.Claims, attests *presence.Attestations) {
 	nc.SetDisconnectErrHandler(func(*nats.Conn, error) {
