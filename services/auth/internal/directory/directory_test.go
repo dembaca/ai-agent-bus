@@ -102,7 +102,7 @@ func TestAReadThatFailsIsUnknownNotNo(t *testing.T) {
 	if got, err := s.Memberships(ctx(t), "sub-alice", []string{"home"}); err == nil {
 		t.Fatalf("a closed connection answered %v", got)
 	}
-	ch := Channels{Store: s, Fallback: byName{"alice": {"home"}}}
+	ch := Channels{Store: s}
 	if got, err := ch.MembershipsFor(ctx(t), "alice", "sub-alice", []string{"home"}); err == nil {
 		t.Fatalf("the switch answered %v without the directory", got)
 	}
@@ -339,7 +339,7 @@ func TestALostBucketAfterTheImportRefusesEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = fresh
-	ch := Channels{Store: strict, Fallback: byName{"alice": {"home"}}}
+	ch := Channels{Store: strict}
 	if got, err := ch.MembershipsFor(ctx(t), "alice", "sub-alice", []string{"home"}); !errors.Is(err, ErrImportMissing) {
 		t.Fatalf("membership without the mark: %v %v", got, err)
 	}
@@ -367,13 +367,13 @@ func TestAnUnsafeBucketIsRefused(t *testing.T) {
 // directory, by sub.
 func TestTheImportSwitchesMembershipToTheDirectory(t *testing.T) {
 	s, _ := open(t)
-	ch := Channels{Store: s, Fallback: byName{"alice": {"home"}}}
+	ch := Channels{Store: s}
 	if _, err := s.PutChannel(ctx(t), Channel{Name: "other", Owner: "sub-alice", Members: []string{"sub-alice"}}, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ch.MembershipsFor(ctx(t), "alice", "sub-alice", []string{"home", "other"})
-	if err != nil || !got["home"] || got["other"] {
-		t.Fatalf("before the import (Mattermost): %v %v", got, err)
+	if err != nil || got["home"] || !got["other"] {
+		t.Fatalf("unmarked (the directory answers, not Mattermost): %v %v", got, err)
 	}
 	if err := s.MarkImported(ctx(t), time.Now()); err != nil {
 		t.Fatal(err)
@@ -531,7 +531,7 @@ func TestResolveTrusted(t *testing.T) {
 
 // RT-6.41 step 2, issue #59: the account index follows a verified login; the import's
 // SetAccount never takes a name over.
-func TestAnAccountIsClaimedOnlyAfterTheImportAndMovesWithItsHolder(t *testing.T) {
+func TestAnAccountIsClaimedAndMovesWithItsHolder(t *testing.T) {
 	s, _ := open(t)
 	var logs strings.Builder
 	a := Anchors{Store: s, Log: slog.New(slog.NewTextHandler(&logs, nil))}
@@ -539,16 +539,6 @@ func TestAnAccountIsClaimedOnlyAfterTheImportAndMovesWithItsHolder(t *testing.T)
 		if _, err := s.Login(ctx(t), sub, "x", ""); err != nil {
 			t.Fatal(err)
 		}
-	}
-	// Before the import nothing is written.
-	if err := a.Account(ctx(t), "sub-a", "alice"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, ok, _ := s.Account(ctx(t), "mattermost", "alice"); ok {
-		t.Fatal("an index entry was written before the import")
-	}
-	if err := s.MarkImported(ctx(t), time.Now()); err != nil {
-		t.Fatal(err)
 	}
 	// A new person: entry set.
 	if err := a.Account(ctx(t), "sub-a", "alice"); err != nil {
@@ -570,25 +560,31 @@ func TestAnAccountIsClaimedOnlyAfterTheImportAndMovesWithItsHolder(t *testing.T)
 	if _, _, _, ok, _ := s.Account(ctx(t), "mattermost", "alice"); ok {
 		t.Fatal("the old key is still there")
 	}
-	// The name moves to another sub.
-	if err := a.Account(ctx(t), "sub-b", "alice2"); err != nil {
+	// Another sub that names it is refused, the entry stays (ADR-032 point 3)...
+	if err := a.Account(ctx(t), "sub-b", "alice2"); !errors.Is(err, ErrNameHeld) {
+		t.Fatalf("another sub takes the name: %v", err)
+	}
+	if id, ok, _ := s.ByAccount(ctx(t), "mattermost", "alice2"); !ok || id.Sub != "sub-a" {
+		t.Fatalf("the name left its holder: %+v", id)
+	}
+	if !strings.Contains(logs.String(), "refused until an administrator confirms") {
+		t.Errorf("no log of the refusal: %s", logs.String())
+	}
+	// ...until an administrator confirms the move (PutAccount over the revision read).
+	_, rev, _, _, _ := s.Account(ctx(t), "mattermost", "alice2")
+	if _, err := s.PutAccount(ctx(t), "sub-b", "mattermost", "alice2", rev); err != nil {
 		t.Fatal(err)
 	}
+	if err := a.Account(ctx(t), "sub-b", "alice2"); err != nil {
+		t.Fatalf("the confirmed holder: %v", err)
+	}
 	id, ok, err := s.ByAccount(ctx(t), "mattermost", "alice2")
-	if err != nil || !ok || id.Sub != "sub-b" || id.MovedFrom["mattermost"] != "sub-a" {
+	if err != nil || !ok || id.Sub != "sub-b" {
 		t.Fatalf("moved: %+v %v %v", id, ok, err)
 	}
 	old, _, _, _ := s.Identity(ctx(t), "sub-a")
 	if old.Accounts["mattermost"] != "" {
 		t.Fatalf("the old holder keeps the name: %+v", old)
-	}
-	if sub, _, from, ok, _ := s.Account(ctx(t), "mattermost", "alice2"); !ok || sub != "sub-b" || from != "sub-a" {
-		t.Fatalf("Account: %q %q %v", sub, from, ok)
-	}
-	for _, w := range []string{"level=WARN", "chat account name moved", "name=alice2", "from=sub-a", "to=sub-b"} {
-		if !strings.Contains(logs.String(), w) {
-			t.Errorf("log lacks %q: %s", w, logs.String())
-		}
 	}
 	// The import's SetAccount never takes a name over.
 	if err := s.SetAccount(ctx(t), "sub-a", "mattermost", "alice2"); !errors.Is(err, ErrConflict) {
@@ -694,7 +690,7 @@ func TestAnInterruptedMoveIsReportedAndFinished(t *testing.T) {
 			if err := s.MarkImported(ctx(t), time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.Account(ctx(t), "sub-a", "alice"); err != nil {
+			if err := a.accountMoving(ctx(t), "sub-a", "alice"); err != nil {
 				t.Fatal(err)
 			}
 			boom := errors.New("stopped")
@@ -705,7 +701,7 @@ func TestAnInterruptedMoveIsReportedAndFinished(t *testing.T) {
 				return nil
 			}
 			t.Cleanup(func() { accountStep = func(string) error { return nil } })
-			if err := a.Account(ctx(t), "sub-b", "alice"); !errors.Is(err, boom) {
+			if err := a.accountMoving(ctx(t), "sub-b", "alice"); !errors.Is(err, boom) {
 				t.Fatalf("the stopped move: %v", err)
 			}
 			if !strings.Contains(logs.String(), "from=sub-a") || !strings.Contains(logs.String(), "complete=false") {
@@ -716,7 +712,7 @@ func TestAnInterruptedMoveIsReportedAndFinished(t *testing.T) {
 			}
 			accountStep = func(string) error { return nil }
 			logs.Reset()
-			if err := a.Account(ctx(t), "sub-b", "alice"); err != nil {
+			if err := a.accountMoving(ctx(t), "sub-b", "alice"); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(logs.String(), "from=sub-a") || !strings.Contains(logs.String(), "complete=true") {
@@ -733,7 +729,7 @@ func TestAnInterruptedMoveIsReportedAndFinished(t *testing.T) {
 				t.Fatalf("the mark stays: %v", err)
 			}
 			logs.Reset()
-			if err := a.Account(ctx(t), "sub-b", "alice"); err != nil || logs.Len() != 0 {
+			if err := a.accountMoving(ctx(t), "sub-b", "alice"); err != nil || logs.Len() != 0 {
 				t.Fatalf("a settled name is reported again: %v %s", err, logs.String())
 			}
 		})
@@ -829,7 +825,7 @@ func imported3(t *testing.T) (*Store, Anchors, *strings.Builder) {
 	if err := s.MarkImported(ctx(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Account(ctx(t), "sub-a", "alice"); err != nil {
+	if err := a.accountMoving(ctx(t), "sub-a", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	return s, a, &logs
@@ -848,11 +844,11 @@ func listsAlice(t *testing.T, s *Store, sub string) bool {
 func TestAStoppedMoveIsNotLostToTheNextOne(t *testing.T) {
 	s, a, logs := imported3(t)
 	restart := stopAt(t, "key moved")
-	if err := a.Account(ctx(t), "sub-b", "alice"); err == nil {
+	if err := a.accountMoving(ctx(t), "sub-b", "alice"); err == nil {
 		t.Fatal("the move did not stop")
 	}
 	restart()
-	if err := a.Account(ctx(t), "sub-c", "alice"); err != nil {
+	if err := a.accountMoving(ctx(t), "sub-c", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if listsAlice(t, s, "sub-a") || listsAlice(t, s, "sub-b") {
@@ -876,15 +872,15 @@ func TestAStoppedMoveIsNotLostToTheNextOne(t *testing.T) {
 func TestAStaleMarkInventsNoMove(t *testing.T) {
 	s, a, logs := imported3(t)
 	restart := stopAt(t, "before key")
-	if err := a.Account(ctx(t), "sub-b", "alice"); err == nil {
+	if err := a.accountMoving(ctx(t), "sub-b", "alice"); err == nil {
 		t.Fatal("the move did not stop")
 	}
 	restart()
-	if err := a.Account(ctx(t), "sub-a", "anna"); err != nil { // a renames, alice is free
+	if err := a.accountMoving(ctx(t), "sub-a", "anna"); err != nil { // a renames, alice is free
 		t.Fatal(err)
 	}
 	logs.Reset()
-	if err := a.Account(ctx(t), "sub-c", "alice"); err != nil {
+	if err := a.accountMoving(ctx(t), "sub-c", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if logs.Len() != 0 {
@@ -905,7 +901,7 @@ func TestAStaleMarkInventsNoMove(t *testing.T) {
 func TestADropReleasesAnUnfinishedMove(t *testing.T) {
 	s, a, _ := imported3(t)
 	restart := stopAt(t, "key moved")
-	if err := a.Account(ctx(t), "sub-b", "alice"); err == nil {
+	if err := a.accountMoving(ctx(t), "sub-b", "alice"); err == nil {
 		t.Fatal("the move did not stop")
 	}
 	restart()
@@ -936,7 +932,7 @@ func TestAStoppedAdminPutIsFinishedByTheNextLogin(t *testing.T) {
 	}
 	restart()
 	logs.Reset()
-	if err := a.Account(ctx(t), "sub-b", "alice"); err != nil {
+	if err := a.accountMoving(ctx(t), "sub-b", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(logs.String(), "from=sub-a") || listsAlice(t, s, "sub-a") {
@@ -949,12 +945,12 @@ func TestAStoppedAdminPutIsFinishedByTheNextLogin(t *testing.T) {
 func TestTheHolderOfAStaleMarkKeepsItsName(t *testing.T) {
 	s, a, logs := imported3(t)
 	restart := stopAt(t, "before key")
-	if err := a.Account(ctx(t), "sub-b", "alice"); err == nil {
+	if err := a.accountMoving(ctx(t), "sub-b", "alice"); err == nil {
 		t.Fatal("the move did not stop")
 	}
 	restart()
 	logs.Reset()
-	if err := a.Account(ctx(t), "sub-a", "alice"); err != nil {
+	if err := a.accountMoving(ctx(t), "sub-a", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if !listsAlice(t, s, "sub-a") || logs.Len() != 0 {
@@ -970,12 +966,12 @@ func TestTheHolderOfAStaleMarkKeepsItsName(t *testing.T) {
 func TestTakingANameBackFromAStoppedMoveReleasesNobody(t *testing.T) {
 	s, a, logs := imported3(t)
 	restart := stopAt(t, "key moved")
-	if err := a.Account(ctx(t), "sub-b", "alice"); err == nil {
+	if err := a.accountMoving(ctx(t), "sub-b", "alice"); err == nil {
 		t.Fatal("the move did not stop")
 	}
 	restart()
 	logs.Reset()
-	if err := a.Account(ctx(t), "sub-a", "alice"); err != nil {
+	if err := a.accountMoving(ctx(t), "sub-a", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(logs.String(), "released") || !strings.Contains(logs.String(), "complete=true") {
@@ -994,12 +990,12 @@ func TestTakingANameBackFromAStoppedMoveReleasesNobody(t *testing.T) {
 func TestAStoppedMoveStaysWithItsKeysHolderWhenTheNextOneStops(t *testing.T) {
 	s, a, logs := imported3(t)
 	restart := stopAt(t, "key moved")
-	if err := a.Account(ctx(t), "sub-b", "alice"); err == nil {
+	if err := a.accountMoving(ctx(t), "sub-b", "alice"); err == nil {
 		t.Fatal("the move did not stop")
 	}
 	restart()
 	restart = stopAt(t, "before key")
-	if err := a.Account(ctx(t), "sub-c", "alice"); err == nil {
+	if err := a.accountMoving(ctx(t), "sub-c", "alice"); err == nil {
 		t.Fatal("c's claim did not stop")
 	}
 	restart()
@@ -1009,7 +1005,7 @@ func TestAStoppedMoveStaysWithItsKeysHolderWhenTheNextOneStops(t *testing.T) {
 	if b, _, _, _ := s.Identity(ctx(t), "sub-b"); b.Accounts["mattermost"] != "" {
 		t.Fatalf("c's claim wrote b's record: %+v", b)
 	}
-	if err := a.Account(ctx(t), "sub-b", "alice"); err != nil {
+	if err := a.accountMoving(ctx(t), "sub-b", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if id, ok, _ := s.ByAccount(ctx(t), "mattermost", "alice"); !ok || id.Sub != "sub-b" {

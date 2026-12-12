@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // records is what f got, by subject.
@@ -123,7 +121,6 @@ func TestOnlyTheServiceWritesAPlanBRecord(t *testing.T) {
 	}
 	t.Cleanup(svcNC.Close)
 	l.svc.SetPlanB(NATSPlanB{NC: svcNC})
-	l.chat.Users["planb"] = token.User{Username: "planb", AuthKnown: true, AuthService: token.OpenIDService, AuthData: "sub-planb"}
 	l.chat.Channels["planb"] = []string{"home"}
 	atk, err := l.connect("planb", l.realm.Token("planb", nil), Hello{Home: "home"}, nil)
 	if err != nil {

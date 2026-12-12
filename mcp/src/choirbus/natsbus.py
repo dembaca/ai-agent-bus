@@ -116,8 +116,8 @@ NAME_HASH_LEN = 25
 # The subject tokens that stand where an agent's name stands in some subject, or beside it;
 # a name equal to one (in any case) is no agent's (#274). Go callout.reservedNames.
 RESERVED_NAMES = frozenset((
-    "account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-    "copied", "crown", "deliver", "directory", "dm", "hu", "import", "mattermost", "member",
+    "account", "accounts", "anchor", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+    "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
     "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x",
 ))
 # The login service refuses a name that starts with its person prefix while the console is on

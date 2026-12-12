@@ -65,3 +65,20 @@ func (s *Store) NewestToken(ctx context.Context, sub string, iat int64, approver
 func (a Anchors) NewestToken(ctx context.Context, sub string, iat int64, approver bool) (bool, error) {
 	return a.Store.NewestToken(ctx, sub, iat, approver)
 }
+
+// TokenApprover is the approver flag kept with the newest token of the
+// identity, false when none is kept: what a login whose token says nothing
+// about the approvers' group writes again, so it never lowers the flag.
+func (s *Store) TokenApprover(ctx context.Context, sub string) (bool, error) {
+	if err := checkKey(sub); err != nil {
+		return false, err
+	}
+	var have tokenIat
+	_, found, err := s.get(ctx, tokenIatPrefix+sub, &have)
+	return found && have.Approver, err
+}
+
+// TokenApprover makes Anchors the callout's guard (callout.TokenGuard).
+func (a Anchors) TokenApprover(ctx context.Context, sub string) (bool, error) {
+	return a.Store.TokenApprover(ctx, sub)
+}

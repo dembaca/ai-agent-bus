@@ -12,7 +12,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // RT-6.39: the channel directory (ADR-016) changes no agent's name and no presence
@@ -72,7 +71,6 @@ func TestTheDirectoryKeepsNamesAndPresenceTokens(t *testing.T) {
 	}
 	presenceOK(again, "sub-alice")
 	const carolSub = "0b6f3c1e-1111-4222-8333-444455556666" // Keycloak subs are UUIDs
-	l.chat.Users["carol"] = token.User{Username: "carol", AuthKnown: true, AuthService: token.OpenIDService, AuthData: carolSub}
 	l.chat.Channels["carol"] = []string{"home"}
 	// The lab computes the name from "carol", as the host does (RT-6.39 step 2).
 	carol, err := l.connect("carol", l.realm.Token("carol", func(c gojwt.MapClaims) { c["sub"] = carolSub }), Hello{Home: "home"}, nil)
@@ -87,24 +85,21 @@ func TestTheDirectoryKeepsNamesAndPresenceTokens(t *testing.T) {
 		t.Fatalf("carol's identity %+v %v %v", id, ok, err)
 	}
 
-	// A new identity whose username another identity holds (alice, renamed in
-	// Keycloak, and a new alice): its anchor is its sub, so the name its host
-	// computes from "alice" is refused (NameMismatch on the host), never a
-	// credential under alice's name.
+	// A new identity whose username another identity holds (alice's, kept in the
+	// account index; the old alice deleted in Keycloak and a new alice created, or
+	// alice renamed): the login is refused until an administrator confirms the
+	// name's move (ADR-032 point 3), so the new alice gets no credential at all,
+	// and so no agent name under alice's name.
 	const newAliceSub = "5c4b3a29-1111-4222-8333-444455556666"
-	l.chat.Users["alice"] = token.User{Username: "alice", AuthKnown: true, AuthService: token.OpenIDService, AuthData: newAliceSub}
-	other, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { c["sub"] = newAliceSub }), Hello{Home: "home"}, nil)
-	if err != nil {
+	if _, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { c["sub"] = newAliceSub }), Hello{Home: "home"}, nil); err == nil ||
+		!strings.Contains(err.Error(), "Authorization Violation") {
 		t.Fatalf("the new alice after the import: %v", err)
 	}
-	if _, err := other.nc.SubscribeSync("deliver." + other.name + ".>"); err != nil || !other.denied(t) {
-		t.Fatal("the new alice got alice's agent name")
+	if !strings.Contains(l.logs.String(), "the chat name is held by another identity") {
+		t.Errorf("no reason in the log:\n%s", l.logs.String())
 	}
-	if err := other.nc.Publish(other.presence(), []byte("{}")); err != nil || !other.denied(t) {
-		t.Fatal("the new alice may publish presence under alice")
-	}
-	if id, _, ok, err := dir.Identity(ctx5(t), newAliceSub); err != nil || !ok || id.Anchor != newAliceSub {
-		t.Fatalf("the new alice's identity %+v %v %v", id, ok, err)
+	if id, ok, err := dir.ByAccount(ctx5(t), "mattermost", "alice"); err != nil || !ok || id.Sub != "sub-alice" {
+		t.Fatalf("the name left alice: %+v %v %v", id, ok, err)
 	}
 
 	// No agent reads or writes the bucket: no $KV, no $JS right (ADR-014 point 16).
@@ -144,10 +139,10 @@ func (a *accountSpy) Account(ctx context.Context, sub, name string) error {
 	return a.Anchors.Account(ctx, sub, name)
 }
 
-// RT-6.41 step 2, issue #59: after the import the account index follows a login whose chat
-// account is proven (OpenID), never one that logs in with a password, and an
-// index that cannot be written fails the login.
-func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
+// RT-6.41 step 2, ADR-032 point 3: the account index follows every login by the token's
+// `preferred_username`; a name another identity holds refuses the login until an
+// administrator confirms the move, and an index that cannot be written fails the login.
+func TestTheAccountIndexFollowsEveryLoginButNeverTakesAHeldName(t *testing.T) {
 	l := newLab(t)
 	nc, _ := l.admin()
 	js, err := jetstream.New(nc)
@@ -162,25 +157,13 @@ func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
 	l.svc.SetAnchors(spy)
 	const carolSub = "0b6f3c1e-1111-4222-8333-444455556666"
 	const malSub = "9e8d7c6b-5a49-4382-9716-151413121110"
-	l.chat.Users["carol"] = token.User{Username: "carol", AuthKnown: true, AuthService: token.OpenIDService, AuthData: carolSub}
 	l.chat.Channels["carol"] = []string{"home"}
 	login := func(sub string) error {
 		_, err := l.connect(sub, l.realm.Token("carol", func(c gojwt.MapClaims) { c["sub"] = sub }), Hello{Home: "home"}, nil)
 		return err
 	}
 
-	// Before the import nothing is written, though the login is proven.
-	if err := login(carolSub); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, ok, _ := dir.Account(ctx5(t), "mattermost", "carol"); ok {
-		t.Fatal("the index was written before the import")
-	}
-	if err := dir.MarkImported(ctx5(t), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-
-	// A proven login sets the entry.
+	// Every login sets the entry (ADR-032 point 3: the realm vouches for the name).
 	if err := login(carolSub); err != nil {
 		t.Fatal(err)
 	}
@@ -188,22 +171,7 @@ func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
 		t.Fatalf("after an OpenID login: %+v %v %v", id, ok, err)
 	}
 
-	// The chat account of that name now logs in with a password; its human
-	// has another sub. The name binding lets it pass, the index must not move.
-	l.chat.Users["carol"] = token.User{Username: "carol", AuthKnown: true}
-	calls := len(spy.calls)
-	if err := login(malSub); err != nil {
-		t.Fatal(err)
-	}
-	if len(spy.calls) != calls {
-		t.Fatalf("a password account reached the account index: %v", spy.calls[calls:])
-	}
-	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != carolSub {
-		t.Fatalf("a password account took the name over: %+v %v", id, ok)
-	}
-
 	// An index that cannot be written fails the login.
-	l.chat.Users["carol"] = token.User{Username: "carol", AuthKnown: true, AuthService: token.OpenIDService, AuthData: malSub}
 	spy.err = errors.New("bucket unavailable")
 	if err := login(malSub); err == nil {
 		t.Fatal("the login passed although the index could not be written")
@@ -212,12 +180,24 @@ func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
 	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != carolSub {
 		t.Fatalf("a failed login changed the index: %+v %v", id, ok)
 	}
-	// With a working index the proven new holder takes the name.
+	// With a working index the name is still carol's: a new holder (the first one deleted in
+	// Keycloak, another created) is refused, nothing moves.
+	if err := login(malSub); err == nil {
+		t.Fatal("a held name was taken over by a login")
+	}
+	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != carolSub {
+		t.Fatalf("the name moved: %+v %v", id, ok)
+	}
+	// The administrator confirms: the next login of the new holder passes and holds the name.
+	_, rev, _, _, _ := dir.Account(ctx5(t), "mattermost", "carol")
+	if _, err := dir.PutAccount(ctx5(t), malSub, "mattermost", "carol", rev); err != nil {
+		t.Fatal(err)
+	}
 	if err := login(malSub); err != nil {
 		t.Fatal(err)
 	}
-	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != malSub || id.MovedFrom["mattermost"] != carolSub {
-		t.Fatalf("the proven new holder: %+v %v", id, ok)
+	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != malSub {
+		t.Fatalf("the confirmed holder: %+v %v", id, ok)
 	}
 }
 
@@ -241,7 +221,7 @@ func TestTheCredentialWritesTheChannelRecordWithTheChatsIds(t *testing.T) {
 	f := &fakeAttester{}
 	l.svc.SetAttester(f)
 	l.svc.SetAnchors(directory.Anchors{Store: dir})
-	l.svc.channels = directory.Channels{Store: dir, Fallback: l.chat}
+	l.svc.channels = directory.Channels{Store: dir}
 
 	record := func() ChannelRecord {
 		t.Helper()
@@ -263,15 +243,15 @@ func TestTheCredentialWritesTheChannelRecordWithTheChatsIds(t *testing.T) {
 		return ChannelRecord{}
 	}
 
-	// Before the import: Mattermost grants, the directory has no ids.
+	// An empty directory grants nothing: the record names no channel.
 	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if r := record(); r.V != 1 || len(r.Channels) != 1 || r.Channels["home"] != "" || r.Exp-r.IAT != int64(Lifetime/time.Second) {
-		t.Fatalf("before the import: %+v", r)
+	if r := record(); r.V != 1 || len(r.Channels) != 0 || r.Exp-r.IAT != int64(Lifetime/time.Second) {
+		t.Fatalf("an empty directory: %+v", r)
 	}
 
-	// After it: the directory grants by sub and gives the ids.
+	// With records: the directory grants by sub and gives the ids.
 	if _, err := dir.Login(ctx5(t), "sub-alice", "alice", "alice"); err != nil {
 		t.Fatal(err)
 	}

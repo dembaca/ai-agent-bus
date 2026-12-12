@@ -3302,8 +3302,8 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 
 # --- #274: names without a prefix, and the reserved tokens (RT-6.36 step 8) ----------------------
 
-RESERVED = ("account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-            "copied", "crown", "deliver", "directory", "dm", "hu", "import", "mattermost", "member",
+RESERVED = ("account", "accounts", "anchor", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+            "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
             "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x")
 
 

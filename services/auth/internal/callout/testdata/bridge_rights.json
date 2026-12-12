@@ -13,7 +13,7 @@
     "$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE_SEEN",
     "$KV.BUS_BRIDGE_SEEN.>",
     "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*",
-    "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>",
+    "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_identity.presence.identity.*.v1",
     "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1",
     "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*",
     "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1",

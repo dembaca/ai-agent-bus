@@ -150,7 +150,7 @@ func (s *Service) bridgeHomes(ctx context.Context) ([]string, error) {
 // 0.113.0, with each home's rights named instead of its wildcards.
 //
 // Fixed: its buckets, its presences consumer's acks, the pinned consumers it
-// makes on PRESENCE (crowns, accounts, plan B, memberships, attestations, the
+// makes on PRESENCE (crowns, identities, plan B, memberships, attestations, the
 // homes), a person's DM to one agent and the DM relay's replies, the request
 // answers on deliver.<agent>.req.<id>, the agents' bot records, its two
 // requests to the login service; subscribe its own inbox, its deliveries and
@@ -166,7 +166,7 @@ func (s Subjects) bridgePermissions(carried []string) jwt.Permissions {
 	pres := s.Presence
 	for _, c := range [][2]string{
 		{"bridge_crown", pres + ".crown.*.*"},
-		{"bridge_accounts", pres + ".account.mattermost.>"},
+		{"bridge_identity", pres + ".identity.*.v1"},
 		{"bridge_planb", pres + ".planb.*.v1"},
 		{"bridge_members", pres + ".member.*.*"},
 		{"bridge_attest", pres + ".attest.*.v1"},

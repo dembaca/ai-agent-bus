@@ -30,6 +30,25 @@ before 0.5.0 are described in the git history.
   from an older console is ignored. For each granted home the login service writes the record on
   `<presence>.planb.<home>.v1` with pieces 1 to 13 and 15 on, so hosts before 0.118.0 keep
   running without a bot, until 0.120.0.
+- **The login service asks Mattermost nothing** (ADR-032 points 3 and 4, package A of #828, part two,
+  **Breaking**): who may log in is the Keycloak token and the directory's membership alone, so a person
+  deactivated, made a guest or unbound in Mattermost is no longer refused by the bus (offboard in
+  Keycloak or remove the person from the homes, Section 11). The login service holds no Mattermost
+  address, team or token: `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE` and
+  `CB_AUTH_NAME_BINDING` set refuse its start; `authd dir import` and `authd dir stats-import` are
+  gone (stats from before 0.110.0 are no longer imported); the account index follows the token's
+  `preferred_username` at every login; the bridge's alias check reads that index. It publishes
+  two records per person instead of the account record and its proof on
+  `<presence>.account.mattermost.*`: the bridge's **identity record** on `<presence>.identity.<anchor>.v1`
+  (`{"v":1,"sub","anchor","ldap_id","approver","token_iat","iat","exp"}`, no agent reads it) and
+  the hosts' **anchor record** on `<presence>.anchor.<anchor>.v1`
+  (`{"v":1,"anchor","approver","token_iat","iat","exp"}`); a login whose username another identity
+  holds in the account index is refused until an administrator confirms the move
+  (`authd dir account set`); an installation with nothing to import marks its directory with the new
+  `authd dir init`; the login service writes no `binding.mattermost.*` and
+  keeps no hourly sweep (old keys stay unread and can be deleted by hand). Hosts and the bridge read
+  the new record in their own packages; the login service goes first, between the two people's posts
+  have no binding for a few minutes. The bridge's consumer is now `bridge_identity`. `identity` and `anchor` are reserved agent names (the login service's, the MCP server's and the bridge's lists).
 
 For the release entry (`Needs:` lines go there, not here):
 
