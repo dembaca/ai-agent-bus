@@ -90,19 +90,18 @@ def _session(d: Path, name: str, pid: str) -> None:
 
 def test_the_sweep_reads_no_session_of_the_old_folder(mm, run):
     """A session file in `mm-agent-bus` (a release before 0.111.0) is not read since 0.113.0: its
-    bot counts as one without a session, shown in the dry run (the operator applies it)."""
+    session is not seen as live (no pid of it is asked)."""
     (run.state_dir.parent / "mm-agent-bus").mkdir(parents=True, mode=0o700)
     _session(run.state_dir.parent / "mm-agent-bus", "live", str(os.getpid()))
-    mm.agent("o" * 26, "agent-live", 1000)
-    r = run("cli/choirbus-sweep.sh", MM_REG_SECRET="s")
-    assert "ACTIVE  live" not in r.stderr and "would unregister agent-live" in r.stdout
+    r = run("cli/choirbus-sweep.sh")
+    assert "ACTIVE  live" not in r.stderr and "live" not in r.stdout
 
 
-def test_the_sweep_unregisters_a_dead_session_of_the_written_folder(mm, run):
+def test_the_sweep_removes_a_dead_session_of_the_written_folder(mm, run):
     d = run.state_dir.parent / "choirbus"
     _session(d, "dead", "999999")
     r = run("cli/choirbus-sweep.sh", "--apply", CB_MM_BOT_TOKEN=None)
-    assert "unregistered dead" in r.stderr and not (d / "dead.env").exists()
+    assert "removed dead.env" in r.stderr and not (d / "dead.env").exists()
 
 
 def test_an_install_under_the_new_plugin_name_is_seen(tmp_path):
@@ -132,7 +131,7 @@ def test_the_old_script_names_are_gone_and_the_scripts_live_in_cli():
     assert sorted(p.name for p in (ROOT / "cli").glob("*.sh")) == [
         "choirbus-lib.sh", "choirbus-listen.sh", "choirbus-login.sh", "choirbus-poll.sh",
         "choirbus-post.sh", "choirbus-status.sh", "choirbus-statusline.sh", "choirbus-sweep.sh",
-        "choirbus-symbols.sh", "choirbus-unregister.sh"]
+        "choirbus-symbols.sh"]
 
 
 def test_the_shell_writes_nothing_into_a_written_folder_it_does_not_own(tmp_path):

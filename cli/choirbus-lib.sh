@@ -207,13 +207,6 @@ cb_chat_url() {
   printf '%s' "${url%/}"
 }
 
-cb_register_url() {
-  local chat reg
-  chat="$(cb_chat_url)" || return $?
-  reg="${MM_REGISTER_URL:-${chat}/register/v1/agents}"
-  printf '%s' "${reg%/}"
-}
-
 cb_bot_token() {
   local tok="${CB_MM_BOT_TOKEN:-}"
   if [[ -z "$tok" ]]; then
@@ -223,109 +216,12 @@ cb_bot_token() {
   printf '%s' "$tok"
 }
 
-# Credentials on an inherited fd (arc42 §7.3). The corral host hooks never put
-# the bot token or the registration secret into any process environment or
-# argv: on macOS a sandbox can read every same-user process's initial
-# environment (KERN_PROCARGS2). They start a helper with CB_MM_BOT_TOKEN_FD=3 or
-# MM_REG_SECRET_FD=3 and the value on that fd (cb_with_token, cb_with_secret);
-# sourcing this file reads it into a shell variable that is not exported, so
-# nothing this script starts sees it. Without the *_FD variables (an operator's
-# shell: sweep, stats) the environment is used as before. An agent's shell has
-# neither: its scripts ask the session's MCP server (cb_bus, RT-6.17).
-cb_creds_from_fds() {
-  local v fdv fd from_fd=0
-  for v in CB_MM_BOT_TOKEN MM_REG_SECRET; do
-    fdv="${v}_FD"
-    fd="${!fdv:-}"
-    # An older caller hands the token on MM_BOT_TOKEN_FD (#169).
-    [[ "$v" != CB_MM_BOT_TOKEN || -n "${CB_MM_BOT_TOKEN_FD+set}" ]] || fd="${MM_BOT_TOKEN_FD:-}"
-    [[ "$v" != CB_MM_BOT_TOKEN ]] || unset MM_BOT_TOKEN_FD
-    [[ -n "$fd" ]] || continue
-    unset "$fdv"
-    from_fd=1
-    [[ "$fd" =~ ^[3-9]$ ]] || continue
-    # The fd's token replaces one the environment brought, under every name.
-    [[ "$v" != CB_MM_BOT_TOKEN ]] || unset MM_BOT_TOKEN MATTERMOST_TOKEN
-    IFS= read -r "${v?}" <&"$fd" || true
-    eval "exec ${fd}<&-"
-  done
-  if [[ "$from_fd" -eq 1 ]]; then
-    export -n CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN MM_REG_SECRET
-    # shellcheck disable=SC2034  # read by the scripts that source this lib (choirbus-status.sh)
-    CB_CREDS_FROM_FD=1
-  fi
-  return 0
-}
-cb_creds_from_fds
 # The names, once: a script exits on names that differ; a hook that set
 # CB_ENV_DEFER=1 before sourcing this file decides itself (CB_ENV_ERR).
 if ! cb_env_all && [[ "${CB_ENV_DEFER:-}" != 1 ]]; then
   cb_env_warn "refused: ${CB_ENV_ERR}"
   exit 2
 fi
-
-# Run a command with the bot token / the registration secret on fd 3 only: the
-# value goes through a pipe from the shell's builtin printf, never through an
-# environment or an argv (arc42 §7.3). The caller must not export it.
-#   cb_with_token "$BIN/choirbus-status.sh" offline
-cb_with_token() { CB_MM_BOT_TOKEN_FD=3 MM_BOT_TOKEN_FD=3 "$@" 3< <(printf '%s\n' "${CB_MM_BOT_TOKEN:-}"); }
-cb_with_secret() { MM_REG_SECRET_FD=3 "$@" 3< <(printf '%s\n' "${MM_REG_SECRET:-}"); }
-
-# Unregister bot NAME as the corral host hooks do: with its own token first,
-# which the registrar always accepts for it, then with the registration secret;
-# the helper's output is dropped. On failure MM_UNREG_WHY says why, for a log:
-# "token: <reason>; secret: <reason>", each the helper's stderr on one line,
-# printable, cut to 160, with the token and the secret blanked.
-# MM_UNREG_TOKEN_HTTP is the registrar's status for the token attempt ("" for
-# none or no answer).
-#   cb_unregister_bot "$NAME" || log "could not unregister ${NAME}: ${MM_UNREG_WHY}"
-cb_unregister_bot() {
-  local name="$1" tok="no token" sec="no secret"
-  MM_UNREG_WHY="" MM_UNREG_TOKEN_HTTP=""
-  if [[ -n "${CB_MM_BOT_TOKEN:-}" ]]; then
-    cb_unregister_with cb_with_token "$name" && return 0
-    tok="$MM_UNREG_WHY" MM_UNREG_TOKEN_HTTP="$MM_UNREG_HTTP"
-  fi
-  if [[ -n "${MM_REG_SECRET:-}" ]]; then
-    cb_unregister_with cb_with_secret "$name" && return 0
-    sec="$MM_UNREG_WHY"
-  fi
-  MM_UNREG_WHY="token: ${tok}; secret: ${sec}"
-  return 1
-}
-# As cb_unregister_bot, for a bot whose MCP server may have unregistered it
-# first (its exit work, RT-6.18 step 7): returns 0 unregistered, 2 gone already
-# (cb_token_gone), 1 failed (MM_UNREG_WHY says why).
-#   cb_unregister_or_gone "$NAME" || rc=$?
-cb_unregister_or_gone() {
-  cb_unregister_bot "$1" && return 0
-  if cb_token_gone "$MM_UNREG_TOKEN_HTTP"; then return 2; fi
-  return 1
-}
-# The bot of this shell's token is gone already (RT-6.1 step 7): the
-# registrar refused that token (HTTP status $1: 401, or 404) and Mattermost
-# does too (401 on /users/me). A registrar that fails (5xx) or does not answer,
-# and any other answer of Mattermost, prove nothing. cb_api runs in a
-# subshell, so MM_API_* stay as they were.
-cb_token_gone() {
-  [[ "$1" == 401 || "$1" == 404 ]] || return 1
-  [[ -n "${CB_MM_BOT_TOKEN:-}" ]] || return 1
-  [[ "$( (cb_api GET "/api/v4/users/me" >/dev/null 2>&1 || exit 0; printf '%s' "$CB_MM_API_STATUS") )" == 401 ]]
-}
-# One unregister through the helper; on failure MM_UNREG_WHY (as above) and
-# MM_UNREG_HTTP, the status the helper reports ("" for none).
-cb_unregister_with() {
-  local out v
-  MM_UNREG_WHY="" MM_UNREG_HTTP=""
-  out="$("$1" "${BASH_SOURCE[0]%/*}/choirbus-unregister.sh" "$2" 2>&1 >/dev/null)" && return 0
-  if [[ "$out" =~ ^unregister\ failed\ http=([0-9]{3}) ]]; then MM_UNREG_HTTP="${BASH_REMATCH[1]}"; fi
-  for v in "${CB_MM_BOT_TOKEN:-}" "${MM_REG_SECRET:-}"; do
-    [[ -z "$v" ]] || out="${out//"$v"/[hidden]}"
-  done
-  out="$(printf '%s' "$out" | tr '\n\t' '  ' | tr -cd '[:print:]' | cut -c1-160)" || out=""
-  MM_UNREG_WHY="${out:-no reason given}"
-  return 1
-}
 
 # What a corral sandbox can write (arc42 §7.1, §7.3): every corral home,
 # ~/.claude (the homes share it), the session's workdir and corral's temporary
@@ -1126,35 +1022,6 @@ cb_keep_sec() {
   local k="${CB_SESSION_KEEP_SEC:-86400}"
   [[ "$k" =~ ^[0-9]+$ ]] || k=86400
   printf '%s' "$k"
-}
-
-# Unregister the bot of a session file with the file's own token, which the
-# registrar always accepts for it; when the registrar refuses that token and
-# Mattermost does too, the bot is gone already (cb_token_gone). Either way the
-# file goes, and with it the
-# session's host state directory (hosted/<file name>/). Returns 0 unregistered,
-# 2 gone already, 1 failed (the reason on stdout). The file is loaded in a
-# subshell, so one bot's values never reach the next. Needs BIN.
-cb_unregister_session_file() {
-  local f="$1" name="$2" err rc=0 d
-  # shellcheck disable=SC2030,SC2031
-  err="$( (
-      cb_env_set CB_AGENT_SESSION_FILE MM_AGENT_SESSION_FILE "$f"
-      cb_load_session_file >/dev/null 2>&1 || exit 1
-      export -n CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN
-      cb_unregister_with cb_with_token "$name" && exit 0
-      if cb_token_gone "$MM_UNREG_HTTP"; then exit 2; fi
-      printf '%s' "$MM_UNREG_WHY"
-      exit 1
-     ) )" || rc=$?
-  if [[ "$rc" -ne 0 && "$rc" -ne 2 ]]; then
-    printf '%s' "${err:-no reason given}"
-    return 1
-  fi
-  rm -f "$f"
-  d="$(dirname "$f")/hosted/$(basename "$f" .env)"
-  if [[ -d "$d" && ! -L "$d" ]]; then rm -rf "$d"; fi
-  return "$rc"
 }
 
 # A claim whose start died (.<session>.env.taken-<pid>, RT-6.18 step 10)
