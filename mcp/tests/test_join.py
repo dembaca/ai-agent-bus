@@ -17,8 +17,8 @@ from urllib.parse import parse_qsl
 import httpx
 import pytest
 
-from choirbus import (config, dnsfp, entry, hookapi, hostjoin, hostsettings, joincmd, joinfile,
-                      keystore, login, release, served, server, stats)
+from choirbus import (__version__, config, dnsfp, entry, hookapi, hostjoin, hostsettings, joincmd,
+                      joinfile, keystore, login, release, served, server, stats)
 
 URL = "https://console.example.org/join/payments-dev?owner=alice"
 SIX = {
@@ -196,25 +196,66 @@ def test_the_environment_paths_home_runs_over_nats_too(tmp_path):
     assert env["CB_NATS_HOMES"] == "agents,payments-dev"
 
 
-@pytest.mark.parametrize("hand", [
-    {"CB_MM_PROJECT_CHANNEL": "mine"},                               # a project setting, with a join
-    {"CB_MM_PROJECT_CHANNEL": "mine", "CB_NATS_HOMES": "agents"},    # and a hand-set list
-])
-def test_a_project_setting_never_adds_a_nats_home(tmp_path, hand):
-    """Only the home the join file or CB_JOIN_URL set: a home from a project's settings (which
-    an agent may write) is never added to CB_NATS_HOMES, joined or not."""
-    for join in (True, False):
-        for p in joinfile.file_path().parent.glob("*"):
-            p.unlink()
-        if join:
-            joined()
-        env = dict(hand)
-        boot(env, tmp_path, transport=serving(CB_NATS_HOMES="web-app"))
-        assert "mine" not in env.get("CB_NATS_HOMES", "")
-        assert "payments-dev" not in env.get("CB_NATS_HOMES", "")
-        # the hand-set list, else the served one when joined (no console without a join)
-        want = hand.get("CB_NATS_HOMES", "web-app" if join else None)
-        assert env.get("CB_NATS_HOMES") == want and hostjoin.state().nats_home is False
+def test_a_session_with_a_join_runs_its_home_and_guests_over_nats(tmp_path):
+    """RT-6.51 step 6 (#814): with a join, a hand-set or project CB_MM_PROJECT_CHANNEL (the home
+    and the guests) joins CB_NATS_HOMES; the lobby does not."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "proj,~guest", "CB_NATS_HOMES": "lobby", "CB_MM_CHANNEL": "other"}
+    assert boot(env, tmp_path).reason == ""
+    assert env["CB_NATS_HOMES"] == "lobby,proj,guest" and hostjoin.state().nats_home is True
+
+
+def test_a_home_already_listed_is_not_added_again(tmp_path):
+    """RT-6.51 step 6: listed in another case or with a ~, nothing changes."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "~Proj,guest", "CB_NATS_HOMES": "PROJ, ~Guest"}
+    boot(env, tmp_path)
+    assert env["CB_NATS_HOMES"] == "PROJ, ~Guest" and hostjoin.state().nats_home is False
+
+
+def test_a_repeated_or_no_channel_name_is_added_once_or_never(tmp_path):
+    """RT-6.51 step 6: a name twice (case, ~) is added once; one that is no channel name never."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "a,~A, my home ,b", "CB_NATS_HOMES": "lobby"}
+    boot(env, tmp_path)
+    assert env["CB_NATS_HOMES"] == "lobby,a,b"
+
+
+def test_a_host_with_a_bot_keeps_a_project_home_on_mattermost(tmp_path):
+    """RT-6.51 step 6 (#814): with a Mattermost bot only the join's own home is added, as before
+    0.117.1; a hand-set or project home stays where it was."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "proj,guest", "CB_NATS_HOMES": "lobby", "CB_MM_BOT_TOKEN": "t"}
+    boot(env, tmp_path)
+    assert env["CB_NATS_HOMES"] == "lobby" and hostjoin.state().nats_home is False
+
+
+def test_a_closed_join_adds_no_project_home(tmp_path):
+    """RT-6.51 step 6: a closed gate adds nothing, a hand-set home neither."""
+    joined()
+    env = {"CB_RESPONSIBLE_HUMAN": "bob", "CB_NATS_URL": "tls://nats.example.org:4222",
+           "CB_MM_PROJECT_CHANNEL": "proj"}
+    boot(env, tmp_path)
+    assert hostjoin.state().reason and "CB_NATS_HOMES" not in env
+
+
+@pytest.mark.parametrize("hand", [{"CB_MM_PROJECT_CHANNEL": "mine"},
+                                  {"CB_MM_PROJECT_CHANNEL": "mine", "CB_NATS_HOMES": "agents"}])
+def test_without_a_join_no_home_is_added(tmp_path, hand):
+    """RT-6.51 step 6: no join file and no CB_JOIN_URL, nothing is added."""
+    env = {**hand, "CB_NATS_URL": "tls://nats.example.org:4222"}
+    boot(env, tmp_path)
+    hostjoin.nats_home(env)
+    assert env.get("CB_NATS_HOMES") == hand.get("CB_NATS_HOMES") and hostjoin.state().nats_home is False
+
+
+def test_a_join_without_a_nats_address_adds_nothing(tmp_path):
+    """RT-6.51 step 6: a join but no CB_NATS_URL."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "mine"}
+    hostjoin.start(env)
+    hostjoin.nats_home(env)
+    assert "CB_NATS_HOMES" not in env and hostjoin.state().nats_home is False
 
 
 def test_without_a_nats_address_no_home_is_added(tmp_path):
@@ -373,7 +414,7 @@ def test_a_session_whose_login_issuer_differs_from_the_joins_stays_off(tmp_path)
     env = {"CB_LOGIN_ISSUER": "https://other.example.org/realms/bus"}  # set by hand: it wins
     reason = boot(env, tmp_path).reason
     assert "the join file's owner alice logged in at https://id.example.org/realms/bus" in reason
-    assert "run `choirbus join <url>` again" in reason and hostsettings.gate() == reason
+    assert "the join line `/choirbus:join` shows" in reason and hostsettings.gate() == reason
 
 
 def test_a_join_file_from_before_the_login_reads_as_a_typed_owner(tmp_path):
@@ -434,7 +475,20 @@ def test_without_a_join_url_the_start_line_says_where_to_get_one(tmp_path):
     line = [n for n in hookapi.start_notes() if "no join URL" in n]
     assert line == [f"no join URL is set: {hostjoin.WHERE}"]
     assert "\"Add agent\"" in line[0] and "an agent never sets it" in line[0]
+    # the plugin puts no `choirbus` on the PATH: the line needs uv and git, with this version
+    assert (f"uvx --from 'git+https://github.com/dembaca/choirbus@v{__version__}"
+            "#subdirectory=mcp' choirbus join '<url>'") in line[0]
     assert hostsettings.info()["join"]["note"].startswith("no join URL is set")
+
+
+def test_info_gives_the_join_line_with_and_without_a_join(tmp_path):
+    """RT-6.51 step 9: `line` is the join command for the person, whatever the join's source."""
+    want = f"{config.JOIN_LINE} '<url>'"
+    boot({}, tmp_path)
+    assert hostjoin.info()["source"] == "none" and hostjoin.info()["line"] == want
+    boot({"CB_JOIN_URL": "https://console.example.org/join?owner=alice"}, tmp_path)
+    assert hostjoin.info()["source"] == "env" and hostjoin.info()["line"] == want
+    assert f"@v{__version__}#subdirectory=mcp" in want and "dembaca/choirbus@v" in want
 
 
 def test_bus_info_says_when_no_sandbox_stands_between_the_agent_and_the_file(monkeypatch):
@@ -734,8 +788,10 @@ def test_an_environment_tls_only_is_refused_where_the_mark_lies(tmp_path):
     on a host joined with a fingerprint required only the terminal turns the comparison off."""
     joined()
     state = boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path)
-    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: the mark")
-    assert "--fingerprint tls-only at your terminal" in state.reason
+    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here.")
+    assert "Why: the mark" in state.reason
+    # the person's terminal cuts a join field at 300 characters: the instruction comes first
+    assert "add `--fingerprint tls-only` to the join line" in state.reason[:300]
     joined(fingerprint="tls-only")  # the person's choice at the terminal removes the mark
     assert not joinfile.mark_path().exists()
     assert boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path, resolve=zone()).reason == ""
@@ -793,7 +849,7 @@ def test_cb_host_set_refuses_the_start_in_one_line_naming_the_join(monkeypatch, 
         entry.main([])
     err = capsys.readouterr().err
     assert stop.value.code == 1 and err.count("\n") == 1
-    assert "CB_HOST is removed since 0.114.0" in err and "choirbus join" in err and "CB_JOIN_URL" in err
+    assert "CB_HOST is removed since 0.114.0" in err and config.JOIN_LINE in err and "CB_JOIN_URL" in err
     assert (value or "bus.example.org") not in err.replace("CB_HOST", "")
 
 
@@ -808,8 +864,8 @@ def test_cb_settings_url_alone_is_read_one_more_release_with_a_notice(tmp_path):
     seen: list[str] = []
     state = boot({"CB_SETTINGS_URL": "https://console.example.org"}, tmp_path, transport=answering(seen))
     assert state.reason == "" and seen == ["https://console.example.org/settings/v1"]
-    line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: join with "
-            "`choirbus join <the console>/join` in your own shell, or set CB_JOIN_URL (ADR-028)")
+    line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: run the join line "
+            "`/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) in your own shell, or set CB_JOIN_URL (ADR-028)")
     assert line in hookapi.start_notes()
     assert not [n for n in hookapi.start_notes() if "no join URL" in n]
 
@@ -822,7 +878,8 @@ def test_under_corral_a_mark_that_cannot_be_ruled_out_refuses_an_environment_tls
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     state = boot({"CB_SETTINGS_URL": "https://console.example.org", "CB_SETTINGS_FINGERPRINT": "tls-only",
                   "CORRAL_SANDBOX": "1"}, tmp_path, resolve=zone())
-    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: whether the mark")
+    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here.")
+    assert "Why: whether the mark" in state.reason
 
 
 def test_under_corral_a_join_directory_the_sandbox_can_write_is_refused(tmp_path, monkeypatch):

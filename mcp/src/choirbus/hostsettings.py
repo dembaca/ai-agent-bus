@@ -57,8 +57,8 @@ HOW = ("ask your operator for the TXT record at _choirbus.<the console's host>, 
        "(two, comma-separated, during a rotation) and restart; never the computed value. An "
        "agent proposes no such change: it tells its human")
 # CB_SETTINGS_URL's notice at every start, its last release (ADR-028 point 1)
-OLD_URL_NOTE = (f"{URL_ENV} is read only until 0.115.0, which removes it: join with `choirbus join "
-                "<the console>/join` in your own shell, or set CB_JOIN_URL (ADR-028)")
+OLD_URL_NOTE = (f"{URL_ENV} is read only until 0.115.0, which removes it: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
+                "in your own shell, or set CB_JOIN_URL (ADR-028)")
 # the start notice under tls-only, at every start (ADR-028 point 2)
 TLS_ONLY_NOTE = ("the settings from {console} are not checked against a fingerprint, by the "
                  "operator's choice (tls-only, from {where}); tls-only is never set on a post's word")
@@ -333,10 +333,12 @@ def _hand_text(env_text: str, recorded: str) -> str:
             # the environment can come from a file an agent writes (a project's
             # .claude/settings.json): on a host joined with a fingerprint required only the
             # terminal turns the comparison off (the build's cross-review, RT-6.51)
-            raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here: {why}, and the "
-                                 "environment may come from a file an agent writes. If your "
-                                 "operator chose TLS only, run choirbus join <url> --fingerprint "
-                                 "tls-only at your terminal")
+            # the instruction before {why}, a path: the person's terminal cuts the line at 300
+            raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here. If your operator "
+                                 "chose TLS only, add `--fingerprint tls-only` to the join line "
+                                 "`/choirbus:join` shows (`/choirbus-join` in OpenCode and pi), at "
+                                 f"your terminal. Why: {why}, and the environment may come from a "
+                                 "file an agent writes")
         return env_text
     try:
         mine = TLS_ONLY if hand_tls_only(recorded) else ",".join(given_fingerprints(recorded))
@@ -513,7 +515,8 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     _state = _start(env, store, transport, resolve)
     if not _state.reason and (why := hostjoin.issuer_differs(env)):
         _state.reason = why  # the join's owner is bound to its login's issuer (RT-6.51 step 5)
-    # the join's home runs over NATS too, once the served CB_NATS_HOMES is in (RT-6.51 step 6)
+    # with a join, the session's homes (home and guests, from any source) run over NATS too, once the
+    # served CB_NATS_HOMES is in; the list is a pre-filter, the login grants members only (RT-6.51 step 6)
     hostjoin.nats_home(env)
     if _state.reason:
         log.warning("served settings: %s", _state.reason)

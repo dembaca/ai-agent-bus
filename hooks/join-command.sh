@@ -12,7 +12,7 @@
 #   join-command.sh "/choirbus:join again"    # a new approval now, as the login command's again
 #
 # /choirbus:login [again] is the old name, an alias for one release. Never writes the join:
-# that is `choirbus join <url>` in the person's own shell. Without jq nothing is printed and
+# that is the join line in the person's own shell. Without jq nothing is printed and
 # the prompt goes on to the command, whose text tells the model to run nothing.
 set -uo pipefail
 

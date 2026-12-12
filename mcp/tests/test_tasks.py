@@ -650,7 +650,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #785 (RT-6.46): coordinator.md names the goal state paused, its why, and when to pause.
 # #806 (text only): the crown holder's election, receipt timings, for_crown and 👑 status lines
 # moved from SKILL.md to coordinator.md; members keep the short crown block.
-_MODEL_TEXT_SHA256 = "d0b5743e313623be969b0b3a0ac718f44e4a14208f5a67f1f594ebfe9f7fa87c"
+# 0.117.1 (RT-6.51, RT-6.34 step 10): the OpenCode and pi "Join: none yet..." literals name no line any more,
+# the line is its own "Join with, in your own shell on this host: ..." line:
+_MODEL_TEXT_SHA256 = "6d02a84d39f07d1b5af2d2f41a4ca9eee7316c67a4220898546279abd7d59e80"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
