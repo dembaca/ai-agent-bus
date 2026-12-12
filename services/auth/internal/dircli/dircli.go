@@ -42,7 +42,7 @@ const usageText = `usage: authd dir [settings] <command>
 commands:
   ls                                  list the channels
   show <channel>                      show a channel and its revision
-  create <channel> [--owner <sub>] [--public]
+  create <channel> [--owner <sub>] [--public] [--bridge <product>]
                                       --owner only your own sub: a home for
                                       another person is an offer (next)
   offer <channel> <name>              offer a home to a person by chat username:
@@ -118,7 +118,7 @@ func Main(args []string, lookup envname.Lookup, stdout, stderr io.Writer) int {
 type settings struct {
 	api, issuer, clientID, caFile string
 	json, public                  bool
-	owner                         string
+	owner, bridge                 string
 	ownerSet                      bool
 	revText                       string
 	why                           string
@@ -196,7 +196,7 @@ func parseArgs(args []string, env func(string) string) (s settings, pos []string
 	s = settings{api: env("CB_AUTHD_DIR_API"), issuer: env("CB_AUTH_KEYCLOAK_ISSUER"),
 		clientID: env("CB_AUTH_KEYCLOAK_CLIENT_ID"), caFile: env("CB_AUTHD_DIR_CA_FILE")}
 	strs := map[string]*string{"api": &s.api, "issuer": &s.issuer, "client-id": &s.clientID,
-		"ca-file": &s.caFile, "owner": &s.owner, "rev": &s.revText, "why": &s.why,
+		"ca-file": &s.caFile, "owner": &s.owner, "bridge": &s.bridge, "rev": &s.revText, "why": &s.why,
 		"ask-mode": &s.askMode, "mandate": &s.mandate, "until": &s.until, "note": &s.note, "debug": &s.debug, "for": &s.forText}
 	bools := map[string]*bool{"json": &s.json, "public": &s.public, "yes": &s.yes,
 		"mandate-off": &s.mandateOff, "debug-off": &s.debugOff}
@@ -290,8 +290,8 @@ func (c *cli) check(pos []string) error {
 
 // checkFlags: each flag belongs to its commands only.
 func (c *cli) checkFlags(pos []string) error {
-	if (c.s.ownerSet || c.s.public) && pos[0] != "create" {
-		return usageError("--owner and --public belong to create")
+	if (c.s.ownerSet || c.s.public || c.s.bridge != "") && pos[0] != "create" {
+		return usageError("--owner, --public and --bridge belong to create")
 	}
 	isAccount := pos[0] == "account" && len(pos) > 1 && (pos[1] == "set" || pos[1] == "rm")
 	if c.s.revSet && !isAccount {
@@ -857,6 +857,9 @@ func (c *cli) command(pos []string) error {
 		return c.printChannel(r)
 	case "create":
 		b := putBody{Owner: c.s.owner, Public: c.s.public}
+		if c.s.bridge != "" { // the binding of the product is the home's own name, as a home made on the Homes page has it
+			b.Bindings = map[string]string{c.s.bridge: pos[1]}
+		}
 		r, err := c.call("PUT", "/v1/directory/channels/"+esc(pos[1]), map[string]string{"If-None-Match": "*"}, b)
 		if err != nil {
 			return err
