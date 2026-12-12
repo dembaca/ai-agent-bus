@@ -7,36 +7,32 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-
-	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
-// Plan B's switches at a credential (ADR-014 phase 5, RT-6.39 step 5). An
-// administrator switches plan B pieces on per channel in the directory; at
-// every credential the service writes, for each granted channel, the
-// pieces switched on there on <presence>.planb.<channel>.v1, a subject only
-// it may publish. The host never sees its user JWT, so the record beside it
-// is what the session reads: each agent's presence consumer delivers the
-// records of its own channels (consumers.Manager), the bridge's that of every
-// channel. A channel without a record has every piece off.
+// The plan B record for hosts before 0.118.0 (ADR-032 point 1, RT-6.39 step 5).
+// Plan B is the only plan: no home has a switch any more and the directory
+// keeps no list. Hosts before 0.118.0 still read, per granted home, the
+// pieces switched on from <presence>.planb.<home>.v1, a subject only this
+// service may publish, so at every credential the service writes the record
+// for each granted home with every piece on (planBPieces), until 0.120.0.
+// The record goes with it then.
 
-// PlanB reads the stored plan B pieces of channels (directory.Store).
-type PlanB interface {
-	PlanB(ctx context.Context, channels []string) (map[string][]int, error)
-}
+// planBPieces are the pieces the record names: 1 to 13 and 15. Piece 14
+// (registration ends) was never a switch.
+var planBPieces = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15}
 
-// PlanBPublisher writes one channel's record (NATSPlanB).
+// PlanBPublisher writes one home's record (NATSPlanB).
 type PlanBPublisher interface {
 	Publish(ctx context.Context, subject string, body []byte) error
 }
 
 // PlanBRepublish is how long an unchanged record goes unwritten: after it the
-// next credential in the channel writes it again, so the PRESENCE stream
+// next credential in the home writes it again, so the PRESENCE stream
 // (consumers.PresenceMaxAge, 24 h) keeps it while agents log in there.
 const PlanBRepublish = time.Hour
 
-// PlanBRecord is the body on <presence>.planb.<channel>.v1: the pieces
-// switched on, sorted, each once; empty when none is.
+// PlanBRecord is the body on <presence>.planb.<home>.v1: the pieces
+// switched on, sorted, each once.
 type PlanBRecord struct {
 	V       int    `json:"v"`
 	Channel string `json:"channel"`
@@ -45,75 +41,56 @@ type PlanBRecord struct {
 
 type planBHook struct {
 	mu   sync.Mutex
-	src  PlanB
 	pub  PlanBPublisher
-	sent map[string]planBSent // channel -> what was written last, and when
+	sent map[string]time.Time // home -> when it was written last
 }
 
-type planBSent struct {
-	body string
-	at   time.Time
-}
-
-// SetPlanB sets where the switches are read and how their records are
-// written. Unset (the default), no record is written and every piece stays
-// off on the hosts.
-func (s *Service) SetPlanB(src PlanB, pub PlanBPublisher) {
+// SetPlanB sets how the records are written. Unset (the default), none is
+// written.
+func (s *Service) SetPlanB(pub PlanBPublisher) {
 	s.planb.mu.Lock()
 	defer s.planb.mu.Unlock()
-	s.planb.src, s.planb.pub, s.planb.sent = src, pub, map[string]planBSent{}
+	s.planb.pub, s.planb.sent = pub, map[string]time.Time{}
 }
 
 func (s *Service) planBSubject(channel string) string {
 	return s.cfg.Subjects.Presence + ".planb." + channel + ".v1"
 }
 
-// publishPlanB writes the record of each granted channel that changed since
-// this process last wrote it, or was written more than PlanBRepublish ago.
-// Never a reason to refuse the credential: a read or write that fails is
-// logged and leaves the records as the stream has them (off where it has
-// none), and the next credential tries again. A channel whose write fails
-// does not stop the others. An entry outside 1 to 15 is
-// dropped and logged.
+// publishPlanB writes the record of each granted home that this process has
+// not written, or wrote more than PlanBRepublish ago. Never a reason to
+// refuse the credential: a write that fails is logged and the next credential
+// tries again. A home whose write fails does not stop the others.
 func (s *Service) publishPlanB(ctx context.Context, agent string, channels []string, now time.Time) {
 	s.planb.mu.Lock()
-	src, pub := s.planb.src, s.planb.pub
+	pub := s.planb.pub
 	s.planb.mu.Unlock()
-	if src == nil || pub == nil || len(channels) == 0 {
-		return
-	}
-	stored, err := src.PlanB(ctx, channels)
-	if err != nil {
-		s.log.Warn("auth callout", "event", "plan B not read", "agent", agent, "reason", err.Error())
+	if pub == nil || len(channels) == 0 {
 		return
 	}
 	for _, ch := range channels {
-		valid, dropped := directory.Pieces(stored[ch])
-		if valid == nil {
-			valid = []int{}
-		}
-		body, err := json.Marshal(PlanBRecord{V: 1, Channel: ch, Pieces: valid})
-		if err != nil || !s.planBDue(ch, string(body), now) {
+		if !s.planBDue(ch, now) {
 			continue
 		}
-		if len(dropped) > 0 {
-			s.log.Warn("auth callout", "event", "plan B entry dropped", "channel", ch, "dropped", dropped)
+		body, err := json.Marshal(PlanBRecord{V: 1, Channel: ch, Pieces: planBPieces})
+		if err != nil {
+			continue
 		}
 		if err := pub.Publish(ctx, s.planBSubject(ch), body); err != nil {
-			s.log.Warn("auth callout", "event", "plan B record not written", "channel", ch, "reason", err.Error())
-			continue // the next channel's record may well be written
+			s.log.Warn("auth callout", "event", "plan B record not written", "agent", agent, "channel", ch, "reason", err.Error())
+			continue // the next home's record may well be written
 		}
 		s.planb.mu.Lock()
-		s.planb.sent[ch] = planBSent{body: string(body), at: now}
+		s.planb.sent[ch] = now
 		s.planb.mu.Unlock()
 	}
 }
 
-func (s *Service) planBDue(ch, body string, now time.Time) bool {
+func (s *Service) planBDue(ch string, now time.Time) bool {
 	s.planb.mu.Lock()
 	defer s.planb.mu.Unlock()
 	last, ok := s.planb.sent[ch]
-	return !ok || last.body != body || now.Sub(last.at) >= PlanBRepublish
+	return !ok || now.Sub(last) >= PlanBRepublish
 }
 
 // NATSPlanB publishes on the service's JetStream connection in the tenant
@@ -121,7 +98,7 @@ func (s *Service) planBDue(ch, body string, now time.Time) bool {
 // condition of the credential, and a server configuration without the right
 // (`<presence>.planb.*.v1` for the service's JetStream user) must not hold
 // every login up to its deadline. Such a refusal shows only in the
-// connection's error log, and the hosts keep every piece off.
+// connection's error log.
 type NATSPlanB struct {
 	NC *nats.Conn
 }

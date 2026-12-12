@@ -12,6 +12,12 @@ before 0.5.0 are described in the git history.
   consumer gain the `<bus>.remark.<channel>.*` filter (added in place to the consumers there).
   Nothing publishes a remark yet: the agent's side, the bridge's copy and the console's endpoint
   follow.
+- **Plan B is the only plan in the login service** (ADR-032 point 1, package A of #828, part one):
+  the directory's `planb` list is no longer read or written, `authd dir planb` is gone and
+  `CB_AUTH_HOMES_PLANB` set refuses the start (see `docs/env-names.md`); a `planb` key in a `PUT`
+  from an older console is ignored. For each granted home the login service writes the record on
+  `<presence>.planb.<home>.v1` with pieces 1 to 13 and 15 on, so hosts before 0.118.0 keep
+  running without a bot, until 0.120.0.
 
 For the release entry (`Needs:` lines go there, not here):
 

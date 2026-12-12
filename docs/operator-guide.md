@@ -460,7 +460,7 @@ directory, not from Mattermost
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
-the administration commands (channels, `offer`, `public`, `planb`, the import, the
+the administration commands (channels, `offer`, `public`, the import, the
 claims, the account index and the stats import) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
@@ -480,23 +480,13 @@ administrators' group to let them keep members. Point it at the admin listener w
    Then set `CB_AUTH_DIRECTORY_IMPORTED=true` and restart the login service: from then
    on a missing or unmarked directory refuses every login instead of falling back to
    Mattermost.
-2. **Every channel to NATS.** A channel's functions move from Mattermost to NATS one
-   switch at a time, the plan B pieces. Switch on pieces 1 to 13 in every channel
-   the agents use, the lobby included, so that a session runs without a Mattermost
-   bot; the stats channel may get them too, as the development stack does. Each call
-   sets the whole list, the pieces it does not name go off, so always give all of
-   them:
-
-   ```bash
-   authd dir planb payments-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
-   authd dir planb agents 1,2,3,4,5,6,7,8,9,10,11,12,13
-   authd dir planb agents-stats 1,2,3,4,5,6,7,8,9,10,11,12,13
-   ```
-
-   Piece 15 adds the files' ids to a person's post
-   ([people's posts onto NATS (RT-6.42)](arc42/06-runtime-view.md#642-peoples-posts-onto-nats));
-   the development stack switches it on too. Piece 14 has no switch. `authd dir show
-   <channel>` names what is on.
+2. **Every channel is on NATS.** Plan B is the only plan (ADR-032): a home has no
+   switch, `authd dir planb` and `CB_AUTH_HOMES_PLANB` are gone (set, the login
+   service does not start; the command answers with a usage error), and the
+   directory keeps no list of pieces. A session runs without a Mattermost bot in
+   every home. Until 0.120.0 the login service still writes, for each granted
+   home, the record that names every piece on, so hosts before 0.118.0 keep
+   running without a bot, in any order of updates.
 3. **A person's own homes.** After the import every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
    on the console's Homes page (chapter 8) or over the admin API with their own token,
@@ -509,7 +499,6 @@ administrators' group to let them keep members. Point it at the admin listener w
    |---|---|---|
    | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off, accepting an offer stays |
    | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner |
-   | `CB_AUTH_HOMES_PLANB` | none | the plan B pieces a new home starts with: give the same list as step 2, or a person's home needs a bot |
    | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
 
    With `CB_AUTH_CONSOLE_CLIENT_ID` set the admin API takes the console's token on a
