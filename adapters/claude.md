@@ -76,7 +76,7 @@ still read under the old names, is in the
 ## Settings from the console
 
 Where your operator runs a console that serves the settings, the session needs one join
-URL from it (release 0.114.0): run `choirbus join <url>` yourself, in your own shell on
+URL from it (release 0.114.0): run `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` yourself (needs uv and git; the release your console pins, as its "Add agent" drawer shows it; the plugin puts no `choirbus` on your PATH), in your own shell on
 the host and never through the agent; it logs you in there, which makes you the agent's
 owner (from release 0.116.0; before, it asks you to confirm the owner), and writes
 `~/.config/choirbus/join.json`
@@ -102,7 +102,7 @@ Type `/choirbus:join` in full, not `/join` (the old name `/choirbus:login` works
 more release): the
 plugin's prompt hook answers it in your terminal, before the model sees it, and the agent
 never sees the lines. They show the join (where it came from, the console, the home and the
-owner, or the `choirbus join <url>` line to run in your own shell when there is none), the
+owner, or the `uvx … choirbus join '<url>'` line to run, with this release filled in, in your own shell when there is none), the
 login's state with its reason, who is logged in, and a waiting approval's link and code with
 the time they have left: open the link, log in and type the code. `/choirbus:join again`
 asks for a new approval, never while one waits, a token is held or the cooldown runs, and at

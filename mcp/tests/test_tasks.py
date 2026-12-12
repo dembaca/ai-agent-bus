@@ -648,7 +648,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # hooks/permission-denied.sh is one more hook file:
 # Both together (#792 merged with #791):
 # #785 (RT-6.46): coordinator.md names the goal state paused, its why, and when to pause.
-_MODEL_TEXT_SHA256 = "a528fbdd86fee4efe172ced76f5f773b9e638c1b85ce54ff7dca0ccf3cf5b05e"
+# 0.117.1 (RT-6.51, RT-6.34 step 10): the OpenCode and pi "Join: none yet..." literals name no line any more,
+# the line is its own "Join with, in your own shell on this host: ..." line:
+_MODEL_TEXT_SHA256 = "bf6e0ba42f1e0fe64ca9bcbb804d222c235344c1030700ceda5cef115a03fec4"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
