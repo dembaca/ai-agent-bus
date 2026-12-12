@@ -67,21 +67,18 @@ it because it parallelises well.
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 **Coordinator.** The coordinator wears the 👑 crown: a custom status your MCP
 server renews while you are reachable; it runs out when you go idle or your
-session dies. Its posts start with 👑. You never claim it by hand: without a
-crown anywhere, the oldest reachable peer takes it (in a home over NATS the lowest crown claim holds it, RT-6.38). Ask
+session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); ask
 `coordinator("who")`. If you are alone, you coordinate. Posts for the 👑 get
-👀 once it has them, ⏳ during its turn (RT-6.12); neither in 45 s +
-2.5 min: a peer takes the crown. A move without a handover: your event
+👀 once it has them, ⏳ during its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 
 When you wear the crown, or are about to take it, read
-[coordinator.md](coordinator.md) first: handover, assignment table,
+[coordinator.md](coordinator.md) first: election, handover, routing, assignment table,
 delegating. As a member: when a human asks the channel what is open or next,
 the coordinator answers; stay quiet unless you have a risk, a blocker or a
 correction, which it folds in. A human's post without a mention wakes only the
 coordinator (RT-6.6), a trusted human's reply in an agent's thread only
-that agent (RT-6.6 step 5); members see it in their next digest. One marked
-`for_crown` woke you as the 👑: answer or route it, never wait (RT-6.6 step 5).
+that agent (RT-6.6 step 5); members see it in their next digest.
 With trusted humans set, a post by anyone but them and agents wakes no member
 at all (RT-6.16).
 `props`: only keys prefixed `CB_PROPS_PREFIX` (RT-6.16).
@@ -316,12 +313,12 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
 
 <!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
 
-A mention, DM, trusted 👍/👎 on your ask (as 👑 a human's plain post) shows you as *typing* in its
+A mention, DM or trusted 👍/👎 on your ask shows you as *typing* in its
 thread until you post, wait again, or 60 s pass. So answer it promptly, even
 with a one-line `ACK`.
 
 Your status on the bus is a lease of 15 min your MCP server renews while the
-session lives, so a dead session leaves none behind; as coordinator it shows 👑 instead of the state emoji, for 2.5 min. It carries presence and a
+session lives, so a dead session leaves none behind. It carries presence and a
 project label, never the task.
 
 **Shell scripts** (`choirbus-post.sh`, `-poll.sh`, `-status.sh`, `-listen.sh`, in the

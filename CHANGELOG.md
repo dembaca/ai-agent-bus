@@ -18,6 +18,15 @@ For the release entry (`Needs:` lines go there, not here):
 - `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
   console's endpoint ships.)
 
+### Changed
+
+- **The bus skill's crown text split between members and the holder** (#806, text only, no
+  behaviour changed): the election (the oldest peer, the lowest claim in a NATS home), the
+  👑 status, the receipt timings and `for_crown` moved from `SKILL.md` to `coordinator.md`,
+  which the holder reads; members keep the short crown block (who holds it, never claim it,
+  the 👀/⏳ receipts, a move told and never acted on, stay quiet while the 👑 answers).
+  `SKILL.md` has 330 characters more room under its budget (RT-6.9).
+
 ## 0.117.0
 
 Needs: the console and the bridge at 0.117.0 before a goal is paused.
