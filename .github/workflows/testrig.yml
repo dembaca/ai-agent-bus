@@ -24,8 +24,18 @@ on:
     # so the label takes effect at the PR's next push.
     paths: ["testrig/**", "mcp/**", ".github/workflows/testrig.yml"]
   # The full runs of ADR-014 phase 4 (100 messages per fault, 50 hard stops) take
-  # hours: by hand and nightly, never on a PR.
+  # hours: by hand and nightly, never on a PR. By hand on a release branch, 5 hard
+  # stops show the take-over works (each broken one fails at once) in about 8 min
+  # instead of about 76; the 50 that make ADR-014's 95th percentile a statistic run
+  # nightly on main and by hand (stops: 50) for a change to the crown or presence
+  # timers (the owner's decision of 2026-12-12, thread n1:ai-agent-bus-dev:15154).
   workflow_dispatch:
+    inputs:
+      stops:
+        description: "hard stops of the coordinator (5 for a release run, 50 for the crown's timers)"
+        type: choice
+        options: ["5", "50"]
+        default: "5"
   schedule:
     - cron: "17 2 * * *"
 
@@ -213,16 +223,19 @@ jobs:
           { echo; echo '## Told gone, the roster from NATS (CB_PLANB_TEST=2)'; echo '```'; cat results/told-gone.txt; echo '```'; } \
             >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
-      - name: 50 hard stops of the coordinator
+      - name: hard stops of the coordinator (50 nightly, the input by hand)
         # `always()`: one failing nightly step does not skip the others' numbers
         if: always()
+        env:
+          # a choice input, so only 5 or 50; the schedule has no inputs: 50
+          STOPS: ${{ inputs.stops || '50' }}
         run: |
           set -uo pipefail
           mkdir -p results
           rc=0
-          uv run --locked bus-testrig coord-run --transport nats --stops 50 --sessions 3 --summary \
+          uv run --locked bus-testrig coord-run --transport nats --stops "$STOPS" --sessions 3 --summary \
             | tee results/coord.txt || rc=$?
-          { echo; echo '## 50 hard stops of the coordinator'; echo '```'; cat results/coord.txt; echo '```'; } \
+          { echo; echo "## $STOPS hard stops of the coordinator"; echo '```'; cat results/coord.txt; echo '```'; } \
             >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
       - name: the night's numbers
