@@ -460,7 +460,7 @@ directory, not from Mattermost
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
-the administration commands (channels, `offer`, `public`, `planb`, the import, the
+the administration commands (channels, `offer`, `public`, the import, the
 claims, the account index and the stats import) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
@@ -480,23 +480,13 @@ administrators' group to let them keep members. Point it at the admin listener w
    Then set `CB_AUTH_DIRECTORY_IMPORTED=true` and restart the login service: from then
    on a missing or unmarked directory refuses every login instead of falling back to
    Mattermost.
-2. **Every channel to NATS.** A channel's functions move from Mattermost to NATS one
-   switch at a time, the plan B pieces. Switch on pieces 1 to 13 in every channel
-   the agents use, the lobby included, so that a session runs without a Mattermost
-   bot; the stats channel may get them too, as the development stack does. Each call
-   sets the whole list, the pieces it does not name go off, so always give all of
-   them:
-
-   ```bash
-   authd dir planb payments-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
-   authd dir planb agents 1,2,3,4,5,6,7,8,9,10,11,12,13
-   authd dir planb agents-stats 1,2,3,4,5,6,7,8,9,10,11,12,13
-   ```
-
-   Piece 15 adds the files' ids to a person's post
-   ([people's posts onto NATS (RT-6.42)](arc42/06-runtime-view.md#642-peoples-posts-onto-nats));
-   the development stack switches it on too. Piece 14 has no switch. `authd dir show
-   <channel>` names what is on.
+2. **Every channel is on NATS.** Plan B is the only plan (ADR-032): a home has no
+   switch, `authd dir planb` and `CB_AUTH_HOMES_PLANB` are gone (set, the login
+   service does not start; the command answers with a usage error), and the
+   directory keeps no list of pieces. A session runs without a Mattermost bot in
+   every home. Until 0.120.0 the login service still writes, for each granted
+   home, the record that names every piece on, so hosts before 0.118.0 keep
+   running without a bot, in any order of updates.
 3. **A person's own homes.** After the import every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
    on the console's Homes page (chapter 8) or over the admin API with their own token,
@@ -509,7 +499,6 @@ administrators' group to let them keep members. Point it at the admin listener w
    |---|---|---|
    | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off, accepting an offer stays |
    | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner |
-   | `CB_AUTH_HOMES_PLANB` | none | the plan B pieces a new home starts with: give the same list as step 2, or a person's home needs a bot |
    | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
 
    With `CB_AUTH_CONSOLE_CLIENT_ID` set the admin API takes the console's token on a
@@ -908,6 +897,41 @@ removed`, a host that ran the old host login before plan B removes them by hand:
 `security delete-generic-password -s mm-agent-bus-login` (macOS, once per item, until it
 says none is found) or `secret-tool clear service mm-agent-bus-login` (Linux). The new
 service, `choirbus-login`, stays as it is.
+
+### Updating to 0.118.0: the core without Mattermost (the lab's steps)
+
+From 0.118.0 plan B is the only plan ([ADR-032](arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)):
+no host holds a Mattermost bot or token, and the login service asks Mattermost nothing.
+Keycloak and the directory's membership decide who logs in; only the bridge still talks
+to Mattermost. Do these after the release, in this order:
+
+1. **Update as under *Updating*:** the login service before the bridge (the bridge reads
+   the identity record the login service now publishes), then the console, then the hosts.
+   Hosts before 0.118.0 keep working until 0.120.0: the login service keeps writing the
+   plan B record with every piece on for them.
+   Piece 15 (the file ids in a person's post) is then on in every home: a host or bridge that
+   does not know piece 15 reads *every* piece as off (RT-6.39 step 5), so no host or bridge
+   before 0.107.0 may be left when you update the login service.
+   The same holds for a home the bridge carries: a person's post names its files' ids whenever
+   the bridge's file handler is wired, and a host before 0.107.0 drops such a post. Set
+   `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` on the bridge: without it no person's post is carried, since
+   the proof of the account binding is always required.
+2. **Check every home has a binding and an owner** (`authd dir show <home>`). A home with
+   no plan B record of its own is no longer a trap; the switches are not read at all.
+3. **Retire the homes `nats-pilot`, `agents-stats` and `agent-playground`** on the console's
+   Homes page (or `authd dir retire <home> --yes`): they leave every served list, and their
+   Mattermost channels are archived by the bridge.
+4. **Remove the Mattermost settings from the login service:** `CB_AUTH_MM_URL`,
+   `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE` and the other settings
+   [`docs/env-names.md`](env-names.md) lists as removed; the service refuses to start
+   while one is set. Keep them on the bridge, which owns everything Mattermost.
+5. **Remove the Mattermost settings from the hosts:** `CB_MM_BOT_TOKEN` and the other
+   removed names (same list); a host that still sets one refuses the start. What the
+   console still serves for older hosts is ignored by a 0.118.0 host.
+6. **Offboard in Keycloak.** A person deactivated or made a guest only in Mattermost is no
+   longer refused at the next login. Disable the identity in the realm, or remove the
+   person from the directory's homes; the [emergency brake](../services/auth/README.md#auth-callout-internalcallout) still holds a person
+   by identity. The bridge still refuses to carry the posts of an account it cannot prove.
 
 ### Hosts before a bridge that makes readable bots
 

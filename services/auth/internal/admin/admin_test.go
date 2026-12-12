@@ -575,3 +575,20 @@ func seed(t *testing.T, e *env, c directory.Channel) http.Header {
 	}
 	return http.Header{"Etag": []string{etag(rev)}}
 }
+
+// ADR-032 point 1, RT-6.39 step 5: plan B has no switch. A console or authd
+// before 0.118.0 may still send `planb` in a PUT: it is accepted, ignored and
+// never stored or answered.
+func TestAPlanBKeyInAPutIsIgnored(t *testing.T) {
+	e := setup(t, Config{})
+	code, body, _ := e.do(t, "PUT", "/v1/directory/channels/old", e.admin, `{"owner":"","planb":[1,2,99]}`, "If-None-Match", "*")
+	want(t, "create with planb", code, 201, body)
+	if strings.Contains(body, "planb") {
+		t.Errorf("the answer names planb: %s", body)
+	}
+	c, _, ok, err := e.store.Channel(ctx(t), "old")
+	raw, _ := json.Marshal(c)
+	if err != nil || !ok || strings.Contains(string(raw), "planb") {
+		t.Errorf("stored %s, %v", raw, err)
+	}
+}

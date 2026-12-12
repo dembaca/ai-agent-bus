@@ -1,30 +1,20 @@
 #!/usr/bin/env bash
-# Clean up agents a failed teardown left behind.
+# Clean up what sessions left on this host.
 #
 #   choirbus-sweep.sh            # dry run: list what would be removed
-#   choirbus-sweep.sh --apply    # actually unregister
+#   choirbus-sweep.sh --apply    # actually remove
 #   choirbus-sweep.sh --apply --force   # include sessions that still look live
 #
-# A bot an agent registered itself (mcp-*.env) outlives its process for
-# `claude --continue` or its workspace's next server; it counts as abandoned
-# only once its file is untouched for CB_SESSION_KEEP_SEC (default 24 h).
-# So does a corral session's bot that postEnd kept for `claude --continue`
-# (RT-6.18 step 9): its file carries CB_SERVER_ENDED, and the grace period
-# counts from that mark. --force includes them sooner.
+# Since ADR-032 no host registers or unregisters a Mattermost bot (the bridge owns every bot),
+# so the sweep touches no Mattermost API and needs no token: a session file of an older release
+# (its bot, and its token) is removed with its host state once its session is over; the bot
+# itself is the operator's to remove in Mattermost. A file counts as abandoned only once its
+# session process is gone; one an MCP server left on ending (CB_SERVER_ENDED, or mcp-*.env)
+# waits CB_SESSION_KEEP_SEC (default 24 h), counted from that mark. --force includes them sooner.
 #
 # A session file exists for the whole run of a session, so it is NOT evidence
-# that a bot is abandoned. Each file records CB_SESSION_PID, the supervising
-# corral process; while that process is alive the session is in use and is
-# skipped. Without that check a sweep unregisters the bot of the session it is
-# running alongside, killing a live agent's credentials mid-task.
-#
-# Two sources, in this order:
-#   1. Session files whose process is gone. Each holds the bot's own token,
-#      which the registrar accepts for deleting that bot — so this needs no
-#      MM_REG_SECRET, the normal case on a gopass setup.
-#   2. With MM_REG_SECRET set, agent-* accounts (the registrar's prefix) with
-#      no session file at all. Required rather than convenient: a bot token
-#      targeting another agent is answered 401.
+# that a session is over. Each file records CB_SESSION_PID, the supervising
+# process; while that process is alive the session is in use and is skipped.
 #
 # Per-bot state files next to them (asks-, coord-, gate-, last-, listen-, presence-, turn-, update-<uid>.env,
 # stats-<uid>.jsonl, permission-<uid>.log) hold no token and are not sessions. Last, the sweep removes
@@ -66,10 +56,6 @@ source "$LIB"
 # Commands only from PATH entries no sandbox can write, and from / (arc42 §7.3).
 cb_safe_path
 cd /
-# No credential in any process environment (arc42 §7.3): the operator's token
-# and secret stay in this shell; helpers get them on fd 3 (cb_with_token,
-# cb_with_secret), curl on stdin.
-export -n CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN MM_REG_SECRET 2>/dev/null || true
 
 APPLY=0
 FORCE=0
@@ -77,12 +63,12 @@ for arg in "$@"; do
   case "$arg" in
     --apply) APPLY=1 ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,56p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,47p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
-# The folder this release writes: sections 3 to 5 clean it. The session files and the
+# The folder this release writes: sections 2 to 4 clean it. The session files and the
 # endpoint files of live servers are read in every state folder (cb_state_dirs, #356): a
 # session of a release that writes the other folder is live too, and its bot no orphan.
 # A state folder this user does not own (cb_state_ok) is neither read nor cleaned: a path that
@@ -129,7 +115,7 @@ is_live() {
 STATE_RE='^(askmode|asks|channel|coord|gate|last|listen|nonce|notice|presence|read|remind|stall|theft|threads|turn|unanswered|update)-[a-z0-9]{26}\.env$|^(asks|remind|stats)-[a-z0-9]{26}\.lock$|^stats-[a-z0-9]{26}\.jsonl(\.moving-[0-9]+)?$|^(permission|crown)-[a-z0-9]{26}\.log$'
 # The MCP server's hook API endpoint (RT-6.17, endpoint-[sid-]<key>.env): no
 # session and no token. A server removes its own at exit; one left by a crash
-# names a port nobody listens on, and the hooks stay quiet. Section 4 removes
+# names a port nobody listens on, and the hooks stay quiet. Section 3 removes
 # those whose server is gone.
 # `.env.tmp` too: a signal between the temp file and its `os.replace`
 # leaves one, and nothing else would ever remove it (review of #34).
@@ -238,81 +224,25 @@ for f in ${FOUND+"${FOUND[@]}"}; do
     fi
   fi
 
-  # A session started without a bot (DEFERRED=1, plan B piece 14a, RT-6.18 step 13) whose host
-  # process registered none: no token, nothing to unregister. One that registered a bot wrote
-  # its token here, and is unregistered with it below.
-  if [[ "$(field "$f" DEFERRED)" == 1 && -z "$(field "$f" CB_MM_BOT_TOKEN MM_BOT_TOKEN)" ]]; then
-    if [[ "$APPLY" -eq 0 ]]; then
-      echo "would remove $(basename "$f")  (${name}: started without a bot, none registered)"
-    else
-      rm -f "$f"
-      note "no bot  ${name} (started without one, none registered) — removed $(basename "$f")"
-    fi
-    continue
-  fi
+  # Since ADR-032 no host unregisters a bot: a bot of a session file from an older release is the
+  # bridge's and the operator's to remove in Mattermost. The file, which may hold its token, goes.
   if [[ "$APPLY" -eq 0 ]]; then
-    echo "would unregister ${name}  (from $(basename "$f"))"
+    echo "would remove $(basename "$f")  (${name}: its session is over)"
     continue
   fi
-  # With the file's own token; the same as preStart's reaping of kept bots
-  # (cb_unregister_session_file in choirbus-lib.sh).
-  rc=0
-  err="$(cb_unregister_session_file "$f" "$name")" || rc=$?
-  if [[ "$rc" -eq 0 ]]; then
-    note "unregistered ${name}"
-    removed=$((removed + 1))
-  elif [[ "$rc" -eq 2 ]]; then
-    # The bot's own token is rejected: the bot is gone already (its teardown
-    # deleted it, or the server revoked the token). Only the file is left.
-    note "gone    ${name} (its token is no longer accepted) — removed $(basename "$f")"
+  if rm -f "$f"; then
+    d="$(dirname "$f")/hosted/$(basename "$f" .env)"
+    if [[ -d "$d" && ! -L "$d" ]]; then rm -rf "$d"; fi
+    note "removed $(basename "$f") (${name}: its session is over)"
     removed=$((removed + 1))
   else
-    note "FAILED ${name}: ${err} — keeping $(basename "$f")"
+    note "FAILED ${name}: could not remove $(basename "$f")"
     kept=$((kept + 1))
   fi
 done
 shopt -u nullglob
 
-# --- 2. orphans with no session file ----------------------------------------
-if [[ -n "${MM_REG_SECRET:-}" && -n "${CB_MM_BOT_TOKEN:-}" ]]; then
-  team="${CB_MM_TEAM_ID:-}"
-  if [[ -z "$team" ]]; then
-    cb_api GET "/api/v4/teams/name/$(cb_team)" &&
-      [[ "$CB_MM_API_STATUS" == "200" ]] &&
-      team="$(jq -r '.id' <<<"$CB_MM_API_BODY")"
-  fi
-  if [[ -n "$team" ]] && cb_api GET "/api/v4/users?in_team=${team}&per_page=200" &&
-     [[ "$CB_MM_API_STATUS" == "200" ]]; then
-    while read -r uname; do
-      [[ -n "$uname" ]] || continue
-      short="${uname#"$PREFIX"}"
-      # Never touch a session we just classified as live, nor ourselves.
-      skip=0
-      for a in ${ACTIVE_NAMES+"${ACTIVE_NAMES[@]}"}; do
-        [[ "$short" == "$a" ]] && skip=1 && break
-      done
-      [[ "$short" == "${MM_REG_BOT_NAME:-}" ]] && skip=1
-      [[ "$uname" == "${CB_MM_BOT_USERNAME:-}" ]] && skip=1
-      [[ "$skip" -eq 1 ]] && continue
-
-      if [[ "$APPLY" -eq 0 ]]; then
-        echo "would unregister ${uname}  (orphan, no session file)"
-        continue
-      fi
-      if MM_AGENT_PREFIX="$PREFIX" cb_with_secret "$BIN/choirbus-unregister.sh" "$short" >/dev/null 2>&1; then
-        note "unregistered ${uname}"
-        removed=$((removed + 1))
-      else
-        note "FAILED ${uname}"
-        kept=$((kept + 1))
-      fi
-    done < <(jq -r --arg p "$PREFIX" '.[] | select(.username | startswith($p)) | select(.delete_at == 0) | .username' <<<"$CB_MM_API_BODY")
-  fi
-elif [[ "$APPLY" -eq 1 ]]; then
-  note "(set MM_REG_SECRET to also sweep orphans that have no session file)"
-fi
-
-# --- 3. state files of bots without a session ---------------------------------
+# --- 2. state files of bots without a session ---------------------------------
 # Bots that still have a session file (live, or kept after a failed unregister)
 # keep their state; so does this shell's own bot.
 KEEP_UIDS=" ${CB_MM_BOT_USER_ID:-} "
@@ -322,7 +252,7 @@ for f in ${FOUND+"${FOUND[@]}"}; do
   not_a_session "$f" || KEEP_UIDS+="$(field "$f" CB_MM_BOT_USER_ID MM_BOT_USER_ID) "
 done
 # So do the bots of MCP servers that still run (their endpoint file, RT-6.17),
-# and the NATS names they key their state by (CB_STATE_KEY, section 3b).
+# and the NATS names they key their state by (CB_STATE_KEY, section 2b).
 KEEP_NAMES=" "
 every_dir 'endpoint-*.env'
 for f in ${FOUND+"${FOUND[@]}"}; do
@@ -350,7 +280,7 @@ if (( stale > 0 )); then
   fi
 fi
 
-# --- 3b. state files keyed by a NATS name (RT-6.1 step 7, RT-6.2 step 9) ------
+# --- 2b. state files keyed by a NATS name (RT-6.1 step 7, RT-6.2 step 9) ------
 # A name is in use while a running MCP server keys its state by it (CB_STATE_KEY
 # in its endpoint file), while its marker copied-<name>.env names a bot kept
 # above, or while any of its files was touched within a day. Without a marker nothing ties
@@ -413,7 +343,7 @@ if (( untied > 0 )); then
   note "left ${untied} state file(s) keyed by a NATS name without copied-<name>.env (no session tied to them) — use --force to include those untouched for a day"
 fi
 
-# --- 4. endpoint files of servers that are gone ------------------------------
+# --- 3. endpoint files of servers that are gone ------------------------------
 # A crashed MCP server leaves its endpoint file (RT-6.17). Removed once its
 # CB_BUS_PID is no longer alive and the file is an hour old: a server starting
 # right now may not have been seen alive yet.
@@ -433,7 +363,7 @@ if (( gone > 0 )); then
   fi
 fi
 
-# --- 5. files of host processes a release before 0.106.0 ran (RT-6.18) --------
+# --- 4. files of host processes a release before 0.106.0 ran (RT-6.18) --------
 # No 0.106.0 session leaves these: a host process of an older release may have,
 # and still does while its host has not updated. Removed as before, once its
 # session file is gone.
