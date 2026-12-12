@@ -1711,3 +1711,48 @@ func TestTheCatchUpCarriesFileIDsOnlyWithTheFileHandler(t *testing.T) {
 		}
 	}
 }
+
+// #856: a person whose identity record comes after the last sweep began is
+// pending until the next sweep ends, and their arrival asks for that sweep at
+// once (urgent), not after the debounce; an anchor the last sweep saw unbound
+// is final; without an admin token nothing is pending.
+func TestANewPersonsBindingIsPendingAndSweptAtOnce(t *testing.T) {
+	acc := newAccounts()
+	if acc.Pending("alice") {
+		t.Fatal("pending without an admin token")
+	}
+	acc.Users = &fakeUsers{users: []mm.User{person(a1, "alice", "openid", "sub-alice")}}
+	if !acc.Pending("alice") {
+		t.Fatal("not pending before the records are read")
+	}
+	acc.caught()
+	if !acc.Pending("bob") {
+		t.Fatal("not pending before the first sweep")
+	}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Pending("alice") || acc.Pending("bob") {
+		t.Fatal("pending after a sweep that saw no record of them")
+	}
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", false)))
+	if !acc.Pending("alice") || acc.Pending("bob") {
+		t.Fatal("a new person is not pending, or another is")
+	}
+	acc.mu.Lock()
+	urgent := acc.urgent
+	acc.mu.Unlock()
+	if !urgent {
+		t.Fatal("a new person asks for no sweep at once")
+	}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Pending("alice") || acc.Owner("alice") != a1 {
+		t.Fatalf("after the sweep: pending %v, owner %q", acc.Pending("alice"), acc.Owner("alice"))
+	}
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", true)))
+	if acc.Pending("alice") {
+		t.Fatal("a login's record of a known person made them pending")
+	}
+}

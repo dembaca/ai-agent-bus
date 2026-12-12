@@ -271,6 +271,40 @@ type NotInChannel struct{ Channel string }
 
 func (e *NotInChannel) Error() string { return "the agent's bot is not in " + e.Channel }
 
+// PendingCode is the code of a transient "not yet" (#856): the MCP server asks
+// again after a short wait, as for NotThisChannelCode.
+const PendingCode = "pending"
+
+// OwnerPending is the refusal while the binding of the agent's owner may still
+// come: the bridge has not swept the accounts since the owner's identity
+// record arrived (inbound.Accounts.Pending).
+type OwnerPending struct{}
+
+func (*OwnerPending) Error() string { return "the binding of the agent's owner is pending: ask again" }
+
+// Code names the refusal's case for the answer (requests.Coder).
+func (*OwnerPending) Code() string { return PendingCode }
+
+// noOwner is the refusal without a bound owner: OwnerPending while the binding
+// may still come, else final.
+func (b *Bots) noOwner(name string) error {
+	if b.ownerPending(name) {
+		return &OwnerPending{}
+	}
+	return errors.New("no binding of the agent's owner to a Mattermost account")
+}
+
+// ownerPending says whether the binding of name's owner may still come; false
+// without a presence or an Owners that can tell.
+func (b *Bots) ownerPending(name string) bool {
+	p, ok := b.Owners.(interface{ Pending(anchor string) bool })
+	if !ok {
+		return false
+	}
+	info, ok := b.Presence.Get(name)
+	return ok && p.Pending(presence.OwnerAnchor(info.Owner))
+}
+
 // NotThisChannelCode is the code this refusal's answer carries: the MCP server
 // matches it, never the words, to try the next channel (RT-6.42 step 11). It
 // lives here because history imports agentbots; history.NotThisChannel names
@@ -342,13 +376,13 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 	defer e.mu.Unlock()
 	owner := b.owner(name)
 	if owner == "" {
-		// no presence, or no record binds its owner (yet): no backoff, the
-		// presence or the record may come any moment
+		// no presence, or no binding of its owner (yet): no backoff, the
+		// presence or the binding may come any moment
 		if !e.noOwner {
 			e.noOwner = true
-			b.Log.Info("agentbots: no account record binds the agent's owner; the bridge bot posts for it", "agent", name)
+			b.Log.Info("agentbots: no binding of the agent's owner; the bridge bot posts for it", "agent", name)
 		}
-		return nil, errors.New("no account record binds the agent's owner")
+		return nil, b.noOwner(name)
 	}
 	e.noOwner = false
 	if e.client != nil && e.owner != owner {
