@@ -102,22 +102,17 @@ func (f fakeBots) Bot(context.Context, string, string) Bot {
 	return f.bot
 }
 
-type fakeSwitches map[string]bool
-
-func (s fakeSwitches) On(piece int, channel string) bool { return piece == Piece && s[channel] }
-
 var now = time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 
 type env struct {
 	w      *Writer
 	bot    *fakeBot
 	claims *presence.Claims
-	sw     fakeSwitches
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{bot: &fakeBot{}, sw: fakeSwitches{"home": true}}
+	e := &env{bot: &fakeBot{}}
 	e.claims = &presence.Claims{Clock: func() time.Time { return now }}
 	e.claims.Begin()
 	e.claims.Observed("home", "agent-a", 2, now.Add(-time.Hour))
@@ -125,7 +120,7 @@ func newEnv(t *testing.T) *env {
 	e.claims.Commit()
 	snap := presence.New()
 	snap.Observed("agent-a", "o", "", presence.Online, now.Add(-5*time.Second))
-	e.w = &Writer{Homes: homes.Fixed("home"), Claims: e.claims, Presence: snap, Switches: e.sw,
+	e.w = &Writer{Homes: homes.Fixed("home"), Claims: e.claims, Presence: snap,
 		Bots: fakeBots{e.bot},
 		ChannelID: func(context.Context, string) (string, error) {
 			return strings.Repeat("c", 26), nil
@@ -178,7 +173,6 @@ func TestRefusals(t *testing.T) {
 	for _, c := range []tc{
 		{name: "unknown field", payload: map[string]any{"channel": "home", "line": OldBusHeader, "extra": 1}},
 		{name: "home not served", payload: map[string]any{"channel": "elsewhere", "line": OldBusHeader}},
-		{name: "switch off", payload: line(OldBusHeader), change: func(e *env) { e.sw["home"] = false }},
 		{name: "other words", payload: line(OldBusHeader + " · and more")},
 		{name: "newline", payload: line(OldBusHeader + "\nsecond line")},
 		{name: "a trailing newline", payload: line(OldBusHeader + "\n")},
@@ -191,7 +185,6 @@ func TestRefusals(t *testing.T) {
 		{name: "another served home without a claim", payload: map[string]any{"channel": "other", "line": OldBusHeader},
 			change: func(e *env) {
 				e.w.Homes = homes.Fixed("home", "other")
-				e.sw["other"] = true
 			}},
 		{name: "claims not read", payload: line(OldBusHeader), change: func(e *env) {
 			e.w.Claims = &presence.Claims{Clock: func() time.Time { return now }}

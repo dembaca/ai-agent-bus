@@ -275,35 +275,32 @@ func (p people) Record(uid string) (inbound.Account, bool) {
 }
 func (p people) CaughtUp() bool { return !p.waiting }
 
-// rig is one handler with the fake Mattermost, a membership and the switches.
+// rig is one handler with the fake Mattermost and a membership.
 type rig struct {
 	h      *Handler
 	mm     *fakeMM
 	bots   *bots
 	snap   *presence.Snapshot
-	sw     *presence.Switches
 	now    time.Time
 	ppl    people
 	people people
 }
 
-func newRig(t *testing.T, pieces ...int) *rig {
+func newRig(t *testing.T) *rig {
 	t.Helper()
 	now := time.Now()
 	f := newFakeMM(t)
 	f.channels[channel] = cid
 	snap := presence.New()
 	snap.ObservedMember(channel, agent, now, 1)
-	sw := &presence.Switches{}
-	sw.Observed(channel, pieces, now)
 	b := &bots{client: f.client()}
 	ppl := people{anchors: map[string]string{"u-alice": "alice"},
 		recs: map[string]inbound.Account{"u-alice": {
 			Account: "u-alice", Anchor: "alice", Name: "Alice", Approver: true,
 			TokenIat: 10, Iat: 11, Exp: now.Add(10 * time.Minute).Unix(),
 		}}}
-	return &rig{h: &Handler{Log: quiet, Team: "team", Bots: b, Presence: snap, Switches: sw,
-		People: ppl}, mm: f, bots: b, snap: snap, sw: sw, now: now, ppl: ppl, people: ppl}
+	return &rig{h: &Handler{Log: quiet, Team: "team", Bots: b, Presence: snap,
+		People: ppl}, mm: f, bots: b, snap: snap, now: now, ppl: ppl, people: ppl}
 }
 
 // ask runs one history request as the agent.
@@ -410,7 +407,7 @@ func results(t *testing.T, replies []requests.Reply) []result {
 // while it was away, with each author's anchor and account record, in its own
 // channel and with its own bot.
 func TestTheAgentsOwnChannelIsReadBack(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	since := r.now.Add(-time.Hour).UnixMilli()
 	alice := post("p1", "u-alice", r.now.Add(-30*time.Minute).UnixMilli())
 	reaction(alice, "u-carol", "thumbsup", 1)
@@ -476,7 +473,7 @@ func TestTheAgentsOwnChannelIsReadBack(t *testing.T) {
 // A channel the agent announced no membership of is refused, and nothing is
 // read: another agent's channel is never touched.
 func TestAChannelTheAgentDidNotAnnounceIsRefused(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	got := r.askAnswer(t, fmt.Sprintf(`{"channel":"elsewhere","since":%d}`, r.now.UnixMilli()))
 	if got.Error != "not a channel of that agent" || got.Code != NotThisChannel {
 		t.Fatalf("answer %+v", got)
@@ -499,26 +496,9 @@ func TestAChannelTheAgentDidNotAnnounceIsRefused(t *testing.T) {
 	}
 }
 
-// Piece 5 off in the channel: the answer says so and nothing is read.
-func TestTheSwitchOffRefusesTheRead(t *testing.T) {
-	r := newRig(t) // no piece 5
-	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
-	if got.Error != "piece 5 is off in home" || got.Code != "" {
-		t.Fatalf("answer %+v", got)
-	}
-	if calls := r.mm.seen(); len(calls) != 0 {
-		t.Fatalf("Mattermost was read: %v", calls)
-	}
-	r2 := newRig(t, 4)
-	if _, err := r2.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r2.now.UnixMilli())); err == nil ||
-		!strings.Contains(err.Error(), "piece 5 is off") {
-		t.Fatalf("another piece on: %v", err)
-	}
-}
-
 // The bounds: a since older than 14 days, a limit past 200, a misspelt field.
 func TestTheReadsBoundsAreRefused(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	old := r.now.Add(-MaxAge - time.Minute).UnixMilli()
 	if _, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, old)); err == nil ||
 		!strings.Contains(err.Error(), "older than 336h") {
@@ -552,7 +532,7 @@ func TestTheReadsBoundsAreRefused(t *testing.T) {
 // The count: at most the limit in one answer, the parts saying more and where
 // to ask on.
 func TestTheCountBoundAndItsCursor(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-time.Hour).UnixMilli()
 	for i, id := range []string{"p1", "p2", "p3"} {
 		r.mm.posts[cid] = append(r.mm.posts[cid], post(id, "u-carol", base+int64(i)*1000))
@@ -580,7 +560,7 @@ func TestTheCountBoundAndItsCursor(t *testing.T) {
 // The bytes: an answer that would pass its limit is split into parts, each
 // within its own bound, `last` on the final one.
 func TestALongAnswerIsSplitIntoParts(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-time.Hour).UnixMilli()
 	big := strings.Repeat("x", 60_000)
 	for i, id := range []string{"p1", "p2", "p3"} {
@@ -614,7 +594,7 @@ func TestALongAnswerIsSplitIntoParts(t *testing.T) {
 // A thread: the root's posts, the root kept even when it is an agent's ask,
 // the people's replies and reactions, and the thread's channel checked.
 func TestAThreadRead(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	root := post("root", "u-bot", r.now.Add(-time.Hour).UnixMilli())
 	reaction(root, "u-bot", "tada", 1)
 	reaction(root, "u-alice", "thumbsup", 2)
@@ -650,7 +630,7 @@ func TestAThreadRead(t *testing.T) {
 
 // A thread in another channel is refused, even when its id is known.
 func TestAThreadOutsideTheChannelIsRefused(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	other := post("root", "u-alice", r.now.UnixMilli())
 	other["channel_id"] = "another00000000000000000001"
 	r.mm.threads["root"] = []map[string]any{other}
@@ -664,7 +644,7 @@ func TestAThreadOutsideTheChannelIsRefused(t *testing.T) {
 // restart) answers "not in ~<channel>", never Mattermost's 403/404: the bot is a
 // member of the home already, so the post cannot be this channel's.
 func TestAThreadMattermostRefusesIsNotInTheChannel(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	// The fake has no thread for "dm-answer", so it answers 404 as Mattermost does
 	// for a post of a DM the bot is in none of.
 	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"thread":"dm-answer"}`, channel))
@@ -678,20 +658,20 @@ func TestAThreadMattermostRefusesIsNotInTheChannel(t *testing.T) {
 
 // Without the agent's own bot there is no read, and never the bridge bot's.
 func TestNoBotRefusesTheRead(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	r.h.Bots = nil
 	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
 	if err == nil || !strings.Contains(err.Error(), "no bots for the agents") {
 		t.Fatalf("err %v", err)
 	}
-	r2 := newRig(t, 5)
+	r2 := newRig(t)
 	r2.bots.err = io.ErrUnexpectedEOF
 	if _, err := r2.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r2.now.UnixMilli())); err == nil ||
 		!strings.Contains(err.Error(), "the agent's bot") {
 		t.Fatalf("a failed bot: %v", err)
 	}
 	// the account records not read yet: no person is called unbound
-	r3 := newRig(t, 5)
+	r3 := newRig(t)
 	r3.people.waiting = true
 	r3.h.People = r3.people
 	if _, err := r3.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r3.now.UnixMilli())); err == nil ||
@@ -707,7 +687,7 @@ func TestNoBotRefusesTheRead(t *testing.T) {
 // The shaping: a post keeps Mattermost's fields, its author's anchor and
 // record; a bot's reaction and a webhook, system or deleted post are out.
 func TestTheShapingAndTheDropRules(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	ctx := context.Background()
 	p := mm.Post{ID: "p1", UserID: "u-alice", ChannelID: cid, RootID: "root",
 		Type: "", Message: "hello", Props: map[string]any{"branch": "x"}, FileCount: 2,
@@ -747,7 +727,7 @@ func TestTheShapingAndTheDropRules(t *testing.T) {
 // keys, a post's Mattermost fields with its anchor and account, and a
 // reaction's, so a change here is a change the other side must see.
 func TestTheAnswersJSONShape(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-time.Hour).UnixMilli()
 	p := post("p1", "u-alice", base+1)
 	p["root_id"] = "root"
@@ -799,7 +779,7 @@ func TestTheAnswersJSONShape(t *testing.T) {
 // limit posts from since on, then the next ones (ADR-014 phase 5, RT-6.42
 // step 11).
 func TestAChannelReadPagesAndItsCursorWalksForward(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-12 * time.Hour).UnixMilli()
 	for i := 0; i < 450; i++ {
 		r.mm.posts[cid] = append(r.mm.posts[cid], post("p"+strconv.Itoa(i), "u-alice", base+int64(i)))
@@ -844,7 +824,7 @@ func TestAChannelReadPagesAndItsCursorWalksForward(t *testing.T) {
 // row leave next at the last post READ, never at 0 or at since (an endless
 // loop) - Fable's delta review of #270.
 func TestADroppedRunStillMovesTheCursor(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-12 * time.Hour).UnixMilli()
 	for i := 0; i < 250; i++ {
 		p := post("s"+strconv.Itoa(i), "u-alice", base+int64(i))
@@ -878,7 +858,7 @@ func TestADroppedRunStillMovesTheCursor(t *testing.T) {
 // byte bound: the cursor is exclusive, so a run split by a cut would be walked
 // again from its start for ever (Fable's review of #270).
 func TestARunOfEqualCreateAtIsNeverCut(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-12 * time.Hour).UnixMilli()
 	for i := 0; i < 5; i++ {
 		r.mm.posts[cid] = append(r.mm.posts[cid], post("e"+strconv.Itoa(i), "u-alice", base))
@@ -926,7 +906,7 @@ func TestARunOverTheClientsBoundIsRefused(t *testing.T) {
 		n       int
 		refused bool
 	}{{8, false}, {9, true}} {
-		r := newRig(t, 5)
+		r := newRig(t)
 		base := r.now.Add(-12 * time.Hour).UnixMilli()
 		big := map[string]any{"x": strings.Repeat("y", 500<<10)}
 		for i := 0; i < tc.n; i++ {
@@ -957,7 +937,7 @@ func TestARunOverTheClientsBoundIsRefused(t *testing.T) {
 // One history read per agent at a time: a second request while one runs is
 // told busy, and the first goes on.
 func TestASecondReadOfTheSameAgentIsBusy(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	blocked := &blockingBots{entered: make(chan struct{}), release: make(chan struct{}), client: r.mm.client()}
 	r.h.Bots = blocked
 	done := make(chan error, 1)
@@ -999,7 +979,7 @@ func (b *blockingBots) Client(context.Context, string, string) (*mm.Client, erro
 // A bot that cannot be had, or joined, is the read's error in the bridge's own
 // words, and no Mattermost read follows it (#434: the join lives in agentbots).
 func TestAFailedBotIsTheReadsError(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	r.bots.err = &agentbots.NotInChannel{Channel: channel}
 	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
 	if !strings.Contains(got.Error, "not in home") || got.Code != NotThisChannel {
@@ -1014,7 +994,7 @@ func TestAFailedBotIsTheReadsError(t *testing.T) {
 // Mattermost either (#434): the read's gates said the channel is the agent's,
 // so a failed join is the bridge's error, not a reason to fall back.
 func TestAReadWhoseJoinFailsReadsNoMattermost(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	r.bots.err = errors.New("join home for a read: denied")
 	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
 	if err == nil || err.Error() != "the agent's bot: join home for a read: denied" {
@@ -1028,7 +1008,7 @@ func TestAReadWhoseJoinFailsReadsNoMattermost(t *testing.T) {
 // A long thread is paged until the limit is kept, and `more` says it goes on
 // (ADR-014 phase 5: a thread read pages Mattermost's thread too).
 func TestALongThreadIsPagedUntilTheLimit(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-2 * time.Hour).UnixMilli()
 	root := post("root", "u-bot", base)
 	r.mm.threads["root"] = []map[string]any{root}
@@ -1058,7 +1038,7 @@ func TestALongThreadIsPagedUntilTheLimit(t *testing.T) {
 // A thread pages on past its dropped posts: a page of system posts is walked
 // through to the people's replies behind it.
 func TestAThreadPagesPastItsDroppedPosts(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-2 * time.Hour).UnixMilli()
 	root := post("root", "u-bot", base)
 	r.mm.threads["root"] = []map[string]any{root}
@@ -1095,7 +1075,7 @@ func pid(i int) string { return fmt.Sprintf("p%025d", i) }
 // it answered. The window is read whole, no post twice, and no request walks
 // more than its own page.
 func TestANewestReadWalksBackOnePagePerRequest(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-12 * time.Hour).UnixMilli()
 	for i := 0; i < 450; i++ {
 		r.mm.posts[cid] = append(r.mm.posts[cid], post(pid(i), "u-alice", base+int64(i)))
@@ -1160,7 +1140,7 @@ func TestANewestReadWalksBackOnePagePerRequest(t *testing.T) {
 // page's old end would lose its part below the page: the run goes to the next
 // page whole, and the cursor is the oldest post above it.
 func TestANewestReadCarriesAPageEndsRunToTheNextPage(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-12 * time.Hour).UnixMilli()
 	for i := 0; i < 300; i++ {
 		at := base + int64(i)
@@ -1201,7 +1181,7 @@ func TestANewestReadCarriesAPageEndsRunToTheNextPage(t *testing.T) {
 
 // #457: before is a newest read's cursor and nothing else.
 func TestANewestReadsBoundsAreRefused(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	since := r.now.Add(-time.Hour).UnixMilli()
 	for _, payload := range []string{
 		fmt.Sprintf(`{"channel":%q,"since":%d,"before":%q}`, channel, since, pid(1)),
@@ -1220,7 +1200,7 @@ func TestANewestReadsBoundsAreRefused(t *testing.T) {
 // #457: a newest page whose posts are all dropped (system posts) still names
 // its cursor with more, so the walk goes on below it.
 func TestANewestPageOfDroppedPostsStillMovesTheCursor(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-12 * time.Hour).UnixMilli()
 	for i := 0; i < 300; i++ {
 		p := post(pid(i), "u-alice", base+int64(i))
@@ -1252,7 +1232,7 @@ func TestANewestPageOfDroppedPostsStillMovesTheCursor(t *testing.T) {
 // keeps the newest posts in whole runs, names the oldest one it kept as
 // `before`, and the next request returns the rest: none read twice, none lost.
 func TestANewestReadCutByBytesGoesOnBelowTheOldestKept(t *testing.T) {
-	r := newRig(t, 5)
+	r := newRig(t)
 	base := r.now.Add(-12 * time.Hour).UnixMilli()
 	big := strings.Repeat("x", 15000)
 	for i := 0; i < 60; i++ {
@@ -1299,25 +1279,19 @@ func TestANewestReadCutByBytesGoesOnBelowTheOldestKept(t *testing.T) {
 }
 
 // RT-6.42 step 2, RT-6.23 step 1, #528: a post of the history names its files'
-// ids by the live event's rule, only while plan B piece 15 is on in the channel
-// and the file handler is wired; otherwise, and when no id is well formed, the
+// ids by the live event's rule, only while the file handler is wired; otherwise, and when no id is well formed, the
 // count goes alone. A channel read and a thread read alike.
-func TestAPostsFileIDsGoOutOnlyWithPiece15AndTheFileHandler(t *testing.T) {
+func TestAPostsFileIDsGoOutOnlyWithTheFileHandler(t *testing.T) {
 	for _, tc := range []struct {
-		piece15, copies bool
-		raw             []any
-		want            []string
+		copies bool
+		raw    []any
+		want   []string
 	}{
-		{true, true, []any{pid(8), pid(8), "short", pid(9)}, []string{pid(8), pid(9)}},
-		{true, false, []any{pid(8)}, nil},
-		{false, true, []any{pid(8)}, nil},
-		{true, true, []any{"short", strings.Repeat("A", 26)}, nil},
+		{true, []any{pid(8), pid(8), "short", pid(9)}, []string{pid(8), pid(9)}},
+		{false, []any{pid(8)}, nil},
+		{true, []any{"short", strings.Repeat("A", 26)}, nil},
 	} {
-		pieces := []int{5}
-		if tc.piece15 {
-			pieces = append(pieces, 15)
-		}
-		r := newRig(t, pieces...)
+		r := newRig(t)
 		r.h.FileCopies = tc.copies
 		at := r.now.Add(-time.Hour).UnixMilli()
 		root := post("root", "u-alice", at+1)
@@ -1336,7 +1310,7 @@ func TestAPostsFileIDsGoOutOnlyWithPiece15AndTheFileHandler(t *testing.T) {
 			}
 			got := parts[0].Posts[0]
 			if fmt.Sprint(got.FileIDs) != fmt.Sprint(tc.want) || got.FileCount != len(tc.raw) {
-				t.Fatalf("piece 15 %v, copies %v, %s: ids %v count %d, want %v", tc.piece15, tc.copies,
+				t.Fatalf("copies %v, %s: ids %v count %d, want %v", tc.copies,
 					payload, got.FileIDs, got.FileCount, tc.want)
 			}
 			if tc.want == nil && strings.Contains(string(replies[0].Result), "file_ids") {

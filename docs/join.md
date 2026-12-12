@@ -66,7 +66,7 @@ Run it again to change the console, the home or the owner. Each step and its ref
 | **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then link its `choirbus.ts` ([adapter](../adapters/pi.md)) | `pi`, after the join | pi's notification and `/choirbus-join`. Without a UI (print or RPC mode): the agent gets them in `bus_info` to show you, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it (#788). |
 | **A cloud agent** (a Claude Code cloud session) | The plugin, as its environment's setup installs it | Its environment sets `CB_JOIN_URL` **and** `CB_RESPONSIBLE_HUMAN` (below). It has no terminal for `choirbus join`. | Through the model: the agent shows you the link and code. Approve only a login you just started. |
 | **Mistral Vibe** | The MCP server block ([adapter](../adapters/vibe.md)) | After the join; without a join file, `CB_JOIN_URL` with `CB_RESPONSIBLE_HUMAN` beside it | Through the model (`bus_info.login`): no hook shows it. |
-| **Codex, Cursor** | Their adapter pages name only [the setup with a registrar bot](legacy-bot-setup.md) today ([Codex](../adapters/codex.md), [Cursor](../adapters/cursor.md)). Whether they log in as Vibe does, the code through the model, is still open in the join's build (#772). | – | – |
+| **Codex, Cursor** | The MCP server block, as for Vibe ([Codex](../adapters/codex.md), [Cursor](../adapters/cursor.md)); **not yet tested end to end** | After the join; without a join file, `CB_JOIN_URL` with `CB_RESPONSIBLE_HUMAN` beside it | Through the model (`bus_info.login`): no hook shows it. |
 
 **Under corral:**
 

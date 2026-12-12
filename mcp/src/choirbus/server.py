@@ -911,6 +911,13 @@ def _inbox_edits() -> list[unread.Pending]:
 hookapi.edits = _inbox_edits
 
 
+def _inbox_queued() -> list[unread.Pending]:
+    return _inbox.queued() if _inbox is not None else []
+
+
+hookapi.queued = _inbox_queued
+
+
 async def _wake_connect() -> None:
     """A wake long poll (ADR-009 phase 2, RT-6.17 step 7) opens the inbox's
     WebSocket when it is not open: the first poll of a plugin session, not the

@@ -2,7 +2,7 @@
 // piece 5): a session asks on <req>.history.<agent> what people wrote while it
 // was away, and the bridge answers from Mattermost with that agent's own
 // bridge bot (RT-6.44), only in a channel the agent announced a membership of
-// (RT-6.37) and only while piece 5 is switched on there (RT-6.39 step 5).
+// (RT-6.37).
 //
 // The memberships come through the bridge's own consumer, bridge_members,
 // made at every start (presence.MembersReader): the operator's presence
@@ -107,10 +107,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
-// The piece's number in plan B's switches (RT-6.39 step 5): a channel without
-// it reads no history through the bridge.
-const Piece = 5
-
 const (
 	// MaxPosts is the most posts one answer carries, and the default limit.
 	MaxPosts = 200
@@ -177,7 +173,7 @@ var postIDRE = regexp.MustCompile(`^[a-z0-9]{26}$`)
 // BotClient is the agents' own bots: a Mattermost client for the agent's own
 // token. It is agentbots.Bots (its Client method), and it must never be the
 // bridge bot. Client joins a bot that is not a member of the channel yet: the
-// read's own gates (the agent's fresh membership, piece 5) already decided that
+// read's own gates (the agent's fresh membership) already decided that
 // the channel is the agent's, and the join only lets its bot read there (#434).
 type BotClient interface {
 	Client(ctx context.Context, name, channel string) (*mm.Client, error)
@@ -187,11 +183,6 @@ type BotClient interface {
 // announced a membership of the channel within MemberKeep (RT-6.37).
 type Membership interface {
 	MemberFresh(channel, name string) bool
-}
-
-// Switches are plan B's switches per channel (presence.Switches).
-type Switches interface {
-	On(piece int, channel string) bool
 }
 
 // People are the login service's account records (inbound.Accounts): the
@@ -212,11 +203,10 @@ type Handler struct {
 	Homes    *homes.Set
 	Bots     BotClient
 	Presence Membership
-	Switches Switches
 	People   People
 	Now      func() time.Time // nil: time.Now
-	// FileCopies is set while the bridge answers file requests (plan B piece
-	// 8's handler wired): with piece 15 on in a channel as well, its posts name
+	// FileCopies is set while the bridge answers file requests (the file
+	// handler wired): its posts name
 	// their files' ids, as the live event does (carriesFileIDs, RT-6.42 step 2).
 	FileCopies bool
 
@@ -258,14 +248,10 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		return nil, errBusy
 	}
 	defer h.end(agent)
-	// The membership first: a channel that is not the agent's is refused
-	// alike whether the piece is on there or not, so the answer tells nothing
-	// about another agent's channels.
+	// The membership first: a channel that is not the agent's is refused,
+	// so the answer tells nothing about another agent's channels.
 	if h.Presence == nil || !h.Presence.MemberFresh(p.Channel, agent) {
 		return nil, errNotChannel
-	}
-	if h.Switches == nil || !h.Switches.On(Piece, p.Channel) {
-		return nil, fmt.Errorf("piece 5 is off in %s", p.Channel)
 	}
 	if p.Thread == "" && p.Since <= 0 {
 		return nil, errors.New("the history read needs since or a thread")
@@ -557,10 +543,10 @@ type result struct {
 
 // carriesFileIDs says whether the channel's posts name their files' ids, by the
 // live event's rule (inbound's carriesFileIDs, RT-6.42 step 2): the file
-// handler wired and plan B piece 15 on there, so a session reads ids from the
-// history exactly where it reads them live; elsewhere the count goes alone.
+// handler wired, so a session reads ids from the history exactly where it
+// reads them live; elsewhere the count goes alone.
 func (h *Handler) carriesFileIDs(channel string) bool {
-	return h.FileCopies && h.Switches != nil && h.Switches.On(15, channel)
+	return h.FileCopies
 }
 
 // fileIDs are the ids a post's answer names (RT-6.42 step 2, #528): none

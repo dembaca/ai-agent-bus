@@ -371,15 +371,11 @@ def _kind_file(kind: str, key: str) -> str:
 
 
 def use_nats_name(name: str, home: str) -> None:
-    """The bus knows the session's NATS name `name` (as the agent of `home`). With plan B
-    piece 2 on for `home` right now, the kept state is keyed by it from now on, for the
-    rest of the process (RT-6.2 step 9): the switch is read here once and latched, so a
-    later flip or the bus detaching its switch source at stop() (before the exit handler's
-    BYE) moves no file. Else the key stays the bot id."""
-    from . import planb
-
+    """The bus knows the session's NATS name `name` (as the agent of `home`): the kept state is
+    keyed by it from now on, for the rest of the process (RT-6.2 step 9), so the bus stopping
+    (before the exit handler's BYE) moves no file. A name that is no key leaves the key as it was."""
     global _nats_name
-    _nats_name = (name, home) if name and key_ok(name) and planb.on(2, home) else None
+    _nats_name = (name, home) if name and key_ok(name) else None
     if _nats_name is not None and _key_listener is not None:
         try:
             _key_listener()
@@ -1148,18 +1144,15 @@ def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
 
 
 def latch(name: str, home: str, uid: str) -> list[str]:
-    """The bus has the session's NATS name `name` in `home` (RT-6.2 step 9): with plan B piece 2
-    on there, take the name's lock, write the marker with the tie and the bot id even without
+    """The bus has the session's NATS name `name` in `home` (RT-6.2 step 9): take the name's lock, write the marker with the tie and the bot id even without
     a copy (so choirbus-sweep.sh's day rule applies to the name's files), copy the state the
     predecessor or the bot `uid` kept (_take, the intent in the marker before the copy), move
     this process's channel confirmation, and only then latch the key (use_nats_name): a hook
     that learns the key appends to a file that already holds the copy. A second process with
     the same name refuses: its key stays the bot id (or none) and latch_refused() says why.
     Returns the kinds copied."""
-    from . import planb
-
     global _refused
-    if not (name and key_ok(name) and planb.on(2, home)):
+    if not (name and key_ok(name)):
         return []
     first = _nats_name is None  # the latch is once per process; a repeat moves nothing
     if _refused:

@@ -5,6 +5,18 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Breaking
+
+- **The core runs on NATS without Mattermost** (ADR-032, #828, package E #834 for the docs,
+  site, test and dev): plan B is the only plan. No switch is read or written, no host holds a
+  Mattermost bot or token or calls Mattermost, and the login service asks Mattermost nothing:
+  identity comes from Keycloak and membership from the directory, so an offboarding happens in
+  Keycloak (the site's Security Q&A and the operator guide's steps for 0.118.0 say so). The
+  bridge alone binds a Mattermost account to a person. Removed names refuse the start (the
+  list is in `docs/env-names.md`). Lab steps after the release: retire the homes `nats-pilot`,
+  `agents-stats` and `agent-playground`, remove the Mattermost settings of the login service
+  and the hosts. The packages A to D add their lines here.
+
 - **The login service grants a person's remark in an ask's thread** (ADR-031, #770, part one): the
   person credential publishes `<bus>.remark.<home>.<anchor>` for the homes and within the window
   of its answers, its payload limit grows from 1024 bytes to 8 KiB, agents' and the bridge's
@@ -12,14 +24,46 @@ before 0.5.0 are described in the git history.
   consumer gain the `<bus>.remark.<channel>.*` filter (added in place to the consumers there).
   Nothing publishes a remark yet: the agent's side, the bridge's copy and the console's endpoint
   follow.
+- **Plan B is the only plan in the login service** (ADR-032 point 1, package A of #828, part one):
+  the directory's `planb` list is no longer read or written, `authd dir planb` is gone and
+  `CB_AUTH_HOMES_PLANB` set refuses the start (see `docs/env-names.md`); a `planb` key in a `PUT`
+  from an older console is ignored. For each granted home the login service writes the record on
+  `<presence>.planb.<home>.v1` with pieces 1 to 13 and 15 on, so hosts before 0.118.0 keep
+  running without a bot, until 0.120.0.
 
 For the release entry (`Needs:` lines go there, not here):
 
+- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or no post of a person is carried.` (#840: the
+  proof of the account binding is always required.)
 - `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
   console's endpoint ships.)
 
 ### Changed
 
+- **The kept state is keyed by the NATS name without asking a switch** (ADR-032, #832, part of package C):
+  `session_file` no longer reads plan B piece 2, and the hook API's 503 for a session without a name
+  yet always says `no_bot` (every session is without a bot). The tests of a switch that is off are gone.
+- **The bridge runs every plan B piece in every home** (ADR-032, #833, part one): it keeps no
+  switch, no longer reads `presence.planb.<channel>.v1` and has no consumer `bridge_planb`; no home
+  waits for a first replay of switches. Its signal names pieces 6 and 7 always, 8 while its file
+  handler is wired and 10 while its permission handler is wired. A person's post binds only by the
+  proof of the account's binding (the admin token), as in a home with piece 4 on until now; without
+  `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` every person goes out under `-`.
+- **`GET /v1/pending` counts the NATS inbox in a session without a bot** (#812, ADR-032, part of
+  package C): the count is what `wait_for_events` would hand over now (a DM from the DM lane, a
+  mention, a reply in an own thread, a reaction on an open ask; no gated post), not a chat's unread
+  counters, which a session over NATS never had. A Cursor, Codex, Vibe, OpenCode or pi listener
+  without hooks now wakes.
+- **`choirbus-sweep.sh` removes files only; `cli/choirbus-unregister.sh` is gone** (ADR-032, #832, part of
+  package C): the sweep unregisters no bot and calls no Mattermost API; a session file of an older
+  release (and the token in it) is removed once its session is over, with its host state. The orphan
+  scan by registrar prefix (`MM_REG_SECRET`) goes, with the fd-token helpers of `choirbus-lib.sh`.
+- **`cli/choirbus-status.sh` only asks the session's MCP server** (ADR-032, #832, part of package C):
+  the path that wrote a Mattermost status itself with a bot token on fd 3 (the old corral host
+  hooks, gone since 0.106.0) is removed; by hand the script is the hook API's client as before.
+- **`cli/choirbus-unread.sh` is gone** (ADR-032, #832, part of package C): its only job was to mark a
+  fresh bot's channels read, which no host does since 0.106.0, and it called Mattermost's API
+  with a bot token. Nothing called it.
 - **The bus skill's crown text split between members and the holder** (#806, text only, no
   behaviour changed): the election (the oldest peer, the lowest claim in a NATS home), the
   👑 status, the receipt timings and `for_crown` moved from `SKILL.md` to `coordinator.md`,

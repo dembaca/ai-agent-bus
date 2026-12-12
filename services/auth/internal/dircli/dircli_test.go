@@ -369,9 +369,6 @@ func TestCommands(t *testing.T) {
 		{"accept", []string{"accept", "dev team"}, "POST", "/v1/homes/dev%20team/accept", "", "", ""},
 		{"decline", []string{"decline", "dev team"}, "DELETE", "/v1/homes/dev%20team/offer", "", "", ""},
 		{"public", []string{"public", "dev team", "on"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":true,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
-		// plan B's switches (RT-6.39 step 5): the list sorted, "-" all off
-		{"planb", []string{"planb", "dev team", "6, 1,15"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[1,6,15],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
-		{"planb off", []string{"planb", "dev team", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		// RT-6.40 step 5: words are usernames, resolved by the service; after --sub Keycloak ids
 		{"members add", []string{"members", "add", "dev team", "bob", "carol.x"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"add_names":["bob","carol.x"]}`},
 		{"members add a uuid-shaped name", []string{"members", "add", "dev team", "0b5e0f3c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"add_names":["0b5e0f3c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"]}`},

@@ -417,7 +417,11 @@ func TestTheBridgeRecordsAreTheMCPFixtures(t *testing.T) {
 		snap.ObservedMember("home", n, now.Add(-time.Hour), 1)
 	}
 	snap.MarkMembersRead()
-	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(),
+	records := noRecords()
+	loginRecord(records, "agent-x", "carol", 1)
+	loginRecord(records, "agent-a", "andreas.dembach", 2)
+	loginRecord(records, wideName, presence.OwnerAnchor(wideOwner), 3)
+	s.SetCrowns(&presence.CrownView{Homes: homes.Fixed("home"), Claims: claims, Presence: snap, Attest: records,
 		Connected: func() bool { return true },
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	dir := filepath.Join("..", "..", "..", "..", "mcp", "tests", "testdata")

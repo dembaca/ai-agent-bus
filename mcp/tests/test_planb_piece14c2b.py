@@ -205,12 +205,12 @@ async def test_without_a_nats_name_every_route_is_a_503(bl: BotLess, serve: Any)
 
 
 async def test_with_a_bot_the_answers_are_as_before(serve: Any) -> None:
-    """The token path is unchanged: no token and no decision is the plain 503, a token 200."""
+    """A token still gets its 200; with none the 503 says no bus session (and, ADR-032, why: no name yet)."""
     client = HookClient()
     client.token = None
     _, h = await serve(client)
     r = await h.get("/v1/me")
-    assert r.status_code == 503 and r.json() == {"error": "no bus session"}
+    assert r.status_code == 503 and r.json()["error"] == "no bus session"
     client.token = "t"
     assert (await h.get("/v1/me")).json()["user_id"] == client.me.id
     assert hookapi.served(client) and not identity.bot_less(client)

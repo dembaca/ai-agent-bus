@@ -1,10 +1,8 @@
 package mirror
 
-// Plan B piece 6 (RT-6.11, ADR-014 phase 5): an ask to a human that the
-// agent sent over NATS. With the piece switched on for the home, the bridge
-// posts its card and keeps the one mention of the person it asks; with the
-// piece off, an ask is mirrored like any other post (its mentions defused,
-// no card), as before.
+// Asks (RT-6.11, ADR-014 phase 5): an ask to a human that the agent sent
+// over NATS. The bridge posts its card and keeps the one mention of the
+// person it asks.
 
 import (
 	"bytes"
@@ -20,9 +18,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
-
-// AskPiece is plan B's piece number of asks to humans and their answers.
-const AskPiece = 6
 
 // MaxCard bounds the characters of an ask's card, all its texts together:
 // the same bound as a post's text.
@@ -53,11 +48,6 @@ const (
 var cardColors = map[string]bool{"#d24b4e": true, "#e8a317": true, "#8b8b8b": true}
 
 var usernameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-
-// Switches says which plan B pieces are on in a channel (presence.Switches).
-type Switches interface {
-	On(piece int, channel string) bool
-}
 
 // People gives the Mattermost user id of a username's account when it is
 // a person's: it exists, is active and is no bot; "" otherwise, not an
@@ -97,7 +87,7 @@ func (m *Mirror) logOutsider(ctx context.Context, channelID, sender, keep string
 
 // Directory names the person the login service's account record binds a
 // Mattermost account to ("" for none): the people an ask may mention
-// (ADR-014 phase 5, piece 6; inbound.Accounts).
+// (ADR-014 phase 5; inbound.Accounts).
 type Directory interface {
 	Anchor(userID string) string
 }
@@ -177,14 +167,9 @@ func (l *mentionLimit) take(sender, id string, now time.Time) bool {
 	return true
 }
 
-// asksOn says whether piece 6 is on for this home.
-func (m *Mirror) asksOn() bool {
-	return m.Switches != nil && m.Switches.On(AskPiece, m.Home)
-}
-
 // askKind says whether a post is an ask (kind ask, top-level) or its
 // reminder (kind reminder, in a thread, also a Mattermost one named by
-// `mm_root` with piece 7 on: an ask asked before the switch, target.go): ""
+// `mm_root`, target.go): ""
 // for anything else, also for a reminder without a root, which would mention
 // someone outside any ask.
 func (m *Mirror) askKind(msg message.Msg) string {
@@ -240,7 +225,7 @@ func (m *Mirror) withoutAsk(props map[string]any) map[string]any {
 	return out
 }
 
-// ask reads what the bridge does for an ask with piece 6 on: the one
+// ask reads what the bridge does for an ask: the one
 // username whose mention it keeps ("" for none: everything is defused) and
 // the card to post as the copy's attachments (nil for none). The username
 // counts only when the first line of the text mentions it, it names no
@@ -315,14 +300,6 @@ func (m *Mirror) askCards(msgID string, props map[string]any, link func(string) 
 		return cards
 	}
 	return got
-}
-
-// cardOff logs a post that carries an ask's card where the copy takes none because
-// asks are off in the home (#621); asks says the copy reads them.
-func (m *Mirror) cardOff(asks bool, natsID string, msg message.Msg) {
-	if _, ok := msg.Props[m.Prefix+askCard]; ok && !asks && msg.Kind == message.Post {
-		m.cardSkipped(natsID, "asks are off in this home (plan B piece 6)")
-	}
 }
 
 // maxQuestionLine bounds the question the copy's text repeats.

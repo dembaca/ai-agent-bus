@@ -299,16 +299,6 @@ def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
     assert r.returncode == 0 and r.stdout.split() == ["20", "20"]
 
 
-def test_the_token_fd_goes_under_both_names_and_either_is_read(tmp_path):
-    r = _bash('source "$1"; CB_MM_BOT_TOKEN=t; cb_with_token bash -c \'echo "$CB_MM_BOT_TOKEN_FD $MM_BOT_TOKEN_FD"\'',
-              {}, tmp_path)
-    assert r.stdout.split() == ["3", "3"]
-    # An older caller names only MM_BOT_TOKEN_FD; the token stays unexported.
-    r = _bash('exec 3<<<"tok"; MM_BOT_TOKEN_FD=3 source "$1"; [[ "$CB_MM_BOT_TOKEN" == tok ]] && echo read; '
-              'env | grep -c "BOT_TOKEN=" || true', {}, tmp_path)
-    assert r.stdout.split() == ["read", "0"]
-
-
 # --- lists of names -------------------------------------------------------------------
 
 
