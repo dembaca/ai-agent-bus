@@ -1,6 +1,6 @@
 package mirror
 
-// Plan B piece 8 (RT-6.33, #411): a post's files go onto its copy. Mattermost
+// Files (RT-6.33, #411): a post's files go onto its copy. Mattermost
 // attaches a file only to a post of the account that uploaded it, and drops
 // any other id without an error; the agent's own bot uploaded them
 // (internal/files), so only that same bot posts them. Each id is checked with

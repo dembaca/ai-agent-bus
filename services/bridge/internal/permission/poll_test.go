@@ -118,15 +118,14 @@ func TestRT613PlanBPiece10PollCarriesNothingElse(t *testing.T) {
 func TestRT613PlanBPiece10PollNotCarriedWhenTheAnchorChanged(t *testing.T) {
 	r := opened(t)
 	r.bridge.posts = []mm.Post{{ID: "p1", UserID: acct, CreateAt: 1001, Message: "yes abcde"}}
-	r.acc.anchor[acct] = "bob"
+	r.acc.proof[acct] = "bob"
 	r.now = r.now.Add(anchorTTL + time.Second) // past the cache
 	r.poll()
 	if s := r.subjects(); len(s) != 0 {
 		t.Fatalf("carried %v", s)
 	}
-	// and with piece 4 on: a proof that no longer holds
+	// and a proof that no longer holds
 	r = opened(t)
-	r.sw[4] = true
 	r.users.u.AuthData = "changed"
 	r.now = r.now.Add(anchorTTL + time.Second) // past the cache
 	r.bridge.posts = []mm.Post{{ID: "p1", UserID: acct, CreateAt: 1001, Message: "yes abcde"}}

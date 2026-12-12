@@ -11,7 +11,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
-// RT-6.42 step 13, plan B piece 7: an agent's reply in a person's Mattermost
+// RT-6.42 step 13: an agent's reply in a person's Mattermost
 // thread and its reaction on a Mattermost post, named by the post's id, are
 // written only after the bridge read the post and found it in the home.
 
@@ -46,13 +46,12 @@ type linksOf map[string]string
 
 func (l linksOf) ShownAs(_ context.Context, agent string) (string, error) { return l[agent], nil }
 
-func targetMirror(t *testing.T, on bool) (*Mirror, *fakeSink, *fakeStore, *fakeTargets, *bytes.Buffer) {
+func targetMirror(t *testing.T) (*Mirror, *fakeSink, *fakeStore, *fakeTargets, *bytes.Buffer) {
 	t.Helper()
 	m, sink, st := newMirror(t)
 	var logs bytes.Buffer
 	m.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	m.Prefix = "x_"
-	m.Switches = fakeSwitches{RepliesPiece: on}
 	m.Links = linksOf{"agent-a": "agent-a-bot"}
 	tg := &fakeTargets{posts: map[string]Target{
 		personPost: {ID: personPost, ChannelID: "chan", AuthorName: "dembaca"},
@@ -73,8 +72,8 @@ func react(kind message.Kind, post string) message.Msg {
 	return message.Msg{Kind: kind, Emoji: "eyes", MMRef: post, Props: map[string]any{}}
 }
 
-func TestWithPiece7OnAReplyGoesIntoThePersonsThreadWithEveryMentionPlain(t *testing.T) {
-	m, sink, st, _, _ := targetMirror(t, true)
+func TestAReplyGoesIntoThePersonsThreadWithEveryMentionPlain(t *testing.T) {
+	m, sink, st, _, _ := targetMirror(t)
 	ctx := context.Background()
 	if err := m.Handle(ctx, channel, "agent-a", 5, reply(personPost, "on it @dembaca @channel")); err != nil {
 		t.Fatal(err)
@@ -97,8 +96,8 @@ func TestWithPiece7OnAReplyGoesIntoThePersonsThreadWithEveryMentionPlain(t *test
 	}
 }
 
-func TestWithPiece7OnAReactionAndItsRemovalLandOnThePost(t *testing.T) {
-	m, sink, st, _, _ := targetMirror(t, true)
+func TestAReactionAndItsRemovalLandOnThePost(t *testing.T) {
+	m, sink, st, _, _ := targetMirror(t)
 	ctx := context.Background()
 	if err := m.Handle(ctx, channel, "agent-a", 5, react(message.Reaction, personPost)); err != nil {
 		t.Fatal(err)
@@ -116,8 +115,8 @@ func TestWithPiece7OnAReactionAndItsRemovalLandOnThePost(t *testing.T) {
 	}
 }
 
-func TestWithPiece7OnTheSendersOwnAskFromBeforeTheSwitchTakesItsCheckMarkAndNote(t *testing.T) {
-	m, sink, _, _, _ := targetMirror(t, true)
+func TestTheSendersOwnAskFromBeforeTheSwitchTakesItsCheckMarkAndNote(t *testing.T) {
+	m, sink, _, _, _ := targetMirror(t)
 	ctx := context.Background()
 	if err := m.Handle(ctx, channel, "agent-a", 5, react(message.Reaction, oldAsk)); err != nil {
 		t.Fatal(err)
@@ -132,25 +131,23 @@ func TestWithPiece7OnTheSendersOwnAskFromBeforeTheSwitchTakesItsCheckMarkAndNote
 
 // Fail closed: nothing is written for a post of another channel, a deleted,
 // system or webhook post, another bot's post, an unknown or unreadable one,
-// and nothing at all with the piece off.
+// and nothing at all.
 func TestAMattermostPostThatFailsTheCheckGetsNothing(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
-		on     bool
 		sender string
 		target Target
 	}{
-		"piece off":       {false, "agent-a", Target{ID: personPost, ChannelID: "chan"}},
-		"other channel":   {true, "agent-a", Target{ID: personPost, ChannelID: "elsewhere"}},
-		"deleted":         {true, "agent-a", Target{ID: personPost, ChannelID: "chan", DeleteAt: 1}},
-		"system post":     {true, "agent-a", Target{ID: personPost, ChannelID: "chan", Type: "system_join_channel"}},
-		"webhook":         {true, "agent-a", Target{ID: personPost, ChannelID: "chan", Webhook: true}},
-		"another's bot":   {true, "agent-a", Target{ID: personPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
-		"unlinked sender": {true, "agent-z", Target{ID: personPost, ChannelID: "chan", AuthorName: "", AuthorBot: true}},
-		"another post":    {true, "agent-a", Target{ID: personNote, ChannelID: "chan"}},
-		"unknown":         {true, "agent-a", Target{}},
+		"other channel":   {"agent-a", Target{ID: personPost, ChannelID: "elsewhere"}},
+		"deleted":         {"agent-a", Target{ID: personPost, ChannelID: "chan", DeleteAt: 1}},
+		"system post":     {"agent-a", Target{ID: personPost, ChannelID: "chan", Type: "system_join_channel"}},
+		"webhook":         {"agent-a", Target{ID: personPost, ChannelID: "chan", Webhook: true}},
+		"another's bot":   {"agent-a", Target{ID: personPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
+		"unlinked sender": {"agent-z", Target{ID: personPost, ChannelID: "chan", AuthorName: "", AuthorBot: true}},
+		"another post":    {"agent-a", Target{ID: personNote, ChannelID: "chan"}},
+		"unknown":         {"agent-a", Target{}},
 	} {
-		m, sink, st, tg, logs := targetMirror(t, tc.on)
+		m, sink, st, tg, logs := targetMirror(t)
 		tg.posts = map[string]Target{}
 		if tc.target.ID != "" {
 			tg.posts[personPost] = tc.target
@@ -172,7 +169,7 @@ func TestAMattermostPostThatFailsTheCheckGetsNothing(t *testing.T) {
 
 func TestAPostReadThatMayPassIsTriedAgain(t *testing.T) {
 	for _, err := range []error{errors.New("connection refused"), statusErr(502), statusErr(429)} {
-		m, sink, st, tg, _ := targetMirror(t, true)
+		m, sink, st, tg, _ := targetMirror(t)
 		tg.err = err
 		if got := m.Handle(context.Background(), channel, "agent-a", 5, reply(personPost, "hi")); got == nil {
 			t.Fatalf("%v: no error, so the reader moves on", err)
@@ -181,17 +178,17 @@ func TestAPostReadThatMayPassIsTriedAgain(t *testing.T) {
 			t.Fatalf("%v: written or moved on", err)
 		}
 	}
-	m, _, st, tg, _ := targetMirror(t, true)
+	m, _, st, tg, _ := targetMirror(t)
 	tg.err = statusErr(403) // the bridge bot cannot read it: not in its channel
 	if err := m.Handle(context.Background(), channel, "agent-a", 5, reply(personPost, "hi")); err != nil || st.pos != 5 {
 		t.Fatalf("a refusal skips: %v %d", err, st.pos)
 	}
 }
 
-// A reminder of an ask from before the switch keeps its one mention by piece
-// 6's rule (ask.go), also with piece 6 off; any other reply names nobody.
-func TestWithPiece7OnAReminderInAMattermostThreadKeepsTheAsksMention(t *testing.T) {
-	m, sink, _, _, _ := targetMirror(t, true)
+// A reminder of an earlier ask keeps its one mention by the asks' rule
+// (ask.go); any other reply names nobody.
+func TestAReminderInAMattermostThreadKeepsTheAsksMention(t *testing.T) {
+	m, sink, _, _, _ := targetMirror(t)
 	m.People = &fakePeople{people: map[string]bool{"dembaca": true}}
 	m.Directory = fakeDirectory{"id-dembaca": "dembaca"}
 	ctx := context.Background()
@@ -217,8 +214,8 @@ func TestWithPiece7OnAReminderInAMattermostThreadKeepsTheAsksMention(t *testing.
 // agent's ask thread is a person's post, but its root is another bot's, so
 // nothing is written there; a reaction on that reply is the person's post's
 // own and goes on.
-func TestWithPiece7OnAReplyToAPersonsReplyChecksTheThreadsRoot(t *testing.T) {
-	m, sink, st, tg, logs := targetMirror(t, true)
+func TestAReplyToAPersonsReplyChecksTheThreadsRoot(t *testing.T) {
+	m, sink, st, tg, logs := targetMirror(t)
 	ctx := context.Background()
 	if err := m.Handle(ctx, channel, "agent-a", 5, reply(otherNote, "me too")); err != nil {
 		t.Fatal(err)

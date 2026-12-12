@@ -275,26 +275,23 @@ func (p people) Record(uid string) (inbound.Account, bool) {
 }
 func (p people) CaughtUp() bool { return !p.waiting }
 
-// rig is one handler with the fake Mattermost, a membership and the switches.
+// rig is one handler with the fake Mattermost, and a membership.
 type rig struct {
 	h    *Handler
 	mm   *fakeMM
 	bots *bots
 	snap *presence.Snapshot
-	sw   *presence.Switches
 	now  time.Time
 	ppl  people
 }
 
-func newRig(t *testing.T, pieces ...int) *rig {
+func newRig(t *testing.T) *rig {
 	t.Helper()
 	now := time.Now()
 	f := newFakeMM(t)
 	f.channels[channel] = cid
 	snap := presence.New()
 	snap.ObservedMember(channel, agent, now, 1)
-	sw := &presence.Switches{}
-	sw.Observed(channel, pieces, now)
 	b := &bots{client: f.client()}
 	ppl := people{anchors: map[string]string{"u-alice": "alice"},
 		recs: map[string]inbound.Account{"u-alice": {
@@ -302,8 +299,8 @@ func newRig(t *testing.T, pieces ...int) *rig {
 			TokenIat: 10, Iat: 11, Exp: now.Add(10 * time.Minute).Unix(),
 		}}}
 	return &rig{h: &Handler{Log: quiet, Team: "team", Bots: b,
-		Presence: snap, Switches: sw, People: ppl},
-		mm: f, bots: b, snap: snap, sw: sw, now: now, ppl: ppl}
+		Presence: snap, People: ppl},
+		mm: f, bots: b, snap: snap, now: now, ppl: ppl}
 }
 
 // ask runs one file request as the agent.
@@ -384,7 +381,7 @@ func sortStrings(s []string) {
 // acked, and only the assembled whole — its length and hash checked — goes
 // to Mattermost, with the agent's own bot, never the bridge's.
 func TestAnUploadInPartsIsAckedAndUploaded(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := png(50)
 	replies, err := r.ask(t, part(whole, "chart.png", channel, sum(whole), 1, false, whole[:30]))
 	if err != nil {
@@ -441,28 +438,24 @@ func TestTheUploadRefusals(t *testing.T) {
 		pay  string
 		want string
 	}{
-		{"a foreign channel", newRig(t, Piece), putAll("chart.png", "elsewhere", whole),
+		{"a foreign channel", newRig(t), putAll("chart.png", "elsewhere", whole),
 			"not a channel of that agent"},
-		{"the piece off", newRig(t), putAll("chart.png", channel, whole),
-			"piece 8 is off in home"},
-		{"another piece on", newRig(t, 5), putAll("chart.png", channel, whole),
-			"piece 8 is off in home"},
-		{"no extension", newRig(t, Piece), putAll("chart", channel, whole),
+		{"no extension", newRig(t), putAll("chart", channel, whole),
 			`file name "chart": a name with an extension, e.g. chart.png`},
-		{"a dot without a stem", newRig(t, Piece), putAll(".png", channel, whole),
+		{"a dot without a stem", newRig(t), putAll(".png", channel, whole),
 			`file name ".png": a name with an extension, e.g. chart.png`},
-		{"svg", newRig(t, Piece), putAll("chart.svg", channel, whole),
+		{"svg", newRig(t), putAll("chart.svg", channel, whole),
 			"SVG is refused: it can carry script; render it as PNG"},
-		{"an extension not allowed", newRig(t, Piece), putAll("chart.exe", channel, whole),
+		{"an extension not allowed", newRig(t), putAll("chart.exe", channel, whole),
 			".exe is not allowed: csv, gif, jpeg, jpg, json, log, md, pdf, png, tsv, txt, webp, yaml, yml"},
-		{"a type that does not match", newRig(t, Piece), putAll("chart.png", channel, []byte("plain text")),
+		{"a type that does not match", newRig(t), putAll("chart.png", channel, []byte("plain text")),
 			"chart.png is named .png but its bytes are a text file"},
-		{"binary under a text name", newRig(t, Piece),
+		{"binary under a text name", newRig(t),
 			putAll("notes.txt", channel, []byte{0x00, 0x01, 0x02}),
 			"notes.txt is named .txt but its bytes are no allowed type (binary, or not UTF-8)"},
-		{"empty", newRig(t, Piece), part([]byte{}, "empty.txt", channel, sum([]byte{}), 1, true, nil),
+		{"empty", newRig(t), part([]byte{}, "empty.txt", channel, sum([]byte{}), 1, true, nil),
 			"the file is empty"},
-		{"over 10 MB", newRig(t, Piece),
+		{"over 10 MB", newRig(t),
 			fmt.Sprintf(`{"op":"put","name":"big.png","channel":%q,"length":%d,"sha256":%q,`+
 				`"part":1,"last":false,"data":""}`, channel, MaxFile+1, sum(whole)),
 			"the file is over 10 MB"},
@@ -485,7 +478,7 @@ func TestTheUploadRefusals(t *testing.T) {
 // The parts must be consecutive: a gap names the part the transfer waits for,
 // and the transfer goes on for the right part behind it.
 func TestAWrongPartNamesTheExpectedOne(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := png(50)
 	if _, err := r.ask(t, part(whole, "chart.png", channel, sum(whole), 1, false, whole[:20])); err != nil {
 		t.Fatal(err)
@@ -511,7 +504,7 @@ func TestAWrongPartNamesTheExpectedOne(t *testing.T) {
 // An unfinished transfer is dropped 60 s after its last part; a part of it
 // answers so, and a new first part opens a new one.
 func TestTheTransferIsDroppedAfter60s(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := png(50)
 	if _, err := r.ask(t, part(whole, "chart.png", channel, sum(whole), 1, false, whole[:20])); err != nil {
 		t.Fatal(err)
@@ -534,7 +527,7 @@ func TestTheTransferIsDroppedAfter60s(t *testing.T) {
 // The assembled whole must match what the first part declared — its length
 // and its hash — or nothing is uploaded and the transfer is gone.
 func TestABadHashRefusesAndDropsTheTransfer(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := png(50)
 	other := png(51)
 	if _, err := r.ask(t, part(whole, "chart.png", channel, sum(other), 1, false, whole[:20])); err != nil {
@@ -566,7 +559,7 @@ func TestABadHashRefusesAndDropsTheTransfer(t *testing.T) {
 // text first part whose later parts are a PNG's bytes, its declared length
 // and hash matching).
 func TestTheAssembledWholeMustStillMatchItsName(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := append([]byte("hello, "), png(50)...)
 	if _, err := r.ask(t, part(whole, "notes.txt", channel, sum(whole), 1, false, whole[:7])); err != nil {
 		t.Fatal(err)
@@ -587,7 +580,7 @@ func TestTheAssembledWholeMustStillMatchItsName(t *testing.T) {
 // No part carries no bytes: an empty one moves nothing, so it is refused and
 // the transfer stays open for the real part behind it (the review of #286).
 func TestAnEmptyPartIsRefused(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := png(30)
 	if _, err := r.ask(t, part(whole, "chart.png", channel, sum(whole), 1, false, nil)); err == nil ||
 		err.Error() != "part 1 carries no bytes" {
@@ -616,7 +609,7 @@ func TestAnEmptyPartIsRefused(t *testing.T) {
 // A transfer that asks for more parts than its declared length can hold is
 // dropped, its slot free (the review of #286).
 func TestATransferThatOutgrowsItsPartsIsDropped(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	many := []byte(strings.Repeat("a", 100))
 	if _, err := r.ask(t, part(many, "many.txt", channel, sum(many), 1, false, many[:1])); err != nil {
 		t.Fatal(err)
@@ -649,7 +642,7 @@ func TestATransferThatOutgrowsItsPartsIsDropped(t *testing.T) {
 // parts kept it fresh: no trickle of tiny parts holds a slot for ever (the
 // review of #286).
 func TestATransferOlderThanFiveMinutesIsDropped(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	slow := []byte(strings.Repeat("a", 64))
 	if _, err := r.ask(t, part(slow, "slow.txt", channel, sum(slow), 1, false, slow[:1])); err != nil {
 		t.Fatal(err)
@@ -676,7 +669,7 @@ func TestATransferOlderThanFiveMinutesIsDropped(t *testing.T) {
 // An upper-case extension is judged as its lower case, its name kept: parity
 // with attach.check (the review of #286).
 func TestAnUpperCaseExtensionIsJudgedAsItsLowerCase(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := png(9)
 	replies, err := r.ask(t, putAll("chart.PNG", channel, whole))
 	if err != nil {
@@ -689,7 +682,7 @@ func TestAnUpperCaseExtensionIsJudgedAsItsLowerCase(t *testing.T) {
 		t.Fatalf("the upload: %+v", took)
 	}
 	// the refusals name the lower-case extension
-	r2 := newRig(t, Piece)
+	r2 := newRig(t)
 	if _, err := r2.ask(t, putAll("NOTES.TXT", channel, []byte{0x00, 0x01})); err == nil ||
 		err.Error() != "NOTES.TXT is named .txt but its bytes are no allowed type (binary, or not UTF-8)" {
 		t.Fatalf("an upper-case text name: %v", err)
@@ -703,7 +696,7 @@ func TestAnUpperCaseExtensionIsJudgedAsItsLowerCase(t *testing.T) {
 // At most 16 transfers are open across the agents; the 17th is told busy, and
 // an agent's own new first part replaces its open one instead.
 func TestTheSeventeenthOpenTransferIsBusy(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := png(9)
 	names := make([]string, 16)
 	for i := range names {
@@ -746,7 +739,7 @@ func TestTheSeventeenthOpenTransferIsBusy(t *testing.T) {
 // upload outlives the checks' short one — which still holds for everything
 // up to it (round 2 of the review of #286).
 func TestTheUploadsOwnDeadline(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	r.h.RequestTimeout = 10 * time.Millisecond
 	r.h.UploadTimeout = time.Second
 	r.mm.delay["/api/v4/files"] = 50 * time.Millisecond // past the checks' deadline
@@ -775,7 +768,7 @@ func TestTheUploadsOwnDeadline(t *testing.T) {
 
 	// a non-last part's work is the checks alone: the short deadline holds,
 	// and the upload's longer one does not stretch it
-	r2 := newRig(t, Piece)
+	r2 := newRig(t)
 	r2.h.RequestTimeout = 10 * time.Millisecond
 	r2.h.UploadTimeout = time.Second
 	r2.mm.delay["/api/v4/teams/"] = 50 * time.Millisecond // part 1's channel lookup
@@ -792,7 +785,7 @@ func TestTheUploadsOwnDeadline(t *testing.T) {
 // RT-6.23 step 2 over the bridge: a text file's metadata with its author's
 // anchor and record, then its bytes; the reader checks length and hash.
 func TestGetATextFile(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	text := []byte("hello world")
 	r.mm.file(t, fileID, "notes.txt", "txt", "text/plain", int64(len(text)), false, text)
 	replies, err := r.ask(t, get(fileID, channel))
@@ -836,7 +829,7 @@ func TestGetATextFile(t *testing.T) {
 		}
 	}
 	// an unbound author carries no record and is no bot; a bot's author is
-	r2 := newRig(t, Piece)
+	r2 := newRig(t)
 	r2.mm.infos[fileID] = map[string]any{"id": fileID, "name": "carol.txt", "extension": "txt",
 		"size": 3, "mime_type": "text/plain", "post_id": postID, "user_id": "u-carol",
 		"has_preview_image": false}
@@ -868,7 +861,7 @@ func TestGetATextFile(t *testing.T) {
 // preview, or a format no client shows) is metadata alone, which the reader
 // notes from the metadata.
 func TestGetAnImage(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	original := png(20)
 	preview := []byte("the preview bytes")
 	r.mm.file(t, fileID, "photo.png", "png", "image/png", int64(len(original)), true, original)
@@ -885,7 +878,7 @@ func TestGetAnImage(t *testing.T) {
 		t.Fatalf("the preview was not served: %q", got)
 	}
 	// no preview: the original, in a format shown as a picture
-	r2 := newRig(t, Piece)
+	r2 := newRig(t)
 	r2.mm.file(t, fileID, "photo.png", "png", "image/png", int64(len(original)), false, original)
 	replies, err = r2.ask(t, get(fileID, channel))
 	if err != nil {
@@ -895,7 +888,7 @@ func TestGetAnImage(t *testing.T) {
 		t.Fatalf("the original was not served: %q", got)
 	}
 	// over 5 MB and no preview: metadata only, part 1 the last
-	r3 := newRig(t, Piece)
+	r3 := newRig(t)
 	big := png(20)
 	r3.mm.file(t, fileID, "big.png", "png", "image/png", ImageMax+1, false, big)
 	replies, err = r3.ask(t, get(fileID, channel))
@@ -910,7 +903,7 @@ func TestGetAnImage(t *testing.T) {
 		t.Fatalf("the unservable image: %v", meta)
 	}
 	// a format no client shows as a picture, without a preview: metadata only
-	r4 := newRig(t, Piece)
+	r4 := newRig(t)
 	r4.mm.file(t, fileID, "photo.bmp", "bmp", "image/bmp", 4, false, []byte("bmpe"))
 	replies, err = r4.ask(t, get(fileID, channel))
 	if err != nil {
@@ -922,7 +915,7 @@ func TestGetAnImage(t *testing.T) {
 	// a preview over 5 MB: no bytes — the metadata alone, its length 0 and
 	// the empty sum, never a truncated picture that reads as a good one
 	// (round 2 of the review of #286)
-	r5 := newRig(t, Piece)
+	r5 := newRig(t)
 	r5.mm.file(t, fileID, "photo.png", "png", "image/png", 4, true, original)
 	r5.mm.previews[fileID] = []byte(strings.Repeat("p", ImageMax+1))
 	replies, err = r5.ask(t, get(fileID, channel))
@@ -941,7 +934,7 @@ func TestGetAnImage(t *testing.T) {
 
 // Anything else is metadata only, no bytes: part 1 is the last.
 func TestGetAnythingElseIsMetadataOnly(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	r.mm.file(t, fileID, "sheet.xlsx", "xlsx", "application/vnd.ms-excel", 12, false, []byte("excel bytes"))
 	replies, err := r.ask(t, get(fileID, channel))
 	if err != nil {
@@ -960,7 +953,7 @@ func TestGetAnythingElseIsMetadataOnly(t *testing.T) {
 // the scaffold's 1 MiB bound, and the whole they build carries the metadata's
 // length and hash.
 func TestTheBytesComeInPartsOf700KiB(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	big := png(1500 * 1024) // 1.5 MB: three parts
 	r.mm.file(t, fileID, "big.png", "png", "image/png", int64(len(big)), false, big)
 	replies, err := r.ask(t, get(fileID, channel))
@@ -988,7 +981,7 @@ func TestTheBytesComeInPartsOf700KiB(t *testing.T) {
 // A text file is cut at 80 KB (the MCP side's TEXT_MAX*4), its hash the
 // cut's.
 func TestTheTextIsCutAt80KB(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	text := []byte(strings.Repeat("a", textBytes+1))
 	r.mm.file(t, fileID, "long.txt", "txt", "text/plain", int64(len(text)), false, text)
 	replies, err := r.ask(t, get(fileID, channel))
@@ -1004,13 +997,12 @@ func TestTheTextIsCutAt80KB(t *testing.T) {
 	}
 }
 
-// A file of a channel the agent did not announce is refused alike whether the
-// piece is on there or not, and so is one of a channel with the piece off;
-// the agent's own bot is never asked.
+// A file of a channel the agent did not announce is refused; the agent's
+// own bot is never asked.
 func TestTheGetRefusals(t *testing.T) {
 	whole := png(9)
 	// a foreign channel
-	r := newRig(t, Piece)
+	r := newRig(t)
 	r.mm.channels["elsewhere"] = "another0000000000000000001"
 	r.mm.infos[fileID] = map[string]any{"id": fileID, "name": "chart.png", "extension": "png",
 		"size": len(whole), "mime_type": "image/png", "post_id": postID, "user_id": "u-alice"}
@@ -1026,12 +1018,11 @@ func TestTheGetRefusals(t *testing.T) {
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read before the checks: %v", calls)
 	}
-	// a file of another channel the agent is a member of, with the piece on:
+	// a file of another channel the agent is a member of:
 	// refused in the membership's own words, after the agent's own bot read
 	// the file's info and its post (the review of #286)
 	second := "second000000000000000000001"
 	r.snap.ObservedMember("second", agent, r.now, 1)
-	r.sw.Observed("second", []int{Piece}, r.now)
 	r.mm.channels["second"] = second
 	if _, err := r.ask(t, get(fileID, "second")); err == nil ||
 		err.Error() != "not a channel of that agent" {
@@ -1040,18 +1031,8 @@ func TestTheGetRefusals(t *testing.T) {
 	if took := r.mm.took(); len(took) != 0 {
 		t.Fatalf("a file of another channel was uploaded: %+v", took)
 	}
-	// the piece off
-	r2 := newRig(t)
-	r2.mm.file(t, fileID, "chart.png", "png", "image/png", int64(len(whole)), false, whole)
-	if _, err := r2.ask(t, get(fileID, channel)); err == nil ||
-		err.Error() != "piece 8 is off in home" {
-		t.Fatalf("the piece off: %v", err)
-	}
-	if len(r2.bots.called) != 0 {
-		t.Fatalf("a bot was asked for: %v", r2.bots.called)
-	}
 	// the account records not read yet: no author is called unbound
-	r3 := newRig(t, Piece)
+	r3 := newRig(t)
 	r3.mm.file(t, fileID, "chart.png", "png", "image/png", int64(len(whole)), false, whole)
 	r3.ppl.waiting = true
 	r3.h.People = r3.ppl
@@ -1060,7 +1041,7 @@ func TestTheGetRefusals(t *testing.T) {
 		t.Fatalf("unread records: %v", err)
 	}
 	// the agent's bot cannot be had: the bridge's own words, nothing read
-	r4 := newRig(t, Piece)
+	r4 := newRig(t)
 	r4.mm.file(t, fileID, "chart.png", "png", "image/png", int64(len(whole)), false, whole)
 	r4.bots.err = errors.New("join home for a read: denied")
 	if _, err := r4.ask(t, get(fileID, channel)); err == nil ||
@@ -1068,7 +1049,7 @@ func TestTheGetRefusals(t *testing.T) {
 		t.Fatalf("a bot that could not be joined: %v", err)
 	}
 	// a file attached to no post: its channel cannot be checked
-	r5 := newRig(t, Piece)
+	r5 := newRig(t)
 	r5.mm.infos[fileID] = map[string]any{"id": fileID, "name": "loose.png", "extension": "png",
 		"size": len(whole), "mime_type": "image/png", "user_id": "u-alice"}
 	if _, err := r5.ask(t, get(fileID, channel)); err == nil ||
@@ -1085,7 +1066,7 @@ func TestTheGetRefusals(t *testing.T) {
 // The payload is decoded strictly: one object, no unknown key, and the put's
 // and the get's own bounds.
 func TestThePayloadIsDecodedStrictly(t *testing.T) {
-	r := newRig(t, Piece)
+	r := newRig(t)
 	whole := png(9)
 	for _, tc := range []struct{ name, pay, want string }{
 		{"an unknown key", `{"op":"put","x":1,"name":"chart.png","channel":"home","length":1,` +

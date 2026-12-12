@@ -1,6 +1,5 @@
-// Package files carries an agent's file traffic over the bridge (plan B
-// piece 8, ADR-014 phase 5, RT-6.23 and RT-6.33): the MCP side's attach and
-// get_file, without a Mattermost call of the session's own.
+// Package files carries an agent's file traffic over the bridge (ADR-014 phase 5, RT-6.23 and RT-6.33): the MCP side's attach
+// and get_file, without a Mattermost call of the session's own.
 //
 // An upload (the put op) comes as parts of requests on <req>.file.<agent>,
 // one part per request, strictly in order, each waiting for its ack: the
@@ -24,8 +23,7 @@
 // anything else metadata only, no bytes.
 //
 // Both ops check the agent's announced membership of the channel
-// (presence.MemberFresh, RT-6.37) and piece 8's switch there (RT-6.39
-// step 5), and answer in the same words — before any read, so the answer
+// (presence.MemberFresh, RT-6.37), and answer in the same words — before any read, so the answer
 // tells nothing about channels the agent may not read. The get op carries
 // the channel in its payload beside the file's id; the file's post must be
 // of that same channel, or the answer is the membership's own words.
@@ -76,10 +74,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
-
-// The piece's number in plan B's switches (RT-6.39 step 5): without it no
-// file goes through the bridge.
-const Piece = 8
 
 const (
 	// MaxFile is the most one upload may hold: the MCP side's attach.FILE_MAX.
@@ -163,11 +157,6 @@ type Membership interface {
 	MemberFresh(channel, name string) bool
 }
 
-// Switches are plan B's switches per channel (presence.Switches).
-type Switches interface {
-	On(piece int, channel string) bool
-}
-
 // People are the login service's account records (inbound.Accounts): the
 // anchor an account binds, the record itself, and whether the records have
 // been read at all.
@@ -183,7 +172,6 @@ type Handler struct {
 	Team     string // CB_BRIDGE_MM_TEAM
 	Bots     BotClient
 	Presence Membership
-	Switches Switches
 	People   People
 	Now      func() time.Time // nil: time.Now
 	// RequestTimeout and UploadTimeout override their constants in the
@@ -269,12 +257,9 @@ func (h *Handler) put(ctx context.Context, agent string, p payload) ([]requests.
 	// ticker is needed: a stale transfer is gone before its next part.
 	h.dropStale()
 	// The membership first, as the history read has it: a channel that is not
-	// the agent's is refused alike whether the piece is on there or not.
+	// the agent's is refused.
 	if h.Presence == nil || !h.Presence.MemberFresh(p.Channel, agent) {
 		return nil, errNotChannel
-	}
-	if h.Switches == nil || !h.Switches.On(Piece, p.Channel) {
-		return nil, fmt.Errorf("piece 8 is off in %s", p.Channel)
 	}
 	if p.Part == 1 {
 		return h.firstPart(brief, ctx, agent, p)
@@ -507,12 +492,9 @@ func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.
 	// ticker is needed.
 	h.dropStale()
 	// The checks first, before any read: a channel that is not the agent's
-	// is refused alike whether the piece is on there or not.
+	// is refused.
 	if h.Presence == nil || !h.Presence.MemberFresh(p.Channel, agent) {
 		return nil, errNotChannel
-	}
-	if h.Switches == nil || !h.Switches.On(Piece, p.Channel) {
-		return nil, fmt.Errorf("piece 8 is off in %s", p.Channel)
 	}
 	if h.Bots == nil {
 		return nil, errors.New("the bridge has no bots for the agents; a file read needs the agent's own")

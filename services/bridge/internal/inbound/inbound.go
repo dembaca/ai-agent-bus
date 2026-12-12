@@ -55,30 +55,14 @@ type Seen interface {
 }
 
 // Anchors maps a Mattermost account to an anchor, "" when unbound
-// (Accounts): by the account record alone (Anchor), or, in a home with plan
-// B piece 4 on, only while the account logs in as its binding was proven
-// (Bound, #266). No home carries before CaughtUp: until the records are read,
+// (Accounts): only while the account logs in as its binding was proven
+// (Bound, #266), never by the record alone. No home carries before CaughtUp: until the records are read,
 // a bound person would go out under "-".
 type Anchors interface {
 	Anchor(userID string) string
 	Bound(userID, authService, authData string) string
 	CaughtUp() bool
 }
-
-// Switches are plan B's switches per channel (presence.Switches, from the
-// bridge's own consumer bridge_planb; a record older than two hours counts as
-// off). No home carries before CaughtUp: until the switches are read, a post
-// of a home with piece 4 on would go out by the record alone, and a carried
-// post is never carried again.
-type Switches interface {
-	On(piece int, channel string) bool
-	CaughtUp() bool
-}
-
-// ProofPiece is the plan B piece in whose homes a person's post binds only by
-// the proof of the account's binding (RT-6.41 step 6, RT-6.42 step 3, #266):
-// trusted humans from the login service's attestation.
-const ProofPiece = 4
 
 // The defaults of the step's bounds (RT-6.42 steps 1 and 7).
 const (
@@ -100,39 +84,30 @@ type Bridge struct {
 	BusPrefix string // "bus"
 	Log       *slog.Logger
 	MM        Mattermost
-	// Users reads an account for the proof check in a home with plan B piece
-	// 4 on alone (RT-6.42 step 3, #266): only a system admin's token sees how
-	// an account logs in (auth_service, auth_data), the bridge's admin account's
-	// (CB_BRIDGE_MM_ADMIN_TOKEN_FILE). Every other read, and every read in a
-	// home with the piece off, goes through MM, as before. Without it, no
-	// account is bound in a home with piece 4 on.
+	// Users reads an account for the proof check alone (RT-6.42 step 3, #266):
+	// only a system admin's token sees how an account logs in (auth_service,
+	// auth_data), the bridge's admin account's (CB_BRIDGE_MM_ADMIN_TOKEN_FILE).
+	// Every other read goes through MM. Without it, no account is bound.
 	Users interface {
 		GetUser(ctx context.Context, userID string) (mm.User, error)
 	}
-	// Switches are plan B's per channel (presence.Switches): in which homes
-	// piece 4 is on (nil: in none, and every home carries by the account record
-	// alone, as before #266), and which pieces the signal names: piece 6
-	// (asks, RT-6.11 step 7, ask.go) and piece 7 (replies and reactions to a
-	// person's post, RT-6.42 step 13, target.go); nil names none.
-	Switches Switches
-	NATS     Publisher
-	Store    Store
-	Seen     Seen
-	Anchors  Anchors
-	Events   <-chan mmws.Event
-	Up       func() uint64 // mmws.Reader.Up: the connection that is up now
-	Now      func() time.Time
+	NATS    Publisher
+	Store   Store
+	Seen    Seen
+	Anchors Anchors
+	Events  <-chan mmws.Event
+	Up      func() uint64 // mmws.Reader.Up: the connection that is up now
+	Now     func() time.Time
 	// BotPrefix is the agents' bot prefix, set only while the mirror posts
 	// under the agents' own bots (RT-6.44): the signal names it then.
 	BotPrefix string
 	// PermissionDMs is set while the bridge answers permission requests
-	// (RT-6.13, plan B piece 10): the signal names piece 10 then, in a home
-	// where its switch is on.
+	// (RT-6.13): the signal names piece 10 then.
 	PermissionDMs bool
 	// FileCopies is set while the bridge answers file requests (RT-6.33,
-	// plan B piece 8), its copy op and the mirror's posts with files
-	// included: the signal names piece 8 then, in a home where its switch
-	// is on.
+	// the file handler), its copy op and the mirror's posts with files
+	// included: the signal names piece 8 then, and the posts carry their files'
+	// ids (RT-6.42 step 2).
 	FileCopies                                     bool
 	Reach, Margin, SignalEvery, SignalValid, Retry time.Duration
 
@@ -144,8 +119,7 @@ type Bridge struct {
 	users  map[string]cachedUser
 	// proofUsers caches the reads through Users
 	proofUsers map[string]cachedUser
-	// warnedProof: the one warning that a home has piece 4 on while the
-	// bridge has no admin token is out
+	// warnedProof: the one warning that the bridge has no admin token is out
 	warnedProof bool
 }
 
@@ -340,10 +314,10 @@ func (b *Bridge) ready(h *home) bool {
 	return !h.stopped && h.caughtUp != 0 && h.caughtUp == b.Up() && b.recordsRead()
 }
 
-// recordsRead: the account records and plan B's switches are read (each
-// consumer caught up once); before, no home carries or signals.
+// recordsRead: the account records are read (the consumer caught up once);
+// before, no home carries or signals.
 func (b *Bridge) recordsRead() bool {
-	return b.Anchors.CaughtUp() && (b.Switches == nil || b.Switches.CaughtUp())
+	return b.Anchors.CaughtUp()
 }
 
 // signal publishes the home's signal (RT-6.42 step 7) while it is ready, and
@@ -354,7 +328,7 @@ func (b *Bridge) signal(ctx context.Context, h *home) {
 	if !b.ready(h) {
 		return
 	}
-	b.needsProof(h) // warns once when piece 4 is on without the admin token
+	b.warnNoAdminToken(h) // warns once when the bridge has no admin token
 	now := b.Now()
 	body, err := marshal(struct {
 		V      int    `json:"v"`
@@ -366,7 +340,7 @@ func (b *Bridge) signal(ctx context.Context, h *home) {
 		BotPrefix string `json:"bot_prefix,omitempty"`
 		// the same: only while a piece is on, for a host to wait for (RT-6.42 step 7)
 		Pieces []int `json:"pieces,omitempty"`
-	}{1, h.name, true, now.Unix(), now.Add(b.SignalValid).Unix(), b.BotPrefix, b.pieces(h.name)})
+	}{1, h.name, true, now.Unix(), now.Add(b.SignalValid).Unix(), b.BotPrefix, b.pieces()})
 	if err == nil {
 		err = b.NATS.Publish("presence.bridge."+h.name+".v1", body)
 	}
@@ -379,39 +353,28 @@ func (b *Bridge) signal(ctx context.Context, h *home) {
 	}
 }
 
-// pieces are the plan B pieces whose bridge half runs for the home, each
-// while its switch is on there: piece 6 (asks, RT-6.11 step 7) and piece 7
-// (replies and reactions to a person's post, RT-6.42 step 13), piece 8 (files,
-// RT-6.33) only while FileCopies says its handler is wired, and piece 10 (a
-// tool permission prompt's DM, RT-6.13) only while PermissionDMs says its
+// pieces are the numbers the signal names for the pieces whose bridge half
+// runs, so that hosts before 0.118.0 still wait for them: 6 (asks, RT-6.11
+// step 7) and 7 (replies and reactions to a person's post, RT-6.42 step 13),
+// 8 (files, RT-6.33) only while FileCopies says its handler is wired, and 10
+// (a tool permission prompt's DM, RT-6.13) only while PermissionDMs says its
 // handler is wired.
-func (b *Bridge) pieces(home string) []int {
-	if b.Switches == nil {
-		return nil
+func (b *Bridge) pieces() []int {
+	on := []int{6, 7} // asks; replies and reactions to a person's post
+	if b.FileCopies {
+		on = append(on, 8) // files, posted with the agent's own bot
 	}
-	var on []int
-	for _, n := range []int{6, 7} { // asks; replies and reactions to a person's post
-		if b.Switches.On(n, home) {
-			on = append(on, n)
-		}
-	}
-	if b.FileCopies && b.Switches.On(8, home) { // files, posted with the agent's own bot
-		on = append(on, 8)
-	}
-	if b.PermissionDMs && b.Switches.On(10, home) { // a permission prompt's DM
-		on = append(on, 10)
+	if b.PermissionDMs {
+		on = append(on, 10) // a permission prompt's DM
 	}
 	return on
 }
 
 // carriesFileIDs says whether a post of the home may carry its files' ids
-// instead of their count (RT-6.42 step 2): only while plan B piece 15 is on
-// there, which an operator switches on only once every host of the home runs
-// the release that reads a list. An older host's strict decoder refuses one and
-// would drop the whole post, its text included. Piece 8 stays the get op's own
-// gate (RT-6.23); the ids ride this one.
+// instead of their count (RT-6.42 step 2): whenever the file handler is
+// wired.
 func (b *Bridge) carriesFileIDs(home string) bool {
-	return b.FileCopies && b.Switches != nil && b.Switches.On(15, home)
+	return b.FileCopies
 }
 
 // liveSlack is how far behind Mattermost's clock a connected home's watermark
@@ -792,9 +755,8 @@ func (b *Bridge) cached(ctx context.Context, c map[string]cachedUser, users inte
 }
 
 // anchorOf is the person a post or reaction of u in home h goes out under
-// (RT-6.42 step 3): with plan B piece 4 off there, the anchor the account's
-// record names, as before #266; with it on, that anchor only while Mattermost,
-// read with the bridge's admin token (Users, cached as the user is), shows the
+// (RT-6.42 step 3): the anchor the account's record names, but only while
+// Mattermost, read with the bridge's admin token (Users, cached as the user is), shows the
 // account active, no guest, and logging in as its binding was proven (the
 // same auth_service and auth_data), else "" (fail closed): a deactivated
 // account, a guest, one whose login changed, a record without a proof, and
@@ -802,9 +764,7 @@ func (b *Bridge) cached(ctx context.Context, c map[string]cachedUser, users inte
 // token that fails is an error: the home stops and catches up again, so
 // nothing is carried under "-" for want of an answer.
 func (b *Bridge) anchorOf(ctx context.Context, h *home, u mm.User) (string, error) {
-	if !b.needsProof(h) {
-		return b.Anchors.Anchor(u.ID), nil
-	}
+	b.warnNoAdminToken(h)
 	if u.IsBot || b.Users == nil {
 		return "", nil
 	}
@@ -821,7 +781,7 @@ func (b *Bridge) anchorOf(ctx context.Context, h *home, u mm.User) (string, erro
 // ProvenAnchor is the anchor of the account a (read with an admin token)
 // while the proof holds, "" otherwise: no bot, not deactivated, no guest, and
 // logging in as the binding was proven (userID is the account asked about).
-// anchorOf and the permission DMs (RT-6.13, plan B piece 10) share this rule.
+// anchorOf and the permission DMs (RT-6.13) share this rule.
 func ProvenAnchor(acc interface {
 	Bound(userID, authService, authData string) string
 }, userID string, a mm.User) string {
@@ -831,20 +791,15 @@ func ProvenAnchor(acc interface {
 	return acc.Bound(userID, a.AuthService, a.AuthData)
 }
 
-// needsProof says whether plan B piece 4 is on in h, so that a post binds by
-// the proof alone; the first time it is while the bridge has no admin token,
-// it warns once.
-func (b *Bridge) needsProof(h *home) bool {
-	if b.Switches == nil || !b.Switches.On(ProofPiece, h.name) {
-		return false
-	}
+// warnNoAdminToken warns once when the bridge has no admin token: a post
+// binds by the proof alone, so without it every person goes out under "-".
+func (b *Bridge) warnNoAdminToken(h *home) {
 	if b.Users == nil && !b.warnedProof {
 		b.warnedProof = true
-		b.Log.Warn("inbound: plan B piece 4 is on in a home but CB_BRIDGE_MM_ADMIN_TOKEN_FILE is unset:"+
-			" the bridge cannot see how accounts log in, so every person there goes out under \"-\" (RT-6.42 step 3)",
+		b.Log.Warn("inbound: CB_BRIDGE_MM_ADMIN_TOKEN_FILE is unset:"+
+			" the bridge cannot see how accounts log in, so every person goes out under \"-\" (RT-6.42 step 3)",
 			"home", h.name)
 	}
-	return true
 }
 
 // gone: Mattermost says the account does not exist; nobody to carry.
@@ -853,6 +808,5 @@ func gone(err error) bool {
 	return errors.As(err, &se) && se.Status == 404
 }
 
-// errRecordsPending: the account records or plan B's switches are not read
-// yet (Accounts.CaughtUp, Switches.CaughtUp).
-var errRecordsPending = errors.New("inbound: the account records or plan B's switches are not read yet")
+// errRecordsPending: the account records are not read yet (Accounts.CaughtUp).
+var errRecordsPending = errors.New("inbound: the account records are not read yet")

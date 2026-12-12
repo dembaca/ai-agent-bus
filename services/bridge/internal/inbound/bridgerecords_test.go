@@ -29,8 +29,8 @@ func TestThePeopleRecordsAndTheSignalAreTheHostFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkBridgeRecord(t, "person_reaction.json", reaction)
-	// the signal as Run publishes it: without bot_prefix and pieces (what every
-	// host reads), and with both (the agents' own bots, plan B pieces 6 and 7)
+	// the signal as Run publishes it: without bot_prefix (what every
+	// host reads), and with both (the agents' own bots)
 	for _, tc := range []struct {
 		file string
 		set  func(*Bridge)
@@ -38,7 +38,7 @@ func TestThePeopleRecordsAndTheSignalAreTheHostFixtures(t *testing.T) {
 		{"bridge_signal.json", func(b *Bridge) { b.Now = func() time.Time { return fixtureNow } }},
 		{"bridge_signal_prefix_pieces.json", func(b *Bridge) {
 			b.Now = func() time.Time { return fixtureNow }
-			b.BotPrefix, b.Switches = "ab-", allOn{6: true, 7: true}
+			b.BotPrefix = "ab-"
 		}},
 	} {
 		r := newRigWith(t, nil, tc.set)

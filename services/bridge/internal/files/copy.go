@@ -1,6 +1,6 @@
 package files
 
-// The copy op (plan B piece 8, RT-6.33, #411): after an agent posted a
+// The copy op (RT-6.33, #411): after an agent posted a
 // message with files over NATS, it asks what became of that post's copy in
 // Mattermost — its id, the files attached and those refused with why — so
 // its post answers truthfully. The mirror records each copy (mirror.Copies);
@@ -19,7 +19,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
@@ -86,9 +85,6 @@ func (h *Handler) copyOf(ctx context.Context, agent string, p payload) ([]reques
 	h.dropStale()
 	if h.Presence == nil || !h.Presence.MemberFresh(p.Channel, agent) {
 		return nil, errNotChannel
-	}
-	if h.Switches == nil || !h.Switches.On(Piece, p.Channel) {
-		return nil, fmt.Errorf("piece 8 is off in %s", p.Channel)
 	}
 	if h.Copies == nil || h.Positions == nil || !h.mirrored(p.Channel) {
 		return nil, errNotAgentMessage

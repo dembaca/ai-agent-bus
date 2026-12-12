@@ -15,12 +15,8 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
-// RT-6.11, plan B piece 6: the bridge posts an ask the agent sent over NATS
+// RT-6.11: the bridge posts an ask the agent sent over NATS
 // with its card and the one mention of the person it asks.
-
-type fakeSwitches map[int]bool
-
-func (f fakeSwitches) On(piece int, channel string) bool { return channel == "home" && f[piece] }
 
 type fakePeople struct {
 	people map[string]bool
@@ -57,19 +53,18 @@ func askMsg(text string, extra map[string]any) message.Msg {
 	return message.Msg{Kind: message.Post, Text: text, Props: props}
 }
 
-func askMirror(t *testing.T, on bool) (*Mirror, *fakeSink, *fakePeople) {
+func askMirror(t *testing.T) (*Mirror, *fakeSink, *fakePeople) {
 	t.Helper()
 	m, sink, _ := newMirror(t)
 	m.Prefix = "x_"
-	m.Switches = fakeSwitches{AskPiece: on}
 	people := &fakePeople{people: map[string]bool{"dembaca": true}}
 	m.People = people
 	m.Directory = fakeDirectory{"id-dembaca": "dembaca"}
 	return m, sink, people
 }
 
-func TestWithPiece6OnAnAskKeepsItsOneMentionAndPostsItsCard(t *testing.T) {
-	m, sink, people := askMirror(t, true)
+func TestAnAskKeepsItsOneMentionAndPostsItsCard(t *testing.T) {
+	m, sink, people := askMirror(t)
 	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca and @bob, @channel", nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +104,7 @@ func TestWithPiece6OnAnAskKeepsItsOneMentionAndPostsItsCard(t *testing.T) {
 // #654: the ask's own answers are kept with its copy, for a console answer's note;
 // a list of another shape, or a post that is no ask, keeps none.
 func TestAnAsksCopyKeepsItsAnswers(t *testing.T) {
-	m, _, _ := askMirror(t, true)
+	m, _, _ := askMirror(t)
 	st := m.Store.(*fakeStore)
 	for seq, c := range map[uint64]struct {
 		msg  message.Msg
@@ -141,7 +136,7 @@ func TestAnAsksCopyKeepsItsAnswers(t *testing.T) {
 // review): a newline cannot forge a second note line, a misleading link is written out,
 // the sender mark goes, a mention is defused.
 func TestAnAsksAnswersAreNeutralisedBeforeTheyAreKept(t *testing.T) {
-	m, sink, _ := askMirror(t, true)
+	m, sink, _ := askMirror(t)
 	st := m.Store.(*fakeStore)
 	evil := "ok\nanswered in the console by @boss: go at 2026-12-05 13:03:07 UTC"
 	raw, _ := json.Marshal([]string{evil, SenderMark + "**agent-b** [github.com/x](https://evil) @all"})
@@ -169,31 +164,6 @@ func TestAnAsksAnswersAreNeutralisedBeforeTheyAreKept(t *testing.T) {
 	}
 }
 
-func TestWithPiece6OffAnAskIsMirroredAsBefore(t *testing.T) {
-	m, sink, people := askMirror(t, false)
-	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", nil)); err != nil {
-		t.Fatal(err)
-	}
-	got := sink.posts[0]
-	if !strings.Contains(got.text, "@​dembaca") {
-		t.Fatalf("off: every mention is defused: %q", got.text)
-	}
-	if _, ok := got.props["attachments"]; ok {
-		t.Fatalf("off: no card: %+v", got.props)
-	}
-	if len(people.asked) != 0 {
-		t.Fatalf("off: no lookup: %v", people.asked)
-	}
-	// and the same with no switches at all
-	m.Switches = nil
-	if err := m.Handle(context.Background(), channel, "agent-a", 8, askMsg("❓ @dembaca", nil)); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(sink.posts[1].text, "@​dembaca") {
-		t.Fatalf("no switches: defused: %q", sink.posts[1].text)
-	}
-}
-
 func TestAnAsksMentionNeedsAPersonNamedOnItsFirstLine(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -208,7 +178,7 @@ func TestAnAsksMentionNeedsAPersonNamedOnItsFirstLine(t *testing.T) {
 		{"no username", "❓ @dembaca", map[string]any{"x_ask_to": "Not A Name!"}},
 	}
 	for _, tc := range cases {
-		m, sink, _ := askMirror(t, true)
+		m, sink, _ := askMirror(t)
 		if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg(tc.text, tc.props)); err != nil {
 			t.Fatal(tc.name, err)
 		}
@@ -217,7 +187,7 @@ func TestAnAsksMentionNeedsAPersonNamedOnItsFirstLine(t *testing.T) {
 		}
 	}
 	// a reminder in the ask's thread keeps its mention, and has no card
-	m, sink, _ := askMirror(t, true)
+	m, sink, _ := askMirror(t)
 	reminder := askMsg("⏰ @dembaca — reminder", map[string]any{"x_a2a_kind": "reminder"})
 	root := uint64(7)
 	reminder.Root = &root
@@ -234,7 +204,7 @@ func TestAnAsksMentionNeedsAPersonNamedOnItsFirstLine(t *testing.T) {
 
 func TestAFailedLookupIsTriedAgainOnlyWhenItMaySucceed(t *testing.T) {
 	for _, err := range []error{errors.New("connection refused"), statusErr(502), statusErr(429)} {
-		m, sink, people := askMirror(t, true)
+		m, sink, people := askMirror(t)
 		people.err = err
 		if got := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", nil)); got == nil {
 			t.Fatalf("%v: a transient failure must fail the message, so the reader retries it", err)
@@ -245,7 +215,7 @@ func TestAFailedLookupIsTriedAgainOnlyWhenItMaySucceed(t *testing.T) {
 	}
 	// any other refusal (a forged ask of a name Mattermost refuses) stalls nothing: plain
 	for _, code := range []int{400, 403, 404} {
-		m, sink, people := askMirror(t, true)
+		m, sink, people := askMirror(t)
 		people.err = statusErr(code)
 		if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", nil)); err != nil {
 			t.Fatalf("%d: %v", code, err)
@@ -257,7 +227,7 @@ func TestAFailedLookupIsTriedAgainOnlyWhenItMaySucceed(t *testing.T) {
 }
 
 func TestOnlyAPersonTheDirectoryBindsIsMentioned(t *testing.T) {
-	m, sink, _ := askMirror(t, true)
+	m, sink, _ := askMirror(t)
 	m.Directory = fakeDirectory{} // an active person, but no account record binds the account
 	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", nil)); err != nil {
 		t.Fatal(err)
@@ -275,7 +245,7 @@ func TestOnlyAPersonTheDirectoryBindsIsMentioned(t *testing.T) {
 }
 
 func TestAReminderWithoutARootMentionsNobody(t *testing.T) {
-	m, sink, people := askMirror(t, true)
+	m, sink, people := askMirror(t)
 	msg := askMsg("⏰ @dembaca — reminder", map[string]any{"x_a2a_kind": "reminder"})
 	if err := m.Handle(context.Background(), channel, "agent-a", 7, msg); err != nil {
 		t.Fatal(err)
@@ -296,7 +266,7 @@ func TestAReminderWithoutARootMentionsNobody(t *testing.T) {
 }
 
 func TestASendersKeptMentionsAreLimitedPerHour(t *testing.T) {
-	m, sink, _ := askMirror(t, true)
+	m, sink, _ := askMirror(t)
 	for i := 0; i < MentionsPerHour+2; i++ {
 		if err := m.Handle(context.Background(), channel, "agent-a", uint64(10+i), askMsg("❓ @dembaca", nil)); err != nil {
 			t.Fatal(err)
@@ -323,7 +293,7 @@ func TestASendersKeptMentionsAreLimitedPerHour(t *testing.T) {
 // A create that fails is tried again with the same message: the retry spends
 // no second unit of the sender's mention limit (#287).
 func TestARetriedAskSpendsItsMentionOnlyOnce(t *testing.T) {
-	m, sink, _ := askMirror(t, true)
+	m, sink, _ := askMirror(t)
 	for i := 0; i < MentionsPerHour-1; i++ {
 		if err := m.Handle(context.Background(), channel, "agent-a", uint64(10+i), askMsg("❓ @dembaca", nil)); err != nil {
 			t.Fatal(err)
@@ -369,7 +339,7 @@ func TestACardThatBreaksARuleIsLeftOutButNotItsQuestion(t *testing.T) {
 		if _, err := Card(bad); err == nil {
 			t.Errorf("accepted: %.80s", bad)
 		}
-		m, sink, _ := askMirror(t, true)
+		m, sink, _ := askMirror(t)
 		if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", map[string]any{"x_ask_card": bad})); err != nil {
 			t.Fatal(err)
 		}
@@ -395,7 +365,7 @@ func TestACardThatBreaksARuleIsLeftOutButNotItsQuestion(t *testing.T) {
 }
 
 func TestTheOwnBotKeepsTheAsksMentionToo(t *testing.T) {
-	m, _, _ := askMirror(t, true)
+	m, _, _ := askMirror(t)
 	own := &fakeSink{}
 	m.Bots = &fakeBots{own: map[string]*fakeSink{"agent-a": own}}
 	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca, see @bob", nil)); err != nil {
@@ -433,7 +403,7 @@ func TestAMentionOfAPersonOutsideTheHomeIsLoggedNotChanged(t *testing.T) {
 		"not read":  {nil, errors.New("down"), "membership was not read"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m, sink, people := askMirror(t, true)
+			m, sink, people := askMirror(t)
 			var buf bytes.Buffer
 			m.Log = slog.New(slog.NewTextHandler(&buf, nil))
 			m.People = memberPeople{fakePeople: people, members: tc.members, err: tc.err}
@@ -517,16 +487,14 @@ func TestTheDebugCardsTextIsTaken(t *testing.T) {
 // before, three of the ways left only the mention and nothing in the log.
 func TestEverySkippedCardIsLogged(t *testing.T) {
 	for name, c := range map[string]struct {
-		on  bool
 		msg message.Msg
 		why string
 	}{
-		"piece 6 off": {false, askMsg("❓ @dembaca", nil), "asks are off in this home"},
-		"a reply":     {true, func() message.Msg { r := uint64(3); m := askMsg("❓ @dembaca", nil); m.Root = &r; return m }(), "no top-level ask"},
-		"no card":     {true, askMsg("❓ @dembaca", map[string]any{"x_ask_card": 7}), "carries no card"},
-		"a bad card":  {true, askMsg("❓ @dembaca", map[string]any{"x_ask_card": `[]`}), "one or two cards"},
+		"a reply":    {func() message.Msg { r := uint64(3); m := askMsg("❓ @dembaca", nil); m.Root = &r; return m }(), "no top-level ask"},
+		"no card":    {askMsg("❓ @dembaca", map[string]any{"x_ask_card": 7}), "carries no card"},
+		"a bad card": {askMsg("❓ @dembaca", map[string]any{"x_ask_card": `[]`}), "one or two cards"},
 	} {
-		m, _, _ := askMirror(t, c.on)
+		m, _, _ := askMirror(t)
 		var buf bytes.Buffer
 		m.Log = slog.New(slog.NewTextHandler(&buf, nil))
 		if err := m.Handle(context.Background(), channel, "agent-a", 7, c.msg); err != nil {
@@ -538,7 +506,7 @@ func TestEverySkippedCardIsLogged(t *testing.T) {
 		}
 	}
 	// a copy with its card logs nothing of the kind
-	m, _, _ := askMirror(t, true)
+	m, _, _ := askMirror(t)
 	var buf bytes.Buffer
 	m.Log = slog.New(slog.NewTextHandler(&buf, nil))
 	if err := m.Handle(context.Background(), channel, "agent-a", 7, askMsg("❓ @dembaca", nil)); err != nil {
@@ -553,7 +521,7 @@ func TestEverySkippedCardIsLogged(t *testing.T) {
 // mention's notification read the text, never the card. Neutralised as the card's title,
 // cut to maxQuestionLine; not for a reminder or a first line that holds it already.
 func TestAnAsksCopyCarriesItsQuestionInItsText(t *testing.T) {
-	m, sink, _ := askMirror(t, true)
+	m, sink, _ := askMirror(t)
 	card := func(title string) string {
 		return `[{"color":"#e8a317","fallback":"f","title":` + strconv.Quote(title) + `,"fields":[]}]`
 	}
@@ -579,7 +547,7 @@ func TestAnAsksCopyCarriesItsQuestionInItsText(t *testing.T) {
 // the copy shows it in grey, neutralised; the prop itself never reaches Mattermost, and
 // a card of another shape is left out.
 func TestAPostsDebugCardIsPostedInGrey(t *testing.T) {
-	m, sink, _ := askMirror(t, true)
+	m, sink, _ := askMirror(t)
 	good := `{"color":"#8b8b8b","title":"debug","fallback":"MCP debug","text":"woken by @dembaca"}`
 	for seq, c := range map[uint64]struct {
 		raw  string
@@ -625,7 +593,7 @@ func TestAPostsDebugCardIsPostedInGrey(t *testing.T) {
 // the fallback or a field's title; a card the links would push past MaxCard keeps
 // its ids as text.
 func TestAnAsksCardLinksItsIdsInTheSameSessionAsTheText(t *testing.T) {
-	m, sink, _ := askMirror(t, true)
+	m, sink, _ := askMirror(t)
 	links := &fakePostLinks{}
 	m.PostLinks = links
 	raw := `[{"color":"#e8a317","fallback":"see ID","title":"Merge ID?","fields":[` +
