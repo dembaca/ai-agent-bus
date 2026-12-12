@@ -348,9 +348,12 @@ uv run --directory testrig bus-testrig coord-run --mixed --stops 1 --sessions 2 
 
 CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --count
 10`, one hard stop and, with `CB_PLANB_TEST=2`, a cut of 20 posts on every PR; the
-`full-nats` job runs 100 messages per fault, 50 hard stops and, with
+`full-nats` job runs 100 messages per fault, hard stops of the coordinator and, with
 `CB_PLANB_TEST=2`, every fault with 100 messages again and one cut of 120 s (longer
-than a presence stays fresh, 90 s), nightly and by hand (`workflow_dispatch`).
+than a presence stays fresh, 90 s), nightly and by hand (`workflow_dispatch`). The
+stops are 50 nightly; by hand the input `stops` picks 5 (a release branch's
+consolidated run) or 50 (a change to the crown or presence timers). `coord-run`
+fails only when no stop was taken over at all: read the take-overs in the summary.
 
 ## Layout
 
