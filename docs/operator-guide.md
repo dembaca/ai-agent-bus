@@ -673,7 +673,7 @@ Where a console serves the settings (the next section), from 0.114.0 one join UR
 address, the person's home and, to pre-fill it, their username. It is no secret and holds
 no token. A person who logs in to the console gets it themselves, for each of their own
 homes and the default home, in the "Add agent" drawer (the Homes page, and the Agents page for an operator; chapter 8), and a
-browser that opens it gets a page that says how to use it. The person runs `choirbus join <url>` in their own shell on the host, never
+browser that opens it gets a page that says how to use it. The person runs `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` in their own shell on the host (the release the console pins, as the drawer shows it; the plugin puts no `choirbus` on the PATH), never
 through an agent, logs in there, which makes them the owner (before 0.116.0 they typed it), and grants `~/.config/choirbus`
 read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your TXT record (the next section, step 5); where you publish
