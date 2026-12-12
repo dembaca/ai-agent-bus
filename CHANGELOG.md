@@ -152,6 +152,10 @@ For the release entry (`Needs:` lines go there, not here):
     history only for a member it has read: the MCP server now waits for its own membership to
     come back, asks again after a short backoff, and refuses with the reason instead of
     returning an empty thread. The `get_file` refusals no longer name plan B pieces.
+  - **A new person's bot reads at once** (the bridge): a person's first identity record asks for the
+    sweep of the Mattermost users at once instead of after the one-minute debounce, and until it
+    ends the agent's bot answers the coded transient `pending` (the MCP server asks again) instead
+    of "no account record binds the agent's owner"; a refusal after that sweep says "binding".
 
 ## 0.117.1
 

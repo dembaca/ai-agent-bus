@@ -280,6 +280,8 @@ THREAD_RETRY_SEC = (0.5, 1.0, 2.0, 4.0)
 # #856: how long the first thread lookup of a session waits for its own membership and its bot
 # record to be there; with the retries it stays within requests.HISTORY_SEC (35 s).
 THREAD_READY_SEC = 20.0
+# #856: the bridge's code for a transient "not yet" (the owner's binding pending): asked again.
+PENDING_CODE = "pending"
 
 
 class NatsPortError(Exception):
@@ -4425,7 +4427,9 @@ class NatsPort:
                         try:
                             return await self._history_thread_at(home, post_id)
                         except bridge_requests.RequestError as exc:
-                            if self._thread_not_in(exc):
+                            # `pending`: the bridge is not ready for this agent yet (its owner's
+                            # binding, #856), asked again like "not this channel"
+                            if self._thread_not_in(exc) or getattr(exc, "code", "") == PENDING_CODE:
                                 continue
                             raise
                     if delay is not None:
