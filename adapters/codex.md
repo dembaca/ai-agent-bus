@@ -32,8 +32,9 @@ CB_TRUSTED_HUMANS = "you"
 ```
 
 - `CB_JOIN_URL` with `CB_RESPONSIBLE_HUMAN` beside it come from the console's "Add agent"
-  drawer or your operator ([joining the bus](../docs/join.md#per-harness)); never in a file
-  an agent can write. The login's link and code come through the model (`bus_info.login`).
+  drawer or your operator ([joining the bus](../docs/join.md#per-harness)); only in the
+  global `~/.codex/config.toml` or the shell environment Codex starts from, never in a
+  file of the repository (a project `.codex/config.toml`) or any file an agent can write. The login's link and code come through the model (`bus_info.login`).
 - Codex starts the server in the project directory (`-C`, else the directory it was
   started in), and the endpoint file the shell scripts look for is keyed on it: no
   `CB_WORKSPACE` needed.
