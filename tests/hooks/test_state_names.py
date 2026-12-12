@@ -132,7 +132,7 @@ def test_the_old_script_names_are_gone_and_the_scripts_live_in_cli():
     assert sorted(p.name for p in (ROOT / "cli").glob("*.sh")) == [
         "choirbus-lib.sh", "choirbus-listen.sh", "choirbus-login.sh", "choirbus-poll.sh",
         "choirbus-post.sh", "choirbus-status.sh", "choirbus-statusline.sh", "choirbus-sweep.sh",
-        "choirbus-symbols.sh", "choirbus-unread.sh", "choirbus-unregister.sh"]
+        "choirbus-symbols.sh", "choirbus-unregister.sh"]
 
 
 def test_the_shell_writes_nothing_into_a_written_folder_it_does_not_own(tmp_path):
