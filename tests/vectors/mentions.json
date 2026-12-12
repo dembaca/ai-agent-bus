@@ -63,5 +63,30 @@
   "why": "an @ with a non-ASCII name start is no mention",
   "in": "@über",
   "out": "@über"
+ },
+ {
+  "why": "three backticks in mid-line are no fence: the rest is prose",
+  "in": "x ``` @channel",
+  "out": "x ``` @​channel"
+ },
+ {
+  "why": "a fence is closed by a line of its own",
+  "in": "```\n@a\n```\n@b",
+  "out": "```\n@a\n```\n@​b"
+ },
+ {
+  "why": "a fence is not closed by backticks inside a line: all of it is code",
+  "in": "```\n@a ``` x\n@channel",
+  "out": "```\n@a ``` x\n@channel"
+ },
+ {
+  "why": "a fence opens after up to three spaces of indent",
+  "in": "   ```\n@a\n   ```\n@b",
+  "out": "   ```\n@a\n   ```\n@​b"
+ },
+ {
+  "why": "a run of three can be an inline span closed on its line",
+  "in": "use ```@a``` and @b",
+  "out": "use ```@a``` and @​b"
  }
 ]

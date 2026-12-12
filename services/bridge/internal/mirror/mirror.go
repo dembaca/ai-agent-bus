@@ -594,10 +594,12 @@ func readAsMention(text string, i int) bool {
 }
 
 // codeEnd: where the code that starts at byte i ends (exclusive), or i when none starts there.
-// A fenced block is a run of three or more backticks to the next occurrence of that run, or the
-// text's end; a code span is a run of one or two backticks to the next run of the same length
-// on the same line (a span that does not close there is no code: the safe side, it would
-// otherwise hide the rest of the text from the guard).
+// As CommonMark and Mattermost read it, a fenced block opens only on a line of its own (at most
+// three spaces of indent, a run of three or more backticks, no backtick after it on that line)
+// and ends with a line of at least as many backticks; unclosed, it runs to the text's end. Any
+// other run of backticks, three or more too, opens a code span only when the same run closes it
+// on the same line; else it is plain text. A run that hid the rest of a text from the guard
+// would let a mention through: `x ``` @channel` is no code, and notifies the channel.
 func codeEnd(text string, i int) int {
 	if text[i] != '`' {
 		return i
@@ -606,17 +608,14 @@ func codeEnd(text string, i int) int {
 	for i+n < len(text) && text[i+n] == '`' {
 		n++
 	}
+	if i > 0 && text[i-1] == '`' {
+		return i // inside a run that was read from its start
+	}
 	run := text[i : i+n]
-	if n >= 3 {
-		if j := strings.Index(text[i+n:], run); j >= 0 {
-			return i + n + j + n
-		}
-		return len(text)
+	if n >= 3 && lineStart(text, i) && !strings.Contains(restOfLine(text[i+n:]), "`") {
+		return fenceEnd(text, i+n, n)
 	}
-	line := text[i+n:]
-	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
-		line = line[:nl]
-	}
+	line := restOfLine(text[i+n:])
 	for from := 0; ; {
 		j := strings.Index(line[from:], run)
 		if j < 0 {
@@ -627,6 +626,49 @@ func codeEnd(text string, i int) int {
 			return i + n + j + n
 		}
 		from = j + n
+	}
+}
+
+// restOfLine: text up to the next newline.
+func restOfLine(text string) string {
+	if nl := strings.IndexByte(text, '\n'); nl >= 0 {
+		return text[:nl]
+	}
+	return text
+}
+
+// lineStart: byte i is the first non-blank of its line, after at most three spaces.
+func lineStart(text string, i int) bool {
+	for back := 0; back <= 3; back++ {
+		if i-back == 0 || text[i-back-1] == '\n' {
+			return true
+		}
+		if text[i-back-1] != ' ' {
+			return false
+		}
+	}
+	return false
+}
+
+// fenceEnd: the end of a fenced block whose opening run of n backticks ends at byte from: after
+// the first later line of at least n backticks and nothing but blanks, else the text's end.
+func fenceEnd(text string, from, n int) int {
+	pos := from
+	for {
+		nl := strings.IndexByte(text[pos:], '\n')
+		if nl < 0 {
+			return len(text)
+		}
+		pos += nl + 1
+		line := restOfLine(text[pos:])
+		trimmed := strings.TrimLeft(line, " ")
+		if len(line)-len(trimmed) > 3 {
+			continue
+		}
+		ticks := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
+		if ticks >= n && strings.Trim(trimmed[ticks:], " \t") == "" {
+			return pos + len(line)
+		}
 	}
 }
 
