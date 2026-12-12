@@ -2860,12 +2860,20 @@ async def test_a_thread_read_waits_for_the_bridge_to_know_the_membership(
 
     async def at(home: str, post_id: str) -> Thread:
         asked.append(home)
-        if answers and answers.pop(0) == "not":
+        answer = answers.pop(0) if answers else "found"
+        if answer == "not":
             raise bridge_requests.RequestError("not a channel of that agent", code="not_this_channel")
+        if answer == "pending":
+            raise bridge_requests.RequestError("the binding of the agent's owner is pending", code="pending")
         return Thread(post_id, (post_id,), (Post(id=post_id, channel_id=WORK, user_id=HUMAN, message="hi"),))
 
     monkeypatch.setattr(port, "_history_thread_at", at)
     fake.members.add(("home", fake.name))  # the own membership came back on the stream
+    got = await port.thread(unknown)
+    assert [p.id for p in got.posts] == [unknown] and asked == ["home", "home"]
+
+    answers[:] = ["pending", "found"]  # the bridge's transient "not yet" is asked again too
+    asked.clear()
     got = await port.thread(unknown)
     assert [p.id for p in got.posts] == [unknown] and asked == ["home", "home"]
 
