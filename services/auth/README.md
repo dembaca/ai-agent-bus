@@ -548,7 +548,7 @@ process's memory: never on disk, never printed, never in the environment.
 | Command | What it does |
 |---|---|
 | `ls`, `show <channel>` | the channels one may see, one channel with its revision |
-| `create <channel> [--owner <sub>] [--public]` | a new channel (admins); `--owner` only one's own `sub`: a home for another person is an offer |
+| `create <channel> [--owner <sub>] [--public] [--bridge <product>]` | a new channel (admins); `--owner` only one's own `sub`: a home for another person is an offer; `--bridge mattermost` binds it to that product under its own name, as a home made on the Homes page, so the bridge carries it |
 | `offer <channel> <name>` | offer a home to a person by chat username (admins): a new one, one without an owner, or one whose owner Keycloak no longer knows; they accept it in the console or with `accept` (RT-6.50 step 7). The owner of a home whose owner exists changes only by that owner's handover |
 | `halt <channel> [--why <text>]`, `lift <channel>`, `retire <channel> --yes` | an administrator's halt, lifted only by an administrator, and the retirement of any home, which cannot be undone (RT-6.50 step 7) |
 | `orphaned` | the homes whose owner Keycloak no longer knows (admins; needs `CB_AUTH_REALM_CLIENT_ID`) |

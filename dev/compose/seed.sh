@@ -304,7 +304,7 @@ say "wrote $CONF (gitignored, keys rendered in)"
 # no token is needed to make the first one. Every call is idempotent: an
 # account, team or channel that exists is kept, a token file that exists too.
 TEAM=agents
-CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)  # the public ones; $PRIVATE_CHANNEL is made apart
+CHANNELS=("$HOME_CHANNEL" core-infra agents)  # the public ones; $PRIVATE_CHANNEL is made apart
 bridge_bot=choirbus-bridge
 
 mm_url=http://localhost:${DEV_PORT_MM}
@@ -463,22 +463,34 @@ seed_nats() {
     say "NATS: the bridge's buckets and its presence consumer"
 }
 
-# The channel directory (README): the one import from Mattermost,
-# alice's claim confirmed (a password account; her next login makes her a
-# member). Plan B is the only plan (ADR-032): no home has a switch to set. The
-# import runs once: a directory that lists channels has had it.
+# The channel directory (README): the homes are made with `authd dir create --bridge mattermost`
+# (the bridge carries them) and get the id of their Mattermost channel (`chat-id`), which the
+# bridge needs before it carries one; alice (`--owner`, an administrator's own `sub`) owns every
+# home and so is its one member. Plan B is the only plan (ADR-032): no home has a switch to set. A home that
+# exists is kept, so the seed can run again; `authd dir init` marks the directory as made on purpose.
 seed_directory() {
     for _ in $(seq 60); do
         curl -sk -o /dev/null "https://localhost:${DEV_PORT_ADMIN}/" && break
         sleep 2
     done
-    if [ "$(./dir.sh ls --json 2>/dev/null | jq 'length')" = 0 ]; then
-        ./dir.sh import 2>&1 | grep -v '^approve' >&2
-    fi
-    quiet ./dir.sh confirm alice
-    # The private channel comes out of the import as private (Mattermost's type), and its one
-    # member is alice, whose confirmed claim made her a member of every channel she is in; bob is
-    # in none, so he is no member (README).
+    local alice_sub c id
+    alice_sub=$(kc_sub alice)
+    [ -n "$alice_sub" ] && [ "$alice_sub" != null ] || { say "no Keycloak user alice"; return 1; }
+    for c in "${CHANNELS[@]}" "$PRIVATE_CHANNEL"; do
+        if ! ./dir.sh show "$c" >/dev/null 2>&1; then
+            if [ "$c" = "$PRIVATE_CHANNEL" ]; then
+                ./dir.sh create "$c" --bridge mattermost --owner "$alice_sub" 2>&1 | grep -v '^approve' >&2
+            else
+                ./dir.sh create "$c" --public --bridge mattermost --owner "$alice_sub" 2>&1 | grep -v '^approve' >&2
+            fi
+        fi
+        id=$(api GET "/teams/name/$TEAM/channels/name/$c" | jq -r .id)
+        [ -n "$id" ] && [ "$id" != null ] || { say "no Mattermost channel $c"; return 1; }
+        quiet ./dir.sh chat-id "$c" mattermost "$id"
+    done
+    quiet ./dir.sh init
+    # The private channel is private in the directory, and its one member is alice; bob is in
+    # none, so he is no member (README).
     [ "$(./dir.sh ls --json 2>/dev/null | jq -r --arg c "$PRIVATE_CHANNEL" '.[] | select(.name == $c) | .public')" = false ] ||
         { say "$PRIVATE_CHANNEL is not private in the directory"; return 1; }
 }

@@ -25,7 +25,7 @@ rows; what fails or does not run, and why, is at the end of this file.
 cd dev/compose
 ./seed.sh --up       # secrets, keys, CA, nats.conf, .env; docker compose up -d --build;
                      # then Mattermost's accounts, Keycloak's console client, the bridge's
-                     # buckets and consumers, the directory import and plan B pieces
+                     # buckets and consumers, the directory's homes
 ./smoke.sh           # every row; ./smoke.sh 1 3 for some
 ```
 
@@ -91,11 +91,14 @@ allows 50 homes per person (`CB_AUTH_HOMES_PER_PERSON`; each run of row 14
 retires one of carol's, which counts for the retired term).
 
 The Mattermost accounts of alice, bob and carol are OpenID accounts bound to their Keycloak ids
-(`seed_accounts`: `PUT /users/{id}/auth`, which Team Edition accepts): a login writes an
-account record (RT-6.42 step 3) only for such an account, and with the records an agent of
-alice's is a peer of her other agents, not `foreign`, and the bridge's history read answers.
-One channel is private, `ops-private` (Mattermost's type, copied by the import): alice is its
-only member in the directory, bob is no member, and a pair of agents is homed there (row 10).
+(`seed_accounts`: `PUT /users/{id}/auth`, which Team Edition accepts): the bridge binds a
+Mattermost account to a person only when its OpenID `auth_data` is the person's Keycloak `sub`
+(ADR-032 point 4), and an agent of alice's is a peer of her other agents, not `foreign`.
+The homes are made by `seed_directory` with `authd dir create <home> --bridge mattermost`
+(`--public` for the public ones, `--owner` alice's own `sub`, which makes her their one member),
+each given its Mattermost channel's id (`chat-id`); there is no import from Mattermost since 0.118.0. One home is private,
+`ops-private`: alice is its only member in the directory, bob is no member, and a pair of agents
+is homed there (row 10).
 
 ## The quick start profile
 
@@ -131,7 +134,7 @@ and smoke row 13 walks 0.114.0's join path on it
 The profile is the line `COMPOSE_FILE=compose.yml:compose.quickstart.yml` in `.env`, which
 every `docker compose` here reads (`smoke.py`, `dir.sh`); `./seed.sh --up` drops it. **A
 stack keeps the profile it was seeded with** (`secrets/profile`): a person's anchor in the
-directory and the account records follows the issuer, which the profile changes, so on the
+directory and the identity records follows the issuer, which the profile changes, so on the
 other profile alice would be no member of anything. `seed.sh` refuses the switch; throw the
 stack away first (`./seed.sh --down`). The smoke rows run on either profile: on the quick
 start profile the agents and `approve.py` trust the stack's CA through `SSL_CERT_FILE`.
@@ -161,7 +164,7 @@ uv run --directory mcp choirbus join 'https://localhost:9747/join/web-app?owner=
 | `nats` | `nats:2.15.3-alpine` | `nats/nats.conf` renders `services/auth/nats-server.example.conf`, plus a local operator user; JetStream in the `nats-js` volume; TLS first from the local CA |
 | `loopback` | `caddy:2.11.4-alpine` | the network namespace `authd` and `console` share: Mattermost on `localhost:8065`, Keycloak on `localhost:8081` there (`loopback.Caddyfile`), since both take plain http only on a loopback host; publishes their ports |
 | `authd` | `services/auth/Dockerfile` | the auth callout, the directory and its admin API (`8443`, TLS from the local CA) |
-| `bridge` | `services/bridge/Dockerfile` | the central bridge for every channel the directory binds to `mattermost` (the import binds each: `web-app`, `core-infra`, the lobby `agents`, `agents-stats` and the private `ops-private`), read from the login service's home records with no `CB_BRIDGE_HOMES` (#318), its own bot `choirbus-bridge`, the admin's token for the agents' bots and a new home's channel |
+| `bridge` | `services/bridge/Dockerfile` | the central bridge for every channel the directory binds to `mattermost` (`seed.sh` binds each: `web-app`, `core-infra`, the lobby `agents` and the private `ops-private`), read from the login service's home records with no `CB_BRIDGE_HOMES` (#318), its own bot `choirbus-bridge`, the admin's token for the agents' bots and a new home's channel |
 | `console` | `console/server/Dockerfile` | the operator console, client `choirbus-console` |
 
 Every pulled image is pinned by tag and digest. The agents themselves are not
@@ -270,8 +273,8 @@ and the rows that show them fail until those reach this checkout:
 ## Open
 
 What the first run settled is in the stack above: the Mattermost tag (no tag `10`
-exists), the digests, the admin token by `mmctl`, the directory import and plan B
-pieces (`seed.sh`, `dir.sh`), the bridge's buckets and consumers (a local
+exists), the digests, the admin token by `mmctl`, the directory's homes
+(`seed.sh`, `dir.sh`), the bridge's buckets and consumers (a local
 operator), TLS from a host session (Python 3.13 verifies strictly: the local
 certificates carry the key identifiers), one Keycloak issuer (`127.0.0.1`, since
 `authd dir` takes http only on a loopback IP), the console's client and group.
@@ -283,9 +286,8 @@ Still open:
 2. **A home's agent settings** (ADR-029): no row yet sets a home's ask mode, mandate
    or debug (`authd dir agents`, or the console's Homes page once it has them) and
    reads the bridge's signed record in a session.
-3. **The stats channel import and the console's unattended metrics page**: the
-   channel is there with every piece on; the import and the scrape token are not
-   seeded.
+3. **The console's unattended metrics page**: the scrape token is not seeded. The stats
+   channel is gone from the stack with ADR-032: stats go on NATS alone.
 4. **CI.** A workflow (`testrig.yml` or its own) needs the image builds, an amd64
    runner for Mattermost and a timeout that fits a cold `seed.sh --up`: 39 s
    here with the images pulled and built, several minutes more for the first

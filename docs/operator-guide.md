@@ -474,6 +474,8 @@ administrators' group to let them keep members. Point it at the admin listener w
    `CB_AUTH_DIRECTORY_IMPORTED=true` and restart the login service: from then on a
    missing or unmarked directory refuses every login, the guard against a lost bucket. The `binding.mattermost.*`
    keys the login service once kept in the bucket are no longer read and can be deleted by hand.
+   `authd dir create <home> [--public] --bridge mattermost` makes a home the bridge carries
+   (`--owner` only your own `sub`; the bridge makes the channel).
 2. **Every channel is on NATS.** Plan B is the only plan (ADR-032): a home has no
    switch, `authd dir planb` and `CB_AUTH_HOMES_PLANB` are gone (set, the login
    service does not start; the command answers with a usage error), and the
