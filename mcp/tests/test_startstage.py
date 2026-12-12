@@ -117,8 +117,10 @@ def test_the_login_does_not_start_after_a_stop(monkeypatch: pytest.MonkeyPatch, 
 
 # --- one test per stage ----------------------------------------------------------------------
 
-def test_name_an_env_conflict_writes_the_file_and_still_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.20 step 1."""
+def test_name_an_env_conflict_writes_the_file_and_still_exits_1(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.20 step 1. The refusal line is the report: the stage logs nothing of its own, so
+    the start prints exactly one line on stderr (#856, smoke row 11)."""
     monkeypatch.setattr(pins, "check", lambda: "")
 
     def refuse() -> None:
@@ -130,6 +132,7 @@ def test_name_an_env_conflict_writes_the_file_and_still_exits_1(monkeypatch: pyt
     assert exc.value.code == 1
     row = _rows()[0]
     assert row["stage"] == "name" and "set only B" in row["why"] and "restart the session" in row["step"]
+    assert not [r for r in caplog.records if "start stage name" in r.getMessage()]
 
 
 class _Resolver:

@@ -367,6 +367,11 @@ func (a *Accounts) listAll(ctx context.Context) ([]mm.User, error) {
 // is a bot, deactivated or a guest binds nothing. A failed read keeps the
 // bindings as they were.
 func (a *Accounts) sweep(ctx context.Context) error {
+	// The people fresh when this sweep begins are the ones it settles: one that
+	// arrives while it lists stays pending, for the sweep it asked for (#856).
+	a.mu.Lock()
+	settles := maps.Clone(a.fresh)
+	a.mu.Unlock()
 	users, err := a.listAll(ctx)
 	if err != nil {
 		return err
@@ -388,7 +393,10 @@ func (a *Accounts) sweep(ctx context.Context) error {
 			anew = true
 		}
 	}
-	a.bindings, a.swept, a.fresh = next, true, nil
+	a.bindings, a.swept = next, true
+	for anchor := range settles {
+		delete(a.fresh, anchor)
+	}
 	a.Log.Info("accounts: the accounts are swept", "accounts", len(users), "bound", len(next))
 	if anew {
 		a.changed()
