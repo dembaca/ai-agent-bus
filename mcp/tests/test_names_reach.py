@@ -71,15 +71,16 @@ async def test_a_mention_of_the_nats_name_or_the_bridges_bot_wakes_only_its_own_
     assert kind(f"TASK for @bb-{AGENT_A}") is None and kind(f"TASK for @{AGENT_A}") is None
 
 
-async def test_a_forged_name_or_a_record_for_another_owner_is_no_own_name(
+async def test_a_forged_name_or_a_gone_bots_record_is_no_own_name(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
     me = bus.name
     await _msg(bus, f"presence.alice.{me}", encode_presence("online"))
     # a presence claiming this session's bridge bot as its own bot name changes nothing here
     await _msg(bus, f"presence.alice.{AGENT_B}", encode_presence("online", OWN_BOT, "bb-" + me))
-    # the bridge's record of this name, but for an account that binds no anchor of its owner
-    await _msg(bus, f"presence.bot.{me}.v1", _bot_body(me, bot="b" * 26, username="bb-" + me, owner_account=OTHER))
+    # the bridge's record of this name, for a bot that is gone (ADR-032 point 4: an owner
+    # account is taken on the bridge's word, so only a gone bot links none)
+    await _msg(bus, f"presence.bot.{me}.v1", _bot_body(me, bot=None, username=None, owner_account=None))
     assert identity.own_names(port) == {me}
     post = Post(id="p" * 26, channel_id=WORK, user_id=AGENT_B, message=f"@bb-{me} look")
     assert classify_post(post, bot_user_id=me, bot_username=me, channel_type="O",
@@ -197,10 +198,10 @@ async def test_a_mention_by_any_name_is_checked_and_an_unknown_one_gets_a_hint(
                        f"did you mean @{AGENT_B}?)"]
 
 
-async def test_a_mention_of_another_owners_bridge_record_name_is_no_row(
+async def test_a_mention_of_a_gone_bots_record_name_is_no_row(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
-    await _msg(bus, f"presence.bot.{AGENT_B}.v1", _bot_body(AGENT_B, owner_account=OTHER))
+    await _msg(bus, f"presence.bot.{AGENT_B}.v1", _bot_body(AGENT_B, bot=None, username=None, owner_account=None))
     members = await departed._members(inner, WORK)  # type: ignore[arg-type]
     assert "bb-" + AGENT_B not in members and AGENT_B in members
 

@@ -181,10 +181,13 @@ async def test_on_a_failed_send_fails_the_ask_and_nothing_goes_to_mattermost(mon
     assert inner.mm_calls == [] and asks.open_asks(BOT) == []
 
 
-async def test_on_humans_among_comes_from_the_account_records(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_on_humans_among_comes_from_the_sessions_attested_people(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-032 point 4: no account record names a person any more; the people of this
+    session's own fresh attestation are people, without a Mattermost read."""
     port, inner, fake = _world(monkeypatch)
+    fake.stale.add(HUMAN)  # no account record names anybody
     assert await port.humans_among({"dembaca", "bob", "agent-x"}) == {"dembaca"}
-    fake.stale.add(HUMAN)  # a stale record names nobody
+    del fake.attestations[ME]  # without a fresh own attestation: nobody
     assert await port.humans_among({"dembaca"}) == set()
     assert inner.mm_calls == []
 

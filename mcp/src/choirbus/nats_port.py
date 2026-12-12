@@ -1601,11 +1601,13 @@ class NatsPort:
 
     def owned_link(self, name: str, home: str) -> natsbus.BotRecord | None:
         """The bridge's bot record of the NATS name `name` when it is the name's link: fresh,
-        its username the bridge's prefix of `home` plus the name, and its `owner_account` the one
-        account whose fresh record binds the anchor of the name's presence subject (RT-6.44
-        step 2: the same rule the bridge made the bot by). The presence's own `bot` field and
-        the `⇄` tag take no part: each side can write only its own field, and the bridge's
-        record is the only one that names a bot of the bridge. No Mattermost call."""
+        its username the bridge's prefix of `home` plus the name (or its readable name), and the
+        name's presence subject naming an owner. Since ADR-032 point 4 the bridge alone binds a
+        Mattermost account to a person and alone writes `<presence>.bot.*`, so its record's
+        `owner_account` is taken on its word (before, the login service's account record had to
+        bind the same account to the owner; it writes none since 0.118.0). The presence's own
+        `bot` field and the `⇄` tag take no part: each side can write only its own field, and the
+        bridge's record is the only one that names a bot of the bridge. No Mattermost call."""
         bus = self._live()
         if bus is None:
             return None
@@ -1620,7 +1622,7 @@ class NatsPort:
             alias = self.alias_of(name)
             if not alias or rec.username != prefix + alias:
                 return None
-        return rec if bus.accounts_of(anchor) == [rec.owner_account] else None
+        return rec if rec.owner_account else None
 
     def own_alias(self) -> str:
         """This session's readable name as its own fresh record states it (#523's
@@ -3368,7 +3370,9 @@ class NatsPort:
             if ch is None:
                 # Piece 11 is always on (ADR-032): with the NATS side gone before the channel
                 # record was read, no channel can be told apart, so a person's event is
-                # dropped (fail closed); with it live, an unknown channel is none of the bus's.
+                # dropped (fail closed). With the bus live, a channel id the record does not
+                # name (or not yet: it is read again after BRIDGE_TTL_SEC) is kept, as one
+                # outside the bus; this path ends with the Mattermost inbox (#831).
                 return bus is None
         except Exception as exc:  # noqa: BLE001 — not known: kept, unless piece 11 is on
             if ch is not None and self._piece11(ch):
@@ -3747,6 +3751,10 @@ class NatsPort:
         if bus is None:
             return set()
         people = {p[1].lower() for a in bus.bound_accounts() if (p := bus.account_person(a))}
+        # ADR-032 point 4: no account record names a person any more; the people this session
+        # trusts, as its own fresh attestation names them, are people
+        att = self._own_attestation()
+        people |= {n.lower() for _, n in (att.trusted if att is not None else ()) if n}
         return {n for n in names if n.lower() in people}
 
     async def may_approve(self, user_id: str) -> bool | None:

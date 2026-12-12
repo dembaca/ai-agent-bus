@@ -239,7 +239,7 @@ async def test_the_crown_is_the_views_holder_and_a_claim_shows_on_the_row(monkey
     assert inner.reads == []
 
 
-async def test_a_bot_is_linked_only_through_the_bridges_record_and_its_owner_account(
+async def test_a_bot_is_linked_only_through_the_bridges_record(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
     assert port.owned_link(AGENT_A, "home") is not None and port.owned_link(AGENT_A, "home").bot == BOT_A  # type: ignore[union-attr]
@@ -252,9 +252,13 @@ async def test_a_bot_is_linked_only_through_the_bridges_record_and_its_owner_acc
     assert port.owned_link(AGENT_B, "home") is None and list(port._bots2()) == [BOT_A]
     rows = [{"id": BOT_B, "text": f"working · ⇄{natsbus.link_tag(AGENT_B)} · ~home"}]
     assert BOT_B not in port._bots2() and rows
-    # the record's owner account is not the account that binds the owner's anchor: no link
+    # ADR-032 point 4: the record's owner account is the bridge's word; a gone bot links none
     await bus._on_presence_msg(FakeMsg(f"presence.bot.{AGENT_A}.v1", _presence_reply(bus, 61, 61, T0 + 2),
                                        _bot_body(owner_account="x" * 26, iat=int(T0) + 2, exp=int(T0) + 182)))
+    assert port.owned_link(AGENT_A, "home") is not None
+    await bus._on_presence_msg(FakeMsg(f"presence.bot.{AGENT_A}.v1", _presence_reply(bus, 65, 65, T0 + 2.5),
+                                       _bot_body(bot=None, username=None, owner_account=None,
+                                                 iat=int(T0) + 2, exp=int(T0) + 182)))
     assert port.owned_link(AGENT_A, "home") is None and port._bots2() == {}
     # the right account, but the username lacks the bridge's prefix: no link
     await bus._on_presence_msg(FakeMsg(f"presence.bot.{AGENT_A}.v1", _presence_reply(bus, 62, 62, T0 + 3),
@@ -264,11 +268,6 @@ async def test_a_bot_is_linked_only_through_the_bridges_record_and_its_owner_acc
     await bus._on_presence_msg(FakeMsg(f"presence.bot.{AGENT_A}.v1", _presence_reply(bus, 63, 63, T0 + 4),
                                        _bot_body(iat=int(T0) + 4, exp=int(T0) + 184)))
     assert port.owned_link(AGENT_A, "home") is not None
-    await bus._on_presence_msg(FakeMsg(f"presence.account.mattermost.{'v' * 26}.v1",
-                                       _presence_reply(bus, 64, 64, T0 + 5),
-                                       _account_body(account="v" * 26)))
-    assert port.owned_link(AGENT_A, "home") is None  # two accounts bind the anchor: none is the owner
-    assert port._bots2() == {}
     assert inner.reads == []
 
 
@@ -506,11 +505,12 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
     assert asked == [] and "bots_named" not in inner.reads
 
 
-async def test_without_a_bot_a_bot_record_without_its_owners_account_still_tells_the_copy(
+async def test_without_a_bot_a_bot_record_without_an_account_record_tells_the_copy(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """#458 cross-review: a bot record whose owner's account record is missing (no owned_link,
-    so not in _known2) still names the bridge's copy for a session without a bot, by the
-    record of that bot id; Mattermost is not asked, and another sender's bot hides nothing."""
+    """#458 cross-review, ADR-032 point 4: a bot record without any account record of the
+    login service (it writes none since 0.118.0) names the bridge's copy for a session without
+    a bot, by the record of that bot id; Mattermost is not asked, and another sender's bot
+    hides nothing."""
     from choirbus import nobot
 
     port, bus, inner = await _world(monkeypatch, records=False)
@@ -522,8 +522,8 @@ async def test_without_a_bot_a_bot_record_without_its_owners_account_still_tells
         asked.append("bots_named")
         raise RuntimeError("no bot")
     inner.bots_named = no_token  # type: ignore[method-assign]
-    await _record(bus, AGENT_A, 40, T0)  # the bridge's record, but no account record binds alice
-    assert port._bots2() == {}  # not owned_link's: _known2 does not know BOT_A
+    await _record(bus, AGENT_A, 40, T0)  # the bridge's record, no account record
+    assert BOT_A in port._bots2()  # the bridge's word links it (ADR-032 point 4)
     await port._on_event(natsbus.Event("home", AGENT_A, 10, T0, natsbus.Message("post", "hello")))
     await port._on_event(natsbus.Event("home", AGENT_B, 11, T0, natsbus.Message("post", "from b")))
     inner.clock = int(T0 * 1000) + 5_000

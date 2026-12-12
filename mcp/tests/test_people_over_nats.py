@@ -228,6 +228,47 @@ async def test_the_records_and_the_signal_count_by_the_servers_clock() -> None:
     assert bus.anchor_of_account(ACCOUNT) == UNBOUND
 
 
+def _anchor(**kw: Any) -> bytes:
+    rec: dict[str, Any] = {"v": 1, "anchor": "dembaca", "approver": True, "token_iat": 10,
+                           "iat": int(T0), "exp": int(T0) + 900}
+    rec.update(kw)
+    return json.dumps(rec).encode()
+
+
+async def test_the_anchor_record_says_who_approves_by_the_servers_clock() -> None:
+    """ADR-032 point 4, RT-6.42 step 3: the login service's record of a person for the hosts
+    (`<presence>.anchor.<token>.v1`, #842) carries the approver flag; strict, fresh by the
+    server's clock and at most 15 min from its write, the newest token wins, and a message
+    that does not decode erases it (fail closed)."""
+    bus, _ = _unit_bus()
+    bus._connected, bus._nc = True, object()  # type: ignore[assignment]
+
+    async def presence(subject: str, seq: int, t: float, data: bytes) -> None:
+        await bus._on_presence_msg(FakeMsg(subject, _presence_reply(bus, seq, seq, t), data))
+
+    subj = "presence.anchor.dembaca.v1"
+    assert not bus.approver("dembaca")
+    await presence(subj, 1, T0, _anchor())
+    assert bus.approver("dembaca") and not bus.approver("bob") and not bus.approver(UNBOUND)
+    await presence(subj, 2, T0 + 1, _anchor(approver=False, token_iat=9))  # an older token: kept
+    assert bus.approver("dembaca")
+    await presence(subj, 3, T0 + 2, _anchor(approver=False, token_iat=11))  # a newer one counts
+    assert not bus.approver("dembaca")
+    await presence(subj, 4, T0 + 3, _anchor(token_iat=12, exp=int(T0) + 99999))
+    assert bus.approver("dembaca")
+    await presence(f"presence.-.{bus.name}", 5, T0 + 904, b'{"v":1,"status":"online"}')
+    assert not bus.approver("dembaca")  # never longer than 15 min from its write
+    await presence(subj, 6, T0 + 905, _anchor(token_iat=13, exp=int(T0) + 2000))
+    assert bus.approver("dembaca")
+    for bad in (b"", _anchor(token_iat=14, sub="x"), _anchor(token_iat=14, anchor="bob"),
+                _anchor(token_iat=14, v=2), _anchor(token_iat=14, approver="yes")):
+        await presence(subj, 6 + len(bad), T0 + 906 + len(bad), _anchor(token_iat=13, exp=int(T0) + 2000))
+        await presence(subj, 7 + len(bad), T0 + 907 + len(bad), bad)
+        assert not bus.approver("dembaca"), bad  # erased: no approver
+    await presence("presence.anchor.a~b.v1", 100, T0 + 2000, _anchor(anchor="a.b", exp=int(T0) + 3000))
+    assert bus.approver("a.b")  # the token's "~" is the anchor's "."
+
+
 async def test_a_signal_counts_only_while_connected_and_never_past_its_cap() -> None:
     """Fable findings 4 and 9: while the connection is down or the own echo is old the
     server's clock stands still, so no signal is fresh; an exp is capped at 3 minutes

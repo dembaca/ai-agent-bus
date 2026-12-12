@@ -764,12 +764,16 @@ async def test_release_by_a_non_holder_says_so_and_claims_nothing(w: World) -> N
     assert w.fake.claimed_homes == []
 
 
-async def test_who_needs_the_owner_of_the_link_to_match(w: World) -> None:
+async def test_who_takes_the_bridges_bot_record_on_its_word(w: World) -> None:
+    """ADR-032 point 4: the bridge alone binds an account to a person, so its record's owner
+    account is not checked against a login service record; a record of a gone bot links none."""
     await _two(w, me_first=False)
     assert await lease.command(w.port, "who") == PREFIX + NAME_A  # type: ignore[arg-type]
-    # the bridge's bot is owned by another account than the one bound to the name's owner: no link
     w.fake.bot_record = lambda agent: natsbus.BotRecord(  # type: ignore[attr-defined]
         agent, BOT_A, PREFIX + agent, ACCOUNT + "carol", w.fake.server_now + 3600)
+    assert await lease.command(w.port, "who") == PREFIX + NAME_A  # type: ignore[arg-type]
+    w.fake.bot_record = lambda agent: natsbus.BotRecord(  # type: ignore[attr-defined]
+        agent, None, None, None, w.fake.server_now + 3600)
     assert await lease.command(w.port, "who") == NAME_A  # type: ignore[arg-type]
 
 
@@ -913,10 +917,10 @@ async def test_a_nats_sender_is_shown_by_its_proven_bot_but_stays_the_author(
     # only the names asked for
     assert await lease.shown_as(w.port, {NAME_B}) == {}  # type: ignore[arg-type]
     assert await lease.shown_as(w.port, {NAME_A}) == {NAME_A: PREFIX + NAME_A}  # type: ignore[arg-type]
-    # proven afresh on every read: a bot owned by another account than the name's owner shows nothing
+    # proven afresh on every read: the record of a gone bot shows nothing
     kept = w.fake.bot_record  # type: ignore[attr-defined]
     w.fake.bot_record = lambda agent: natsbus.BotRecord(  # type: ignore[attr-defined]
-        agent, BOT_A, PREFIX + agent, ACCOUNT + "carol", w.fake.server_now + 3600)
+        agent, None, None, None, w.fake.server_now + 3600)
     assert "shown_as" not in await one()
     w.fake.bot_record = kept  # type: ignore[attr-defined]
     assert (await one())["shown_as"] == PREFIX + NAME_A
