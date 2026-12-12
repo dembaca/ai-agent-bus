@@ -139,10 +139,14 @@ func TestAFailedHomeStatePublishIsAWarningNotARefusedLogin(t *testing.T) {
 		Halt: &directory.Halt{By: "sub-alice"}}, 0); err != nil {
 		t.Fatal(err)
 	}
+	// a halted home grants nothing, so a login needs another channel to get a credential at all
+	if _, err := dir.PutChannel(ctx5(t), directory.Channel{Name: "open", Members: []string{"sub-alice"}}, 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := dir.MarkImported(ctx5(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Guests: []string{"open"}}, nil); err != nil {
 		t.Fatalf("the login was refused: %v", err)
 	}
 }

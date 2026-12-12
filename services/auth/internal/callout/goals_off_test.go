@@ -190,7 +190,7 @@ func TestAStaleGoalsConsumerIsNotReadAfterTheRightsAreLost(t *testing.T) {
 	}
 	a.nc.Close()
 	c.withdrawGoalConsumers()
-	for _, hello := range []Hello{{Home: "secret"}, {}} {
+	for _, hello := range []Hello{{Home: "secret"}, {Guests: []string{"secret"}}} {
 		storeGoal(t, admin, ajs, "goals.home.v1")
 		b, err := c.login("alice", host, hello)
 		if err != nil {

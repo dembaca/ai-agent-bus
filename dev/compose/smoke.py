@@ -184,7 +184,7 @@ def mm_posts(name: str, since_ms: int) -> list[dict]:
 
 
 def authd_log(since: str) -> str:
-    out = subprocess.run(["docker", "compose", "logs", "--no-log-prefix", "--since", since, "authd"],
+    out = subprocess.run(["docker", "compose", "-p", PROJECT, "logs", "--no-log-prefix", "--since", since, "authd"],
                          cwd=HERE, capture_output=True, text=True, check=False)
     return out.stdout + out.stderr
 
@@ -497,7 +497,7 @@ async def row4() -> None:
         await a.__aexit__()
 
 
-async def refused_login(name: str, row: str, approver: str, deny: bool, what: str) -> None:
+async def refused_login(name: str, row: str, approver: str, deny: bool, what: str, why: str = "") -> None:
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
     a = Agent(name, approver=approver, **({"_deny": "1"} if deny else {}))
     await a.__aenter__()
@@ -506,6 +506,12 @@ async def refused_login(name: str, row: str, approver: str, deny: bool, what: st
         info = await a.on_bus(timeout=25)
         check(row, not info.get("on_bus"), f"{what}: not on the bus", info.get("reason"))
         log = authd_log(since)
+        if why and why in log:
+            ok(row, f"{what}: the login service refused it with {why!r}")
+        elif why:
+            # The agent never reaches the callout on this stack (#864); the Go tests hold the refusal.
+            known(row, f"{what}: the login service refused it with {why!r}; the agent's reason was "
+                       f"{str(info.get('reason'))[:120]!r}", "#864")
         say(f"   (login service: issued={log.count(chr(34) + 'event' + chr(34) + ':' + chr(34) + 'issued')}"
             f" refused={log.count('refused')})")
     finally:
@@ -518,6 +524,13 @@ async def row5() -> None:
     await refused_login("smoke-deny", row, "alice", True, "alice presses no")
     await refused_login("smoke-mallory", row, "mallory", False,
                         "mallory (no Mattermost account) approves")
+    # ADR-032 point 3: only the bus's members (CB_AUTH_MEMBER_GROUP=members) get a credential, as an agent
+    # and as a person at the console. erin is a person of the realm in no group.
+    await refused_login("smoke-erin", row, "erin", False, "erin (outside the members group) approves",
+                        why="not a member of the bus's group")
+    status, body = await asyncio.to_thread(homes_list, console_browser("erin"))
+    check(row, status == 403 and "not a member of the bus's group" in str(body),
+          "erin (outside the members group) gets no Homes page at the console", (status, str(body)[:200]))
     # An agent publishing on another agent's subject runs in row 12 (forger.py, #660).
     skip(row, "the emergency brake, a home outside CB_NATS_HOMES: need a brake file and a "
               "session started that way; next run")
@@ -997,7 +1010,7 @@ async def row10() -> None:
               "mallory (no operator) gets no goal from the console", (m_status, str(m_body)[:200]))
         log = authd_log(since)
         check(row, "the goal records are off" not in log, "the login service's log has no 'goal records are off' line")
-        console_log = subprocess.run(["docker", "compose", "logs", "--no-log-prefix", "--since", since, "console"],
+        console_log = subprocess.run(["docker", "compose", "-p", PROJECT, "logs", "--no-log-prefix", "--since", since, "console"],
                                      cwd=HERE, capture_output=True, text=True, check=False)
         text = (console_log.stdout + console_log.stderr).lower()
         check(row, "permissions violation" not in text, "the console's log has no refused subject", text[-300:])

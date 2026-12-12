@@ -127,7 +127,7 @@ mkdir -p "$SECRETS" "$(dirname "$CONF")"
 touch .env
 for v in DEV_MM_DB_PASSWORD KC_ADMIN_PASSWORD DEV_MM_ADMIN_PASSWORD DEV_MM_ALICE_PASSWORD \
          DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD DEV_MM_BOB_PASSWORD DEV_KC_BOB_PASSWORD \
-         DEV_MM_CAROL_PASSWORD DEV_KC_CAROL_PASSWORD; do
+         DEV_MM_CAROL_PASSWORD DEV_KC_CAROL_PASSWORD DEV_KC_ERIN_PASSWORD; do
     if ! grep -q "^$v=" .env; then
         # Mattermost's password rules want a capital, a digit and a symbol.
         printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 16)" >> .env
@@ -426,7 +426,16 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=carol --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$mid" -r bus -n
-    say "Keycloak: client choirbus-console, group ops with alice and bob, carol in the members group only, device grants $life s"
+    # erin: a person of the realm in no group, so outside the bus's member group (row 5's outsider)
+    if [ -z "$(kc get users -r bus -q username=erin --fields id | jq -r '.[0].id // empty')" ]; then
+        kc create users -r bus -s username=erin -s enabled=true -s emailVerified=true \
+            -s email=erin@example.test -s firstName=Erin -s lastName=Outsider >/dev/null
+        kc set-password -r bus --username erin --new-password "$DEV_KC_ERIN_PASSWORD"
+    fi
+    # the realm role the agents' device flow asks for (RT-6.34): without it Keycloak would refuse erin
+    # before the login service sees her token, and the group would never be what refuses her
+    quiet kc add-roles -r bus --uusername erin --rolename offline_access
+    say "Keycloak: client choirbus-console, group ops with alice and bob, carol in the members group only, erin in no group, device grants $life s"
 }
 
 # kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.

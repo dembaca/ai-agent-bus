@@ -596,6 +596,13 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if err := s.admitted(ctx, id); err != nil {
 		return "", append(who, "owner", id.Owner, "sub", id.Subject), err
 	}
+	// A login is granted a home first (ADR-032 point 3): without one the directory is not written
+	// (no identity, no anchor, no account index) and no name moves. Membership is the identity's
+	// own (its `sub`), a read that needs no anchor.
+	channels, refused, err := s.granted(ctx, id, hello)
+	if err != nil {
+		return "", append(who, "owner", id.Owner, "sub", id.Subject), err
+	}
 	anchor, err := s.anchorOf(ctx, id)
 	if err != nil {
 		return "", append(who, "owner", id.Owner, "sub", id.Subject, "anchor", anchor), err
@@ -622,10 +629,6 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		if err := ai.Account(ctx, id.Subject, id.Owner); err != nil {
 			return "", append(who, "owner", id.Owner, "sub", id.Subject), accountIndexError(err)
 		}
-	}
-	channels, refused, err := s.grant(ctx, id.Owner, id.Subject, hello)
-	if err != nil {
-		return "", who, err
 	}
 	who = append(who, "channels", channels)
 	// The hello's home as granted (RT-6.41): the record states the home the credential's crown
@@ -706,6 +709,18 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		s.publishPlanB(ctx, agent, channels, now)
 	}
 	return userJWT, who, nil
+}
+
+// ErrNoHome refuses a login that is granted no channel at all (ADR-032 point 3): nothing is
+// written to the directory and no name moves. The lobby and a public home count as granted.
+var ErrNoHome = errors.New("login: no home granted; ask the home's owner to add you, or make one on the console's Homes page")
+
+// granted is grant, refusing a login that gets no channel (ErrNoHome).
+func (s *Service) granted(ctx context.Context, id token.Identity, h Hello) (channels, refused []string, err error) {
+	if channels, refused, err = s.grant(ctx, id.Owner, id.Subject, h); err == nil && len(channels) == 0 {
+		err = ErrNoHome
+	}
+	return channels, refused, err
 }
 
 // grant keeps of the asked-for channels those the human is a member of. The
