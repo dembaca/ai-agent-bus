@@ -74,6 +74,15 @@ case "$state" in
     ;;
 esac
 
+# The join command, as the server prints it (`line`); an older server sends none, so the build is
+# taken from its note's version, else this plugin's own. The line needs uv and git.
+line="$(join_field line)"
+if [[ -z "$line" ]]; then
+  ver="$(join_field note | sed -n 's/.*choirbus@v\([0-9][0-9.]*\)#.*/\1/p' | head -n 1)"
+  [[ -n "$ver" ]] || ver="$(jq -r '.version // empty' "$(dirname "$0")/../.claude-plugin/plugin.json" 2>/dev/null)"
+  line="uvx --from 'git+https://github.com/dembaca/choirbus@v${ver:-<version>}#subdirectory=mcp' choirbus join '<url>'"
+fi
+with_line=""
 source_="$(join_field source)"
 case "$source_" in
   file)
@@ -81,7 +90,11 @@ case "$source_" in
     echo "Join: from the join file${file:+ (${file})}"
     ;;
   env) echo "Join: from CB_JOIN_URL" ;;
-  none) echo "Join: none yet. Get a join URL from the console's \"Add agents\" and run, in your own shell on this host: choirbus join <url>" ;;
+  none)
+    echo "Join: none yet. Get a join URL from the console's \"Add agent\"."
+    echo "Join with, in your own shell on this host: ${line}"
+    with_line=1
+    ;;
 esac
 console="$(join_field console)"
 [[ -n "$console" ]] && echo "Console: ${console}"
@@ -90,7 +103,10 @@ home="$(join_field home)"
 owner="$(join_field owner)"
 [[ -n "$owner" ]] && echo "Owner: ${owner}"
 why="$(join_field reason)"
-[[ -n "$why" ]] && echo "Join refused: ${why}"
+if [[ -n "$why" ]]; then
+  echo "Join refused: ${why}"
+  [[ -n "$with_line" ]] || echo "Join with, in your own shell on this host: ${line}"
+fi
 
 echo "Login state: ${state}"
 # a name, never a number turned into one

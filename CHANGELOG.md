@@ -8,6 +8,7 @@ before 0.5.0 are described in the git history.
 ### Fixed
 
 - **A session without a Mattermost bot puts its own home and guest homes on NATS when the host has a join** (the join file or `CB_JOIN_URL`), not only the join's own home, so agents under corral whose project sets `CB_MM_PROJECT_CHANNEL` no longer drop off the bus after a restart (#814, RT-6.51 step 6). The lobby still has to be in the console's served `CB_NATS_HOMES`. A session with a bot keeps the old rule. The login service still grants a home only to its members.
+- Every text that tells you to join names the line that needs `uv` and `git` (`uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join <url>`), and `/choirbus:join` prints it with this release filled in: the plugin puts no `choirbus` on your PATH. The line is its own line in `bus_info.settings.join.line`, and `/choirbus:join` (and the OpenCode and pi commands) print it as `Join with, in your own shell on this host: …` when no join is set and after a refusal; the refusals themselves point at that line instead of repeating it.
 
 ## 0.117.0
 
