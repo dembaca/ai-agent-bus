@@ -81,7 +81,13 @@ case "$source_" in
     echo "Join: from the join file${file:+ (${file})}"
     ;;
   env) echo "Join: from CB_JOIN_URL" ;;
-  none) echo "Join: none yet. Get a join URL from the console's \"Add agents\" and run, in your own shell on this host: choirbus join <url>" ;;
+  none)
+    # the plugin puts no `choirbus` on the PATH: the line needs only uv. The version is the one
+    # in the server's note, else this plugin's own.
+    ver="$(join_field note | sed -n 's/.*choirbus@v\([0-9][0-9.]*\)#.*/\1/p' | head -n 1)"
+    [[ -n "$ver" ]] || ver="$(jq -r '.version // empty' "$(dirname "$0")/../.claude-plugin/plugin.json" 2>/dev/null)"
+    echo "Join: none yet. Get a join URL from the console's \"Add agent\" and run, in your own shell on this host: uvx --from 'git+https://github.com/dembaca/choirbus@v${ver:-<version>}#subdirectory=mcp' choirbus join '<url>'"
+    ;;
 esac
 console="$(join_field console)"
 [[ -n "$console" ]] && echo "Console: ${console}"

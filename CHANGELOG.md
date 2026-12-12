@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Fixed
+
+- Every text that tells you to join names the line that needs only `uv` (`uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join <url>`), and `/choirbus:join` prints it with this release filled in: the plugin puts no `choirbus` on your PATH.
+
 ## 0.117.0
 
 Needs: the console and the bridge at 0.117.0 before a goal is paused.

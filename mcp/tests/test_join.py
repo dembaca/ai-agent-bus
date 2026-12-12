@@ -17,8 +17,8 @@ from urllib.parse import parse_qsl
 import httpx
 import pytest
 
-from choirbus import (config, dnsfp, entry, hookapi, hostjoin, hostsettings, joincmd, joinfile,
-                      keystore, login, release, served, server, stats)
+from choirbus import (__version__, config, dnsfp, entry, hookapi, hostjoin, hostsettings, joincmd,
+                      joinfile, keystore, login, release, served, server, stats)
 
 URL = "https://console.example.org/join/payments-dev?owner=alice"
 SIX = {
@@ -373,7 +373,7 @@ def test_a_session_whose_login_issuer_differs_from_the_joins_stays_off(tmp_path)
     env = {"CB_LOGIN_ISSUER": "https://other.example.org/realms/bus"}  # set by hand: it wins
     reason = boot(env, tmp_path).reason
     assert "the join file's owner alice logged in at https://id.example.org/realms/bus" in reason
-    assert "run `choirbus join <url>` again" in reason and hostsettings.gate() == reason
+    assert "choirbus join '<url>'` again" in reason and hostsettings.gate() == reason
 
 
 def test_a_join_file_from_before_the_login_reads_as_a_typed_owner(tmp_path):
@@ -434,6 +434,9 @@ def test_without_a_join_url_the_start_line_says_where_to_get_one(tmp_path):
     line = [n for n in hookapi.start_notes() if "no join URL" in n]
     assert line == [f"no join URL is set: {hostjoin.WHERE}"]
     assert "\"Add agent\"" in line[0] and "an agent never sets it" in line[0]
+    # the plugin puts no `choirbus` on the PATH: the line needs only uv, with this version
+    assert (f"uvx --from 'git+https://github.com/dembaca/choirbus@v{__version__}"
+            "#subdirectory=mcp' choirbus join '<url>'") in line[0]
     assert hostsettings.info()["join"]["note"].startswith("no join URL is set")
 
 
@@ -735,7 +738,7 @@ def test_an_environment_tls_only_is_refused_where_the_mark_lies(tmp_path):
     joined()
     state = boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path)
     assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: the mark")
-    assert "--fingerprint tls-only at your terminal" in state.reason
+    assert "--fingerprint tls-only` at your terminal" in state.reason
     joined(fingerprint="tls-only")  # the person's choice at the terminal removes the mark
     assert not joinfile.mark_path().exists()
     assert boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path, resolve=zone()).reason == ""
@@ -809,7 +812,7 @@ def test_cb_settings_url_alone_is_read_one_more_release_with_a_notice(tmp_path):
     state = boot({"CB_SETTINGS_URL": "https://console.example.org"}, tmp_path, transport=answering(seen))
     assert state.reason == "" and seen == ["https://console.example.org/settings/v1"]
     line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: join with "
-            "`choirbus join <the console>/join` in your own shell, or set CB_JOIN_URL (ADR-028)")
+            f"`{config.JOIN_LINE} '<the console>/join'` in your own shell, or set CB_JOIN_URL (ADR-028)")
     assert line in hookapi.start_notes()
     assert not [n for n in hookapi.start_notes() if "no join URL" in n]
 

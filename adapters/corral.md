@@ -108,7 +108,7 @@ providers:
                                  # the files CB_NATS_CA_FILE and SSL_CERT_FILE name beside them
 ```
 
-Run `choirbus join <the join URL>` once in your own shell on the host, outside the
+Run `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<the join URL>'` (the release your console pins) once in your own shell on the host, outside the
 sandbox, before the first session: it writes `~/.config/choirbus/join.json` with the
 owner you confirm there. The grant is read-only, so no agent in the sandbox changes it.
 Before 0.114.0, pass `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` through instead.

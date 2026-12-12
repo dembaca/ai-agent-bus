@@ -149,13 +149,13 @@ Without a project channel the lobby is the agent's home.
 
 From 0.114.0 a host, a cloud agent's included, needs the join URL your operator's console
 makes, and nothing else where the operator publishes the settings' fingerprint in DNS.
-On a machine of your own, run `choirbus join <url>` in your own shell; it logs you in and records you as
+On a machine of your own, run `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` in your own shell (the release your console pins, as its "Add agent" drawer shows it; with `choirbus` installed by `uv tool install`, the short `choirbus join <url>` works too); it logs you in and records you as
 the owner ([joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 For a quick try on your own machine (from 0.116.0, in Claude Code, OpenCode or pi), the
 join URL from the console's Homes page alone does it, in your own shell's environment:
 `CB_JOIN_URL='https://bus.example.org/join/payments-dev?owner=alex' claude`. Its `?owner=`
 is the owner every login is checked against, since those harnesses show the login's code to
-you, never to the model; it is weaker than `choirbus join`, as an environment an agent can
+you, never to the model; it is weaker than the join in your own shell, as an environment an agent can
 write could change it. Where no terminal is at hand (a cloud agent's environment, set by
 its person), the person names the owner themselves:
 

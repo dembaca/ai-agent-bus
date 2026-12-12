@@ -282,7 +282,10 @@ function joinLines(r: any): string[] {
   if (source === "file") out.push(`Join: from the join file${file ? ` (${file})` : ""}`)
   else if (source === "env") out.push("Join: from CB_JOIN_URL")
   else if (source === "none") {
-    out.push("Join: none yet. Get a join URL from the console's \"Add agents\" and run, in your own shell on this host: choirbus join <url>")
+    // the plugin puts no `choirbus` on the PATH: the line needs only uv; the version is the server's note's
+    const ver = /choirbus@v([0-9][0-9.]*)#/.exec(joinField(j, "note"))?.[1] ?? "<version>"
+    out.push("Join: none yet. Get a join URL from the console's \"Add agent\" and run, in your own shell on this host: " +
+      `uvx --from 'git+https://github.com/dembaca/choirbus@v${ver}#subdirectory=mcp' choirbus join '<url>'`)
   }
   for (const [k, label] of [["console", "Console"], ["home", "Home"], ["owner", "Owner"], ["reason", "Join refused"]]) {
     const v = joinField(j, k)
