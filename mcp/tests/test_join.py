@@ -747,8 +747,10 @@ def test_an_environment_tls_only_is_refused_where_the_mark_lies(tmp_path):
     on a host joined with a fingerprint required only the terminal turns the comparison off."""
     joined()
     state = boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path)
-    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: the mark")
-    assert "`--fingerprint tls-only` at its end" in state.reason
+    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here.")
+    assert "Why: the mark" in state.reason
+    # the person's terminal cuts a join field at 300 characters: the instruction comes first
+    assert "add `--fingerprint tls-only` to the join line" in state.reason[:300]
     joined(fingerprint="tls-only")  # the person's choice at the terminal removes the mark
     assert not joinfile.mark_path().exists()
     assert boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path, resolve=zone()).reason == ""
@@ -835,7 +837,8 @@ def test_under_corral_a_mark_that_cannot_be_ruled_out_refuses_an_environment_tls
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     state = boot({"CB_SETTINGS_URL": "https://console.example.org", "CB_SETTINGS_FINGERPRINT": "tls-only",
                   "CORRAL_SANDBOX": "1"}, tmp_path, resolve=zone())
-    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: whether the mark")
+    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here.")
+    assert "Why: whether the mark" in state.reason
 
 
 def test_under_corral_a_join_directory_the_sandbox_can_write_is_refused(tmp_path, monkeypatch):

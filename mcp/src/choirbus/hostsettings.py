@@ -333,10 +333,12 @@ def _hand_text(env_text: str, recorded: str) -> str:
             # the environment can come from a file an agent writes (a project's
             # .claude/settings.json): on a host joined with a fingerprint required only the
             # terminal turns the comparison off (the build's cross-review, RT-6.51)
-            raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here: {why}, and the "
-                                 "environment may come from a file an agent writes. If your "
-                                 "operator chose TLS only, run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) with "
-                                 "`--fingerprint tls-only` at its end, at your terminal")
+            # the instruction before {why}, a path: the person's terminal cuts the line at 300
+            raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here. If your operator "
+                                 "chose TLS only, add `--fingerprint tls-only` to the join line "
+                                 "`/choirbus:join` shows (`/choirbus-join` in OpenCode and pi), at "
+                                 f"your terminal. Why: {why}, and the environment may come from a "
+                                 "file an agent writes")
         return env_text
     try:
         mine = TLS_ONLY if hand_tls_only(recorded) else ",".join(given_fingerprints(recorded))

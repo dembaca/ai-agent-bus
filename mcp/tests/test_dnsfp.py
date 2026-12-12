@@ -341,7 +341,8 @@ def test_the_mark_refuses_a_tls_only_from_dns(store):
     # beside the mark only the join file's tls-only, set at the terminal, holds; one from the
     # environment, which a file an agent writes can set, is refused (RT-6.51)
     state = run({"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": "tls-only"}, store, zone())
-    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: the mark")
+    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here.")
+    assert "Why: the mark" in state.reason
 
 
 def test_a_mark_that_is_a_link_or_a_directory_counts(store):

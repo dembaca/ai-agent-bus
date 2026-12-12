@@ -2771,6 +2771,6 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 5 | A hand-set `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` differs from `CB_JOIN_URL`'s `?owner=` | Off the bus, both names in the reason |
 | 5 | A login approved by another person than the owner | Refused and its refresh token revoked (RT-6.34 step 5) |
 | 7 | `CB_SETTINGS_FINGERPRINT` and the recorded fingerprint differ | Off the bus: `… differ: remove one of them` |
-| 7 | `CB_SETTINGS_FINGERPRINT=tls-only` from the environment where the mark lies | Off the bus: `… is refused here: the mark …`; the join line `/choirbus:join` shows with `--fingerprint tls-only` at its end is the way |
+| 7 | `CB_SETTINGS_FINGERPRINT=tls-only` from the environment where the mark lies | Off the bus: `… is refused here. If your operator chose TLS only, add --fingerprint tls-only to the join line /choirbus:join shows … Why: the mark …` (the instruction first, as the person's terminal cuts the line at 300 characters) |
 | 2 | The join file's write fails after the mark | Exit 1: `the join file was not written (<why>) (the mark was written)` |
 | 7 | `CB_SETTINGS_URL` beside a join URL | The join URL's console is used; the start's notice says the other is ignored |
