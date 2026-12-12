@@ -1030,6 +1030,18 @@ async def test_the_bye_reaches_the_people_of_a_nats_home_through_the_exit_handle
     assert "BYE" in sent["message"]
 
 
+async def test_a_persons_mattermost_event_is_dropped_while_no_channel_can_be_told_apart() -> None:
+    """Plan B piece 11, always on (ADR-032): with the NATS side gone before the channel record
+    was read, no channel of the bus can be told apart, so a person's Mattermost post is dropped
+    (fail closed); a webhook's post is no person's and is kept."""
+    port, inner, _ = make(bus=False)
+    port.fail("the login is not running")
+    person = inner.arrive({"id": "m" * 26, "user_id": HUMAN, "message": "hi", "channel_id": WORK}).post
+    assert await port._person_on_mattermost(PostEvent(person, "O", False))
+    hook = inner.arrive({"id": "w" * 26, "user_id": HUMAN, "message": "a hook", "channel_id": WORK,
+                         "props": {"from_webhook": "true"}}).post
+    assert not await port._person_on_mattermost(PostEvent(hook, "O", False))
+
 async def test_mattermost_events_flow_while_nats_is_down_and_nats_events_follow_when_it_is_back() -> None:
     port, inner, _ = make(bus=False)  # the bus is not up yet
     chat = FakeEvents(connected=False, held=True)

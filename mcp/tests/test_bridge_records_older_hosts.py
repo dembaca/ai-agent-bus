@@ -50,8 +50,8 @@ PROVEN = {
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
         # (reached the same way) has every piece on (ADR-032 point 1), and natsbus gained the reserved
-        # names `identity` and `anchor` (#842); the tags pass again
-        "08dd53f95ebbd907a0621c2b730ecf3c5c254a92b2ab7a4e43f240563d9a6694",
+        # names `identity` and `anchor` (#842) and reads the anchor record (#831, B2a); the tags pass again
+        "406bb2850e730d3f605de8eb92cc281558657954d6897025f45940da2f815261",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         "58ff7b0c1d2665a391284cfe5a5f17ddde10a2b8a53bbae878ef91c064919062",
     "bridge_records/bot_record_gone.json":
