@@ -2851,6 +2851,7 @@ async def test_a_thread_read_waits_for_the_bridge_to_know_the_membership(
     port, _inner, fake = make()
     assert fake is not None
     monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01, 0.01))
+    monkeypatch.setattr(nats_port, "THREAD_READY_SEC", 0.05)
     monkeypatch.setattr(identity, "bot_less", lambda _c: True)
     monkeypatch.setattr(port, "_piece5_homes", lambda: ["home"])
     unknown = "x" * 26

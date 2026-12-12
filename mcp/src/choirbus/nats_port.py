@@ -275,8 +275,11 @@ def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | Non
 
 
 # #856: how long a thread lookup waits between rounds of "not this channel" answers, while the
-# bridge may not have read this session's membership yet (within requests.HISTORY_SEC).
-THREAD_RETRY_SEC = (0.5, 1.0, 2.0)
+# bridge may not have read this session's membership yet.
+THREAD_RETRY_SEC = (0.5, 1.0, 2.0, 4.0)
+# #856: how long the first thread lookup of a session waits for its own membership and its bot
+# record to be there; with the retries it stays within requests.HISTORY_SEC (35 s).
+THREAD_READY_SEC = 20.0
 
 
 class NatsPortError(Exception):
@@ -754,6 +757,7 @@ class NatsPort:
                  bus_options: Mapping[str, Any] | None = None, bridge_bot: str = "",
                  session: str = "", session_pending: bool = False) -> None:
         self.inner = inner
+        self._thread_ready_waited = False  # #856: the first thread lookup waited for the bridge
         # CB_MM_BRIDGE_BOT: the bot the bridge mirrors NATS with (RT-6.36 step 4); "" drops only the
         # copies under the agents' own bots (the bot prefix of the bridge's signal, _bot_prefix).
         self._bridge_bot = bridge_bot.strip().lstrip("@").lower()
@@ -4295,16 +4299,24 @@ class NatsPort:
                 or "the agent's bot is not in " in text)
 
     async def _own_membership_seen(self, channels: Sequence[str]) -> None:
-        """#856: wait up to natsbus.MEMBER_SYNC_WAIT_SEC until this session's own membership of
-        each of `channels` came back on the presence stream (the bridge reads the same stream);
-        returns at once when it did, or without a bus. Never raises."""
+        """#856: wait up to THREAD_READY_SEC until this session's own membership of each of
+        `channels` came back on the presence stream (the bridge reads the same stream) and the
+        bridge's record of this session's own bot is there (the bridge reads history only with
+        that bot, which it makes after the session's first presence); returns at once when both
+        are, or without a bus; waits at most once per session. Never raises."""
         bus = self._live()
-        if bus is None or not bus.name:
+        if bus is None or not bus.name or self._thread_ready_waited:
             return
+        self._thread_ready_waited = True  # once per session: a bridge that never makes the bot costs one wait
         name = bus.name
+
+        def ready() -> bool:
+            rec = bus.bot_record(name)
+            return rec is not None and bool(rec.bot) and all(bus.is_member(ch, name) for ch in channels)
+
         loop = asyncio.get_running_loop()
-        end = loop.time() + natsbus.MEMBER_SYNC_WAIT_SEC
-        while not all(bus.is_member(ch, name) for ch in channels) and loop.time() < end:
+        end = loop.time() + THREAD_READY_SEC
+        while not ready() and loop.time() < end:
             await asyncio.sleep(0.1)
 
     async def _history_thread_any(self, post_id: str) -> Thread | None:
