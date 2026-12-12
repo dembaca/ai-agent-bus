@@ -561,8 +561,8 @@ def _instructions() -> str:
            if compose.nats_homes_from_env() else "")
         + ("The bot was handed to this server and the channels are set: post and reply "
            "directly. " if HOST_MANAGED else
-           "In this corral sandbox session_start registers no bot: with every channel and plan B "
-           "piece over NATS it runs the session without one, else it refuses (RT-6.18). " if SANDBOX else
+           "In this corral sandbox session_start registers no bot: with every channel over NATS "
+           "it runs the session without one, else it refuses (RT-6.18). " if SANDBOX else
            "No bot yet: with CB_MM_PROJECT_CHANNEL set, register with session_start "
            "(MM_REG_SECRET in this server's environment) and session_end when done; "
            "without it, stay off the bus unless your human asks. After "
@@ -909,6 +909,13 @@ def _inbox_edits() -> list[unread.Pending]:
 
 
 hookapi.edits = _inbox_edits
+
+
+def _inbox_queued() -> list[unread.Pending]:
+    return _inbox.queued() if _inbox is not None else []
+
+
+hookapi.queued = _inbox_queued
 
 
 async def _wake_connect() -> None:

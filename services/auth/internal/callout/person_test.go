@@ -126,7 +126,7 @@ func (c *cl) personPath() *fakePersons {
 	cfg.ClientID, cfg.ApproverGroup, cfg.OtherClients = consoleClient, "", []string{testrealm.Client}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	pv, err := token.New(ctx, cfg, c.chat)
+	pv, err := token.New(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

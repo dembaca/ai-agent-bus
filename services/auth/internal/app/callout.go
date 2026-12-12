@@ -29,7 +29,6 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
 	"github.com/dembaca/choirbus/services/auth/internal/homes"
-	"github.com/dembaca/choirbus/services/auth/internal/mattermost"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/realm"
 	"github.com/dembaca/choirbus/services/auth/internal/theft"
@@ -58,20 +57,17 @@ type Settings struct {
 	// user in the tenant account, with JetStream API rights, and the server
 	// it connects to (default NATSURL). Credentials carry the deliver
 	// subjects; without consumer management nobody reconciles or brakes them.
-	JSSeedFile     string
-	JSURL          string
-	Callout        callout.Config
-	Token          token.Config
-	Binding        string // "open" or "openid-only"
-	MattermostURL  string
-	MattermostTeam string
-	MattermostFile string // the Mattermost access token
+	JSSeedFile string
+	JSURL      string
+	Callout    callout.Config
+	Token      token.Config
 	// DirectoryBucket is the channel directory's key-value bucket (ADR-016),
 	// in the tenant account; empty: directory.DefaultBucket.
 	DirectoryBucket string
-	// DirectoryImported: the operator ran the one-time import
-	// (CB_AUTH_DIRECTORY_IMPORTED=true). The directory then must hold its mark:
-	// a missing bucket or mark refuses, never falls back to Mattermost.
+	// DirectoryImported: the directory is set up
+	// (CB_AUTH_DIRECTORY_IMPORTED=true). It then must hold its mark: a missing
+	// bucket or mark refuses every login (ADR-032 point 3 keeps the mark as the
+	// guard against a lost bucket).
 	DirectoryImported bool
 	// AdminListenAddr is where the directory's admin API listens
 	// (CB_AUTH_ADMIN_LISTEN_ADDR); empty: no admin API. Without a certificate
@@ -82,10 +78,6 @@ type Settings struct {
 	// DirectoryAdminGroup is the token group that makes a directory admin
 	// (CB_AUTH_DIRECTORY_ADMIN_GROUP); required with AdminListenAddr.
 	DirectoryAdminGroup string
-	// StatsChannel is the stats channel the STATS import reads (RT-6.45,
-	// CB_MM_STATS_CHANNEL as the MCP server reads it: default agents-stats,
-	// off, none, 0, false or empty: no import).
-	StatsChannel string
 	// A person's own homes (ADR-023): CB_AUTH_HOMES_PER_PERSON (default 3, 0:
 	// off), CB_AUTH_HOMES_RETIRED_TERM (default 720h) and CB_AUTH_HOMES_BRIDGES.
 	HomesPerPerson   int
@@ -111,6 +103,9 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s := Settings{NATSURL: get("CB_AUTH_NATS_URL")}
 	if s.NATSURL == "" {
 		return Settings{}, false, nil
+	}
+	if err := refuseGone(get); err != nil {
+		return Settings{}, true, err
 	}
 	s.NATSSeedFile = get("CB_AUTH_NATS_SEED_FILE")
 	s.IssuerSeedFile = get("CB_AUTH_ISSUER_SEED_FILE")
@@ -172,10 +167,6 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 		// that carries the LDAP entry's id, ldap_id by default.
 		LDAPIDClaim: get("CB_AUTH_LDAP_ID_CLAIM"),
 	}
-	s.Binding = get("CB_AUTH_NAME_BINDING")
-	s.MattermostURL = get("CB_AUTH_MM_URL")
-	s.MattermostTeam = get("CB_AUTH_MM_TEAM")
-	s.MattermostFile = get("CB_AUTH_MM_TOKEN_FILE")
 	s.DirectoryBucket = get("CB_AUTH_DIRECTORY_BUCKET")
 	switch v := get("CB_AUTH_DIRECTORY_IMPORTED"); v {
 	case "", "false":
@@ -188,7 +179,6 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.AdminTLSCertFile = get("CB_AUTH_ADMIN_TLS_CERT_FILE")
 	s.AdminTLSKeyFile = get("CB_AUTH_ADMIN_TLS_KEY_FILE")
 	s.DirectoryAdminGroup = get("CB_AUTH_DIRECTORY_ADMIN_GROUP")
-	s.StatsChannel = statsChannel(env)
 	// The admin API's settings, and the callout's limit per source (#652).
 	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
 		return Settings{}, true, err
@@ -201,8 +191,6 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 		"CB_AUTH_NATS_SEED_FILE": s.NATSSeedFile, "CB_AUTH_ISSUER_SEED_FILE": s.IssuerSeedFile,
 		"CB_AUTH_ACCOUNT": s.Callout.Account, "CB_AUTH_KEYCLOAK_ISSUER": s.Token.Issuer,
 		"CB_AUTH_KEYCLOAK_JWKS_URL": s.Token.JWKSURL, "CB_AUTH_KEYCLOAK_CLIENT_ID": s.Token.ClientID,
-		"CB_AUTH_MM_URL": s.MattermostURL, "CB_AUTH_MM_TEAM": s.MattermostTeam,
-		"CB_AUTH_MM_TOKEN_FILE": s.MattermostFile,
 	} {
 		if v == "" {
 			return Settings{}, true, fmt.Errorf("%w: %s must be set with CB_AUTH_NATS_URL", ErrConfig, k)
@@ -218,14 +206,6 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			}
 			*dst = d
 		}
-	}
-	switch s.Binding {
-	case "", "open":
-		s.Token.Binding = token.Open{}
-	case "openid-only":
-		s.Token.Binding = token.OpenIDOnly{}
-	default:
-		return Settings{}, true, fmt.Errorf("%w: CB_AUTH_NAME_BINDING: open or openid-only, got %q", ErrConfig, s.Binding)
 	}
 	// The operator console's path (RT-6.43): a person's credential for a
 	// token of the console's own client, never of the bus's.
@@ -305,13 +285,13 @@ func withRealm(c *admin.Config, rc *realm.Client) {
 }
 
 // newAdmin builds the admin handler, with the orphan check when configured.
-func newAdmin(acfg admin.Config, s Settings, v admin.Verifier, dir *directory.Store, mm admin.Source) (http.Handler, error) {
+func newAdmin(acfg admin.Config, s Settings, v admin.Verifier, dir *directory.Store) (http.Handler, error) {
 	rc, err := newRealm(s)
 	if err != nil {
 		return nil, err
 	}
 	withRealm(&acfg, rc)
-	return admin.New(acfg, v, dir, mm)
+	return admin.New(acfg, v, dir)
 }
 
 // newRealm builds the realm client when the read right is configured.
@@ -347,9 +327,6 @@ func homesSettings(get func(string) string, s *Settings) error {
 			return fmt.Errorf("%w: CB_AUTH_HOMES_RETIRED_TERM: a duration from 0, such as 720h, got %q", ErrConfig, v)
 		}
 		s.HomesRetiredTerm = d
-	}
-	if get("CB_AUTH_HOMES_PLANB") != "" { // removed in 0.118.0 (ADR-032 point 1): plan B has no switch
-		return fmt.Errorf("%w: CB_AUTH_HOMES_PLANB: removed in 0.118.0 (ADR-032), plan B is the only plan; remove the setting", ErrConfig)
 	}
 	if v := get("CB_AUTH_HOMES_BRIDGES"); v != "" {
 		for _, f := range strings.Split(v, ",") {
@@ -487,31 +464,18 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	mmToken, err := secret(s.MattermostFile, "CB_AUTH_MM_TOKEN_FILE")
-	if err != nil {
-		return err
-	}
-
 	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	mm, err := mattermost.New(startCtx, s.MattermostURL, s.MattermostTeam, mmToken)
-	if err != nil {
-		return err
-	}
-	if !mm.AuthVisible() {
-		log.Warn("the Mattermost token cannot see how accounts log in; every login is refused until it can",
-			"needs", "a system admin's token")
-	}
 	tc := s.Token
 	tc.KeyFetchError = func(err error) { log.Warn("JWKS fetch failed", "reason", err.Error()) }
 	if s.Callout.Console.ClientID != "" {
 		tc.OtherClients = []string{s.Callout.Console.ClientID}
 	}
-	v, err := token.New(ctx, tc, mm)
+	v, err := token.New(ctx, tc)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
-	pv, err := personVerifier(ctx, s, tc, mm)
+	pv, err := personVerifier(ctx, s, tc)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
@@ -599,7 +563,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	defer func() { stop(); <-kept.Done() }()
 	// The directory answers membership once the import has run; until then
 	// Mattermost does, by username, as before (ADR-016, decision 2).
-	svc, err := callout.New(s.Callout, issuer, xkey, v, directory.Channels{Store: dir, Fallback: mm}, brake, log)
+	svc, err := callout.New(s.Callout, issuer, xkey, v, directory.Channels{Store: dir}, brake, log)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
@@ -627,33 +591,17 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		trustIndex.Sweep(runCtx)
 	}()
 	defer func() { stop(); <-swept }()
-	// The proven bindings of Mattermost accounts (RT-6.42 step 3): checked
-	// against Mattermost and their records published again, at once and
-	// every hour, beside the logins.
-	bound := make(chan struct{})
-	go func() {
-		defer close(bound)
-		svc.SweepBindings(runCtx, mm, callout.BindingSweepEvery)
-	}()
-	defer func() { stop(); <-bound }()
 	// The homes for the bridge and the bridge's requests (#318, RT-6.50 step 12).
 	defer startHomes(runCtx, stop, func() (*nats.Conn, error) { return connect(s.JSURL, "authd-homes", jsUser) },
 		jsnc, dir, mgr, s.Callout.Subjects.Presence, log)()
 	var adminErr <-chan error
 	if s.AdminListenAddr != "" {
-		binding := s.Binding
-		if binding == "" {
-			binding = "open"
-		}
-		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, NameBinding: binding, Log: log,
+		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, Log: log,
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
 			HomesBridges: s.HomesBridges,
 			Rooms:        mgr} // mgr is never nil here, so no typed nil in the interface
 		withPerson(&acfg, pv, s.Callout.Console.ClientID)
-		if s.StatsChannel != "" { // the STATS import (RT-6.45)
-			acfg.Stats = &admin.StatsImport{Channel: s.StatsChannel, Source: mm, Store: stats}
-		}
-		h, err := newAdmin(acfg, s, v, dir, mm)
+		h, err := newAdmin(acfg, s, v, dir)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrConfig, err)
 		}
@@ -663,7 +611,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	svc.SetConsumers(mgr)
 	log.Info("consumer management on", "bus", s.Callout.Subjects.Prefix, "presence", s.Callout.Subjects.Presence, "stats", s.Callout.Subjects.Stats)
-	log.Info("auth callout serving", "account", s.Callout.Account, "binding", s.Binding)
+	log.Info("auth callout serving", "account", s.Callout.Account)
 	if adminErr != nil {
 		go func() {
 			if err := <-adminErr; err != nil {
@@ -818,11 +766,11 @@ func seed(path, name string) (nkeys.KeyPair, error) {
 // personVerifier is the token check of the console's path (RT-6.43): the same
 // realm and keys as the agents', the console's client as `azp` and audience,
 // the bus's client refused in `aud`. nil when the path is off.
-func personVerifier(ctx context.Context, s Settings, bus token.Config, dir token.Directory) (*token.Verifier, error) {
+func personVerifier(ctx context.Context, s Settings, bus token.Config) (*token.Verifier, error) {
 	if s.Callout.Console.ClientID == "" {
 		return nil, nil
 	}
-	return token.New(ctx, personTokenConfig(s, bus), dir)
+	return token.New(ctx, personTokenConfig(s, bus))
 }
 
 // personTokenConfig: the console's client as `azp` and audience; a token
@@ -863,21 +811,23 @@ func metricsTick(ctx context.Context, mgr *consumers.Manager, log *slog.Logger,
 	}()
 }
 
-// defaultStatsChannel is the MCP server's default stats channel.
-const defaultStatsChannel = "agents-stats"
+// goneSettings are the settings removed in 0.118.0 (ADR-032), each with what
+// replaced it: set (also empty values do not count), one refuses the start,
+// so an operator does not believe the check or switch is still served.
+var goneSettings = []struct{ name, why string }{
+	{"CB_AUTH_HOMES_PLANB", "plan B is the only plan (point 1); no home has a switch"},
+	{"CB_AUTH_NAME_BINDING", "the login rule no longer asks Mattermost (point 3); the realm and the directory decide"},
+	{"CB_AUTH_MM_URL", "the login service makes no Mattermost call (point 3)"},
+	{"CB_AUTH_MM_TEAM", "the login service makes no Mattermost call (point 3)"},
+	{"CB_AUTH_MM_TOKEN_FILE", "the login service makes no Mattermost call (point 3); the bridge holds the token"},
+}
 
-// statsChannel reads CB_MM_STATS_CHANNEL the way the MCP server does
-// (stats.channel()): unset gives agents-stats, a leading ~ goes, and off,
-// none, 0, false or empty switch the STATS import off ("").
-func statsChannel(env *envname.Env) string {
-	v, set, _ := env.Get("CB_MM_STATS_CHANNEL") // checked in LoadSettings
-	if !set {
-		v = defaultStatsChannel
+// refuseGone names the removed settings that are still set.
+func refuseGone(get func(string) string) error {
+	for _, g := range goneSettings {
+		if get(g.name) != "" {
+			return fmt.Errorf("%w: %s: removed in 0.118.0 (ADR-032): %s; remove the setting", ErrConfig, g.name, g.why)
+		}
 	}
-	v = strings.TrimLeft(strings.TrimSpace(v), "~")
-	switch strings.ToLower(v) {
-	case "", "off", "none", "0", "false":
-		return ""
-	}
-	return v
+	return nil
 }

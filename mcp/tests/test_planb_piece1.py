@@ -2,9 +2,8 @@
 channel ids from the channel directory, through the channel record the login service writes with
 the credential (`<presence>.directory.<agent>.v1`), instead of reading them from Mattermost.
 
-The switch is planb.on(1, channel): the channel's plan B record (RT-6.39 step 5), or
-CB_PLANB_TEST="1" in a test. Unit tests of the switch and the record's decoder, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a
-real nats-server (the rig of test_natsbus.py) for `NatsPort.resolve` and the records' key.
+Plan B is the only plan (ADR-032): piece 1 is on in every channel. Unit tests of the record's
+decoder, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a real nats-server (the rig of test_natsbus.py) for `NatsPort.resolve` and the records' key.
 """
 
 import asyncio
@@ -17,40 +16,11 @@ import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
 from test_natsbus import Rig, _login_service
 
-from choirbus import natsbus, planb
+from choirbus import natsbus
 from choirbus.nats_port import NatsPort, NatsPortError
 from choirbus.natsbus import MessageError, NatsSettings, decode_channel_record
 
 DIRECTORY_ID = "d" * 26  # what the directory binds the home to; never the fake chat's WORK id
-
-
-def test_the_switch_is_off_unless_the_test_variable_names_the_piece(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    assert planb.on(1, "home") is False
-    monkeypatch.setenv("CB_PLANB_TEST", "1")
-    assert planb.on(1, "home") is True and planb.on(2, "home") is False
-    monkeypatch.setenv("CB_PLANB_TEST", "3, 1")
-    assert planb.on(1, "x") is True and planb.on(3, "x") is True and planb.on(4, "x") is False
-    monkeypatch.setenv("CB_PLANB_TEST", "11,")
-    assert planb.on(1, "home") is False  # piece 11 is not piece 1
-
-
-def test_known_follows_the_attached_source() -> None:
-    """RT-6.39 step 6: the switch is known only from a source that says it has read its records."""
-    def src(_c: str) -> frozenset[int]:
-        return frozenset({1})
-    read = [False]
-    assert planb.known() is False
-    planb.attach(src)
-    try:
-        assert planb.known() is False  # a source without a reading of its own is never known
-        planb.attach(src, lambda: read[0])
-        assert planb.known() is False
-        read[0] = True
-        assert planb.known() is True
-    finally:
-        planb.detach(src)
-    assert planb.known() is False
 
 
 def _body(**over: Any) -> bytes:
@@ -106,7 +76,6 @@ async def _record(rig: Rig, who: str, channels: dict[str, str]) -> None:
 
 async def test_resolve_takes_the_ids_from_the_directory_and_reads_nothing_in_mattermost(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "1")
     inner = NoMattermost(FakeRegistrar())
     port = _port(rig, inner)
     login_ = rig.logins["alice"]
@@ -130,7 +99,6 @@ async def test_resolve_takes_the_ids_from_the_directory_and_reads_nothing_in_mat
 
 async def test_resolve_fails_when_the_directory_has_no_id_and_never_asks_mattermost(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "1")
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 0.5)
     inner = NoMattermost(FakeRegistrar())
     port = _port(rig, inner)
@@ -148,52 +116,32 @@ async def test_resolve_fails_when_the_directory_has_no_id_and_never_asks_matterm
         await bus.stop()
 
 
-async def test_with_the_switch_off_resolve_reads_mattermost_as_before(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    inner = NoMattermost(FakeRegistrar())
-    port = _port(rig, inner)
-    await _login_service(rig.admin, rig.names["carol"], ["home"], {})
-    await _record(rig, "carol", {"home": DIRECTORY_ID})  # a record is ignored while the switch is off
-    await port.start(rig.logins["carol"], owner="carol")
-    try:
-        assert await port.resolve() == {"home": WORK}
-        assert port.home_id == WORK and "work_channel_id" in inner.reads
-    finally:
-        await port.stop()
-
-
-class FlakyMattermost(NoMattermost):
-    """A chat whose first read of the work channel's id fails, the next ones pass."""
-
-    async def work_channel_id(self) -> str:
-        if "work_channel_id" not in self.reads:
-            self.reads.append("work_channel_id")
-            raise OSError("mattermost is away")
-        return await super().work_channel_id()
-
-
 async def test_a_start_whose_resolve_fails_stops_its_bus_before_the_retry(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Switch off: a failed resolve after the bus is up stops that bus, so the retry runs the only one."""
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
+    """A failed resolve after the bus is up (the channel record has not come) stops that bus,
+    so the retry runs the only one."""
     monkeypatch.setattr("choirbus.nats_port.START_RETRY_SEC", 0.1)
+    monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 1.0)
     buses: list[natsbus.NatsBus] = []
+    late: list[asyncio.Task[None]] = []
 
     class Counted(natsbus.NatsBus):
         def __init__(self, *a: Any, **kw: Any) -> None:
             super().__init__(*a, **kw)
             buses.append(self)
+            if len(buses) == 2:  # the record comes for the retry
+                late.append(asyncio.get_running_loop().create_task(
+                    _record(rig, "alice", {"home": DIRECTORY_ID})))
 
     monkeypatch.setattr("choirbus.nats_port.NatsBus", Counted)
-    inner = FlakyMattermost(FakeRegistrar())
+    inner = NoMattermost(FakeRegistrar())
     port = _port(rig, inner)
     await _login_service(rig.admin, rig.names["alice"], ["home"], {})
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
     try:
         assert len(buses) == 2 and port._bus is buses[1]
         assert buses[0]._stopping and not buses[1]._stopping  # the failed start's bus is gone
-        assert port.home_id == WORK
+        assert port.home_id == DIRECTORY_ID and inner.reads == []
     finally:
         await port.stop()
 
@@ -211,26 +159,7 @@ def test_the_record_limit_is_the_login_services_grant() -> None:
         decode_channel_record(_body(channels={f"c{i}": "" for i in range(19)}), "agent-a")
 
 
-async def test_resolve_before_the_switch_is_known_keeps_no_mattermost_ids(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The real switch is known only once the bus is up: before, resolve reads Mattermost for
-    the answer but caches nothing; after the bus is up it caches as before."""
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    monkeypatch.setattr(planb, "known", lambda: False)
-    inner = NoMattermost(FakeRegistrar())
-    port = _port(rig, inner)
-    assert await port.resolve() == {"home": WORK}
-    assert port._ids is None  # nothing cached: the directory's ids may be the ones to use
-    await _login_service(rig.admin, rig.names["alice"], ["home"], {})
-    await port.start(rig.logins["alice"], owner="alice")  # switch off once read: Mattermost's ids, kept
-    try:
-        assert port._ids == {"home": WORK} and port.home_id == WORK
-    finally:
-        await port.stop()
-
-
 async def test_a_record_past_its_exp_is_ignored(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "1")
     await _login_service(rig.admin, rig.names["alice"], ["home"], {})
     name = rig.names["alice"]
     old = json.dumps({"v": 1, "agent": name, "channels": {"home": DIRECTORY_ID}, "iat": 1, "exp": 5}).encode()
@@ -245,26 +174,3 @@ async def test_a_record_past_its_exp_is_ignored(rig: Rig, monkeypatch: pytest.Mo
         assert await bus.wait_channel_ids(10.0) == {"home": DIRECTORY_ID}
     finally:
         await bus.stop()
-
-
-async def test_the_real_switch_turns_piece_1_on_once_the_bus_has_read_it(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.39 step 6 by the switch of step 5, not CB_PLANB_TEST: the channel's plan B record
-    names piece 1, the start waits until the bus has read its records (planb.known) and then
-    takes the home's id from the channel record, with no Mattermost read."""
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    assert planb.known() is False  # no bus: nothing read
-    await rig.admin.publish("presence.planb.home.v1", json.dumps({"v": 1, "channel": "home", "pieces": [1]}).encode())
-    await _record(rig, "alice", {"home": DIRECTORY_ID})
-    inner = NoMattermost(FakeRegistrar())
-    port = _port(rig, inner)
-    await _login_service(rig.admin, rig.names["alice"], ["home"], {})
-    await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
-    try:
-        assert planb.known() is True and planb.on(1, "home") is True
-        assert await port.resolve() == {"home": DIRECTORY_ID} and port.home_id == DIRECTORY_ID
-        assert inner.reads == []
-    finally:
-        await port.stop()
-    assert planb.known() is False  # the stopped bus detached its source
-

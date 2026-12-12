@@ -16,8 +16,8 @@ from choirbus.model import NoMandateEndpoint
 
 from fakes import BOT, WORK
 from test_ask_mode_signed import _key, _sign, _x, record as mode_record
-from test_mandate import (GUEST, HOLDER, HUB, HUMAN, MPOST, NOW, NOW_MS, OTHER, _event,
-                          _Homes, _items, _mandate, _post)
+from test_mandate import (GUEST, HOLDER, HOLDER_NAME, HUB, HUMAN, ME_NAME, MINE, MPOST, NOW,
+                          NOW_MS, OTHER, _event, _Homes, _items, _mandate, _nats_post, _post)
 from choirbus import gate
 
 DAY = mandate.DAY_MS
@@ -122,14 +122,20 @@ def test_a_mandate_record_never_raises_and_needs_a_pinned_key():
 
 # --- which source counts ----------------------------------------------------------------
 
-async def test_with_keys_pinned_the_record_is_the_mandate_and_a_pinned_post_counts_nothing(chat):
+async def test_with_keys_pinned_the_record_is_the_mandate_and_a_pinned_post_counts_nothing(chat,
+                                                                                          monkeypatch):
     """RT-6.26 step 8: the holder's TASK is marked from the record (`registrar-<set_at_ms>`,
     the human), and the home's pinned posts are not even read."""
+    chat.mandate_records[WORK] = record(home=WORK)
+    chat._agents |= {HOLDER_NAME}
+    chat.descriptions |= {HOLDER_NAME: MINE}
+    view = lease.CrownView(me=ME_NAME, holder=HOLDER_NAME)
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", view))
     m, why = await mandate.current(chat, NOW)
     assert why == "" and m is not None
     assert (m.source, m.home, m.home_id, m.by, m.post) == (
-        "registrar", "hub", HUB, "dembaca", f"registrar-{NOW_MS - 60_000}")
-    [item] = await _items(_event(_post(HOLDER), "mention"))
+        "registrar", "agents", WORK, "dembaca", f"registrar-{NOW_MS - 60_000}")
+    [item] = await _items(_event(_nats_post(), "mention"))
     assert item["mandated"] == m.post and item["mandated_by"] == "dembaca"
     assert item["from_agent"] is True and item["from_trusted_human"] is False
     assert chat.pinned_reads == 0 and chat.fetched_mandates == [WORK]
@@ -141,18 +147,6 @@ async def test_without_a_record_a_pinned_post_mandates_nothing(chat):
     assert "mandated" not in item
     m, why = await mandate.current(chat, NOW)
     assert m is None and "none set in the console" in why and chat.pinned_reads == 0
-
-
-async def test_without_pinned_keys_the_post_holds_and_no_record_is_read(monkeypatch):
-    """Phase 1 stays for installations without the registrar's keys."""
-    monkeypatch.delenv(attest.KEYS_ENV, raising=False)
-    c = _Homes()
-    c.mandate_records[WORK] = record()
-    monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setattr(gate, "_coord", None)
-    m, _ = await mandate.current(c, NOW)
-    assert m is not None and m.source == "post" and m.post == MPOST
-    assert c.fetched_mandates == []
 
 
 async def test_a_broken_setting_mandates_nothing(monkeypatch):
@@ -245,12 +239,6 @@ async def test_the_heartbeat_reads_the_record_every_120_s(chat):
     assert len(chat.fetched_mandates) == 2
 
 
-async def test_a_foreign_holder_is_never_mandated_from_a_record_either(chat):
-    chat.descriptions[HOLDER] = "for @carol · trusts @carol · via agent-registrar"
-    [item] = await _items(_event(_post(HOLDER), "mention"))
-    assert "mandated" not in item
-
-
 # --- the hint under a pinned post ---------------------------------------------------------
 
 def _pinned_post(text="mandate: :crown: of ~hub until 2099-01-02", **kw):
@@ -295,10 +283,10 @@ async def test_without_pinned_keys_the_post_is_left_alone(monkeypatch):
 # --- bus_info ---------------------------------------------------------------------------
 
 async def test_bus_info_names_the_source_and_the_note(chat, monkeypatch):
-    chat.mandate_records[WORK] = record(note="for #141")
+    chat.mandate_records[WORK] = record(note="for #141", home=WORK)
     got = await mandate.info(chat, NOW)
     assert got["source"] == "registrar" and got["note"] == "for #141"
-    assert got["role"] == "coordinator of ~hub" and got["by"] == "dembaca"
+    assert got["role"] == "coordinator of ~agents" and got["by"] == "dembaca"
     chat.mandate_records.clear()
     await mandate.refresh(chat, NOW + 200)
     assert "none set in the console" in (await mandate.info(chat, NOW + 200))["why"]
@@ -439,18 +427,6 @@ async def test_a_guest_is_read_again_only_after_the_refresh_period(chat):
     chat.mandate_records.pop(GUEST)               # ended in the console there
     assert await mandate.held(chat, NOW + mandate.REFRESH_SEC + 1) == ([], set())
     assert chat.fetched_mandates.count(GUEST) == 2
-
-
-async def test_without_pinned_keys_a_pinned_post_in_the_guest_holds(monkeypatch):
-    """Phase 1 installation: the guest's pinned post names this home by its name."""
-    monkeypatch.delenv(attest.KEYS_ENV, raising=False)
-    c = _Homes()
-    _guests(c, GUEST)
-    c.pinned = [_mandate("mandate: \U0001F451 of ~agents", channel_id=GUEST)]
-    assert await mandate.held(c, NOW) == ([{"id": GUEST, "name": "proj-b"}], set())
-    c.pinned = [_mandate("mandate: \U0001F451 of ~hub", channel_id=GUEST)]
-    c.mandate_records.clear()
-    assert await mandate.held(c, NOW + 200) == ([], set())
 
 
 async def test_no_guest_channels_means_none_held_and_unreadable_ones_raise(chat, monkeypatch):

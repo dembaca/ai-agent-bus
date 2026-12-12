@@ -39,19 +39,9 @@ var (
 	ErrTokenType = errors.New("not an access token")
 	// ErrIdentity: `sub` or `preferred_username` is missing.
 	ErrIdentity = errors.New("token without an identity")
-	// ErrUnknownHuman: the chat has no account of exactly that name.
-	ErrUnknownHuman = errors.New("no chat account of that name")
-	// ErrNotHuman: the chat account is a bot or deactivated.
-	ErrNotHuman = errors.New("chat account is not an active human")
-	// ErrGuest: the chat account is a guest, and guests own no agents.
-	ErrGuest = errors.New("chat account is a guest")
-	// ErrSubjectMismatch: the chat account logs in over OpenID Connect with
-	// another `sub`, or over LDAP with another LDAP id than the token's LDAP
-	// id claim (Config.LDAPIDClaim) names.
-	ErrSubjectMismatch = errors.New("chat account belongs to another subject")
-	// ErrDirectory: the chat could not be asked, or did not say how the
-	// account logs in; try again later.
-	ErrDirectory = errors.New("chat lookup failed")
+	// ErrDirectory: the directory (the channel record, the anchor, the account
+	// index) could not be read or written; try again later.
+	ErrDirectory = errors.New("directory lookup failed")
 )
 
 // Identity is the human a valid token stands for.
@@ -80,21 +70,11 @@ type Identity struct {
 	// Expires is the token's `exp`. This service checks a token only up to
 	// then; it learns of no revocation before it.
 	Expires time.Time
-	// ChatProven is true only when the chat account checked by checkChat is
-	// proven to be the token's identity (RT-6.42 step 3): it logs in over
-	// OpenID Connect and its auth_data equals the token's `sub`, or over LDAP
-	// and its auth_data equals the token's LDAP id claim (Config.LDAPIDClaim).
-	// A name alone proves nothing: the binding is proven, not assumed.
-	ChatProven bool
-	// ChatID is the chat's id of that account, set only with ChatProven: the
-	// account record (RT-6.42) is written for a proven account alone.
-	ChatID string
-	// ChatAuthService and ChatAuthData are the proof, set only with
-	// ChatProven: the account's auth_service (OpenIDService or LDAPService)
-	// and the value its auth_data equals. The login service stores them with
-	// the binding, and the bridge compares a later post's account with them.
-	ChatAuthService, ChatAuthData string
-	// IssuedAt is the token's `iat` (zero when it has none): the account
+	// LDAPID is the token's LDAP id claim (Config.LDAPIDClaim), "" when it has
+	// none: the bridge proves a Mattermost account that logs in over LDAP by it
+	// (ADR-032 point 4, RT-6.42 step 3).
+	LDAPID string
+	// IssuedAt is the token's `iat` (zero when it has none): the identity
 	// record carries it, and never goes back to an older one (RT-6.42).
 	IssuedAt time.Time
 	// AuthTime is the token's `auth_time`, when the person last signed in at
@@ -103,12 +83,6 @@ type Identity struct {
 	// the answer right only within callout.AnswerLoginWindow of it (RT-6.43
 	// step 2, #628), and a zero one never does.
 	AuthTime time.Time
-	// ChatErr is, from VerifyRealm only, what the agents' check of the chat
-	// account (Verify's checkChat: an active human of exactly that name, not a
-	// guest, its OpenID or LDAP id the token's, the name binding) says of
-	// this token: nil when it passes. VerifyRealm refuses nothing by it; the
-	// admin API's person routes do (RT-6.50 step 1, the bus's own login rule).
-	ChatErr error
 	// OfflineAccess is, from VerifyRealm only, whether the token's
 	// `realm_access.roles` lists the realm role `offline_access`, which the
 	// agents' device flow asks for (RT-6.34): the admin API's person routes
@@ -121,16 +95,12 @@ type Identity struct {
 // Verifier checks tokens. It is safe for concurrent use.
 type Verifier struct {
 	cfg    Config
-	dir    Directory
 	keys   keyfunc.Keyfunc
 	parser *jwt.Parser
 }
 
 // New returns a verifier; ctx ends its JWKS refresh in the background.
-func New(ctx context.Context, cfg Config, dir Directory) (*Verifier, error) {
-	if dir == nil {
-		return nil, errors.New("token: no Directory")
-	}
+func New(ctx context.Context, cfg Config) (*Verifier, error) {
 	cfg, err := cfg.withDefaults()
 	if err != nil {
 		return nil, errors.Join(errors.New("token"), err)
@@ -147,7 +117,7 @@ func New(ctx context.Context, cfg Config, dir Directory) (*Verifier, error) {
 		jwt.WithIssuedAt(),
 		jwt.WithLeeway(cfg.Leeway),
 	)
-	return &Verifier{cfg: cfg, dir: dir, keys: keys, parser: parser}, nil
+	return &Verifier{cfg: cfg, keys: keys, parser: parser}, nil
 }
 
 // Verify checks raw and returns the human it stands for.
@@ -170,10 +140,6 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Identity, error) {
 	if sub == "" || owner == "" {
 		return Identity{}, ErrIdentity
 	}
-	proof, err := v.checkChat(ctx, owner, sub, v.ldapID(claims))
-	if err != nil {
-		return Identity{}, err
-	}
 	exp, _ := claims.GetExpirationTime() // required and checked by the parser
 	var iat time.Time
 	if t, _ := claims.GetIssuedAt(); t != nil {
@@ -188,24 +154,22 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Identity, error) {
 		Expires:       exp.Time,
 		ID:            jti(claims),
 		SID:           sid(claims),
-
-		ChatProven:      proof.service != "",
-		ChatID:          proof.id,
-		ChatAuthService: proof.service,
-		ChatAuthData:    proof.data,
-		IssuedAt:        iat,
+		LDAPID:        v.ldapID(claims),
+		IssuedAt:      iat,
 	}, nil
 }
 
-// chatProof binds a login's chat account to its Keycloak identity (RT-6.42
-// step 3): the account's chat id, how it logs in and the value its auth_data
-// equals. Zero for an account bound by its name alone.
-type chatProof struct{ id, service, data string }
+// maxLDAPID bounds the LDAP id claim: an LDAP entry's id is a UUID or a
+// short string, and the record carries it on the bus.
+const maxLDAPID = 256
 
-// ldapID is the token's LDAP id claim, "" when it is missing or no string:
-// then there is no LDAP proof.
+// ldapID is the token's LDAP id claim, "" when it is missing, no string or
+// longer than maxLDAPID: then there is no LDAP proof.
 func (v *Verifier) ldapID(claims jwt.MapClaims) string {
 	s, _ := claims[v.cfg.LDAPIDClaim].(string)
+	if len(s) > maxLDAPID {
+		return ""
+	}
 	return s
 }
 
@@ -219,69 +183,6 @@ func (v *Verifier) keyfunc(ctx context.Context) jwt.Keyfunc {
 		}
 		return keys(t)
 	}
-}
-
-// checkChat: the owner is an active human account of exactly that name, not a
-// guest, and, when that account logs in over OpenID Connect, with the same
-// `sub`; when it logs in over LDAP and the token carries an LDAP id, with
-// that id. It returns the proof of the binding (RT-6.42 step 3): an OpenID
-// account whose auth_data is `sub`, or an LDAP account whose auth_data is the
-// token's LDAP id. An account that logs in otherwise (a password, LDAP
-// without the claim) has nothing to compare: the name alone lets it in, and
-// it gets no proof, so no account record.
-func (v *Verifier) checkChat(ctx context.Context, owner, sub, ldapID string) (chatProof, error) {
-	u, err := v.chatAccount(ctx, owner)
-	if err != nil {
-		return chatProof{}, err
-	}
-	p, err := prove(u, sub, ldapID)
-	if err != nil {
-		return chatProof{}, err
-	}
-	if err := v.bindingErr(ctx, sub, u); err != nil {
-		return chatProof{}, err
-	}
-	return p, nil
-}
-
-// chatAccount looks the owner up: an active human account of exactly that
-// name, not a guest, whose way of logging in the lookup could see.
-func (v *Verifier) chatAccount(ctx context.Context, owner string) (User, error) {
-	u, err := v.dir.User(ctx, owner)
-	switch {
-	case errors.Is(err, ErrNoSuchUser):
-		return User{}, ErrUnknownHuman
-	case err != nil:
-		return User{}, ErrDirectory
-	}
-	switch {
-	case u.Username != owner:
-		return User{}, ErrUnknownHuman
-	case u.Bot || u.Deactivated:
-		return User{}, ErrNotHuman
-	case u.Guest:
-		return User{}, ErrGuest
-	case !u.AuthKnown:
-		return User{}, ErrDirectory
-	}
-	return u, nil
-}
-
-// prove compares the account's auth_data with the token: the OpenID proof
-// (`sub`) or the LDAP proof (the LDAP id claim, only when the token has one).
-// A mismatch is ErrSubjectMismatch; name equality alone is no proof.
-func prove(u User, sub, ldapID string) (chatProof, error) {
-	switch {
-	case u.AuthService == OpenIDService && u.AuthData != sub:
-		return chatProof{}, ErrSubjectMismatch
-	case u.AuthService == OpenIDService:
-		return chatProof{id: u.ID, service: OpenIDService, data: sub}, nil
-	case u.AuthService == LDAPService && ldapID != "" && u.AuthData != ldapID:
-		return chatProof{}, ErrSubjectMismatch
-	case u.AuthService == LDAPService && ldapID != "":
-		return chatProof{id: u.ID, service: LDAPService, data: ldapID}, nil
-	}
-	return chatProof{}, nil
 }
 
 // approverKnown: the token can say whether its identity is an approver (an

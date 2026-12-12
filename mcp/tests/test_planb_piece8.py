@@ -1,7 +1,7 @@
 """Plan B piece 8 (ADR-014 phase 5; RT-6.23 step 2, RT-6.33 step 4): in a home over NATS
-the session sends and fetches files over the bridge, behind `planb.on(8, channel)`, and makes
-no Mattermost call for them with the switch on. Off (or a channel the session has not seen a
-file in) everything is as before: byte-identical, a test pins it.
+the session sends and fetches files over the bridge, and makes no Mattermost call for them
+(plan B is the only plan, ADR-032 point 1). A channel the session has not seen a file in, or
+an unresolved home, keeps the Mattermost adapter's path.
 
 The put flow sends a file in parts on `<req>.file.<agent>`, the first declaring the length and
 the SHA-256 hash of the whole; the get flow reads the bridge's parts and checks them before
@@ -22,7 +22,7 @@ import pytest
 import choirbus.files as files_mod
 from fakes import FakeBus, WORK
 
-from choirbus import attach, files, natsfiles, planb
+from choirbus import attach, files, natsfiles
 from choirbus.model import FileInfo, Post
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
@@ -35,14 +35,11 @@ CID = "d" * 26  # the directory's id of the home, never the fake chat's WORK id
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.delenv("CB_MM_TRUSTED_HUMAN_USER_IDS", raising=False)
     monkeypatch.delenv("CB_TRUSTED_HUMANS", raising=False)
     files_mod._seen.clear()
-    planb._source = None
     yield
     files_mod._seen.clear()
-    planb._source = None
 
 
 class DummyBus:
@@ -369,7 +366,6 @@ async def test_a_person_s_post_names_its_files_and_their_channel(
     """RT-6.42 step 2, RT-6.33 step 5 (gate 3): the ids a person's post names stay with the
     post and its Mattermost channel, so get_file takes the bridge's file request, as it does
     for an agent's post."""
-    monkeypatch.setenv("CB_PLANB_TEST", "8")
     port, _ = _port()
     ev = PersonEvent("home", "dembaca", 60, 1_800_000_000.0,
                      PersonMessage("post", PERSON_POST, "dembaca", text="see", files=(FILE_ID,)))
@@ -399,7 +395,13 @@ def test_the_seen_map_stays_bounded() -> None:
 
 
 class UpNats(NatsBus):
-    """A NatsBus shaped for the gate: connected, started nowhere (its requests are scripted)."""
+    """A NatsBus shaped for the gate: connected, started nowhere (its requests are scripted),
+    named, and holding no attestation."""
+
+    _name = "agent-x"
+
+    def attestation_of(self, agent: str) -> None:  # type: ignore[override]
+        return None
 
     @property
     def connected(self) -> bool:  # noqa: SLF001 - the gate reads it without a server
@@ -416,32 +418,8 @@ def _port(inner: FakeBus | None = None) -> tuple[NatsPort, FakeBus]:
     return port, inner
 
 
-async def test_with_the_switch_off_upload_and_fetch_take_the_mattermost_path(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    port, inner = _port()
-    inner.files[FILE_ID] = FileInfo(id=FILE_ID, name="notes.txt", extension="txt", size=5,
-                                    mime_type="text/plain", user_id="u-carol")
-    inner.contents[(FILE_ID, False)] = b"hello"
-    called: list[str] = []
-
-    async def no_nats(*a: Any, **kw: Any) -> Any:  # the NATS path must not run at all
-        called.append("nats")
-        raise AssertionError("the switch is off: no request may go out")
-
-    monkeypatch.setattr(natsfiles, "upload", no_nats)
-    monkeypatch.setattr(natsfiles, "fetch", no_nats)
-    info = await port.upload_file(CID, "chart.png", b"\x89PNG\r\n\x1a\n")
-    assert inner.uploads and inner.uploads[0]["name"] == "chart.png" and called == []
-    assert info.id == inner.uploads[0]["id"]
-    files.saw([FileInfo(id=FILE_ID)], CID)
-    assert await port.fetch_file(FILE_ID) is None
-    got = await files.fetch(port, FILE_ID)  # files.fetch keeps today's path for the port
-    assert called == [] and got.meta["text"] == "hello"  # the fake chat served it
-
-
 async def test_with_the_switch_on_upload_and_fetch_go_to_the_bridge(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "8")
     port, inner = _port()
     data = b"\x89PNG\r\n\x1a\nabc"
     ups: list[tuple[str, str, bytes]] = []
@@ -470,7 +448,6 @@ async def test_with_the_switch_on_upload_and_fetch_go_to_the_bridge(
 
 async def test_a_file_no_seen_post_named_takes_today_s_path_even_switched_on(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "8")
     port, inner = _port()
 
     async def no_nats(*a: Any, **kw: Any) -> Any:
@@ -482,7 +459,6 @@ async def test_a_file_no_seen_post_named_takes_today_s_path_even_switched_on(
 
 async def test_another_channel_or_an_unresolved_home_is_not_switched(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "8")
     port, inner = _port()
     port._ids = None  # noqa: SLF001 - unresolved, as before the directory's records
     info = await port.upload_file(CID, "chart.png", b"\x89PNG\r\n\x1a\n")
@@ -494,7 +470,6 @@ async def test_another_channel_or_an_unresolved_home_is_not_switched(
 
 async def test_attach_upload_goes_through_the_port_and_stays_refused_before_any_send(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "8")
     port, inner = _port()
     with pytest.raises(attach.NotAllowed, match="SVG"):
         await attach.upload(port, "chart.svg", b"<svg/>", CID)
@@ -541,7 +516,6 @@ async def test_upload_and_fetch_over_a_real_nats(rig: Any,
         # A person's post names the file and its channel (RT-6.42 step 2, gate 3): the
         # session's get_file takes the bridge by itself, over the same wire.
         person, _ = _port()
-        monkeypatch.setenv(planb.TEST_ENV, "8")
         person.use_bus(bus)  # type: ignore[arg-type]
         post = person._person_post(  # noqa: SLF001 - the live person path's builder
             PersonEvent("home", "dembaca", 60, 1_800_000_000.0,
@@ -552,18 +526,6 @@ async def test_upload_and_fetch_over_a_real_nats(rig: Any,
         assert served.meta["size"] == len(data) and files.channel_of(FILE_ID) == CID
     finally:
         await sub.unsubscribe()
-
-
-def test_the_piece_number_is_eight_and_the_switch_reads_it() -> None:
-    """The piece's switch is planb.on(8, channel); nothing else turns the path on."""
-    def src(_c: str) -> frozenset[int]:
-        return frozenset({8})
-    planb.attach(src)
-    try:
-        assert planb.on(8, "home") and not planb.on(7, "home") and not planb.on(9, "home")
-    finally:
-        planb.detach(src)
-    assert re.fullmatch(r"[a-z0-9]{26}", FILE_ID)
 
 
 async def test_the_scaffold_bounds_a_request_body_by_its_kind() -> None:
@@ -599,7 +561,6 @@ async def test_with_piece_8_on_and_the_bus_down_files_raise_instead_of_mattermos
     bus that is down must raise, not upload or fetch over Mattermost."""
     from choirbus.nats_port import NatsPortError
 
-    monkeypatch.setenv("CB_PLANB_TEST", "8")
     port, inner = _port()
     port.use_bus(object.__new__(DownNats))  # type: ignore[arg-type]
     with pytest.raises(NatsPortError, match="bus is not connected"):
@@ -628,8 +589,8 @@ def _copied(*ids: str, post_id: str = "c" * 26) -> dict[str, Any]:
     return {"post_id": post_id, "attached": list(ids), "refused": [], "pending": False}
 
 
-def _world8(monkeypatch: pytest.MonkeyPatch, on: str = "7,8") -> tuple[Any, Any, Any]:
-    port, inner, fake = _world(monkeypatch, on=on)
+def _world8(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any, Any]:
+    port, inner, fake = _world(monkeypatch)
     attach._pending.clear()
     return port, inner, fake
 
@@ -704,29 +665,11 @@ async def test_a_reply_with_files_to_a_person_s_post_takes_the_people_reply_rout
     assert reply.raw["file_copy"]["files_attached"] == [FILE_ID, GID]
 
 
-async def test_a_reply_with_files_to_a_person_s_post_needs_piece_7(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    port, inner, fake = _world8(monkeypatch, on="8")
-    monkeypatch.setattr(natsfiles, "request", Script())
-    with pytest.raises(NatsPortError, match="piece 7.*nothing sent"):
-        await port.post("the log", root_id=PERSON_POST, file_ids=[FILE_ID])
-    assert fake.sent == [] and inner.mm_calls == []
-
-
 async def test_an_ask_with_files_is_refused_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
-    port, inner, fake = _world8(monkeypatch, on="6,7,8")
+    port, inner, fake = _world8(monkeypatch)
     with pytest.raises(NatsPortError, match="ask carries no files"):
         await port.post("\U0001F64B @dembaca", props=a2a.props(kind=a2a.ASK), file_ids=[FILE_ID])
     assert fake.sent == [] and inner.mm_calls == []
-
-
-async def test_with_piece_8_off_a_post_with_files_keeps_today_s_path(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    port, inner, fake = _world8(monkeypatch, on="7")
-    monkeypatch.setattr(natsfiles, "request", Script())
-    await port.post("the log", file_ids=[FILE_ID])
-    await port.post("the log", root_id=PERSON_POST, file_ids=[FILE_ID])
-    assert inner.mm_calls == ["post", "post"] and fake.sent == []
 
 
 async def test_the_copy_result_reaches_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -873,7 +816,6 @@ async def test_a_history_post_names_its_files_and_their_channel(
     """RT-6.42 step 2, RT-6.23 step 1, #528: a person's post read back by the history keeps
     the ids the bridge names, as a live one does, with its channel, so get_file takes the
     bridge's file request for that channel."""
-    monkeypatch.setenv("CB_PLANB_TEST", "8")
     port, _ = _port()
     post = port._history_post("home", _history_raw([FILE_ID]), {})  # noqa: SLF001 - the history builder
     assert post is not None and post.user_id == "hu:dembaca"
@@ -920,7 +862,6 @@ async def test_history_file_ids_reach_only_the_channel_they_were_read_in(
     an id whose channel serves no files over NATS is refused, as a live one is."""
     from choirbus import nobot
 
-    monkeypatch.setenv("CB_PLANB_TEST", "8")
     inner = FakeBus()
     inner.token = None
     port, _ = _port(inner)

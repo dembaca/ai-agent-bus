@@ -48,8 +48,10 @@ PROVEN = {
         "3c3578b4bb408919d42489ec68f8fc64f855937e99e04b695fd87f5ede054090",
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
-        # from here; the older readers pass with the tags, so only the digest moves
-        "8c13e30c5de869c4d65ecbfa7b24c968acdabe3dbcbd704fbc075d7dbbe4ee20",
+        # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
+        # (reached the same way) has every piece on (ADR-032 point 1), and natsbus gained the reserved
+        # names `identity` and `anchor` (#842); the tags pass again
+        "08dd53f95ebbd907a0621c2b730ecf3c5c254a92b2ab7a4e43f240563d9a6694",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         "58ff7b0c1d2665a391284cfe5a5f17ddde10a2b8a53bbae878ef91c064919062",
     "bridge_records/bot_record_gone.json":

@@ -189,9 +189,6 @@ services:
       CB_AUTH_KEYCLOAK_JWKS_URL: "http://127.0.0.1:${DEV_PORT_KC:-8081}/realms/bus/protocol/openid-connect/certs"
       CB_AUTH_KEYCLOAK_CLIENT_ID: agent-bus
       CB_AUTH_APPROVER_GROUP: approvers
-      CB_AUTH_MM_URL: "http://localhost:8065"
-      CB_AUTH_MM_TEAM: agents
-      CB_AUTH_MM_TOKEN_FILE: /run/secrets/mm-admin.token
       CB_AUTH_CONSOLE_CLIENT_ID: choirbus-console
       # A person's own homes (RT-6.50) may be bound to Mattermost, whose channel the
       # bridge makes (smoke row 14: the Homes page end to end)
@@ -214,7 +211,6 @@ services:
       - ./secrets/issuer.seed:/run/secrets/issuer.seed:ro
       - ./secrets/xkey.seed:/run/secrets/xkey.seed:ro
       - ./secrets/js-user.seed:/run/secrets/js-user.seed:ro
-      - ./secrets/mm-admin.token:/run/secrets/mm-admin.token:ro
       - ./secrets/server.pem:/run/secrets/server.pem:ro
       - ./secrets/server-key.pem:/run/secrets/server-key.pem:ro
 

@@ -1,9 +1,8 @@
-"""Plan B piece 14a, the decision (ADR-014; RT-6.18 step 13, RT-6.10 step 8): a session whose
-every channel - the home, each guest, the lobby and the stats channel - runs over NATS with every
-plan B piece on registers no Mattermost bot and holds no token; with any channel or piece off, or
-when the records cannot be read, it registers as before. The MCP server's session_start decides
-(nobot.decide), on NatsPort.bot_needed; the host process that decided for a corral session went
-with the host side (plan B piece 14d).
+"""Plan B piece 14a, the decision (ADR-014; RT-6.18 step 13, RT-6.10 step 8): a session with a
+NATS side and no bot handed in registers no Mattermost bot and holds no token, at once: plan B is
+the only plan (ADR-032 point 1), no record is waited for. The MCP server's session_start and its
+start decide (nobot.decide); the host process that decided for a corral session went with the
+host side (plan B piece 14d).
 
 Unit tests on a fake bus, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, against a real nats-server
 whose records the test publishes as the login service does, with a registrar that records calls.
@@ -67,7 +66,6 @@ def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setenv("CB_NATS_HOMES", "home guest lobby")
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     yield
     nobot.reset()
 
@@ -118,94 +116,12 @@ def test_the_crown_no_longer_needs_the_bot() -> None:
     assert not hasattr(nobot, "CROWN_NEEDS_BOT") and not hasattr(nobot, "CROWN_REASON")
 
 
-@pytest.mark.parametrize("channel", CHANNELS)
-@pytest.mark.parametrize("piece", sorted(ALL))
-def test_any_single_piece_off_in_any_channel_needs_a_bot(channel: str, piece: int) -> None:
-    bus = Bus()
-    bus.pieces[channel] = ALL - {piece}
-    port, _, _ = _port(bus)
-    assert port.bot_needed() == f"plan B piece {piece} is off in ~{channel}"
-
-
-@pytest.mark.parametrize("channel", CHANNELS)
-def test_a_channel_not_over_nats_needs_a_bot(channel: str) -> None:
-    bus = Bus()
-    bus.channels.remove(channel)  # not asked for, or not granted by the login service
-    port, _, _ = _port(bus)
-    assert port.bot_needed() == f"~{channel} does not run over NATS"
-
-
-def test_a_channel_not_over_nats_is_named_before_the_grant() -> None:
-    """#428's review: a channel CB_NATS_HOMES does not list is not "not granted" — the two
-    reasons differ, and the first is the one the operator acts on."""
-    bus = Bus()
-    bus.channels.remove("lobby")
-    bus.granted = {"home": "h" * 26, "guest": "g" * 26}
-    port, _, _ = _port(bus)
-    assert port.bot_needed() == "~lobby does not run over NATS"
-
-
-def test_a_channel_the_credential_does_not_grant_says_so() -> None:
-    """#428: a wanted channel the credential does not grant has no record, so the old reason
-    said "piece 1 is off" and named the wrong cause. It says it was not granted instead."""
-    bus = Bus()
-    bus.granted = {"home": "h" * 26, "lobby": "l" * 26}
-    port, _, _ = _port(bus)
-    assert port.bot_needed() == ("~guest was not granted by the login service: this session's "
-                                 "person is no member of it in its directory")
-
-
-def test_an_ungranted_lobby_names_the_setting_that_decides_it() -> None:
-    """#428: the lobby is the usual one, because the login service grants it from CB_AUTH_LOBBY,
-    which is unset by default: the reason names that setting, not plan B piece 1."""
-    bus = Bus()
-    bus.granted = {"home": "h" * 26, "guest": "g" * 26}
-    port, _, _ = _port(bus)
-    assert port.bot_needed() == ("~lobby was not granted: the login service's CB_AUTH_LOBBY is "
-                                 "unset or names another channel")
-
-
-@pytest.mark.parametrize("channel", CHANNELS)
-def test_a_stale_or_missing_record_needs_a_bot(channel: str) -> None:
-    bus = Bus()
-    del bus.pieces[channel]  # planb_pieces reads a stale record (2 h) as none
-    port, _, _ = _port(bus)
-    assert port.bot_needed().startswith("plan B piece 1 is off")
-
-
-@pytest.mark.parametrize("attr", ["connected", "synced"])
-def test_records_not_read_needs_a_bot(attr: str) -> None:
-    bus = Bus()
-    setattr(bus, attr, False)
-    port, _, _ = _port(bus)
-    assert port.bot_needed() == NatsPort.NOT_READ
-
-
-def test_no_bus_yet_needs_a_bot() -> None:
-    inner = _inner()
-    port = NatsPort(inner, NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), ("home",))  # type: ignore[arg-type]
-    assert port.bot_needed() == NatsPort.NOT_READ
-
-
-def test_the_environment_switch_never_counts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """CB_PLANB_TEST turns pieces on for planb.on, never for the decision: the records alone."""
-    monkeypatch.setenv("CB_PLANB_TEST", ",".join(str(n) for n in sorted(ALL)))
-    bus = Bus()
-    bus.pieces["guest"] = frozenset()
-    port, _, _ = _port(bus)
-    assert port.bot_needed() == "plan B piece 1 is off in ~guest"
-
-
 def test_the_stats_never_keep_a_session_on_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:
     """#542 (RT-6.10 step 8, RT-6.18 step 13): the STATS go on NATS alone, so the stats channel
-    is no reason for a bot: with stats on and every channel and piece on, none is needed; a
-    piece off is named by its channel, never as the stats channel."""
+    is no reason for a bot: with stats on, none is needed."""
     monkeypatch.setenv("CB_MM_STATS_CHANNEL", "agents-stats")
-    bus = Bus()
-    port, _, _ = _port(bus)
+    port, _, _ = _port()
     assert stats.channel() == "agents-stats" and port.bot_needed() == ""
-    bus.pieces["home"] = ALL - {13}
-    assert port.bot_needed() == "plan B piece 13 is off in ~home"
 
 
 # --- who may wait for the decision -----------------------------------------------------------
@@ -242,37 +158,8 @@ async def test_decide_all_on_holds_and_keeps_it() -> None:
     assert inner.registrar.calls == []
 
 
-async def test_decide_waits_for_the_records_then_registers_in_doubt() -> None:
-    bus = Bus(synced=False)
-    port, _, _ = _port(bus)
-    assert await nobot.decide(port, 0.3) == NatsPort.NOT_READ
-    assert not nobot.held()
-
-
-async def test_decide_waits_until_the_bus_has_read_its_records() -> None:
-    bus = Bus(synced=False)
-    port, _, _ = _port(bus)
-
-    async def later() -> None:
-        await asyncio.sleep(0.2)
-        bus.synced = True
-
-    task = asyncio.create_task(later())
-    assert await nobot.decide(port, 5) == ""
-    await task
-
-
 async def test_decide_without_a_nats_side_registers() -> None:
     assert await nobot.decide(_inner(), 0) == "no channel runs over NATS"
-
-
-async def test_decide_waits_for_the_records_it_cannot_read_yet() -> None:
-    """RT-6.10 step 8: decide waits for the records up to its timeout, then registers."""
-    port, _, _ = _port(Bus(synced=False))
-    loop = asyncio.get_running_loop()
-    start = loop.time()
-    assert await nobot.decide(port, 0.3) == NatsPort.NOT_READ
-    assert loop.time() - start >= 0.3
 
 
 # --- without the bot: what needs Mattermost fails closed --------------------------------------
@@ -280,7 +167,7 @@ async def test_decide_waits_for_the_records_it_cannot_read_yet() -> None:
 async def test_without_a_bot_mattermost_calls_fail_with_the_reason() -> None:
     adapter = MattermostAdapter(base_url="https://mm.example")
     nobot.hold(adapter)
-    with pytest.raises(RuntimeError, match="restart the session"):
+    with pytest.raises(RuntimeError, match="no Mattermost bot"):
         adapter._auth_headers()
     with pytest.raises(RuntimeError, match="no Mattermost bot"):
         await adapter.session_start("x")
@@ -297,12 +184,11 @@ async def test_with_a_bot_the_old_error_is_unchanged() -> None:
 @pytest.fixture
 def mcp(monkeypatch: pytest.MonkeyPatch) -> Any:
     for name, value in (("STALE", ""), ("_client", None), ("_inbox", None), ("_client_named", True),
-                        ("_adopt_tried", True), ("_roots_pending", False)):
+                        ("_adopt_tried", True), ("_roots_pending", False), ("_handshake_done", True)):
         monkeypatch.setattr(server, name, value)
     for marker in sandbox.SANDBOX_MARKERS:
         monkeypatch.delenv(marker, raising=False)
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.setattr(nobot, "DECIDE_SEC", 0.2)
 
     def use(port: NatsPort) -> None:
         monkeypatch.setattr(server, "_client", compose.Remembered(port))  # type: ignore[arg-type]
@@ -361,46 +247,26 @@ async def test_in_a_corral_sandbox_session_start_decides_before_it_refuses(
     assert nobot.held() and inner.registrar.calls == []
 
 
-async def test_session_start_registers_as_before_with_a_piece_off(mcp: Any) -> None:
-    bus = Bus()
-    bus.pieces["guest"] = ALL - {5}
-    port, inner, _ = _port(bus)
-    mcp(port)
-    out = json.loads(await server.session_start("x"))
-    assert out["user_id"] == inner.registrar.info.user_id
-    assert inner.registrar.calls == ["session_start x", "finish_session_setup"]
-    assert bus.linked == [(inner.registrar.info.user_id, inner.registrar.info.username)]
-
-
-@pytest.mark.parametrize("off", [None, 5])
 async def test_in_a_corral_sandbox_session_start_never_registers(
-        mcp: Any, monkeypatch: pytest.MonkeyPatch, off: int | None) -> None:
-    """RT-6.18 step 13 after the flip (plan B piece 14c-2c), inside a corral sandbox: with every
-    channel and piece on, or one off, session_start registers nothing from inside and calls no
-    registrar; the registration secret never reaches the sandbox."""
+        mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.18 step 13 after the flip (plan B piece 14c-2c), inside a corral sandbox:
+    session_start registers nothing from inside and calls no registrar; the registration secret
+    never reaches the sandbox."""
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    bus = Bus()
-    if off is not None:
-        bus.pieces["guest"] = ALL - {off}
-    port, inner, _ = _port(bus)
+    port, inner, _ = _port()
     mcp(port)
     out = json.loads(await server.session_start("x"))
     assert out["registered"] is False and ("refused" in out or "no_bot" in out), out
     assert inner.registrar.calls == []
 
 
-@pytest.mark.parametrize("off", [None, 9])
 async def test_in_a_corral_sandbox_the_server_decides_at_its_start(
-        mcp: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, off: int | None) -> None:
+        mcp: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """RT-6.18 step 13, plan B piece 14d: nobody calls session_start for a corral session, so the
-    server's start (`_nats_start`) decides. With every channel and piece on the session holds no
-    bot; with a piece off it holds none of that decision and registers nothing from inside. No
-    registrar call either way."""
+    server's start (`_nats_start`) decides: the session holds no bot, and no registrar is
+    called."""
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    bus = Bus()
-    if off is not None:
-        bus.pieces["guest"] = ALL - {off}
-    port, inner, _ = _port(bus)
+    port, inner, _ = _port()
     mcp(port)
 
     async def started(_client: object) -> None:
@@ -409,13 +275,9 @@ async def test_in_a_corral_sandbox_the_server_decides_at_its_start(
     monkeypatch.setattr(compose, "start_nats", started)
     with caplog.at_level(logging.INFO):
         await server._nats_start()
-    assert nobot.held() is (off is None)
+    assert nobot.held()
     assert inner.registrar.calls == []
-    # with a piece off the start decided too, and found a bot needed (none registered from inside)
-    assert ("no-bot decision at the server's start: a bot is needed" in caplog.text) is (off is not None)
-    # #427 point 3: at warning, since Claude Code's MCP log keeps warnings and errors only
-    said = [r for r in caplog.records if r.getMessage().startswith("no-bot decision at the server's start")]
-    assert [r.levelno for r in said] == ([logging.WARNING] if off is not None else [])
+    assert "a bot is needed" not in caplog.text
 
 
 async def test_outside_a_sandbox_the_server_decides_at_its_start_too(
@@ -435,27 +297,19 @@ async def test_outside_a_sandbox_the_server_decides_at_its_start_too(
     assert out["registered"] is False and "no_bot" in out and inner.registrar.calls == []
 
 
-async def test_a_bot_registered_while_deciding_is_not_held(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The race of the two decide calls (the server's start and session_start): a bot that came
-    while one polled is never declared absent, so bus_info never says no_bot beside a bot."""
+async def test_a_session_with_a_bot_is_never_held(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session with a bot is never declared without one, so bus_info never says no_bot beside
+    a bot."""
     port, _, _ = _port()
     mcp(port)
     monkeypatch.setattr(nobot, "has_bot", lambda _client: True)
     why = await nobot.decide(server._client)
-    assert why == "a Mattermost bot was registered meanwhile" and not nobot.held()
-
-
-async def test_session_start_registers_when_the_records_are_not_read(mcp: Any) -> None:
-    port, inner, _ = _port(Bus(synced=False))
-    mcp(port)
-    json.loads(await server.session_start("x"))
-    assert inner.registrar.calls == ["session_start x", "finish_session_setup"]
+    assert why == "a Mattermost bot was handed in" and not nobot.held()
 
 
 async def test_session_start_without_the_opt_in_does_not_wait(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every install today: a channel not in CB_NATS_HOMES registers at once, as before 14a."""
     monkeypatch.setenv("CB_NATS_HOMES", "home")
-    monkeypatch.setattr(nobot, "DECIDE_SEC", 30.0)
     port, inner, _ = _port()  # all on, but not opted in
     mcp(port)
     await asyncio.wait_for(server.session_start("x"), 5)
@@ -491,28 +345,6 @@ async def test_real_nats_all_on_registers_nothing(rig: Any, monkeypatch: pytest.
     try:
         assert await nobot.decide(port, timeout=10) == "" and nobot.held()
         assert inner.registrar.calls == [] and inner.token is None
-    finally:
-        await port.stop()
-
-
-async def test_real_nats_one_piece_off_registers_as_before(rig: Any, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
-                                                           tmp_path: Path) -> None:
-    pieces = {c: sorted(ALL) for c in CHANNELS}
-    pieces["guest"] = sorted(ALL - {7})
-    port, inner = await _real(rig, monkeypatch, tmp_path, pieces)
-    try:
-        assert await nobot.decide(port, timeout=10) == "plan B piece 7 is off in ~guest"
-        assert not nobot.held()
-    finally:
-        await port.stop()
-
-
-async def test_real_nats_no_record_registers_as_before(rig: Any, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
-                                                       tmp_path: Path) -> None:
-    port, inner = await _real(rig, monkeypatch, tmp_path, {"home": sorted(ALL), "guest": sorted(ALL)})
-    try:
-        assert await nobot.decide(port, timeout=10) == "plan B piece 1 is off in ~lobby"
-        assert not nobot.held()
     finally:
         await port.stop()
 

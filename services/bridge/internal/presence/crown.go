@@ -35,9 +35,9 @@ var channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 // (#274): the MCP server's natsbus.RESERVED_NAMES and the login service's
 // callout reservedNames. A test on each side reads the other's list.
 var reservedNames = []string{
-	"account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch",
+	"account", "accounts", "anchor", "ask", "attest", "bot", "bridge", "bus", "ch",
 	"console-metrics", "copied", "crown", "deliver", "directory", "dm", "hu",
-	"import", "mattermost", "member", "metrics", "moved", "notice", "person",
+	"identity", "import", "mattermost", "member", "metrics", "moved", "notice", "person",
 	"planb", "presence", "req", "stats", "v1", "x",
 }
 

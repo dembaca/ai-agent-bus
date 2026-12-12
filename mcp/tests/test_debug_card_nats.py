@@ -18,9 +18,21 @@ def _props(sent: tuple) -> dict:
     return next(p for p in sent if isinstance(p, dict))
 
 
-async def test_a_posts_debug_card_goes_as_its_own_prop() -> None:
-    port, _inner, fake = make()
+def _made():
+    """A port over NATS whose bus holds the login service's channel record for its home: plan B
+    being the only plan (ADR-032), a post names its channel by the directory's id."""
+    port, inner, fake = make()
     assert fake is not None
+
+    async def channel_ids(_timeout: float) -> dict[str, str]:
+        return {"home": await inner.work_channel_id()}
+
+    fake.wait_channel_ids = channel_ids  # type: ignore[attr-defined]
+    return port, inner, fake
+
+
+async def test_a_posts_debug_card_goes_as_its_own_prop() -> None:
+    port, _inner, fake = _made()
     props = a2a.with_debug(a2a.props("x", kind="fyi"), f"| **event** | see {EVIL} |")
     await port.post("RESULT done", props=props)
     (sent,) = [s for s in fake.sent if s[0] == "post"]
@@ -32,8 +44,7 @@ async def test_a_posts_debug_card_goes_as_its_own_prop() -> None:
 
 
 async def test_a_post_without_a_debug_card_sends_none() -> None:
-    port, _inner, fake = make()
-    assert fake is not None
+    port, _inner, fake = _made()
     await port.post("RESULT done", props=a2a.props("x", kind="fyi"))
     (sent,) = [s for s in fake.sent if s[0] == "post"]
     assert not any(k.endswith("debug_card") for k in _props(sent))

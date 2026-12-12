@@ -13,7 +13,6 @@ against a real nats-server (the rig of test_planb_piece12.py)."""
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -36,7 +35,6 @@ from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import Post, Reaction
 from choirbus.natsbus import PersonEvent, PersonMessage
 
-ALL = ",".join(str(p) for p in range(1, 14))
 HOME_ID = "h" * 26
 
 # What the Mattermost adapter would read or write: none of it for a session without a bot.
@@ -79,8 +77,7 @@ class BotLess:
     """test_crown_nats's world with every plan B piece on, decided without a bot: no token, no
     registrar session, every Mattermost call failing (`calls`)."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, pieces: str = ALL) -> None:
-        monkeypatch.setenv("CB_PLANB_TEST", pieces)
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.world = World()
         self.port, self.inner, f = self.world.port, self.world.inner, self.world.fake
         self.fake: FakeNats = f
@@ -208,12 +205,12 @@ async def test_without_a_nats_name_every_route_is_a_503(bl: BotLess, serve: Any)
 
 
 async def test_with_a_bot_the_answers_are_as_before(serve: Any) -> None:
-    """The token path is unchanged: no token and no decision is the plain 503, a token 200."""
+    """A token still gets its 200; with none the 503 says no bus session (and, ADR-032, why: no name yet)."""
     client = HookClient()
     client.token = None
     _, h = await serve(client)
     r = await h.get("/v1/me")
-    assert r.status_code == 503 and r.json() == {"error": "no bus session"}
+    assert r.status_code == 503 and r.json()["error"] == "no bus session"
     client.token = "t"
     assert (await h.get("/v1/me")).json()["user_id"] == client.me.id
     assert hookapi.served(client) and not identity.bot_less(client)
@@ -291,26 +288,6 @@ async def test_the_status_and_the_crown_run_without_a_token_where_mirrored(bl: B
     assert await lease.roster(bl.port) is not None  # type: ignore[arg-type]
     assert lease._beats(bl.port) and lease.beat_off() == ""  # type: ignore[arg-type]
     assert bl.calls == []
-
-
-async def test_without_the_mirror_nothing_runs_and_bus_info_says_why(
-        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """RT-6.6 step 13: piece 9 off (or not readable) for a session without a bot: no status,
-    no crown, no heartbeat (each would need Mattermost), logged once, and bus_info names it."""
-    b = await BotLess(monkeypatch, pieces=",".join(str(p) for p in range(1, 14) if p != 9)).ready()
-    with caplog.at_level(logging.WARNING, logger="choirbus.lease"):
-        await lease.set_status(b.port, "working", "proj")  # type: ignore[arg-type]
-        assert await lease.command(b.port, "tick") == ""  # type: ignore[arg-type]
-        await lease.nats_beat(b.port)  # type: ignore[arg-type]
-    assert [r.message for r in caplog.records].count(f"lease: {lease.beat_off()}") == 1
-    assert "not mirrored over NATS" in lease.beat_off()
-    assert lease.presence_shown() is None and b.calls == []
-    monkeypatch.setattr(server, "_get_client", lambda: b.port)
-    import json
-    info = json.loads(await server.bus_info())
-    assert info["bot"] is None and info["no_bot"] == nobot.STATE  # #637: the state, not the refusal
-    assert info["nats_name"] == NAME_ME and info["heartbeat_off"] == lease.beat_off()
-    assert b.calls == []
 
 
 async def test_bus_info_without_a_bot_shows_the_homes_records(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -393,9 +370,14 @@ async def test_the_start_cursor_without_a_bot_is_the_read_mark_of_the_nats_name(
     made: list[dict[str, Any]] = []
     port, inner, _ = make(bus=False)
 
+    async def channel_ids(_timeout: float) -> dict[str, str]:
+        return {"home": WORK}  # the directory's record of the credential (piece 1)
+
     def build(*a: Any, **kw: Any) -> FakeNats:
         made.append(kw)
-        return FakeNats(port, name=name)
+        bus = FakeNats(port, name=name)
+        bus.wait_channel_ids = channel_ids  # type: ignore[attr-defined]
+        return bus
 
     login = FakeLogin()
     name = port._name_before(login, "alice")
@@ -505,7 +487,6 @@ async def test_real_nats_a_session_without_a_bot_has_a_hook_api(
     piece 14c-2c), the hook API answers /v1/me with the NATS name and takes the
     presence; a wrong key is a 401."""
     monkeypatch.setenv("CB_NATS_HOMES", "home guest lobby")
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     port, inner = await _real(rig, monkeypatch, tmp_path, {c: list(range(1, 14)) for c in ("home", "guest", "lobby")})
     try:
         assert await nobot.decide(port, timeout=10) == "" and nobot.held()

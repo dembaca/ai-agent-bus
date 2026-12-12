@@ -13,7 +13,7 @@ and names it. Not in it yet: the path over a pod's service-account token
 Go was chosen for the service: the NATS Go client brings auth callout and user
 JWTs ready-made (the owner's decision, 2026-11-22).
 
-Setting it up with NATS, Keycloak, Mattermost and the bridge, in order:
+Setting it up with NATS, Keycloak and the bridge (Mattermost is the bridge's), in order:
 [the operator guide](../../docs/operator-guide.md).
 
 ## Layout
@@ -131,8 +131,7 @@ restart forgets it.
 | `CB_AUTH_BRIDGE_NKEY` | unset | the central bridge's public user nkey (#318, RT-6.39 step 7): a connection with that key, its signature over the server's nonce and no token gets the bridge's credential, for an hour, with the rights of each home the directory binds to Mattermost and keeps open (`callout/bridge.go`). The bridge then needs no static user in the NATS configuration; the bridge connects again when its homes change. Only the bridge's default buckets and inbox prefix are covered |
 | `CB_AUTH_LOBBY` | unset | the lobby's channel name; granted only to its members, like any channel. Unset, the service warns once at its start (`CB_AUTH_LOBBY is unset: …`): a session without a bot then gets no lobby over NATS and falls back to a Mattermost bot (#428) |
 | `CB_AUTH_SUBJECT_PREFIX`, `CB_AUTH_PRESENCE_PREFIX`, `CB_AUTH_STATS_PREFIX`, `CB_AUTH_GOALS_PREFIX`, `CB_AUTH_ASKCARDS_PREFIX`, `CB_AUTH_NAME_PREFIX` | `bus`, `presence`, `stats`, `goals`, `askcards`, empty | subject prefix of channels and direct messages, of presence and crown claims, of the agents' `STATS` lines (stream `STATS`, RT-6.43; all of them must differ, and none may be `deliver` or `_INBOX`), of the homes' goal records (stream `GOALS`, RT-6.46) and of the full ask cards (stream `ASKCARDS`, #667), the start of agent names (none by default, #274: the bridge's `CB_BRIDGE_MM_BOT_PREFIX` makes the Mattermost bot's name; if set, a letter or digit first, and the MCP server's `name_prefix` must be the same) |
-| `CB_AUTH_JS_SEED_FILE`, `CB_AUTH_JS_URL` | —, `CB_AUTH_NATS_URL` | file with the user nkey seed of the service's own user in the tenant account, the only one with JetStream API rights, and its server; required with `CB_AUTH_NATS_URL`: the service makes the streams and every agent's consumers (RT-6.35) and does not start without them. That user needs only (`TestTheDocumentedMinimalRightsSuffice`): publish `$JS.API.STREAM.CREATE.<S>`, `$JS.API.STREAM.INFO.<S>`, `$JS.API.CONSUMER.*.<S>` and `$JS.API.CONSUMER.*.<S>.>` for `<S>` = `BUS`, `PRESENCE`; `$JS.FC.PRESENCE.*.*` and `$JS.FC.*.*.PRESENCE.*.*` (the bye watcher's ordered consumer answers flow control there; without it the server logs a `Publish Violation` every few seconds and the watcher stalls; the second is the form a server with the feature flag `js_ack_fc_v2` uses, `$JS.FC.<domain>.<account hash>.<stream>.…`, off in nats-server 2.15 and granted ahead of a server default that has not arrived yet); `$JS.API.STREAM.CREATE.STATS` and `$JS.API.STREAM.INFO.STATS` for the `STATS` lines (RT-6.43), and `$JS.API.CONSUMER.*.STATS` and `$JS.API.CONSUMER.*.STATS.>` for the operators' consumers on them, and `<presence>.person.*.v1` for each console login's own record (RT-6.43); for the channel directory (RT-6.39), which also holds the trust index an operator's consumers are filtered by (RT-6.43), `$JS.API.INFO`, `$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY`, `$JS.API.STREAM.INFO.KV_BUS_DIRECTORY`, `$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>`, `$KV.BUS_DIRECTORY.>`, and for its key listings `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY`, `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>` and `$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*` (the first, without name and filter, is the subject nats.go remakes the listing's ordered consumer on when the reset falls into a reconnect, #767) and, for that ordered consumer's flow control, `$JS.FC.KV_BUS_DIRECTORY.*.*` and `$JS.FC.*.*.KV_BUS_DIRECTORY.*.*` (with another `CB_AUTH_DIRECTORY_BUCKET`, its name in place of `BUS_DIRECTORY`); for the attestations (RT-6.41) `$JS.API.STREAM.MSG.GET.PRESENCE` and `<presence>.attest.*.v1`; for the account records of people (RT-6.42) `<presence>.account.mattermost.*.v1`; for plan B's switches per channel (RT-6.39 step 5) `<presence>.planb.*.v1`, without which every piece stays off on the hosts (the login is not refused); for the homes' goal records (RT-6.46) `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`, `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` (without them the service starts with the goal records off, one throttled line, and makes the stream once a reload grants them); for the full ask cards (#667) `$JS.API.STREAM.CREATE.ASKCARDS`, `$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>` (each console login's consumer on them; without them the service starts with the ask cards off, as the goal records); for the STATS history (RT-6.45) `$JS.API.STREAM.UPDATE.STATS` (the in-place update of an existing stream's limits) and `<stats>.import.*` (the import's lines on `<stats>.import.<bot>`), granted before an upgrade starts the service, or the start stops with an error that names the update right; for the theft notices the console shows until their owner confirms them (RT-6.34) `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`, `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`, `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>` (its bucket and each console login's consumer on it) and `$JS.FC.KV_BUS_NOTICES.*.*` and `$JS.FC.*.*.KV_BUS_NOTICES.*.*` (the flow control of the listing that keeps an owner under the cap), granted before an upgrade starts the service; without them, or without an answer from JetStream, the service starts with the console's theft notices off, logs `theft notices for the console are off: <reason>; trying again` at most every five minutes, tries again in the background, at the latest every minute, and takes the bucket once they are granted, without a restart; meanwhile the agents' notices on PRESENCE go on, the skipped writes are counted, and a person logs in without the notices consumer, which their next login makes (RT-6.35 step 6); an existing bucket with unsafe settings found at the first try still stops the start, while one found only by a later try (JetStream gave the first no answer within five seconds) keeps the console's theft notices off, is never opened and is logged as an error, at once and then at most every five minutes; subscribe `_INBOX.>` and `notice.confirm.*.*` (the owners' "Seen", which the service takes and answers none; a subscription the server refuses keeps the console's theft notices off as a missing bucket right does, since no "Seen" would be taken). The service opens a third connection, `authd-notices`, as this user for those confirmations, beside `authd` (the callout's user) and `authd-js` (this user): a NATS server that limits connections per user or account must allow one more; no new right is needed. For a closed home and the bridge's homes (RT-6.50 steps 8 and 12, #318): publish `<presence>.homestate.*.v1` (an agent's home state record), `<presence>.home.*.v1` (each channel's home record) and `_INBOX_bridge.>` (the answers to the bridge's requests, in the bridge's own inbox prefix, `CB_BRIDGE_INBOX`), and subscribe `bridge.members.mattermost.*` and `bridge.chatid.mattermost.*` (the bridge's two requests, which only the bridge's user may publish), on a fourth connection, `authd-homes`; without them the logins go on, and the server logs the refused publishes and subscriptions |
-| `CB_MM_STATS_CHANNEL` (also `MM_STATS_CHANNEL`) | `agents-stats` | the stats channel the STATS import reads (`authd dir stats-import`, RT-6.45), the sessions' own setting read the same way: `off`, `none`, `0`, `false` or empty turn the import off |
+| `CB_AUTH_JS_SEED_FILE`, `CB_AUTH_JS_URL` | —, `CB_AUTH_NATS_URL` | file with the user nkey seed of the service's own user in the tenant account, the only one with JetStream API rights, and its server; required with `CB_AUTH_NATS_URL`: the service makes the streams and every agent's consumers (RT-6.35) and does not start without them. That user needs only (`TestTheDocumentedMinimalRightsSuffice`): publish `$JS.API.STREAM.CREATE.<S>`, `$JS.API.STREAM.INFO.<S>`, `$JS.API.CONSUMER.*.<S>` and `$JS.API.CONSUMER.*.<S>.>` for `<S>` = `BUS`, `PRESENCE`; `$JS.FC.PRESENCE.*.*` and `$JS.FC.*.*.PRESENCE.*.*` (the bye watcher's ordered consumer answers flow control there; without it the server logs a `Publish Violation` every few seconds and the watcher stalls; the second is the form a server with the feature flag `js_ack_fc_v2` uses, `$JS.FC.<domain>.<account hash>.<stream>.…`, off in nats-server 2.15 and granted ahead of a server default that has not arrived yet); `$JS.API.STREAM.CREATE.STATS` and `$JS.API.STREAM.INFO.STATS` for the `STATS` lines (RT-6.43), and `$JS.API.CONSUMER.*.STATS` and `$JS.API.CONSUMER.*.STATS.>` for the operators' consumers on them, and `<presence>.person.*.v1` for each console login's own record (RT-6.43); for the channel directory (RT-6.39), which also holds the trust index an operator's consumers are filtered by (RT-6.43), `$JS.API.INFO`, `$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY`, `$JS.API.STREAM.INFO.KV_BUS_DIRECTORY`, `$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>`, `$KV.BUS_DIRECTORY.>`, and for its key listings `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY`, `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>` and `$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*` (the first, without name and filter, is the subject nats.go remakes the listing's ordered consumer on when the reset falls into a reconnect, #767) and, for that ordered consumer's flow control, `$JS.FC.KV_BUS_DIRECTORY.*.*` and `$JS.FC.*.*.KV_BUS_DIRECTORY.*.*` (with another `CB_AUTH_DIRECTORY_BUCKET`, its name in place of `BUS_DIRECTORY`); for the attestations (RT-6.41) `$JS.API.STREAM.MSG.GET.PRESENCE` and `<presence>.attest.*.v1`; for the identity and anchor records of people (RT-6.42) `<presence>.identity.*.v1` and `<presence>.anchor.*.v1`; for plan B's switches per channel (RT-6.39 step 5) `<presence>.planb.*.v1`, without which every piece stays off on the hosts (the login is not refused); for the homes' goal records (RT-6.46) `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`, `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` (without them the service starts with the goal records off, one throttled line, and makes the stream once a reload grants them); for the full ask cards (#667) `$JS.API.STREAM.CREATE.ASKCARDS`, `$JS.API.STREAM.INFO.ASKCARDS`, `$JS.API.CONSUMER.*.ASKCARDS` and `$JS.API.CONSUMER.*.ASKCARDS.>` (each console login's consumer on them; without them the service starts with the ask cards off, as the goal records); for the STATS history (RT-6.45) `$JS.API.STREAM.UPDATE.STATS` (the in-place update of an existing stream's limits) and `<stats>.import.*` (the import's lines on `<stats>.import.<bot>`), granted before an upgrade starts the service, or the start stops with an error that names the update right; for the theft notices the console shows until their owner confirms them (RT-6.34) `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`, `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`, `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>` (its bucket and each console login's consumer on it) and `$JS.FC.KV_BUS_NOTICES.*.*` and `$JS.FC.*.*.KV_BUS_NOTICES.*.*` (the flow control of the listing that keeps an owner under the cap), granted before an upgrade starts the service; without them, or without an answer from JetStream, the service starts with the console's theft notices off, logs `theft notices for the console are off: <reason>; trying again` at most every five minutes, tries again in the background, at the latest every minute, and takes the bucket once they are granted, without a restart; meanwhile the agents' notices on PRESENCE go on, the skipped writes are counted, and a person logs in without the notices consumer, which their next login makes (RT-6.35 step 6); an existing bucket with unsafe settings found at the first try still stops the start, while one found only by a later try (JetStream gave the first no answer within five seconds) keeps the console's theft notices off, is never opened and is logged as an error, at once and then at most every five minutes; subscribe `_INBOX.>` and `notice.confirm.*.*` (the owners' "Seen", which the service takes and answers none; a subscription the server refuses keeps the console's theft notices off as a missing bucket right does, since no "Seen" would be taken). The service opens a third connection, `authd-notices`, as this user for those confirmations, beside `authd` (the callout's user) and `authd-js` (this user): a NATS server that limits connections per user or account must allow one more; no new right is needed. For a closed home and the bridge's homes (RT-6.50 steps 8 and 12, #318): publish `<presence>.homestate.*.v1` (an agent's home state record), `<presence>.home.*.v1` (each channel's home record) and `_INBOX_bridge.>` (the answers to the bridge's requests, in the bridge's own inbox prefix, `CB_BRIDGE_INBOX`), and subscribe `bridge.members.mattermost.*` and `bridge.chatid.mattermost.*` (the bridge's two requests, which only the bridge's user may publish), on a fourth connection, `authd-homes`; without them the logins go on, and the server logs the refused publishes and subscriptions |
 | `CB_AUTH_REQUEST_TIMEOUT` | `1.5s` | bound of one request (token check, chat lookups, answer), at most 10 s; keep it below the server's callout timeout |
 | `CB_AUTH_CALLOUT_RATE` | `1` | the auth callout's requests per second and source (an IPv4 address, an IPv6 /64), 0 to 1000; `0` turns the limit off, logged as a warning at the start (see "The limit per source") |
 | `CB_AUTH_CALLOUT_BURST` | `30` | the most requests a source may make at once, 1 to 10000 |
@@ -141,15 +140,12 @@ restart forgets it.
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | — | the realm and the bus's client |
 | `CB_AUTH_KEYCLOAK_AUDIENCE`, `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_APPROVER_CLAIM`, `CB_AUTH_TOKEN_LEEWAY` | client id, unset, `groups`, `30s` | see the token check |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP`, `CB_AUTH_PERSON_PREFIX`, `CB_AUTH_PERSON_MAX_LOGINS` | unset, —, `person-`, `8` | the operator console's path (RT-6.43): the console's own Keycloak client (unset: no person's credential is issued; it must differ from the bus's client and audience), the group a token must list at every issue (required with the client, a full path such as `/ops`: the group mapper's full path on), and the start of a person's name (letters, digits, `-` and `_`, ending in `-`; it and `CB_AUTH_NAME_PREFIX` may not start each other), and how many logins one person holds consumers for at once (1 to 64). A console login whose Mattermost account is proven writes its account record too (RT-6.42 step 3): only a token that carries the group claim says whether its person is an approver and may lower the flag (an agent's login, or a console client with the group mapper); a console token without the claim keeps the flag of the same person's stored record and renews the binding's 30 days at every console login. So give the console's client the group mapper, writing the approvers' group as `CB_AUTH_APPROVER_GROUP` names it (a top-level group matches with or without its leading `/`, so the console's full path `/X` and a short `X` are the same group; a subgroup's path `/parent/X` matches only itself, which holds only for a client whose group mapper writes full paths: with full path off, Keycloak writes a subgroup as its bare name `X`, so any group named `X` counts; any other form lowers the flag at every console login, which fails closed). To remove an approver at once: deactivate their Mattermost account, or take their anchor off the trusted humans |
-| `CB_AUTH_NAME_BINDING` | `open` | `open` or `openid-only` (see the name binding) |
 | `CB_AUTH_LDAP_ID_CLAIM` | `ldap_id` | the token claim with the LDAP entry's id (a protocol mapper of the user attribute `LDAP_ID`): a Mattermost account that logs in over LDAP with that `auth_data` is proven to be the identity's (see the token check). `LDAP_ID` must be written by the LDAP federation alone: unmanaged attributes off or admin-only, no self-registration, no local accounts that could carry it, else a user could bind another person's Mattermost account to their own anchor |
-| `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM` | — | the chat (https; http only on a loopback host) and the team of the bus's channels |
 | `CB_AUTH_DIRECTORY_BUCKET` | `BUS_DIRECTORY` | the channel directory's key-value bucket in the tenant account (ADR-016, RT-6.39): letters, digits, `-` and `_`. Until the one-time import from Mattermost has written `meta.imported`, membership still comes from Mattermost and every identity's anchor is its name of today, so agents keep their names |
 | `CB_AUTH_ADMIN_LISTEN_ADDR` | — | where the directory's admin API listens (RT-6.40), `host:port`; empty: no admin API. Requires `CB_AUTH_DIRECTORY_ADMIN_GROUP`; without a certificate a loopback IP literal only (`127.0.0.1`, `::1`; `localhost` is not taken) |
 | `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | — | the admin API's certificate and key, together |
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | — | the Keycloak group (as the group mapper writes it, with or without the leading `/`) whose members administer the directory; nothing in the directory makes anyone an admin |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `false` | set `true` once the one-time import has run: from then on a missing bucket is never made anew and a bucket without the import's mark refuses every login, instead of falling back to Mattermost (RT-6.39) |
-| `CB_AUTH_MM_TOKEN_FILE` | — | file with a Mattermost access token that may see how accounts log in (a system admin's); without that right every login is refused. The right is asked again every minute and after every 401 or 403 |
 An invalid value stops the program at start with a message naming the variable.
 A service that starts with half its configuration is worse than one that refuses.
 A taken port is a start failure too, but exit code 1 rather than the
@@ -274,19 +270,12 @@ point 6). The auth callout calls it with the request's deadline.
   audience (default: the client id) and `azp` must be the client; `typ` must be
   `Bearer`, so no ID or refresh token passes.
 - **The owner** is `preferred_username`, bound to `sub`; `email` is never read.
-  The chat must know an active human account of exactly that name: not a bot,
-  not deactivated, not a guest (guests own no agents). When that account logs
-  in over OpenID Connect (Mattermost's `auth_service` `openid`), its
-  `auth_data` must be the token's `sub`; when it logs in over LDAP (`ldap`)
-  and the token carries the LDAP id claim (`CB_AUTH_LDAP_ID_CLAIM`, default
-  `ldap_id`, a single string), its `auth_data` must be that id. Either match
-  proves the binding (`Identity.ChatProven`, RT-6.42 step 3): only then is
-  the account's record written, with its proof and the binding the service
-  keeps in its directory and checks against Mattermost every hour. A name
-  alone (a password account, LDAP without the claim) lets the login in and
-  proves nothing. The lookup needs a token that
-  Mattermost shows `auth_service` and `auth_data` to; an answer without them
-  is refused, never taken for a password account.
+  Since 0.118.0 (ADR-032 point 3) the chat is not asked: the token the realm
+  vouches for is the identity, and the directory decides membership. The token's
+  LDAP id claim (`CB_AUTH_LDAP_ID_CLAIM`, default `ldap_id`, a single string) goes
+  into `Identity.LDAPID`. The identity record the login publishes (`<presence>.identity.<anchor>.v1`,
+  RT-6.42 step 3) carries `sub`, anchor, `ldap_id` and the approver flag; the bridge proves a
+  Mattermost account against it and keeps the binding itself.
 - **Approvers:** membership in the configured group of the configured claim
   (default `groups`) sets `Identity.Approver`. It never refuses a start; the
   session's trusted list selects within it.
@@ -296,8 +285,8 @@ point 6). The auth callout calls it with the request's deadline.
   the caller bounds `Verify` with a deadline of its own. Each fetch has 10 s, follows no redirect and reads at most 1 MiB. A
   realm that is down at the start is fetched again on the first token. Failed
   fetches go to `Config.KeyFetchError` for the caller to log.
-- Errors are one reason each (`ErrAudience`, `ErrExpired`, `ErrGuest`, …),
-  without the token, a key id from it or the chat's error text. The package
+- Errors are one reason each (`ErrAudience`, `ErrExpired`, `ErrIdentity`, …),
+  without the token or a key id from it. The package
   does not log.
 
 **Prerequisites in Keycloak**, on the bus's public client: an *audience mapper*
@@ -308,68 +297,15 @@ and a *group mapper* that writes the user's groups into the configured claim.
 
 - **Revocation:** the check holds up to the token's `exp` and learns of no
   revocation before it. The user JWT issued from it lives 15 minutes (below).
-- **Name binding for accounts without OpenID:** for every chat account whose
-  `auth_service` is not `openid`, the name alone binds the token to it: a
-  password, LDAP or SAML, and also Keycloak through the GitLab route that
-  Mattermost Team Edition uses. That holds only as far as the realm's names
-  can be trusted:
-  - no self-registration and no change of usernames in the realm;
-  - no identity brokering or federation that takes names from outside, and
-    realm admins trusted as far as the chat's owners;
-  - the other way round: whoever renames a chat account to the name of a realm
-    user without a chat account becomes the owner account for that user's
-    agents. Chat usernames should only be changeable by admins.
-
-## Auth callout (`internal/callout`)
-
-Exactly one instance runs: the account record's lock per `sub` and the consumers' lock per agent live in the process, and the callout's queue group (`authd`) would let a second instance start silently and share the logins; a second instance would need a compare-and-set spanning instances (on the guard's key-value revision or JetStream's expected last sequence), which is not built. The readable name's lock (#413, ADR-018) is another of those in-process locks: it makes one instance's concurrent logins issue unique names, and says nothing across instances.
-
-The NATS server sends every client that is not one of its `auth_users` to
-`$SYS.REQ.USER.AUTH`; the service answers with a user JWT or a refusal.
-
-**The service's own NATS user** (`CB_AUTH_NATS_SEED_FILE`, in the callout's
-account `AUTH`) has the callout's rights and nothing more
-([nats-server.example.conf](nats-server.example.conf), pinned by
-`example_conf_test.go`): subscribe `$SYS.REQ.USER.AUTH` (queue group `authd`),
-publish nothing (`deny: ">"`) but one answer to each request it got, on the
-reply subject the server set (`allow_responses: true`; the server's own inbox,
-`$SYS._INBOX.<server>.<random>`). A NATS user without a `publish` or
-`subscribe` rule may do that on any subject of its account, so every user of
-the example has both, and the test fails for one that lacks either.
-
-**What the host sends.** `auth_token` in its CONNECT is JSON:
-`{"token": "<Keycloak access token>", "home": "<channel>", "guests": ["<channel>"], "lobby": true}`.
-It connects with its own user nkey (nkey authentication: it signs the
-server's nonce). It needs no inbox: agents have no `_INBOX` right.
-
-**What the service checks,** in this order, within `CB_AUTH_REQUEST_TIMEOUT` and
-never past the server's request's own `exp`: the request decrypts with the
-xkey, is signed by a server key that is the `server_id` it names, is meant for
-`nats-authorization-request` and has not expired (otherwise it is not
-answered); its source is within its limit (below; otherwise refused, before
-anything else is checked); the host's signature over the nonce belongs to the nkey it names;
-the emergency brake does not hold everyone; the token check (above),
-including the name binding; the brake does not hold this identity (its `sub`
-or its anchor; its username counted too until 0.112.0). Then it grants
-the channels: the home and up to 16 guest channels the human is a member of in
-Mattermost (one user lookup per request, channel ids kept for a minute), and
-the lobby (`CB_AUTH_LOBBY`), asked for by the flag or by its name, by the same
-lookup and the same rule: a human who is no member of it gets no lobby at all,
-no post right, no crown claim, no ask record and no lobby consumers. After the
-import the lookup is the directory's (RT-6.39 step 3), so the lobby's record
-`ch.<lobby>` must list the human's `sub` in `members` (a public record
-admits every realm identity, crown included, and the import makes an open
-Mattermost channel public); a lobby the directory holds no record of is
-refused like any unknown channel. The
-channels in the request are a wish: an invalid name, a 17th guest channel or
-one the human is no member of is logged with its reason (`not a member`), and
-the agent gets the others. A lookup
-that fails or runs out of time refuses the whole login: a partial credential
-would look whole. Up to 32 requests are answered at once.
-
-**What it issues.** A user JWT for the connection, in the tenant's account,
-signed by the account key, valid 15 minutes from the check:
-
+- **A name is the realm's word** (ADR-032 point 3): the login service no longer
+  compares it with a Mattermost account. The account index (name beside `sub`) follows
+  the token's `preferred_username` at every login, and a name now carried by another
+  `sub` moves only by the index's rules (RT-6.40 step 7). That holds only as far as the
+  realm's names can be trusted: no self-registration and no change of usernames in the
+  realm, no identity brokering or federation that takes names from outside, and realm
+  admins trusted as far as the chat's owners. Offboarding is Keycloak's and the
+  directory's (disable the identity, or remove it from the homes): a person deactivated
+  in Mattermost is no longer refused by the bus.
 - **Name:** 25 characters of lower-case base32, no prefix (#274; 125 bits of
   SHA-256 over owner and host nkey; and, when the hello carries a `session`
   part, over owner, key and that part). Never 26 characters, a Mattermost id's
@@ -620,8 +556,6 @@ process's memory: never on disk, never printed, never in the environment.
 | `public <channel> on` or `off` | visibility (admins), over the revision just read |
 | `planb <channel> <n,…>` or `-` | the plan B pieces switched on in the channel, 1 to 15, the others off, `-` all off (admins, RT-6.39 step 5), over the revision just read; `show` names them |
 | `members add` or `rm <channel> <name>… [--sub <sub>…]` | members (the channel's owner), over the revision just read: by chat username, which the service resolves (all or nothing, each name printed with its `sub`), and after `--sub` by Keycloak id (RT-6.40 step 5) |
-| `import` | the one import from Mattermost (admins), with its report |
-| `stats-import [--all]` | the stats channel's `STATS` lines into `STATS` (admins, RT-6.45), on `stats.import.<bot>`, as often as wanted: a line already there is skipped (by `sid` and `part`, or by its post's id), lines from before 0.91.0 without `sid` are published too, and only the newest 500 per bot are kept, so a second run publishes nothing; one run holds at most 100,000 lines and no more bytes than `STATS` has room for, the newest first, and says truncated (by lines or by room) when it stopped there; `STATS` acknowledges nothing, so the report says published, and how many of them a read after the run found (read once more after half a second when fewer); its report counts the posts read, the lines published and the skipped ones by reason, a line already in `STATS` from an agent apart from one already imported, and lines dropped because `STATS` had less room right before publishing (`skipped_room`); a rerun of the same service stops at posts strictly older than the newest post its last complete run went through (`known_before`, Mattermost's time), unless run with `--all`, which reads the whole channel again (for when `STATS` lost imported lines); old posts edited later are not read again. Before the first real import, check on one live session over NATS that the `sid` and `part` of its line on `STATS` (`nats stream get STATS --last-for 'stats.<name>'`) match those of its post in the stats channel |
 | `account show <name>`, `account set <name> <sub> [--rev N]`, `account rm <name> --rev N` | the Mattermost account index (admins): which identity a name resolves to, with `moved_from` when it moved; set creates without `--rev` and replaces over it |
 | `pending`, `confirm <name>`, `drop <name>` | the claims of password accounts (with the full channels one waits on), an admin's confirmation over the listed revision, and deleting a claim over the listed revision |
 
@@ -643,8 +577,7 @@ auth data), a key rotation and a realm down at the start, both with a JWKS that
 answers in 50 ms, and a fetch that is redirected or too large. The callout's
 tests run a real `nats-server` embedded with `auth_callout` and an xkey, and
 connect real clients: a granted and a refused channel, publishing under
-another name, an expired token, a nonce signed by another nkey, a guest, a
+another name, an expired token, a nonce signed by another nkey, a
 post that reaches another agent, another account that shares nothing, and the
-emergency brake. The Mattermost client is tested against its REST routes over
-`httptest`. The tests need no network, no container, no Keycloak and no
+emergency brake. The tests need no network, no container, no Keycloak and no
 Mattermost.

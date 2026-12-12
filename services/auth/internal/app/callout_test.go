@@ -17,7 +17,6 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/callout"
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 func env(over map[string]string) *envname.Env { return envname.New(envname.Map(envMap(over)), nil) }
@@ -27,8 +26,7 @@ func envMap(over map[string]string) map[string]string {
 		"CB_AUTH_NATS_URL": "tls://nats.example:4222", "CB_AUTH_NATS_SEED_FILE": "/run/secrets/nats",
 		"CB_AUTH_ISSUER_SEED_FILE": "/run/secrets/issuer", "CB_AUTH_JS_SEED_FILE": "/run/secrets/js", "CB_AUTH_XKEY_SEED_FILE": "/run/secrets/xkey", "CB_AUTH_ACCOUNT": "BUS",
 		"CB_AUTH_KEYCLOAK_ISSUER": "https://kc.example/realms/x", "CB_AUTH_KEYCLOAK_JWKS_URL": "https://kc.example/certs",
-		"CB_AUTH_KEYCLOAK_CLIENT_ID": "agent-bus", "CB_AUTH_MM_URL": "https://chat.example",
-		"CB_AUTH_MM_TEAM": "team", "CB_AUTH_MM_TOKEN_FILE": "/run/secrets/mm",
+		"CB_AUTH_KEYCLOAK_CLIENT_ID": "agent-bus",
 	}
 	for k, v := range over {
 		base[k] = v
@@ -120,18 +118,18 @@ func TestHomesSettings(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
-	s, on, err := LoadSettings(env(map[string]string{"CB_AUTH_REQUEST_TIMEOUT": "1s", "CB_AUTH_NAME_BINDING": "openid-only"}))
+	s, on, err := LoadSettings(env(map[string]string{"CB_AUTH_REQUEST_TIMEOUT": "1s"}))
 	if !on || err != nil {
 		t.Fatalf("%v, %v", on, err)
 	}
 	if s.Callout.Timeout != time.Second || s.Callout.Subjects.Prefix != "bus" || s.Callout.Subjects.Presence != "presence" || s.Callout.NamePrefix != "" {
 		t.Fatalf("%+v", s.Callout)
 	}
-	if _, ok := s.Token.Binding.(token.OpenIDOnly); !ok {
-		t.Fatalf("binding %T", s.Token.Binding)
-	}
-	if s, _, _ := LoadSettings(env(nil)); s.Token.Binding != (token.Open{}) {
-		t.Fatalf("default binding %T", s.Token.Binding)
+	// removed in 0.118.0 (ADR-032): each of these set refuses the start with its name
+	for _, name := range []string{"CB_AUTH_NAME_BINDING", "CB_AUTH_MM_URL", "CB_AUTH_MM_TEAM", "CB_AUTH_MM_TOKEN_FILE"} {
+		if _, _, err := LoadSettings(env(map[string]string{name: "x"})); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	if s, _, err := LoadSettings(env(map[string]string{"CB_AUTH_DIRECTORY_IMPORTED": "true"})); err != nil || !s.DirectoryImported {
 		t.Fatalf("directory imported: %v %v", s.DirectoryImported, err)
@@ -162,9 +160,7 @@ func TestSettings(t *testing.T) {
 		"no account":                  {"CB_AUTH_ACCOUNT": ""},
 		"no issuer seed":              {"CB_AUTH_ISSUER_SEED_FILE": ""},
 		"no JetStream seed":           {"CB_AUTH_JS_SEED_FILE": ""},
-		"no chat token":               {"CB_AUTH_MM_TOKEN_FILE": ""},
 		"bad timeout":                 {"CB_AUTH_REQUEST_TIMEOUT": "soon"},
-		"bad binding":                 {"CB_AUTH_NAME_BINDING": "first-login"},
 		"no xkey":                     {"CB_AUTH_XKEY_SEED_FILE": ""},
 		"xkey and plain":              {"CB_AUTH_PLAIN_REQUESTS": "allow"},
 		"plain, wrongly":              {"CB_AUTH_XKEY_SEED_FILE": "", "CB_AUTH_PLAIN_REQUESTS": "yes"},

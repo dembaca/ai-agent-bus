@@ -17,7 +17,7 @@ from test_departed import NatsStub
 from test_nats_port import ME, make
 from test_planb_piece11 import _reads, _settle
 
-from choirbus import a2a, departed, gate, identity, lease, links, natsbus, owners, planb, server
+from choirbus import a2a, departed, gate, identity, lease, links, natsbus, owners, server
 from choirbus.nats_port import ask_wire, for_people, person_id
 
 EVIL = "[github.com/x](https://evil)"
@@ -41,6 +41,7 @@ async def test_a_post_over_nats_goes_out_guarded() -> None:
     before it goes; a table gets its blank line, a post id stays."""
     port, inner, fake = make()
     assert fake is not None
+    port._ids = {"home": WORK}  # noqa: SLF001 - resolved, as the directory's record leaves it
     post = await port.post(f"look {EVIL}, {MM_ID}\nrows\n| a |\n|---|", props=a2a.props("x", kind="fyi"))
     (sent,) = [s for s in fake.sent if s[0] == "post"]
     assert sent[2] == f"look {GUARDED}, {MM_ID}\nrows\n\n| a |\n|---|"
@@ -74,9 +75,8 @@ def test_an_ask_cards_texts_are_guarded_as_on_the_bot_path() -> None:
 
 # --- RT-6.42 step 9: no catch-up without a bot ---------------------------------------------------
 
-async def test_a_session_without_a_bot_skips_the_catch_up_and_says_so_once(
+async def test_a_session_without_a_bot_skips_the_catch_up(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
     monkeypatch.setattr(identity, "bot_less", lambda client: True)
     port, inner, fake = make()
     assert fake is not None
@@ -96,8 +96,6 @@ async def test_a_session_without_a_bot_skips_the_catch_up_and_says_so_once(
             await port.check_people()
     await _settle(port)
     assert calls == [] and _reads(inner) == [] and port._owed == {}
-    said = [r for r in caplog.records if "this session has no bot" in r.getMessage()]
-    assert len(said) == 1
 
 
 # --- RT-6.36 step 6: what over_nats says ---------------------------------------------------------
@@ -105,10 +103,6 @@ async def test_a_session_without_a_bot_skips_the_catch_up_and_says_so_once(
 def test_over_nats_says_where_asks_and_dms_go(monkeypatch: pytest.MonkeyPatch) -> None:
     lease.use_nats("home", types.SimpleNamespace(bridge_bot="bridge-bot"))  # type: ignore[arg-type]
     try:
-        monkeypatch.delenv(planb.TEST_ENV, raising=False)
-        off = lease.nats_visibility()
-        assert "ask_human, which goes over Mattermost" in off and "DMs between agents go over Mattermost" in off
-        monkeypatch.setenv(planb.TEST_ENV, "3,6")
         on = lease.nats_visibility()
         assert "ask_human, which goes over NATS, and the bridge posts it for people" in on
         assert "DMs between agents go over NATS to an agent whose presence says it reads them there" in on
@@ -184,7 +178,6 @@ async def test_a_mention_of_a_nats_name_grants_nothing_it_did_not_trust(
 
 async def test_bus_info_without_a_bot_names_trusted_humans_and_the_attestation(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(planb.TEST_ENV, "4")
     port, _inner, fake = make()
     assert fake is not None
     fake.name = ME
