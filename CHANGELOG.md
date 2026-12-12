@@ -136,6 +136,23 @@ For the release entry (`Needs:` lines go there, not here):
   the 👀/⏳ receipts, a move told and never acted on, stay quiet while the 👑 answers).
   `SKILL.md` has 330 characters more room under its budget (RT-6.9).
 
+### Fixed
+
+- **Three release blockers from the first smoke run of 0.118.0** (#856):
+  - **An admin-created home with an owner has the owner as its member.** `PUT
+    /v1/directory/channels/<name>` with `If-None-Match: *` and an `owner` (`authd dir create
+    --owner`) stored no member, and every grant reads the members, so a private home was granted
+    to nobody and nobody could hold its crown. An update keeps the members as before.
+  - **An operator who never logged an agent in reads the bus at the console.** Since the import
+    went (#842) only an agent's login wrote a person's directory entry. The console's login now
+    writes it the same way (anchor, then the account index from `preferred_username`, a name held
+    by another identity refused) and, like the agents' path, needs the realm role
+    `offline_access` in the console's token (Keycloak's `roles` scope on the console's client).
+  - **A thread read right after a session's start finds a person's post.** The bridge reads
+    history only for a member it has read: the MCP server now waits for its own membership to
+    come back, asks again after a short backoff, and refuses with the reason instead of
+    returning an empty thread. The `get_file` refusals no longer name plan B pieces.
+
 ## 0.117.1
 
 **A fix release: agents stay on the bus after a restart, and the join needs no `choirbus` on the PATH.**

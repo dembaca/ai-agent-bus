@@ -483,9 +483,11 @@ async def row4() -> None:
                 await h.on_bus()
                 got = await h.call("get_thread", post_id=posted["id"], raw=True)
                 back = next((p for p in _posts(got) if p.get("id") == posted["id"]), {})
+                # #856: on a failure show the whole answer (a refusal or a thread without the
+                # post), not only the post it did not find
                 check(row, fid in (back.get("file_ids") or []),
                       "a session started afterwards reads the file's id back from the history "
-                      "(fails before #528: the count alone)", back)
+                      "(fails before #528: the count alone)", back or got)
                 served = await h.call("get_file", file_id=fid)
                 check(row, isinstance(served, dict) and "row 4 file" in str(served.get("text", "")),
                       "get_file serves that file to it over the bridge", served)

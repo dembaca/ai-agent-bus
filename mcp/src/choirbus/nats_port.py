@@ -274,6 +274,14 @@ def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | Non
     return standing[0] if standing else ""
 
 
+# #856: how long a thread lookup waits between rounds of "not this channel" answers, while the
+# bridge may not have read this session's membership yet.
+THREAD_RETRY_SEC = (0.5, 1.0, 2.0, 4.0)
+# #856: how long the first thread lookup of a session waits for its own membership and its bot
+# record to be there; with the retries it stays within requests.HISTORY_SEC (35 s).
+THREAD_READY_SEC = 20.0
+
+
 class NatsPortError(Exception):
     """A NATS operation of the port failed. The text never holds content, a token
     or a seed."""
@@ -749,6 +757,7 @@ class NatsPort:
                  bus_options: Mapping[str, Any] | None = None, bridge_bot: str = "",
                  session: str = "", session_pending: bool = False) -> None:
         self.inner = inner
+        self._thread_ready_waited = False  # #856: the first thread lookup waited for the bridge
         # CB_MM_BRIDGE_BOT: the bot the bridge mirrors NATS with (RT-6.36 step 4); "" drops only the
         # copies under the agents' own bots (the bot prefix of the bridge's signal, _bot_prefix).
         self._bridge_bot = bridge_bot.strip().lstrip("@").lower()
@@ -4370,6 +4379,27 @@ class NatsPort:
         return ("the thread is not in ~" in text or "not a channel of that agent" in text
                 or "the agent's bot is not in " in text)
 
+    async def _own_membership_seen(self, channels: Sequence[str]) -> None:
+        """#856: wait up to THREAD_READY_SEC until this session's own membership of each of
+        `channels` came back on the presence stream (the bridge reads the same stream) and the
+        bridge's record of this session's own bot is there (the bridge reads history only with
+        that bot, which it makes after the session's first presence); returns at once when both
+        are, or without a bus; waits at most once per session. Never raises."""
+        bus = self._live()
+        if bus is None or not bus.name or self._thread_ready_waited:
+            return
+        self._thread_ready_waited = True  # once per session: a bridge that never makes the bot costs one wait
+        name = bus.name
+
+        def ready() -> bool:
+            rec = bus.bot_record(name)
+            return rec is not None and bool(rec.bot) and all(bus.is_member(ch, name) for ch in channels)
+
+        loop = asyncio.get_running_loop()
+        end = loop.time() + THREAD_READY_SEC
+        while not ready() and loop.time() < end:
+            await asyncio.sleep(0.1)
+
     async def _history_thread_any(self, post_id: str) -> Thread | None:
         """The thread of a post id the session never read, from the piece-5 channel it belongs to:
         each such channel is asked (the bridge's request needs one). Only an answer coded
@@ -4385,13 +4415,21 @@ class NatsPort:
             return None
         try:
             async with asyncio.timeout(bridge_requests.HISTORY_SEC):
-                for home in channels:
-                    try:
-                        return await self._history_thread_at(home, post_id)
-                    except bridge_requests.RequestError as exc:
-                        if self._thread_not_in(exc):
-                            continue
-                        raise
+                # #856: the bridge answers a history read only for a member it has read; a
+                # session that just started has announced its membership, but the bridge may
+                # not have read it yet. Wait for the own announcement to come back on the
+                # presence stream, then ask again a few times before "no home has it".
+                await self._own_membership_seen(channels)
+                for delay in (*THREAD_RETRY_SEC, None):
+                    for home in channels:
+                        try:
+                            return await self._history_thread_at(home, post_id)
+                        except bridge_requests.RequestError as exc:
+                            if self._thread_not_in(exc):
+                                continue
+                            raise
+                    if delay is not None:
+                        await asyncio.sleep(delay)
                 return None
         except TimeoutError:
             log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
@@ -4456,7 +4494,12 @@ class NatsPort:
             # session without a bot has no Mattermost at all, so it reads an empty thread there
             # (RT-6.18 step 13; #431's review).
             if identity.bot_less(self):
-                return Thread(post_id)
+                # #856: never an empty thread without a word: no home of this session has the
+                # post, or the bridge does not count this session as a member yet
+                raise NatsPortRefusal(
+                    "no home of this session has that post, or the bridge does not count this "
+                    "session as a member there yet: ask again in a moment, or pass a post id this "
+                    "session read")
             found = await self.inner.thread(post_id)
             if self._closed12 and any([await self._closed_channel(p.channel_id) for p in found.posts]):
                 return Thread(post_id)  # a closed channel's thread reads empty (piece 12)
