@@ -87,11 +87,9 @@ type Settings struct {
 	// off, none, 0, false or empty: no import).
 	StatsChannel string
 	// A person's own homes (ADR-023): CB_AUTH_HOMES_PER_PERSON (default 3, 0:
-	// off), CB_AUTH_HOMES_RETIRED_TERM (default 720h), CB_AUTH_HOMES_PLANB and
-	// CB_AUTH_HOMES_BRIDGES.
+	// off), CB_AUTH_HOMES_RETIRED_TERM (default 720h) and CB_AUTH_HOMES_BRIDGES.
 	HomesPerPerson   int
 	HomesRetiredTerm time.Duration
-	HomesPlanB       []int
 	HomesBridges     []string
 	// The realm's read right (ADR-023 point 5): CB_AUTH_REALM_CLIENT_ID and
 	// CB_AUTH_REALM_SECRET_FILE, both or neither; neither: no orphan check.
@@ -350,20 +348,8 @@ func homesSettings(get func(string) string, s *Settings) error {
 		}
 		s.HomesRetiredTerm = d
 	}
-	if v := get("CB_AUTH_HOMES_PLANB"); v != "" {
-		var pieces []int
-		for _, f := range strings.Split(v, ",") {
-			n, err := strconv.Atoi(strings.TrimSpace(f))
-			if err != nil {
-				return fmt.Errorf("%w: CB_AUTH_HOMES_PLANB: plan B pieces (1 to 15) separated by commas, got %q", ErrConfig, v)
-			}
-			pieces = append(pieces, n)
-		}
-		p, err := directory.NormalPieces(pieces)
-		if err != nil {
-			return fmt.Errorf("%w: CB_AUTH_HOMES_PLANB: %v", ErrConfig, err)
-		}
-		s.HomesPlanB = p
+	if get("CB_AUTH_HOMES_PLANB") != "" { // removed in 0.118.0 (ADR-032 point 1): plan B has no switch
+		return fmt.Errorf("%w: CB_AUTH_HOMES_PLANB: removed in 0.118.0 (ADR-032), plan B is the only plan; remove the setting", ErrConfig)
 	}
 	if v := get("CB_AUTH_HOMES_BRIDGES"); v != "" {
 		for _, f := range strings.Split(v, ",") {
@@ -624,8 +610,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	// A session alternating between networks is refused, a host key reported (#154 step 3).
 	svc.SetWatcher(&theft.Guard{Log: log})
 	svc.SetAttester(callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream}.WithAlias()) // #413
-	// Plan B's switches of each granted channel, beside every credential (RT-6.39 step 5).
-	svc.SetPlanB(dir, callout.NATSPlanB{NC: jsnc})
+	// Plan B's record for hosts before 0.118.0, beside every credential (RT-6.39 step 5).
+	svc.SetPlanB(callout.NATSPlanB{NC: jsnc})
 	// A copied session or host key is noticed for the owner (#154 step 3).
 	svc.SetNoticer(callout.NATSNoticer{NC: jsnc})
 	svc.SetNoticeStore(kept)
@@ -661,8 +647,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		}
 		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, NameBinding: binding, Log: log,
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
-			HomesPlanB: s.HomesPlanB, HomesBridges: s.HomesBridges,
-			Rooms: mgr} // mgr is never nil here, so no typed nil in the interface
+			HomesBridges: s.HomesBridges,
+			Rooms:        mgr} // mgr is never nil here, so no typed nil in the interface
 		withPerson(&acfg, pv, s.Callout.Console.ClientID)
 		if s.StatsChannel != "" { // the STATS import (RT-6.45)
 			acfg.Stats = &admin.StatsImport{Channel: s.StatsChannel, Source: mm, Store: stats}

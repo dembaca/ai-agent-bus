@@ -73,7 +73,6 @@ type Config struct {
 	// home starts with and the chat products a person may bind.
 	HomesPerPerson   int
 	HomesRetiredTerm time.Duration
-	HomesPlanB       []int
 	HomesBridges     []string
 	// Rooms removes a halted or retired home's consumers at once (ADR-023
 	// point 5); nil: nothing is swept, the consumers end by their inactive
@@ -417,8 +416,6 @@ func (h *handler) storeError(w http.ResponseWriter, err error) {
 		fail(w, http.StatusConflict, "changed meanwhile; read again")
 	case errors.Is(err, directory.ErrBadKey):
 		fail(w, http.StatusBadRequest, "not a valid name or sub")
-	case errors.Is(err, directory.ErrBadPiece):
-		fail(w, http.StatusBadRequest, "planb: plan B pieces are 1 to 15, each once")
 	case errors.Is(err, directory.ErrNotFound):
 		fail(w, http.StatusNotFound, "not found")
 	default:
@@ -462,9 +459,9 @@ type putBody struct {
 	Owner    string            `json:"owner"`
 	Public   bool              `json:"public"`
 	Bindings map[string]string `json:"bindings"`
-	// PlanB are the plan B pieces switched on (RT-6.39 step 5): absent or
-	// null keeps them on an update, [] switches every piece off.
-	PlanB   []int             `json:"planb"`
+	// PlanB is read and ignored: a console or authd before 0.118.0 still sends
+	// the key, and the strict decode would refuse it (ADR-032 point 1).
+	PlanB   json.RawMessage   `json:"planb"`
 	ChatIDs map[string]string `json:"chat_ids"`
 }
 
@@ -481,12 +478,7 @@ func (h *handler) putChannel(w http.ResponseWriter, r *http.Request, id token.Id
 		return
 	}
 	ctx := r.Context()
-	pieces, err := directory.NormalPieces(b.PlanB)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "planb: plan B pieces are 1 to 15, each once")
-		return
-	}
-	c := directory.Channel{Name: name, Owner: b.Owner, Public: b.Public, Bindings: b.Bindings, ChatIDs: b.ChatIDs, PlanB: pieces}
+	c := directory.Channel{Name: name, Owner: b.Owner, Public: b.Public, Bindings: b.Bindings, ChatIDs: b.ChatIDs}
 	if create && b.Owner != "" && b.Owner != id.Subject { // no one becomes an owner without their own step (ADR-023 point 5)
 		fail(w, http.StatusConflict, "a home for another person is an offer: POST /v1/admin/homes/{name}/offer")
 		return
@@ -507,7 +499,7 @@ func (h *handler) putChannel(w http.ResponseWriter, r *http.Request, id token.Id
 	if create {
 		event, code = "channel created", http.StatusCreated
 	}
-	h.logWrite(id, event, name, map[string]any{"owner": c.Owner, "public": c.Public, "bindings": c.Bindings, "chat_ids": c.ChatIDs, "planb": c.PlanB})
+	h.logWrite(id, event, name, map[string]any{"owner": c.Owner, "public": c.Public, "bindings": c.Bindings, "chat_ids": c.ChatIDs})
 	w.Header().Set("ETag", etag(n))
 	reply(w, code, c)
 }
@@ -545,10 +537,7 @@ func (h *handler) overCurrent(w http.ResponseWriter, r *http.Request, b putBody,
 	c.Halt, c.Retired, c.Offer = cur.Halt, cur.Retired, cur.Offer // not the body's to change
 	c.Agents = cur.Agents                                         // nor the agent settings: their own route sets them (ADR-029)
 	c.Purpose = cur.Purpose                                       // nor the purpose, the owner's own route's (#771)
-	if b.PlanB == nil {                                           // a client that knows no switches changes none
-		c.PlanB = cur.PlanB
-	}
-	if b.ChatIDs == nil { // nor does one that sends no chat ids
+	if b.ChatIDs == nil {                                         // nor does one that sends no chat ids
 		c.ChatIDs = cur.ChatIDs
 	}
 	return want, true

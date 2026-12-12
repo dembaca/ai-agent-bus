@@ -465,9 +465,8 @@ seed_nats() {
 
 # The channel directory (README): the one import from Mattermost,
 # alice's claim confirmed (a password account; her next login makes her a
-# member), and every plan B piece on in the bus's channels, so a session runs
-# bot-less over NATS. The import runs once: a directory that lists channels
-# has had it.
+# member). Plan B is the only plan (ADR-032): no home has a switch to set. The
+# import runs once: a directory that lists channels has had it.
 seed_directory() {
     for _ in $(seq 60); do
         curl -sk -o /dev/null "https://localhost:${DEV_PORT_ADMIN}/" && break
@@ -477,11 +476,6 @@ seed_directory() {
         ./dir.sh import 2>&1 | grep -v '^approve' >&2
     fi
     quiet ./dir.sh confirm alice
-    # Every channel a session is in, the stats channel too: only then does a
-    # session hold no Mattermost bot (plan B piece 14a).
-    for c in "$HOME_CHANNEL" core-infra agents agents-stats "$PRIVATE_CHANNEL"; do
-        ./dir.sh planb "$c" 1,2,3,4,5,6,7,8,9,10,11,12,13,15 2>&1 | grep -v '^approve' >&2
-    done
     # The private channel comes out of the import as private (Mattermost's type), and its one
     # member is alice, whose confirmed claim made her a member of every channel she is in; bob is
     # in none, so he is no member (README).

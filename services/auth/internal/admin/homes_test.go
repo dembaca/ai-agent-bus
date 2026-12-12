@@ -119,7 +119,7 @@ func (e *homesEnv) create(t *testing.T, tok, name string) {
 }
 
 func TestHomeCreateRecord(t *testing.T) {
-	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour, HomesPlanB: []int{3, 1}, HomesBridges: []string{"mattermost"}})
+	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour, HomesBridges: []string{"mattermost"}})
 	code, body, hdr := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"mine","bridges":["mattermost"]}`)
 	want(t, "create", code, 201, body)
 	if hdr.Get("ETag") == "" {
@@ -127,7 +127,7 @@ func TestHomeCreateRecord(t *testing.T) {
 	}
 	c := e.home(t, "mine")
 	if c.Owner != "sub-carol" || len(c.Members) != 1 || c.Members[0] != "sub-carol" || c.Public ||
-		len(c.PlanB) != 2 || c.PlanB[0] != 1 || c.Bindings["mattermost"] != "mine" || len(c.ChatIDs) != 0 {
+		c.Bindings["mattermost"] != "mine" || len(c.ChatIDs) != 0 {
 		t.Fatalf("record %+v", c)
 	}
 	// The owner is the token's, never the body's.
@@ -511,7 +511,7 @@ func TestAnAdministratorCreatesNoHomeForAnotherPerson(t *testing.T) {
 
 func TestOrphanOffer(t *testing.T) {
 	realm := &fakeRealm{gone: map[string]bool{"sub-carol": true}, err: map[string]error{}}
-	e := setupHomes(t, Config{Realm: realm, HomesPlanB: []int{2}})
+	e := setupHomes(t, Config{Realm: realm})
 	e.create(t, e.carol, "mine")
 	e.create(t, e.bob, "his")
 	var list struct{ Orphaned []directory.Channel }
@@ -533,7 +533,7 @@ func TestOrphanOffer(t *testing.T) {
 	// A home that does not exist yet is created with the offer.
 	e.send(t, "POST", "/v1/admin/homes/fresh/offer", e.admin, `{"to":"dave"}`, 201)
 	c := e.home(t, "fresh")
-	if c.Owner != "" || len(c.Members) != 0 || c.Public || len(c.PlanB) != 1 || c.Offer == nil || c.Offer.To != "sub-dave" {
+	if c.Owner != "" || len(c.Members) != 0 || c.Public || c.Offer == nil || c.Offer.To != "sub-dave" {
 		t.Fatalf("fresh %+v", c)
 	}
 	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
