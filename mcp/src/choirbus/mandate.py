@@ -220,15 +220,11 @@ PIECES = (4, 5)
 def switches(client: ChatPort) -> bool | None:
     """Step 10 (plan B gate 6 PR 2b): True when this session's home has plan B pieces 4 and 5
     on (records only: only the signed record mandates, no pinned post is read and the holder is
-    a NATS name), False for the old path, None while they are not known. The session's home
-    decides, also for a guest's read (as piece 4 does, nats_port._piece4). Not known: the
-    client has a NATS port (compose.nats_port_of: a home configured over NATS) and no switch
-    source is attached or it has not read the records yet (planb.known: its bus not started,
-    waiting for the login, failed, between retries, stopped, not synced); or a source is
-    attached and holds a record naming both pieces that went stale (planb.undecided); or the
-    home's name cannot be read while a source is expected. A client without a NATS port (a
-    plain Mattermost session) takes the old path, unchanged. CB_PLANB_TEST (tests only) stands
-    in for the records when it names both pieces (planb.forced)."""
+    a NATS name), False for a home whose name is empty, None while it is not known. Since
+    0.118.0 every piece is on in every home (ADR-032 point 1), so every session with a home is
+    records only, a client without a NATS port (a plain Mattermost session) too: no pinned post
+    mandates anything any more. Not known: the home's name cannot be read while a NATS port is
+    expected."""
     from .compose import nats_port_of
 
     expected = False

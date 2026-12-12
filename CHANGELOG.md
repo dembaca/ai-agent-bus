@@ -64,7 +64,8 @@ For the release entry (`Needs:` lines go there, not here):
   channel, and the host no longer reads `<presence>.planb.<channel>.v1`; `nobot.decide` holds "no
   bot" without waiting for any record (no `DECIDE_SEC`), so `bus_info` never says "a bot is needed
   (piece N is off …)". `CB_PLANB_TEST` is still a known name but read no more. A bot handed in
-  (`CB_MM_BOT_TOKEN`) keeps the old path until a later part. Two fail-closed fixes in `NatsPort`
+  (`CB_MM_BOT_TOKEN`) keeps its bot until a later part removes it; a mandate is
+  only the signed record in every session, also without a NATS port (no pinned post counts). Two fail-closed fixes in `NatsPort`
   that the always-on path made reachable: a send while the bus is not up names that cause rather
   than the missing channel record, and with the NATS side gone before the channel record was read a
   person's event from Mattermost is dropped, not kept.

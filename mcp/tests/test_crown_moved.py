@@ -92,7 +92,7 @@ async def test_a_move_by_the_claim_order_posts_one_line_and_tells_the_new_holder
     assert len(_moved(posts)) == 1 and len(told) == 1  # once
 
 
-@pytest.mark.xfail(strict=True, reason="#845: over NATS the presence card has no silent state, so "
+@pytest.mark.xfail(strict=True, reason="#848: over NATS the presence card has no silent state, so "
                    "a move from a silent holder reads as 'claim order' (the Mattermost status told it)")
 async def test_the_crown_beat_tells_a_move_too(w: World, told: list[dict[str, Any]],
                                               monkeypatch: pytest.MonkeyPatch) -> None:
