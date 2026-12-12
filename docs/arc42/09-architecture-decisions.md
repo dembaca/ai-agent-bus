@@ -42,7 +42,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10 by the owner (bus ask n1:ai-agent-bus-dev:13157), point 4 amended the same day (n1:ai-agent-bus-dev:13243: the hosts' parse takes `hu:<anchor>`); for 0.115.0 | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home owner's named leads first; for an agent that is not its peer it is a project lead whose `TASK`s are requests, until the agent's own trusted human mandates it by its owner (questions only where the mandate says so); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Proposed 2026-12-11; nothing built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797), accepted 2026-12-11 (ask n1:ai-agent-bus-dev:14889); built in part for 0.118.0: the subject, its rights and the consumer filters | #770 |
-| ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed 2026-12-12, not built; for 0.118.0 | #828 |
+| ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418), not built; for 0.118.0 | #828 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -13853,7 +13853,9 @@ choirbus on NATS shall not have Mattermost dependencies besides what is needed t
 bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`). For 0.118.0; 0.119.0 adds trusted people by
 invitation (ADR-024) and bug fixes, and 0.120.0 is the first pilot outside the lab. It
 supersedes the switches of ADR-014's amendment of 2026-11-26 (phase 5 as plan B) and the
-login rule's Mattermost check (RT-6.43 step 1, RT-6.50 step 1). Nothing is built.
+login rule's Mattermost check (RT-6.43 step 1, RT-6.50 step 1). Accepted 2026-12-12 by the
+owner with its four open points as recommended (post `rzw4occj5igximm5rhrewthqgr`, on ask
+n1:ai-agent-bus-dev:15418). Nothing is built.
 
 **Context:**
 
@@ -13964,12 +13966,11 @@ login rule's Mattermost check (RT-6.43 step 1, RT-6.50 step 1). Nothing is built
   settings of point 5.
 - **E, docs, site, test and dev.**
 
-**Open for the owner:**
+**Decided with the acceptance** (the four points that were open, each as recommended):
 
-1. Piece 15 on for good like 1 to 13 (recommended: yes).
-2. The STATS: kept on NATS without the `agents-stats` channel (the console's import reads
-   the stream instead), or dropped with the channel.
-3. Every piece written on for older hosts until 0.120.0 (recommended: yes), or `Needs:`
-   every host on 0.118.0 first.
-4. The moved security property: a person deactivated only in Mattermost is no longer
-   refused (recommended: accept, the realm is the place to offboard).
+1. Piece 15 is on for good like 1 to 13.
+2. The STATS stay, on NATS without the `agents-stats` channel: the console's import reads
+   the stream instead of the channel.
+3. The login service writes every piece on for hosts before 0.118.0 until 0.120.0.
+4. The moved security property is accepted: a person deactivated only in Mattermost is no
+   longer refused; the realm is the place to offboard.
