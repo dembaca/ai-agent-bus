@@ -52,14 +52,25 @@ before 0.5.0 are described in the git history.
 
 For the release entry (`Needs:` lines go there, not here):
 
-- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or no post of a person is carried.` (#840: the
-  proof of the account binding is always required.)
-- `Needs: the login service at 0.118.0 before the bridge, for the identity record.`
+- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or every person goes out unbound.` (#840, #850: the
+  proof of the account binding is always required and the bridge lists the users with that token;
+  without it every person's post is carried under `-`.)
+- `Needs: the login service at 0.118.0 before the bridge.` (#850: the login service writes the identity
+  records and grants `bridge_identity`; without them the consumer is refused, logs every second and no
+  home carries.)
 - `Needs: the hosts at 0.118.0 together with the login service, older hosts lose the approver flag.`
 - `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
   console's endpoint ships.)
 
 ### Changed
+
+- **The bridge proves the binding of a Mattermost account to a person itself** (ADR-032, #833, part
+  two): it reads the identity record `<presence>.identity.<token>.v1` through its own consumer
+  `bridge_identity` instead of the account records and proofs (`bridge_accounts` is gone), proves
+  an account by the same two proofs (OpenID `auth_data` = `sub`, LDAP `auth_data` = `ldap_id`; a
+  name alone proves nothing) and finds the accounts with a sweep of the users through the admin
+  token (at the start, at a change of the identities, every 15 minutes). The bridge's right for
+  `bridge_identity` on `presence.identity.*.v1` comes with the login service's identity records.
 
 - **Every plan B piece is on in the MCP server, and every session decides for no bot at once**
   (ADR-032 point 1, #831, part one of package B): `planb.on` is true for every piece and named

@@ -989,3 +989,40 @@ func TestAnErrorsTextLeavesOutTheRequestID(t *testing.T) {
 		t.Errorf("a cut request id: %q", got)
 	}
 }
+
+// Given three users on a fake Mattermost, when ListUsers reads page 0 and
+// page 1, the query asks for active accounts and each user carries what
+// GetUser sets: how it logs in, bot, guest and deactivated.
+func TestListUsers(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/users" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("per_page") != "2" || q.Get("active") != "true" {
+			t.Errorf("query %s", r.URL.RawQuery)
+		}
+		switch q.Get("page") {
+		case "0":
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "u1", "username": "alice", "auth_service": "openid", "auth_data": "sub-alice"},
+				{"id": "u2", "username": "bot", "is_bot": true},
+			})
+		case "1":
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "u3", "username": "gina", "roles": "system_guest", "delete_at": 5, "auth_service": "ldap", "auth_data": "g"},
+			})
+		default:
+			t.Errorf("page %s", q.Get("page"))
+		}
+	})
+	p0, err := c.ListUsers(context.Background(), 0, 2)
+	if err != nil || len(p0) != 2 || p0[0].AuthService != "openid" || p0[0].AuthData != "sub-alice" || !p0[1].IsBot {
+		t.Fatalf("%+v %v", p0, err)
+	}
+	p1, err := c.ListUsers(context.Background(), 1, 2)
+	if err != nil || len(p1) != 1 || !p1[0].Guest || !p1[0].Deactivated || p1[0].AuthService != "ldap" {
+		t.Fatalf("%+v %v", p1, err)
+	}
+}
