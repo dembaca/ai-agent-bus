@@ -5,6 +5,18 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Breaking
+
+- **The core runs on NATS without Mattermost** (ADR-032, #828, package E #834 for the docs,
+  site, test and dev): plan B is the only plan. No switch is read or written, no host holds a
+  Mattermost bot or token or calls Mattermost, and the login service asks Mattermost nothing:
+  identity comes from Keycloak and membership from the directory, so an offboarding happens in
+  Keycloak (the site's Security Q&A and the operator guide's steps for 0.118.0 say so). The
+  bridge alone binds a Mattermost account to a person. Removed names refuse the start (the
+  list is in `docs/env-names.md`). Lab steps after the release: retire the homes `nats-pilot`,
+  `agents-stats` and `agent-playground`, remove the Mattermost settings of the login service
+  and the hosts. The packages A to D add their lines here.
+
 - **The login service grants a person's remark in an ask's thread** (ADR-031, #770, part one): the
   person credential publishes `<bus>.remark.<home>.<anchor>` for the homes and within the window
   of its answers, its payload limit grows from 1024 bytes to 8 KiB, agents' and the bridge's
@@ -35,11 +47,16 @@ before 0.5.0 are described in the git history.
 
 For the release entry (`Needs:` lines go there, not here):
 
+- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or no post of a person is carried.` (#840: the
+  proof of the account binding is always required.)
 - `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
   console's endpoint ships.)
 
 ### Changed
 
+- **`cli/choirbus-status.sh` only asks the session's MCP server** (ADR-032, #832, part of package C):
+  the path that wrote a Mattermost status itself with a bot token on fd 3 (the old corral host
+  hooks, gone since 0.106.0) is removed; by hand the script is the hook API's client as before.
 - **`cli/choirbus-unread.sh` is gone** (ADR-032, #832, part of package C): its only job was to mark a
   fresh bot's channels read, which no host does since 0.106.0, and it called Mattermost's API
   with a bot token. Nothing called it.
