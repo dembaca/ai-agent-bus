@@ -40,6 +40,14 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **The bridge proves the binding of a Mattermost account to a person itself** (ADR-032, #833, part
+  two): it reads the identity record `<presence>.identity.<token>.v1` through its own consumer
+  `bridge_identity` instead of the account records and proofs (`bridge_accounts` is gone), proves
+  an account by the same two proofs (OpenID `auth_data` = `sub`, LDAP `auth_data` = `ldap_id`; a
+  name alone proves nothing) and finds the accounts with a sweep of the users through the admin
+  token (at the start, at a change of the identities, every 15 minutes). The bridge's right for
+  `bridge_identity` on `presence.identity.*.v1` comes with the login service's identity records.
+
 - **The bridge runs every plan B piece in every home** (ADR-032, #833, part one): it keeps no
   switch, no longer reads `presence.planb.<channel>.v1` and has no consumer `bridge_planb`; no home
   waits for a first replay of switches. Its signal names pieces 6 and 7 always, 8 while its file
