@@ -58,6 +58,7 @@ For the release entry (`Needs:` lines go there, not here):
 - `Needs: the login service at 0.118.0 before the bridge.` (#850: the login service writes the identity
   records and grants `bridge_identity`; without them the consumer is refused, logs every second and no
   home carries.)
+- `Needs: the hosts at 0.118.0 together with the login service, older hosts lose the approver flag.`
 - `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
   console's endpoint ships.)
 
