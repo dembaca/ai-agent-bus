@@ -85,7 +85,7 @@ type Store interface {
 	// emoji, and returns how many senders reacted; the bridge's bot reacts on
 	// 1 and unreacts on 0.
 	// The message is named by ref: its stream sequence in decimal (SeqRef),
-	// or a Mattermost post named by its id (MMRef, plan B piece 7).
+	// or a Mattermost post named by its id (MMRef, replies).
 	Reaction(ctx context.Context, home, ref, emoji, sender string, add bool) (int, error)
 	// OwnReaction says whether the sender's own bot holds its reaction
 	// (RT-6.44); SetOwnReaction records or clears that, beside the counts.
@@ -136,15 +136,13 @@ type Mirror struct {
 	Store  Store
 	Links  Links
 	Bots   Bots // optional: the agents' own bots; nil posts everything with Sink
-	// Plan B piece 6 (RT-6.11, ask.go): the switches per channel and the lookup
-	// of a person's username; without them asks are mirrored like any post.
-	// Piece 7 (target.go) reads the posts a message names by Mattermost id
+	// Asks (RT-6.11, ask.go) need the lookup of a person's username; without
+	// it they are mirrored like any post. Replies and reactions (target.go) reads the posts a message names by Mattermost id
 	// with Targets; without it nothing such is written.
 	Targets   Targets
-	Switches  Switches
 	People    People
 	Directory Directory
-	// Plan B piece 8 (files.go): the copies of the posts, for the sender's
+	// Files (files.go): the copies of the posts, for the sender's
 	// copy request; nil records none.
 	Copies *Copies
 	// PostLinks links the post ids in a mirrored text; nil leaves them text.
@@ -191,7 +189,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	if shown == "" {
 		shown = sender
 	}
-	// Plan B piece 7 (target.go): a Mattermost post named by its id is checked
+	// Replies (target.go): a Mattermost post named by its id is checked
 	// before anything is looked up or written; one that fails is skipped.
 	var mmTarget Target
 	if named := msg.MMRoot + msg.MMRef; named != "" {
@@ -220,10 +218,10 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	link, done := m.linker(ctx, cid)
 	defer done()
 	text := m.linkIDs(link, msg.Text)
-	keep, cards, asks := "", []any(nil), msg.Kind == message.Post && (m.asksOn() || msg.MMRoot != "")
+	keep, cards, asks := "", []any(nil), msg.Kind == message.Post
 	in := msg.Props
 	if asks {
-		// Plan B piece 6: the ask's card and its one mention; its own keys never pass.
+		// The ask's card and its one mention; its own keys never pass.
 		if keep, cards, err = m.ask(ctx, sender, id, msg, link); err != nil {
 			return err
 		}
@@ -231,7 +229,6 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		in = m.withoutAsk(msg.Props)
 		text = m.questionLine(msg, text, cards)
 	}
-	m.cardOff(asks, id, msg)
 	cards = m.withDebugCard(cards, id, msg)
 	props := m.senderProps(in)
 	props[m.Prefix+"nats_id"] = id
@@ -260,7 +257,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		if cards != nil {
 			props["attachments"] = cards
 		}
-		// Plan B piece 8 (files.go): the files go only with the sender's own
+		// Files (files.go): the files go only with the sender's own
 		// bot, which uploaded them; the bridge bot never posts one.
 		attached, refusedFiles := []string{}, []RefusedFile(nil)
 		create := func(root string) (string, error) {
@@ -309,7 +306,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		m.Copies.Record(m.Home, seq, Copy{Sender: sender, PostID: pid, Attached: attached, Refused: refusedFiles})
 	case message.Reaction, message.Unreaction:
 		if msg.MMRef != "" {
-			// Plan B piece 7: counted under the Mattermost id; the map keeps no way
+			// Replies: counted under the Mattermost id; the map keeps no way
 			// back from that post to this message.
 			if msg.Kind == message.Reaction {
 				err = m.react(ctx, sender, MMRef(mmTarget.ID), mmTarget.ID, msg.Emoji)

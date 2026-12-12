@@ -27,9 +27,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
-// Piece is plan B's piece for the header line (ADR-014 phase 5).
-const Piece = 9
-
 // HeaderMax is Mattermost's header limit, in characters.
 const HeaderMax = 1024
 
@@ -193,18 +190,12 @@ type Bots interface {
 	Bot(ctx context.Context, name, home string) Bot
 }
 
-// Switches are plan B's switches per channel (presence.Switches).
-type Switches interface {
-	On(piece int, channel string) bool
-}
-
 // Writer is the request scaffold's piece for kind "header".
 type Writer struct {
 	Homes     *homes.Set // the homes the bridge serves
 	ChannelID func(ctx context.Context, home string) (string, error)
 	Claims    *presence.Claims
 	Presence  presence.PresenceOf
-	Switches  Switches
 	Bots      Bots
 	// Member says whether an agent is a member of a channel, as the crown
 	// counts it (presence.Snapshot.CrownMember, #597); nil checks no
@@ -279,9 +270,6 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 	}
 	if !w.Homes.Has(p.Channel) {
 		return nil, fmt.Errorf("the bridge serves no home %q", p.Channel)
-	}
-	if !w.Switches.On(Piece, p.Channel) {
-		return nil, fmt.Errorf("plan B piece 9 is off in ~%s: the header stays the session's", p.Channel)
 	}
 	if !CheckLine(p.Line) {
 		return nil, errNotABusLine

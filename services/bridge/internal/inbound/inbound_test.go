@@ -29,7 +29,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/mmws"
-	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
@@ -277,6 +276,7 @@ func newRigWith(t *testing.T, seen Seen, set func(*Bridge)) *rig {
 	pinned.Commit()
 	r.b = &Bridge{Homes: pinned, Team: "team", BusPrefix: "bus", Log: quiet(),
 		MM: client, NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: seen, Anchors: l.acc,
+		Users:  client, // the fake Mattermost shows every token how an account logs in
 		Events: r.events, Up: r.up.Load, SignalEvery: 50 * time.Millisecond, Retry: 50 * time.Millisecond}
 	if set != nil {
 		set(r.b)
@@ -360,28 +360,23 @@ func TestAPersonsPostGoesOutOnceUnderTheAnchor(t *testing.T) {
 	r.none(t)
 }
 
-// RT-6.42 step 2, RT-6.33 step 5, plan B piece 15: a person's post names its
-// files' Mattermost ids while the piece is on for the home and its file handler
-// is wired; otherwise only the count, even for a post that has files, so an
-// older host's strict decoder (the 0.106.0 one) never meets a list.
-func TestAPersonsFileIDsGoOutOnlyWhilePiece15IsOn(t *testing.T) {
+// RT-6.42 step 2, RT-6.33 step 5: a person's post names its files' Mattermost
+// ids while its file handler is wired; otherwise only the count, even for a post
+// that has files.
+func TestAPersonsFileIDsGoOutOnlyWithTheFileHandler(t *testing.T) {
 	for _, tc := range []struct {
-		on, handler bool
-		want        any
+		handler bool
+		want    any
 	}{
-		{true, true, []any{pid(8), pid(9)}},
-		{true, false, 2.0},
-		{false, true, 2.0},
-		{false, false, 2.0},
+		{true, []any{pid(8), pid(9)}},
+		{false, 2.0},
 	} {
-		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Switches, b.FileCopies = allOn{15: tc.on}, tc.handler
-		})
+		r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies = tc.handler })
 		r.connect(1)
 		r.send(alicePost(pid(1), now()))
 		_, body := r.next(t)
 		if got := fmt.Sprint(body["files"]); got != fmt.Sprint(tc.want) {
-			t.Fatalf("piece 15 %v, handler %v: files %v, want %v", tc.on, tc.handler, got, tc.want)
+			t.Fatalf("handler %v: files %v, want %v", tc.handler, got, tc.want)
 		}
 	}
 }
@@ -389,7 +384,7 @@ func TestAPersonsFileIDsGoOutOnlyWhilePiece15IsOn(t *testing.T) {
 // RT-6.42 step 2: an id no host could read never replaces the count, and the
 // body never names an empty list.
 func TestAPersonsMalformedFileIDsKeepTheCount(t *testing.T) {
-	r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.FileCopies = allOn{15: true}, true })
+	r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies = true })
 	r.connect(1)
 	p := alicePost(pid(1), now())
 	p.FileIDs = []string{"short", strings.Repeat("A", 26)}
@@ -1311,62 +1306,21 @@ func TestRecordIsTheAccountsNewestRecord(t *testing.T) {
 	}
 }
 
-type allOn map[int]bool
-
-func (a allOn) On(piece int, _ string) bool { return a[piece] }
-func (allOn) CaughtUp() bool                { return true }
-
-// RT-6.11 step 7, plan B piece 6: the signal names piece 6 only while its
-// switch is on, so a host sends an ask over NATS only to a bridge that posts it.
-func TestTheSignalNamesPiece6OnlyWhileItsSwitchIsOn(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.Switches = allOn{6: on} })
-		r.connect(1)
-		var sig map[string]any
-		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
-			t.Fatal(err)
-		}
-		got, has := sig["pieces"]
-		if list, _ := got.([]any); has != on || (on && (len(list) != 1 || list[0] != float64(6))) {
-			t.Fatalf("on %v: signal %v", on, sig)
-		}
-	}
-}
-
-// RT-6.42 step 13, plan B piece 7: the signal names piece 7 beside piece 6,
-// each only while its switch is on.
-func TestTheSignalNamesPiece7OnlyWhileItsSwitchIsOn(t *testing.T) {
+// RT-6.11 step 7, RT-6.42 step 13, RT-6.33, RT-6.13: the signal names pieces 6
+// and 7 (asks, replies and reactions) always, piece 8 only while the file
+// handler is wired (FileCopies) and piece 10 only while the permission handler
+// is wired (PermissionDMs), so a host before 0.118.0 still sees them.
+func TestTheSignalNamesThePiecesTheBridgeRuns(t *testing.T) {
 	for _, tc := range []struct {
-		on   allOn
-		want []any
-	}{{allOn{7: true}, []any{float64(7)}}, {allOn{6: true, 7: true}, []any{float64(6), float64(7)}}, {allOn{}, nil}} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.Switches = tc.on })
-		r.connect(1)
-		var sig map[string]any
-		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
-			t.Fatal(err)
-		}
-		got, _ := sig["pieces"].([]any)
-		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Fatalf("on %v: signal %v", tc.on, sig)
-		}
-	}
-}
-
-// RT-6.13, plan B piece 10: the signal names piece 10 only while its switch is
-// on in the home AND the permission handler is wired (PermissionDMs).
-func TestTheSignalNamesPiece10OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
-	for _, tc := range []struct {
-		on      allOn
-		handler bool
-		want    []any
+		files, permission bool
+		want              []any
 	}{
-		{allOn{10: true}, true, []any{float64(10)}},
-		{allOn{6: true, 7: true, 10: true}, true, []any{float64(6), float64(7), float64(10)}},
-		{allOn{10: true}, false, nil},
-		{allOn{}, true, nil},
+		{false, false, []any{float64(6), float64(7)}},
+		{true, false, []any{float64(6), float64(7), float64(8)}},
+		{false, true, []any{float64(6), float64(7), float64(10)}},
+		{true, true, []any{float64(6), float64(7), float64(8), float64(10)}},
 	} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.PermissionDMs = tc.on, tc.handler })
+		r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies, b.PermissionDMs = tc.files, tc.permission })
 		r.connect(1)
 		var sig map[string]any
 		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
@@ -1374,33 +1328,7 @@ func TestTheSignalNamesPiece10OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
 		}
 		got, _ := sig["pieces"].([]any)
 		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Fatalf("on %v handler %v: signal %v", tc.on, tc.handler, sig)
-		}
-	}
-}
-
-// RT-6.33, plan B piece 8 (#411): the signal names piece 8 only while its
-// switch is on in the home AND the file handler is wired (FileCopies).
-func TestTheSignalNamesPiece8OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
-	for _, tc := range []struct {
-		on      allOn
-		handler bool
-		want    []any
-	}{
-		{allOn{8: true}, true, []any{float64(8)}},
-		{allOn{6: true, 8: true, 10: true}, true, []any{float64(6), float64(8)}},
-		{allOn{8: true}, false, nil},
-		{allOn{}, true, nil},
-	} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.FileCopies = tc.on, tc.handler })
-		r.connect(1)
-		var sig map[string]any
-		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
-			t.Fatal(err)
-		}
-		got, _ := sig["pieces"].([]any)
-		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Fatalf("on %v handler %v: signal %v", tc.on, tc.handler, sig)
+			t.Fatalf("files %v permission %v: signal %v", tc.files, tc.permission, sig)
 		}
 	}
 }
@@ -1410,25 +1338,14 @@ func postBy(uid, id string, at int64) *mmws.Posted {
 	return &mmws.Posted{PostID: id, UserID: uid, ChannelID: cid, Message: "go ahead", CreateAt: at, UpdateAt: at}
 }
 
-// piece4 switches plan B piece 4 on in every home.
-type piece4 struct{}
-
-func (piece4) On(piece int, _ string) bool { return piece == ProofPiece }
-func (piece4) CaughtUp() bool              { return true }
-
-// proofHome: piece 4 on, and the accounts read with a token that sees how
-// they log in (the fake Mattermost shows it to every token).
-func proofHome(b *Bridge) { b.Switches, b.Users = piece4{}, b.MM }
-
-// RT-6.42 step 3 (#266, the owner's decision of 2026-11-27), in a home with
-// plan B piece 4 on: the login service proved the binding once and published
+// RT-6.42 step 3 (#266, the owner's decision of 2026-11-27), : the login service proved the binding once and published
 // its proof; the bridge binds a later post or reaction of the account by what
 // Mattermost shows of it now, read with its admin token: the same
 // auth_service and auth_data as the proof. An
 // OpenID proof and an LDAP proof bind alike; a changed auth_data, another way
 // of logging in, a deactivated or a guest account bind nothing: "-".
 func TestALaterPostIsBoundOnlyWhileTheAccountLogsInAsProven(t *testing.T) {
-	r := newRigWith(t, nil, proofHome)
+	r := newRig(t, nil)
 	r.connect(1)
 	rec := func(uid, anchor string) string {
 		return `{"v":1,"account":"` + uid + `","anchor":"` + anchor + `","name":"` + anchor +
@@ -1487,7 +1404,7 @@ func TestALaterPostIsBoundOnlyWhileTheAccountLogsInAsProven(t *testing.T) {
 // that does not decode or names another account, binds nothing; a proof read
 // again after it binds again.
 func TestARecordWithoutAProofBindsNothing(t *testing.T) {
-	r := newRigWith(t, nil, proofHome)
+	r := newRig(t, nil)
 	r.connect(1)
 	if err := r.nc.Publish("presence.account.mattermost."+bobID+".v1", []byte(`{"v":1,"account":"`+bobID+
 		`","anchor":"bob","name":"bob","approver":true,"token_iat":1,"iat":1,"exp":2}`)); err != nil {
@@ -1566,7 +1483,7 @@ func (a adminUsers) GetUser(ctx context.Context, id string) (mm.User, error) {
 	return u, err
 }
 
-// RT-6.42 step 3 (#266), piece 4 on: the accounts are read with the admin
+// RT-6.42 step 3 (#266): the accounts are read with the admin
 // bot's token (Bridge.Users) when there is one: the posting bot's token does
 // not see how an account logs in, and without the admin token no person of
 // such a home is bound.
@@ -1574,7 +1491,7 @@ func TestTheAccountIsReadWithTheAdminTokenForItsBinding(t *testing.T) {
 	const zedID = "zzzzzzzzzzzzzzzzzzzzzzzzzz"
 	for _, admin := range []bool{false, true} {
 		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Switches = piece4{}
+			b.Users = nil
 			if admin {
 				b.Users = adminUsers{inner: b.MM, service: "openid", data: "sub-zed"}
 			}
@@ -1601,67 +1518,12 @@ func TestTheAccountIsReadWithTheAdminTokenForItsBinding(t *testing.T) {
 	}
 }
 
-// RT-6.42 step 3 (#266): with plan B piece 4 off in the home (no switches, a
-// record that switches only other pieces, or one older than two hours), the
-// bridge carries a person's post under the anchor of the account record alone,
-// as before: no proof, no admin token needed. A fresh piece 4 applies the
-// proof rules: the same account goes out under "-".
-func TestWithPiece4OffTheRecordAloneBindsAsBefore(t *testing.T) {
-	const zedID = "zzzzzzzzzzzzzzzzzzzzzzzzzz"
-	t0 := time.Now()
-	stale := &presence.Switches{}
-	stale.Observed("home", []int{4}, t0.Add(-3*time.Hour))
-	stale.Observed("other", []int{1}, t0) // the server's time has gone on
-	fresh := &presence.Switches{}
-	fresh.Observed("home", []int{4}, t0)
-	others := &presence.Switches{}
-	others.Observed("home", []int{1, 2}, t0)
-	for _, s := range []*presence.Switches{stale, fresh, others} {
-		s.Commit() // the first replay read
-	}
-	for name, tc := range map[string]struct {
-		sw   Switches
-		want string
-	}{
-		"no switches":   {nil, "bus.hu.home.zed"},
-		"other pieces":  {others, "bus.hu.home.zed"},
-		"piece 4 stale": {stale, "bus.hu.home.zed"},
-		"piece 4 on":    {fresh, "bus.hu.home.-"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newRigWith(t, nil, func(b *Bridge) {
-				if tc.sw != nil {
-					b.Switches = tc.sw
-				}
-			})
-			// no proof, no auth fields, no admin token
-			r.mm.setUser(zedID, map[string]any{"id": zedID, "username": "zed", "is_bot": false})
-			if err := r.nc.Publish("presence.account.mattermost."+zedID+".v1", []byte(`{"v":1,"account":"`+zedID+
-				`","anchor":"zed","name":"zed","approver":false,"token_iat":1,"iat":1,"exp":2}`)); err != nil {
-				t.Fatal(err)
-			}
-			deadline := time.Now().Add(3 * time.Second)
-			for anchorOf(t, r.acc, zedID) != "zed" {
-				if time.Now().After(deadline) {
-					t.Fatal("the record was never read")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			r.connect(1)
-			r.send(postBy(zedID, pid(1), now()))
-			if subject, _ := r.next(t); subject != tc.want {
-				t.Fatalf("%s, want %s", subject, tc.want)
-			}
-		})
-	}
-}
-
-// RT-6.42 step 3 (#266): a home with piece 4 on while the bridge has no admin
-// token is warned of once, at the first signal, not at every post.
-func TestPiece4WithoutTheAdminTokenIsWarnedOfOnce(t *testing.T) {
+// RT-6.42 step 3 (#266): a bridge without an admin token is warned of once, at
+// the first signal, not at every post.
+func TestNoAdminTokenIsWarnedOfOnce(t *testing.T) {
 	var buf syncBuf
 	r := newRigWith(t, nil, func(b *Bridge) {
-		b.Switches = piece4{}
+		b.Users = nil
 		b.Log = slog.New(slog.NewTextHandler(&buf, nil))
 	})
 	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
@@ -1678,33 +1540,6 @@ func TestPiece4WithoutTheAdminTokenIsWarnedOfOnce(t *testing.T) {
 	}
 }
 
-// RT-6.42 step 3 (#266): until plan B's switches are read once (the first
-// replay committed), no home carries or signals: a post of a home with piece 4
-// on would otherwise go out by the record alone, and a carried post is never
-// carried again. Once they are, the home catches up from its watermark and
-// loses nothing.
-func TestAHomeCarriesNothingBeforeTheSwitchesAreRead(t *testing.T) {
-	sw := &presence.Switches{}
-	r := newRigWith(t, nil, func(b *Bridge) { b.Switches = sw })
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
-	t0 := now()
-	if err := r.kv.SetWatermark(context.Background(), "home", t0-5000); err != nil {
-		t.Fatal(err)
-	}
-	r.mm.setPosts(map[string]any{"id": pid(1), "user_id": aliceID, "channel_id": cid, "message": "go",
-		"create_at": t0 - 1000, "update_at": t0 - 1000, "metadata": map[string]any{}})
-	r.connect(1)
-	r.send(alicePost(pid(2), now()))
-	r.none(t)
-	noSignal(t, r.sig)
-	sw.Commit() // the switches are read: no piece on here
-	waitSignal(t, r.sig)
-	if subject, body := r.next(t); subject != "bus.hu.home.alice" || body["mm"] != pid(1) {
-		t.Fatalf("after the switches: %s %v", subject, body)
-	}
-}
-
 // failingUsers is an admin client whose every read fails.
 type failingUsers struct{}
 
@@ -1712,48 +1547,29 @@ func (failingUsers) GetUser(context.Context, string) (mm.User, error) {
 	return mm.User{}, &mm.StatusError{Status: 500, Err: errors.New("admin token refused")}
 }
 
-// RT-6.42 step 3 (#266): with piece 4 off the bridge reads the account with
-// the posting bot's token, as before; the admin token is read only for the
-// proof check of a home with piece 4 on, so a broken admin token stops no
-// home with the piece off. With it on, the failing read stops the home (it
-// carries nothing under "-" for want of an answer).
-func TestABrokenAdminTokenStopsOnlyAHomeWithPiece4On(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Users = failingUsers{}
-			if on {
-				b.Switches = piece4{}
-			}
-		})
-		r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-			`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
-		r.connect(1)
-		r.send(alicePost(pid(1), now()))
-		if !on {
-			if subject, _ := r.next(t); subject != "bus.hu.home.alice" {
-				t.Fatalf("piece 4 off: %s", subject)
-			}
-			continue
-		}
-		r.none(t)
-	}
+// RT-6.42 step 3 (#266): a failing read with the admin token stops the home
+// (it carries nothing under "-" for want of an answer).
+func TestABrokenAdminTokenStopsTheHome(t *testing.T) {
+	r := newRigWith(t, nil, func(b *Bridge) { b.Users = failingUsers{} })
+	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
+		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
+	r.connect(1)
+	r.send(alicePost(pid(1), now()))
+	r.none(t)
 }
 
 // RT-6.23 step 1, RT-6.42 step 2, #528: a person's post the catch-up reads after
 // a socket gap names its files' ids by the live event's rule, the count alone
 // otherwise.
-func TestTheCatchUpCarriesFileIDsOnlyWhilePiece15IsOn(t *testing.T) {
+func TestTheCatchUpCarriesFileIDsOnlyWithTheFileHandler(t *testing.T) {
 	for _, tc := range []struct {
-		on, handler bool
-		want        any
+		handler bool
+		want    any
 	}{
-		{true, true, []any{pid(8), pid(9)}},
-		{true, false, 2.0},
-		{false, true, 2.0},
+		{true, []any{pid(8), pid(9)}},
+		{false, 2.0},
 	} {
-		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Switches, b.FileCopies = allOn{15: tc.on}, tc.handler
-		})
+		r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies = tc.handler })
 		r.connect(1) // first start: the watermark
 		r.none(t)
 		wm, _, _ := r.kv.Watermark(context.Background(), "home")
@@ -1764,7 +1580,7 @@ func TestTheCatchUpCarriesFileIDsOnlyWhilePiece15IsOn(t *testing.T) {
 		r.connect(2)
 		_, body := r.next(t)
 		if got := fmt.Sprint(body["files"]); body["mm"] != pid(5) || got != fmt.Sprint(tc.want) {
-			t.Fatalf("piece 15 %v, handler %v: %v, want files %v", tc.on, tc.handler, body, tc.want)
+			t.Fatalf("handler %v: %v, want files %v", tc.handler, body, tc.want)
 		}
 	}
 }

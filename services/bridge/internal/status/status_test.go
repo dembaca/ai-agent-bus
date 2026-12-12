@@ -52,15 +52,10 @@ func (f *fakeBots) Bot(_ context.Context, name, _ string) Bot {
 	return &fakeBot{f, name}
 }
 
-type fakeSwitches map[string]bool
-
-func (s fakeSwitches) On(piece int, channel string) bool { return piece == Piece && s[channel] }
-
 type env struct {
 	snap   *presence.Snapshot
 	shown  *presence.ShownStore
 	claims *presence.Claims
-	sw     fakeSwitches
 	bots   *fakeBots
 	m      *Mirror
 }
@@ -69,7 +64,7 @@ type env struct {
 // status "working · ~home" that lasts 10 minutes.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{snap: presence.New(), shown: &presence.ShownStore{}, sw: fakeSwitches{"home": true},
+	e := &env{snap: presence.New(), shown: &presence.ShownStore{},
 		bots: &fakeBots{calls: map[string][]string{}}}
 	e.claims = &presence.Claims{Clock: func() time.Time { return now }}
 	e.claims.Begin()
@@ -80,7 +75,7 @@ func newEnv(t *testing.T) *env {
 	e.shown.Observed("a", &presence.Shown{Home: "home", Emoji: "hammer_and_wrench", Text: "working · ~home",
 		Until: now.Add(10 * time.Minute)}, now)
 	e.m = &Mirror{Homes: homes.Fixed("home"), Presence: e.snap, Shown: e.shown, Claims: e.claims,
-		Switches: e.sw, Bots: e.bots, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		Bots: e.bots, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	return e
 }
 
@@ -99,13 +94,6 @@ func (e *env) pass(t *testing.T, writes int) {
 }
 
 func unix(d time.Duration) int64 { return now.Add(d).Unix() }
-
-func TestSwitchOffWritesNothing(t *testing.T) {
-	e := newEnv(t)
-	e.sw["home"] = false
-	e.pass(t, 0)
-	e.want(t, "a")
-}
 
 func TestClaimsNotReadWriteNothing(t *testing.T) {
 	e := newEnv(t)
@@ -199,20 +187,6 @@ func TestAStalePresenceShowsOfflineOnce(t *testing.T) {
 	e.want(t, "a", "status offline", "clear")
 }
 
-func TestTheSwitchTurnedOffClearsWhatWasSet(t *testing.T) {
-	e := newEnv(t)
-	e.pass(t, 1)
-	e.sw["home"] = false
-	e.pass(t, 1)
-	e.want(t, "a", "status online", fmt.Sprintf("custom hammer_and_wrench|working · ~home|%d", unix(10*time.Minute)),
-		"status offline", "clear")
-	e.pass(t, 0)
-	e.pass(t, 0)
-	if len(e.bots.calls["a"]) != 4 {
-		t.Fatalf("calls %q", e.bots.calls["a"])
-	}
-}
-
 func TestUntilIsCappedAtMaxUntil(t *testing.T) {
 	e := newEnv(t)
 	e.shown.Observed("a", &presence.Shown{Home: "home", Emoji: "ear", Text: "x", Until: now.Add(5 * time.Hour)}, now.Add(time.Second))
@@ -282,7 +256,6 @@ func TestWithHead(t *testing.T) {
 
 func TestAStatusIsShownOnlyInTheHomeItNames(t *testing.T) {
 	e := newEnv(t)
-	e.sw["other"] = true
 	e.m.Homes = homes.Fixed("other", "home")
 	e.claims.Begin()
 	e.claims.Observed("home", "a", 2, now.Add(-time.Hour))

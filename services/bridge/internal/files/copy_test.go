@@ -49,7 +49,7 @@ func (stalledPositions) Position(ctx context.Context, _ string) (uint64, bool, e
 // the copy's 20 s: with the agent's wait taken, the copy answers pending once
 // that short deadline ran out.
 func TestAStalledStoreHoldsACopyWithoutAWaitForTheShortDeadlineOnly(t *testing.T) {
-	r, _, _ := copyRig(t, Piece)
+	r, _, _ := copyRig(t)
 	r.h.Positions = stalledPositions{}
 	r.h.CopyWait, r.h.RequestTimeout = 5*time.Second, 100*time.Millisecond
 	if !r.h.takeWaiter(agent) {
@@ -64,8 +64,8 @@ func TestAStalledStoreHoldsACopyWithoutAWaitForTheShortDeadlineOnly(t *testing.T
 	}
 }
 
-func copyRig(t *testing.T, pieces ...int) (*rig, *mirror.Copies, *positions) {
-	r := newRig(t, pieces...)
+func copyRig(t *testing.T) (*rig, *mirror.Copies, *positions) {
+	r := newRig(t)
 	c, pos := &mirror.Copies{}, &positions{pos: map[string]uint64{}}
 	r.h.Copies, r.h.Positions, r.h.Homes = c, pos, homes.Fixed(channel)
 	r.h.CopyWait = 300 * time.Millisecond
@@ -86,7 +86,7 @@ func copyReq(seq int) string {
 // RT-6.33, #411: the copy op answers the copy of the agent's own post: its id,
 // the files attached and those refused with why.
 func TestTheCopyOfTheAgentsOwnPost(t *testing.T) {
-	r, c, _ := copyRig(t, Piece)
+	r, c, _ := copyRig(t)
 	c.Record(channel, 4, mirror.Copy{Sender: agent, PostID: postID, Attached: []string{fileID},
 		Refused: []mirror.RefusedFile{{ID: "x", Why: mirror.WhyUploader}}})
 	got := askCopy(t, r, 4)
@@ -106,7 +106,7 @@ func TestTheCopyOfTheAgentsOwnPost(t *testing.T) {
 // Another agent's message and a channel the bridge does not mirror answer
 // alike.
 func TestTheCopyOfAnythingElseIsNotAMessageOfThatAgent(t *testing.T) {
-	r, c, pos := copyRig(t, Piece)
+	r, c, pos := copyRig(t)
 	c.Record(channel, 4, mirror.Copy{Sender: "agent-bob", PostID: postID})
 	pos.set(channel, 6)
 	if _, err := r.ask(t, copyReq(4)); err == nil || err.Error() != "not a message of that agent" {
@@ -122,7 +122,7 @@ func TestTheCopyOfAnythingElseIsNotAMessageOfThatAgent(t *testing.T) {
 // The op waits for the mirror's copy, and answers pending once its wait is
 // over without one.
 func TestTheCopyWaitsAndThenAnswersPending(t *testing.T) {
-	r, c, _ := copyRig(t, Piece)
+	r, c, _ := copyRig(t)
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		c.Record(channel, 8, mirror.Copy{Sender: agent, PostID: postID})
@@ -138,15 +138,10 @@ func TestTheCopyWaitsAndThenAnswersPending(t *testing.T) {
 	}
 }
 
-// With piece 8 off, or a channel the agent did not announce, the op answers
+// With a channel the agent did not announce, the op answers
 // the other ops' words before it looks at any copy.
-func TestTheCopyChecksTheSwitchAndTheMembershipFirst(t *testing.T) {
+func TestTheCopyChecksTheMembershipFirst(t *testing.T) {
 	r, c, _ := copyRig(t)
-	c.Record(channel, 4, mirror.Copy{Sender: agent, PostID: postID})
-	if _, err := r.ask(t, copyReq(4)); err == nil || err.Error() != "piece 8 is off in home" {
-		t.Fatalf("off: %v", err)
-	}
-	r, c, _ = copyRig(t, Piece)
 	c.Record(channel, 4, mirror.Copy{Sender: "agent-bob", PostID: postID})
 	if _, err := r.askAs(t, "agent-bob", copyReq(4)); err == nil || err.Error() != "not a channel of that agent" {
 		t.Fatalf("not a member: %v", err)
@@ -157,7 +152,7 @@ func TestTheCopyChecksTheSwitchAndTheMembershipFirst(t *testing.T) {
 // after CopyKeep or CopyMax, or a bridge restarted since) says its result is
 // no longer kept, at once; another agent's entry still answers its own words.
 func TestASequencePassedWithoutAnEntryIsNoLongerKept(t *testing.T) {
-	r, _, pos := copyRig(t, Piece)
+	r, _, pos := copyRig(t)
 	r.h.CopyWait = 5 * time.Second
 	pos.set(channel, 6)
 	start := time.Now()
@@ -170,7 +165,7 @@ func TestASequencePassedWithoutAnEntryIsNoLongerKept(t *testing.T) {
 // Another agent's sequence the reader has not reached waits like the agent's
 // own, and its entry then answers the same words as any other agent's.
 func TestAnotherAgentsInFlightSequenceWaitsThenAnswersTheSameWords(t *testing.T) {
-	r, c, _ := copyRig(t, Piece)
+	r, c, _ := copyRig(t)
 	r.h.CopyWait = 5 * time.Second
 	go func() {
 		time.Sleep(50 * time.Millisecond)
@@ -186,7 +181,7 @@ func TestAnotherAgentsInFlightSequenceWaitsThenAnswersTheSameWords(t *testing.T)
 // One copy waits per agent and two in all: beyond them a copy answers pending
 // at once, so copies never hold more of the scaffold's workers.
 func TestTheCopyWaitsAreBounded(t *testing.T) {
-	r, _, _ := copyRig(t, Piece)
+	r, _, _ := copyRig(t)
 	for _, who := range []string{"agent-bob", "agent-carol"} {
 		r.snap.ObservedMember(channel, who, r.now, 1)
 	}
@@ -237,7 +232,7 @@ func TestTheCopyWaitsAreBounded(t *testing.T) {
 // one agent at once, leave the scaffold's workers to the other requests: a
 // history request of that agent is answered while they wait.
 func TestFiveWaitingCopiesOfOneAgentDoNotStarveTheOtherRequests(t *testing.T) {
-	r, _, _ := copyRig(t, Piece)
+	r, _, _ := copyRig(t)
 	r.h.CopyWait = 3 * time.Second
 	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true})
 	if err != nil {

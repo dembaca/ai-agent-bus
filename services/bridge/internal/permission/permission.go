@@ -1,4 +1,4 @@
-// Package permission is the bridge's half of plan B piece 10 (RT-6.13, ADR-014
+// Package permission is the bridge's half of the permission DM (RT-6.13, ADR-014
 // phase 5): a session whose home runs over NATS asks the bridge, on
 // <req>.permission.<agent>, to DM a Claude Code tool permission prompt to its
 // responsible human; the bridge posts it in Mattermost as the agent's own bot
@@ -16,8 +16,7 @@
 //	  -> {"v":1,"posted":true}
 //
 // The anchor's single Mattermost account is read from the login service's
-// records; in a home with plan B piece 4 on, its binding must also be proven
-// as inbound does (inbound.ProvenAnchor).
+// records; its binding must also be proven as inbound does (inbound.ProvenAnchor).
 //
 // Whose request it is, and whom it may reach (the agent names both, so neither
 // is taken on its word): a prompt or a note is refused unless the login
@@ -54,9 +53,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
-
-// Piece is plan B's piece for the permission DM (ADR-014 phase 5).
-const Piece = 10
 
 // The bounds: text in runes, open prompts, and how long one stays open.
 const (
@@ -113,11 +109,6 @@ type Users interface {
 	GetUser(ctx context.Context, userID string) (mm.User, error)
 }
 
-// Switches are plan B's switches per channel.
-type Switches interface {
-	On(piece int, channel string) bool
-}
-
 // Presence is the memberships the agents announced (presence.Snapshot).
 type Presence interface {
 	MemberFresh(channel, name string) bool
@@ -139,9 +130,8 @@ type Publisher interface {
 type Handler struct {
 	Log       *slog.Logger
 	Homes     *homes.Set
-	Switches  Switches
 	Accounts  Accounts
-	Users     Users // nil: no proof can be checked, so no home with piece 4 on
+	Users     Users // nil: no proof can be checked, so nobody binds
 	Bots      Bots  // nil: the bridge bot posts
 	Bridge    Poster
 	Presence  Presence // nil: every request is refused
@@ -220,9 +210,6 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	}
 	if !h.Homes.Has(p.Channel) {
 		return nil, fmt.Errorf("the bridge serves no home %q", p.Channel)
-	}
-	if !h.Switches.On(Piece, p.Channel) {
-		return nil, fmt.Errorf("plan B piece 10 is off in ~%s", p.Channel)
 	}
 	if !idRE.MatchString(p.ID) {
 		return nil, errors.New("id is no permission request id (five letters a-z without l)")
@@ -486,8 +473,8 @@ func (h *Handler) note(ctx context.Context, agent string, p payload) ([]requests
 }
 
 // anchorOf is the anchor the account binds in home now, "" when none: with
-// plan B piece 4 on there, only as the proof holds (inbound.anchorOf's rule,
-// inbound.ProvenAnchor; no admin client: nothing), else by the record alone.
+// only as the proof holds (inbound.anchorOf's rule, inbound.ProvenAnchor; no
+// admin client: nothing).
 // A cached answer is at most anchorTTL old.
 func (h *Handler) anchorOf(ctx context.Context, home, account string, cached bool) (string, error) {
 	ck := account + "@" + home
@@ -500,18 +487,14 @@ func (h *Handler) anchorOf(ctx context.Context, home, account string, cached boo
 		}
 	}
 	anchor := ""
-	if h.Switches.On(inbound.ProofPiece, home) {
-		if h.Users == nil {
-			return "", nil
-		}
-		u, err := h.Users.GetUser(ctx, account)
-		if err != nil {
-			return "", err
-		}
-		anchor = inbound.ProvenAnchor(h.Accounts, account, u)
-	} else {
-		anchor = h.Accounts.Anchor(account)
+	if h.Users == nil {
+		return "", nil
 	}
+	u, err := h.Users.GetUser(ctx, account)
+	if err != nil {
+		return "", err
+	}
+	anchor = inbound.ProvenAnchor(h.Accounts, account, u)
 	h.mu.Lock()
 	if h.anchors == nil || len(h.anchors) > 1024 {
 		h.anchors = map[string]cachedAnchor{}

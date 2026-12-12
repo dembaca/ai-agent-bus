@@ -106,10 +106,6 @@ type fakeUsers struct {
 
 func (f *fakeUsers) GetUser(context.Context, string) (mm.User, error) { return f.u, f.err }
 
-type switches map[int]bool
-
-func (s switches) On(piece int, _ string) bool { return s[piece] }
-
 type fakePub struct {
 	mu   sync.Mutex
 	subj []string
@@ -163,7 +159,6 @@ type rig struct {
 	acc    *fakeAccounts
 	users  *fakeUsers
 	pub    *fakePub
-	sw     switches
 	now    time.Time
 }
 
@@ -177,12 +172,11 @@ func newRig(t *testing.T) *rig {
 			anchor: map[string]string{acct: "alice"}, proof: map[string]string{acct: "alice"}},
 		users: &fakeUsers{u: mm.User{ID: acct, AuthService: "openid", AuthData: "sub1"}},
 		pub:   &fakePub{},
-		sw:    switches{Piece: true},
 		now:   time.Unix(1_700_000_000, 0),
 	}
 	r.att = &fakeAttest{att: &presence.Attestation{Owner: "alice", Trusted: []string{"bob"}, Home: "home", HasHome: true}}
 	r.pres = fakePresence{not: map[string]bool{}}
-	r.h = &Handler{Log: quiet, Attest: r.att, Presence: r.pres, Homes: homes.Fixed("home"), Switches: r.sw, Accounts: r.acc, Users: r.users,
+	r.h = &Handler{Log: quiet, Attest: r.att, Presence: r.pres, Homes: homes.Fixed("home"), Accounts: r.acc, Users: r.users,
 		Bridge: r.bridge, Publisher: r.pub, BusPrefix: "bus", Now: func() time.Time { return r.now }}
 	return r
 }
@@ -237,7 +231,6 @@ func TestRT613PlanBPiece10PromptRefusals(t *testing.T) {
 		payload string
 		want    string
 	}{
-		{"switch off", func(r *rig) { delete(r.sw, Piece) }, "a", prompt10(rid, "alice", "alice", "x"), "plan B piece 10 is off in ~home"},
 		{"wrong home", nil, "a", strings.Replace(prompt10(rid, "alice", "alice", "x"), `"home"`, `"elsewhere"`, 1), "serves no home"},
 		{"bad id l", nil, "a", prompt10("abcdl", "alice", "alice", "x"), "request id"},
 		{"bad id digit", nil, "a", prompt10("abc1e", "alice", "alice", "x"), "request id"},
@@ -252,14 +245,14 @@ func TestRT613PlanBPiece10PromptRefusals(t *testing.T) {
 		{"ambiguous", func(r *rig) { r.acc.owner = map[string]string{} }, "a", prompt10(rid, "alice", "alice", "x"), "no single Mattermost account"},
 		{"no record", func(r *rig) { r.acc.rec = nil }, "a", prompt10(rid, "alice", "alice", "x"), "name is not"},
 		{"name mismatch", nil, "a", prompt10(rid, "alice", "mallory", "x"), "name is not"},
-		{"anchor differs", func(r *rig) { r.acc.anchor[acct] = "bob" }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
-		{"piece 4 no admin token", func(r *rig) { r.sw[inbound.ProofPiece] = true; r.h.Users = nil }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
-		{"piece 4 wrong auth", func(r *rig) { r.sw[inbound.ProofPiece] = true; r.users.u.AuthData = "sub2" }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
-		{"piece 4 no proof", func(r *rig) { r.sw[inbound.ProofPiece] = true; r.acc.proof = nil }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
-		{"piece 4 bot", func(r *rig) { r.sw[inbound.ProofPiece] = true; r.users.u.IsBot = true }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
-		{"piece 4 deactivated", func(r *rig) { r.sw[inbound.ProofPiece] = true; r.users.u.Deactivated = true }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
-		{"piece 4 guest", func(r *rig) { r.sw[inbound.ProofPiece] = true; r.users.u.Guest = true }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
-		{"piece 4 read fails", func(r *rig) { r.sw[inbound.ProofPiece] = true; r.users.err = errors.New("down") }, "a", prompt10(rid, "alice", "alice", "x"), "not read"},
+		{"anchor differs", func(r *rig) { r.acc.proof[acct] = "bob" }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
+		{"proof no admin token", func(r *rig) { r.h.Users = nil }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
+		{"proof wrong auth", func(r *rig) { r.users.u.AuthData = "sub2" }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
+		{"proof no proof", func(r *rig) { r.acc.proof = nil }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
+		{"proof bot", func(r *rig) { r.users.u.IsBot = true }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
+		{"proof deactivated", func(r *rig) { r.users.u.Deactivated = true }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
+		{"proof guest", func(r *rig) { r.users.u.Guest = true }, "a", prompt10(rid, "alice", "alice", "x"), "not proven"},
+		{"proof read fails", func(r *rig) { r.users.err = errors.New("down") }, "a", prompt10(rid, "alice", "alice", "x"), "not read"},
 		{"prompt with close", nil, "a", `{"op":"prompt","channel":"home","id":"abcde","to":"alice","name":"alice","text":"x","close":true}`, "no close"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -278,9 +271,8 @@ func TestRT613PlanBPiece10PromptRefusals(t *testing.T) {
 	}
 }
 
-func TestRT613PlanBPiece10PromptWithProofOn(t *testing.T) {
+func TestRT613PlanBPiece10PromptWithProof(t *testing.T) {
 	r := newRig(t)
-	r.sw[inbound.ProofPiece] = true
 	if _, err := r.do("a", prompt10(rid, "alice", "alice", "x")); err != nil {
 		t.Fatal(err)
 	}
