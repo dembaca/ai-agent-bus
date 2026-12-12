@@ -17,7 +17,7 @@ import (
 
 func TestPiece9NeedsTheAgentsOwnBots(t *testing.T) {
 	p := newPiece9(config.Config{}, homes.Fixed("home"), slog.New(slog.NewTextHandler(io.Discard, nil)),
-		mm.New("http://127.0.0.1:1", "x"), nil, presence.New(), &presence.Switches{}, &presence.Claims{})
+		mm.New("http://127.0.0.1:1", "x"), nil, presence.New(), &presence.Claims{})
 	if p != nil || len(p.handlers()) != 0 || p.shownStore() != nil {
 		t.Fatal("piece 9 runs without the agents' own bots")
 	}
@@ -45,29 +45,24 @@ func TestPiece9HandlersAcceptOtherPiecesWithoutBots(t *testing.T) {
 	}
 }
 
-// While no served home has piece 9 on and no crown record is served, the
-// claims reader makes no consumer (a nil connection would panic) and logs
-// nothing; it ends with its context (RT-6.38 step 1).
-func TestTheClaimsReaderWaitsForPiece9(t *testing.T) {
-	sw := &presence.Switches{}
-	p := newPiece9(config.Config{Deliver: "deliver.bridge"}, homes.Fixed("home", "other"),
-		slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
-		&agentbots.Bots{}, presence.New(), sw, &presence.Claims{})
+// The status and header piece is on in every home the bridge serves, with the
+// agents' own bots; with no home served, it is off, so the claims reader makes
+// no consumer on its account (a nil connection would panic) and logs nothing;
+// it ends with its context (RT-6.38 step 1).
+func TestTheClaimsReaderWaitsForAServedHome(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	p := newPiece9(config.Config{Deliver: "deliver.bridge"}, homes.Fixed(),
+		log, mm.New("http://127.0.0.1:1", "x"), &agentbots.Bots{}, presence.New(), &presence.Claims{})
 	if p == nil || p.handlers()["header"] == nil || p.shownStore() == nil {
 		t.Fatal("piece 9 is not wired with the agents' own bots")
 	}
 	if p.on() {
-		t.Fatal("on without a record")
-	}
-	sw.Observed("other", []int{2, 4}, time.Now())
-	if p.on() {
-		t.Fatal("on without piece 9")
+		t.Fatal("on without a served home")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	p.run(ctx, &wg)
-	(&crownClaims{claims: p.claims, deliver: "deliver.bridge.crown",
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)), want: p.on}).run(ctx, &wg, nil)
+	(&crownClaims{claims: p.claims, deliver: "deliver.bridge.crown", log: log, want: p.on}).run(ctx, &wg, nil)
 	time.Sleep(50 * time.Millisecond)
 	cancel()
 	done := make(chan struct{})
@@ -77,9 +72,10 @@ func TestTheClaimsReaderWaitsForPiece9(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("run did not end with its context")
 	}
-	sw.Observed("other", []int{9}, time.Now())
+	p = newPiece9(config.Config{Deliver: "deliver.bridge"}, homes.Fixed("home", "other"),
+		log, mm.New("http://127.0.0.1:1", "x"), &agentbots.Bots{}, presence.New(), &presence.Claims{})
 	if !p.on() {
-		t.Fatal("piece 9 on in a served home reads off")
+		t.Fatal("piece 9 off in a served home")
 	}
 }
 
@@ -107,7 +103,7 @@ func TestTheCrownsMembershipIsWired(t *testing.T) {
 	claims.Seed(now)
 	claims.Commit()
 	p := newPiece9(cfg, set, slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
-		&agentbots.Bots{}, snap, &presence.Switches{}, claims)
+		&agentbots.Bots{}, snap, claims)
 	gw := goalWriter(set, cfg, claims, snap, nil)
 	for what, read := range map[string]func() bool{
 		"claims": claims.MembersRead, "status": p.mirror.MembersRead, "header": p.writer.MembersRead, "goal": gw.MembersRead,

@@ -1,13 +1,13 @@
 // Package status shows each agent's status under its own bot in Mattermost
-// (ADR-014 phase 5, plan B piece 9; RT-6.6 step 1, RT-6.38 step 3, RT-6.44
-// step 9). In a home where piece 9 is on, the agent's session writes no
+// (ADR-014 phase 5; RT-6.6 step 1, RT-6.38 step 3, RT-6.44
+// step 9). In a home the agent's session writes no
 // status, presence or crown to Mattermost; its presence states the status it
 // would have shown (`shown`, presence.Shown). The bridge sets the agent's
 // bridge bot's custom status and Mattermost presence from that presence, and
 // the crown from the claims: the crown shows only on the claims' holder whose
-// own session says it holds the crown. The way back is the switch off: the bridge
-// clears what it set, and the session shows the status under its registrar
-// bot again.
+// own session says it holds the crown. A bot this process set that is no longer
+// shown is cleared, and the session shows the status under its registrar bot
+// again.
 package status
 
 import (
@@ -19,9 +19,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
-
-// Piece is plan B's piece for the status (ADR-014 phase 5).
-const Piece = 9
 
 // DefaultWindow is how old a presence may be and still count, the MCP
 // server's PRESENCE_FRESH_SEC.
@@ -58,11 +55,6 @@ type Bots interface {
 	Bot(ctx context.Context, name, home string) Bot
 }
 
-// Switches are plan B's switches per channel (presence.Switches).
-type Switches interface {
-	On(piece int, channel string) bool
-}
-
 // view is what one agent's bot shows: its presence and custom status (no
 // emoji: none).
 type view struct {
@@ -82,7 +74,6 @@ type Mirror struct {
 	Presence presence.PresenceOf
 	Shown    *presence.ShownStore
 	Claims   *presence.Claims
-	Switches Switches
 	Bots     Bots
 	// Member says whether an agent is a member of a channel, as the crown
 	// counts it (presence.Snapshot.CrownMember, #597); nil checks no
@@ -156,10 +147,9 @@ func (m *Mirror) Stop(ctx context.Context) int {
 
 // Pass sets each agent's bot to what it should show now and returns how many
 // bots it wrote. Nothing before the claims were read. An agent is shown in a
-// home of the bridge where piece 9 is on, has a claim there and states a
+// home of the bridge has a claim there and states a
 // status in its presence; with its presence gone stale it shows offline and
-// no status, and a bot this process set that is no longer shown (the switch
-// off, no status stated, the claim gone) is cleared.
+// no status, and a bot this process set that is no longer shown (no status stated, the claim gone) is cleared.
 func (m *Mirror) Pass(ctx context.Context) int {
 	if !m.read() {
 		return 0
@@ -170,9 +160,6 @@ func (m *Mirror) Pass(ctx context.Context) int {
 	now := m.Claims.Now()
 	want := map[string]view{}
 	for _, home := range m.Homes.List() {
-		if !m.Switches.On(Piece, home) {
-			continue
-		}
 		holder := m.Claims.Holder(home, m.Presence, m.window(), m.Member)
 		for _, name := range m.Claims.Claimants(home) {
 			if _, seen := want[name]; seen {

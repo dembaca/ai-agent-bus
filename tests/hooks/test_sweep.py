@@ -31,30 +31,12 @@ def deletes(mm) -> list[str]:
     return [p for m, p, _ in mm.writes if m == "DELETE"]
 
 
-def test_unregisters_a_dead_session_and_removes_its_file(mm, run):
+def test_removes_a_dead_session_file_and_calls_no_mattermost(mm, run):
     f = session(run, "mac-proj-aaa111")
     r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
-    assert "unregistered mac-proj-aaa111" in r.stderr
-    assert deletes(mm) == ["/register/v1/agents/mac-proj-aaa111"]
+    assert "removed mac-proj-aaa111.env" in r.stderr
+    assert deletes(mm) == [] and mm.writes == [] and mm.reads == []  # ADR-032: no Mattermost call
     assert not (run.state_dir / f).exists()
-
-
-def test_a_bot_whose_token_is_rejected_is_gone_already(mm, run):
-    """A 401 for the bot's own token means the bot no longer exists: the file is
-    stale, not a failure to keep forever."""
-    f = session(run, "mac-proj-bbb222", token="revoked")
-    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
-    assert "gone    mac-proj-bbb222" in r.stderr and "FAILED" not in r.stderr
-    assert not (run.state_dir / f).exists()
-    assert "1 removed, 0 failed" in r.stderr
-
-
-def test_a_failure_says_why_and_keeps_the_file(mm, run):
-    f = session(run, "mac-proj-ccc333")
-    mm.deny.add("/register/v1/agents/mac-proj-ccc333")
-    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
-    assert "FAILED mac-proj-ccc333: unregister failed http=403" in r.stderr
-    assert (run.state_dir / f).exists()
 
 
 def test_a_live_session_is_left_alone(mm, run):
@@ -67,7 +49,7 @@ def test_a_live_session_is_left_alone(mm, run):
 def test_files_from_before_the_registration_name_are_swept_too(mm, run):
     f = session(run, "mac-proj-eee555", legacy=True)
     r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
-    assert "unregistered mac-proj-eee555" in r.stderr
+    assert "removed mac-proj-eee555.env" in r.stderr
     assert not (run.state_dir / f).exists()
 
 
@@ -183,22 +165,10 @@ def test_a_bot_kept_for_claude_continue_waits_out_the_grace_period(mm, run):
     old = mcp_session(run, "hogan-vtpm-bbb2", hours_ago=30)
     r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "KEPT    hogan-vtpm-aaa1 (ended 2 h ago" in r.stderr
-    assert "unregistered hogan-vtpm-bbb2" in r.stderr
+    assert "removed mcp-sid-hogan-vtpm-bbb2.env" in r.stderr
     assert (run.state_dir / recent).exists() and not (run.state_dir / old).exists()
     forced = run(SWEEP, "--apply", "--force", CB_MM_BOT_TOKEN=None)
-    assert "unregistered hogan-vtpm-aaa1" in forced.stderr
-
-
-def test_orphans_are_found_by_the_registrar_prefix(mm, run):
-    """arc42 §7.1: without a bot of its own the sweep learns the prefix from a
-    session file; only bots with that prefix can be orphans."""
-    session(run, "live-one", pid=str(os.getpid()), prefix="bot-")
-    mm.agent("o" * 26, "bot-orphan", 1000)
-    mm.agent("f" * 26, "agent-foreign", 1000)
-    r = run(SWEEP, MM_REG_SECRET="s")
-    assert "would unregister bot-orphan" in r.stdout and "agent-foreign" not in r.stdout
-    run(SWEEP, "--apply", MM_REG_SECRET="s")
-    assert deletes(mm) == ["/register/v1/agents/orphan"]
+    assert "removed mcp-sid-hogan-vtpm-aaa1.env" in forced.stderr
 
 
 def test_endpoint_files_of_gone_servers_are_removed(run):
@@ -262,7 +232,7 @@ def test_a_bot_kept_for_the_workspace_waits_out_the_grace_period_only(mm, run):
         files[name] = target
     r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "KEPT    ws-recent-aaa1 (ended 2 h ago" in r.stderr
-    assert "unregistered ws-old-bbb2" in r.stderr
+    assert "removed mcp-ws-old-bbb2.env" in r.stderr
     assert files["ws-recent-aaa1"].exists() and not files["ws-old-bbb2"].exists()
 
 
@@ -284,8 +254,8 @@ def test_a_corral_bot_kept_for_continue_waits_out_the_grace_period(mm, run):
         files[name] = f
     r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "KEPT    mac-proj-kept1 (ended 2 h ago" in r.stderr
-    assert "unregistered mac-proj-kept2" in r.stderr
-    assert deletes(mm) == ["/register/v1/agents/mac-proj-kept2"]
+    assert "removed mac-proj-kept2.env" in r.stderr
+    assert deletes(mm) == []
     assert files["mac-proj-kept1"].exists() and (run.state_dir / "hosted" / "mac-proj-kept1").is_dir()
     assert not files["mac-proj-kept2"].exists()
     assert not (run.state_dir / "hosted" / "mac-proj-kept2").exists()
@@ -622,20 +592,14 @@ def _shims(tmp_path, extra: dict[str, str] | None = None) -> tuple[str, object]:
     return os.pathsep.join([str(shim), *dirs]), dump
 
 
-def test_the_sweep_puts_no_credential_into_any_environment_or_argv(mm, run, tmp_path):
-    """arc42 §7.3: the session's bot token and the operator's token and secret
-    reach the helpers on fd 3 and curl on stdin only."""
-    path, dump = _shims(tmp_path)
+def test_the_sweep_calls_no_mattermost_and_needs_no_credential(mm, run):
+    """ADR-032, arc42 §7.3: the sweep removes files only; it makes no request, with or without a token."""
     state = run.state_dir
     state.mkdir(parents=True)
     (state / "gone.env").write_text("MM_REG_BOT_NAME=gone\nMM_BOT_USERNAME=agent-gone\n"
                                     "MM_BOT_TOKEN=bot-token-for-tests\nMM_SESSION_PID=999999\n")
     mm.agent("o" * 26, "agent-orphan", 1000)
-    r = run(SWEEP, "--apply", PATH=path, CB_MM_BOT_TOKEN="operator-token", MM_REG_SECRET="op-secret")
-    assert "unregistered gone" in r.stderr, r.stderr
-    dels = [p for m, p, _ in mm.writes if m == "DELETE"]
-    assert "/register/v1/agents/gone" in dels and "/register/v1/agents/orphan" in dels
-    text = dump.read_text()
-    assert "== bash " in text and "== curl " in text
-    for v in ("bot-token-for-tests", "operator-token", "op-secret", "Bearer"):
-        assert v not in text, v
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN="operator-token", MM_REG_SECRET="op-secret")
+    assert "removed gone.env" in r.stderr, r.stderr
+    assert not (state / "gone.env").exists()
+    assert mm.writes == [] and mm.reads == []

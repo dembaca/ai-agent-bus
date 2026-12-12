@@ -115,23 +115,17 @@ func run(log *slog.Logger) error {
 		defer wg.Done()
 		renewOnHomes(ctx, nc, set.List, set.CaughtUp, homesChanged, woke, log)
 	}()
-	permissionDMs := false // set once the permission handler is wired (plan B piece 10)
-	fileCopies := false    // set once the file handler is wired (plan B piece 8)
-	// Plan B piece 8 (RT-6.33, #411): the copies of the posts with files, written
+	permissionDMs := false // set once the permission handler is wired
+	fileCopies := false    // set once the file handler is wired
+	// The files' copies (RT-6.33, #411): the copies of the posts with files, written
 	// by the homes' mirrors and read by the file request's copy op.
 	copies := &mirror.Copies{}
-	// Plan B's switches per channel, as the login service writes them from the channel
-	// directory (RT-6.39 step 5), through the bridge's own consumer bridge_planb made at
-	// every start: the mirror reads piece 6 (asks, RT-6.11) and piece 7 (replies and
-	// reactions to a person's post, RT-6.42 step 13), piece 4 decides how a person's post
-	// binds (inbound.ProofPiece, #266), and pieces 5, 9 and 12 read them too.
-	planb := &presence.Switches{}
-	// Plan B piece 9 (piece9.go): the agents' bots show their status, and the
+	// The status and header piece (piece9.go): the agents' bots show their status, and the
 	// crown holder's header line is written with its own bot; nil without
 	// the agents' own bots.
-	// The crown claims (crowns.go): one view for piece 9 and the crown records.
+	// The crown claims (crowns.go): one view for the status piece and the crown records.
 	claims := newClaims(cfg, snapshot)
-	p9 := newPiece9(cfg, set, log, client, bots, snapshot, planb, claims)
+	p9 := newPiece9(cfg, set, log, client, bots, snapshot, claims)
 	unreadOnDisconnect(nc, claims, attests)
 	if attestReaderOn(cfg) {
 		// the agent bots' readable names (#413) need the records too
@@ -157,11 +151,11 @@ func run(log *slog.Logger) error {
 		// Plan B piece 10 (RT-6.13): a tool permission prompt is DMed to the agent's
 		// responsible human, with the agent's own bot when it has one, else the
 		// bridge bot; the human's reply or reaction there goes back over NATS on
-		// <bus>.hu.dm.<agent>.<anchor token>. A proof of the binding in a home with
-		// piece 4 on needs the admin token (without it, no prompt is sent there).
+		// <bus>.hu.dm.<agent>.<anchor token>. A proof of the binding needs the admin
+		// token (without it, no prompt is sent).
 		// Whose request it is and whom it may reach come from the login service's
 		// attestations of the agents (attests).
-		perm := &permission.Handler{Log: log, Homes: set, Switches: planb, Accounts: accounts,
+		perm := &permission.Handler{Log: log, Homes: set, Accounts: accounts,
 			Bridge: client, Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix,
 			Presence: snapshot, Attest: attests}
 		if cfg.AdminToken != "" {
@@ -178,13 +172,13 @@ func run(log *slog.Logger) error {
 			perm.Run(ctx)
 		}()
 		hist := &history.Handler{Log: log, Team: cfg.MMTeam, Homes: set, Presence: snapshot,
-			Switches: planb, People: accounts}
+			People: accounts}
 		if bots != nil {
 			hist.Bots = bots
 		}
 		handlers["history"] = hist.Piece
 		fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
-			Switches: planb, People: accounts, Copies: copies, Positions: kv, Homes: set}
+			People: accounts, Copies: copies, Positions: kv, Homes: set}
 		if bots != nil {
 			fh.Bots = bots
 		}
@@ -240,15 +234,7 @@ func run(log *slog.Logger) error {
 		}()
 	}
 	pr := &presence.Reader{Log: log, Deliver: cfg.Deliver + ".presence", Into: snapshot}
-	pbr := &presence.PlanBReader{Log: log, Deliver: cfg.Deliver + ".planb", Stream: "PRESENCE", Into: planb}
 	pr.Shown = p9.shownStore()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		if err := pbr.Run(ctx, nc); err != nil && ctx.Err() == nil {
-			log.Error("bridge: plan B switches stopped", "error", err)
-		}
-	}()
 	hr := &presence.RecordReader{Log: log, What: "homes", Name: homes.Consumer, Filter: homes.Filter,
 		Deliver: cfg.Deliver + ".homes", Stream: "PRESENCE", Into: homes.Sink{Set: set, Log: log}}
 	wg.Add(1)
@@ -292,7 +278,7 @@ func run(log *slog.Logger) error {
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
 		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
-			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies,
+			People: client, Directory: accounts, Targets: client, Copies: copies,
 			PostLinks: postLinks,
 			// RT-6.42 step 14: a console answer noted in the ask's thread, naming
 			// the person by the login service's account records.
@@ -339,17 +325,15 @@ func run(log *slog.Logger) error {
 	}()
 	in := &inbound.Bridge{Homes: set, Team: cfg.MMTeam, BusPrefix: cfg.BusPrefix, Log: log,
 		MM: client, NATS: inbound.Confirmed{NC: nc}, Store: kv, Seen: seen, Anchors: accounts, Events: ws.Events(), Up: ws.Up}
-	// In a home with plan B piece 4 on, a person's post binds by the proof of
-	// the account's binding, which only a system admin's token can compare
-	// (auth_service, auth_data; RT-6.42 step 3, #266): the admin account's. Without
-	// it, every person of such a home goes out under "-" (one warning when the
-	// bridge first meets one); with piece 4 off, the record alone binds. The
-	// signal names pieces 6 and 7 while each is on (RT-6.11 step 7, RT-6.42 step 13).
-	in.Switches = planb
+	// A person's post binds by the proof of the account's binding, which only a
+	// system admin's token can compare (auth_service, auth_data; RT-6.42 step 3,
+	// #266): the admin account's. Without it, every person goes out under "-"
+	// (one warning when the bridge first meets one). The signal names pieces 6
+	// and 7 (RT-6.11 step 7, RT-6.42 step 13).
 	if cfg.AdminToken != "" {
 		in.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}
-	// The signal names piece 10 (RT-6.13) while its switch is on, once the
+	// The signal names piece 10 (RT-6.13) once the
 	// permission handler above is wired.
 	in.PermissionDMs = permissionDMs
 	in.FileCopies = fileCopies
@@ -413,7 +397,7 @@ func run(log *slog.Logger) error {
 		}
 		// The crown records (RT-6.26, RT-6.38): who holds each bridged home's
 		// crown by the claims, for a mandate's session without a bot.
-		cmds.SetCrowns(crownView(set, claims, snapshot, attests, planb, nc, log, set.ChannelID))
+		cmds.SetCrowns(crownView(set, claims, snapshot, attests, nc, log, set.ChannelID))
 		cmds.Reads(mux)
 		log.Info("bridge: the signed records are served", "kid", att.Kid())
 	}
