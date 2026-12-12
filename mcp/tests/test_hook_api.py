@@ -11,7 +11,7 @@ import time
 import httpx
 import pytest
 
-from choirbus import channel, gate, hookapi, lease, life, ownpost, session_file, stats, unread
+from choirbus import channel, gate, hookapi, identity, lease, life, ownpost, session_file, stats, unread
 from choirbus.client import post_of
 from choirbus.model import NotFound, UnreadChannel
 
@@ -120,6 +120,39 @@ async def test_me_names_the_state_key_once_it_is_the_nats_name(api, monkeypatch)
     name = "a2c4e6g7" * 3 + "h"
     session_file.latch(name, "work", UID)
     assert (await h.get("/v1/me")).json()["state_key"] == name
+
+
+async def test_pending_of_a_session_over_nats_counts_the_inbox_queue(api, monkeypatch):
+    """RT-6.17, RT-6.2 step 1, #812: a session without a bot has no chat counters; /v1/pending counts
+    what wait_for_events would hand over now: a DM from the DM lane, a mention, a reaction on an ask,
+    not a gated post and not an event the server raises itself (a stall has its own count)."""
+    from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+
+    def event(kind, pid, channel_id, gated=""):
+        p = post_of({"id": pid, "user_id": OTHER, "channel_id": channel_id, "message": "hi",
+                     "create_at": 1000, "root_id": "", "type": "", "props": {}})
+        return ClassifiedEvent(kind=kind, post=p, channel_type="D" if kind == "dm" else None, gated=gated)
+
+    client = FakeClient()
+    inbox = WebSocketInbox(client=client)
+    for e in (event("dm", "p1", "lane"), event("dm", "p2", "lane"), event("mention", "p3", "home"),
+              event("watched_channel", "p4", "home", gated="not for you"), event("stall", "p5", "")):
+        inbox._queue.put_nowait(e)
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+
+    async def self_key(client):
+        return "a2c4e6g7" * 3 + "h"  # its NATS name
+
+    monkeypatch.setattr(identity, "self_key", self_key)
+    monkeypatch.setattr(hookapi, "queued", inbox.queued)
+
+    async def channels(*a, **k):  # the chat's counters are never asked
+        raise AssertionError("unread.channels")
+
+    monkeypatch.setattr(unread, "channels", channels)
+    _, h = await api(client)
+    assert (await h.get("/v1/pending")).json() == {"count": 3}
+    assert sorted(r.waiting for r in inbox.queued()) == [1, 2]
 
 
 async def test_pending_counts_and_details_when_asked(api, monkeypatch):
