@@ -62,9 +62,10 @@ channels make them common. The owner must be settled before a second owner goes 
 
 ## ADR-001: Authority comes from trust, not from a role or a channel
 
-**Status:** Decided 2026-10-29 (owner), built (WP2, 0.60.0): RT-6.16, `owners.py`.
-Closed out in 0.64.0 (WP6): a foreign agent's ✅ closes no ask (RT-6.11,
-RT-6.19). What remains is RISK-01 (an injected peer), accepted.
+**Status:** Decided 2026-10-29 (owner); built (0.60.0, closed out 0.64.0): RT-6.16, `owners.py`; RISK-01 (an injected peer) accepted.
+
+**Built as / notes:**
+- A foreign agent's ✅ closes no ask (RT-6.11, RT-6.19).
 
 **Context:** The wake gate (RT-6.16) sorts authors into trusted, agent and
 other. "Agent" is any bot with the registrar's prefix, so another owner's
@@ -124,21 +125,7 @@ server; without one nothing is gated, as today (Section 7.2).
 
 ## ADR-002: One home per agent, guests only talk, a crown per (agent, home)
 
-**Status:** Decided 2026-10-29 (owner), built (WP1, WP4, WP5). Built in 0.59.0
-(WP1): the home, the status naming it, the crown, roster, election and
-header per home, the 👑 only in the home, coordinator wakes and the gate
-exemption only in the home (so a plain lobby post wakes only the lobby's own
-crown), and the ambassador listing (RT-6.6). Built in 0.62.0 (WP4): guest
-channels (RT-6.22): the list in `CB_MM_PROJECT_CHANNEL`, every membership a
-guest, the guest wake rules, no digest from guests, `props.a2a.home`, the
-`BYE` listing open guest threads, the gate's answer naming the guest
-channel's own coordinator, `post_message(channel=…)`. Built in 0.63.0 (WP5):
-the lobby (RT-6.22 step 3): where it is not the home, a mention, a DM, a reply
-in the agent's thread and a broadcast (`@channel`, `to="all"`) by a trusted
-human or a peer wake it; nothing else, no crown, no digest. Closed out in
-0.64.0 (WP6): the Shell CLI posts in the home, a guest channel or the lobby
-by name (`mm-agent-post.sh --channel`, RT-6.22 step 4). Fully built; RISK-04
-(mixed versions) and RISK-05 (token cost) stay on watch.
+**Status:** Decided 2026-10-29 (owner); fully built (0.59.0 to 0.64.0): RT-6.6 (home, crown, roster) and RT-6.22 (guest channels, lobby, CLI by channel); RISK-04 (mixed versions) and RISK-05 (token cost) stay on watch.
 
 **Context:** Today one work channel holds everything: crown, tasks, sign-off,
 header, stall watch. A custom status is global per user, so the roster and
@@ -244,18 +231,12 @@ impact classes with the classes of what an agent asks for.
 
 ## ADR-005: Ask routing modes
 
-**Status:** Accepted (2026-11-01); phase 1 built (0.67.0): `direct` and
-`coordinator`, switched by a command in the home; phase 2 built (0.68.0):
-source (b) of step 3, the registrar's signed `/agent-ask-mode` record; phases 3–4
-open (`delegated` with ADR-004, standing approvals). Phase 1 is
-RT-6.25: the `kind` of an ask and the server's floor (step 5), the two modes
-(step 2), switched by source (a) of step 3 as the interim it names, with the
-mode kept per server; the fallback to `direct` of the open question on stall.
-Phase 2 is RT-6.25 step 8: with the registrar's keys pinned the signed record
-is the only source, and (a) switches nothing; without pinned keys (a) holds.
-Builds on ADR-004 (delegation, impact, digest) and ADR-002 (a crown per
-(agent, home)). The `delegated` mode depends on #83 (signed owner attestation,
-built on the bus side in 0.66.0, RT-6.24).
+**Status:** Accepted 2026-11-01; phases 1 and 2 built (0.67.0, 0.68.0): RT-6.25; phases 3 and 4 not built (the `delegated` mode with ADR-004, standing approvals).
+
+**Built as / notes:**
+- Phase 1 (RT-6.25): the `kind` of an ask and the server's floor (step 5), the two modes `direct` and `coordinator` (step 2), switched by source (a) of step 3 as the interim it names, the mode kept per server; the fallback to `direct` on stall is the open question's answer.
+- Phase 2 (RT-6.25 step 8): with the registrar's keys pinned, the signed record is the only source and source (a) switches nothing; without pinned keys source (a) holds.
+- The `delegated` mode depends on the signed owner attestation (#83, RT-6.24, built on the bus side in 0.66.0).
 
 **Today (since 0.115.0, ADR-029):** the `/agent-ask-mode` slash command and the registrar record are gone. The home's owner sets the ask mode on the console's Homes page, the login service keeps it in the home's directory record, and the bridge signs the record the hosts read. Text below that names the command describes how the mode was set before.
 
@@ -380,18 +361,11 @@ coordinator's own asks go to the human (or the delegate), not to itself.
 
 ## ADR-006: Mandate for a role
 
-**Status:** Accepted (2026-11-04); phase 1 built (0.71.0): the pinned
-post, RT-6.26: the read of the home's pinned posts, the trust check by
-author id, expiry, the role resolved per event with the peer check,
-`mandated` and `mandated_by` on events and push attributes, `mandated` on
-task rows and `mandate` in `bus_info`, with RT-6.16, RT-6.14 and RT-6.22
-changed as step 12 names; phase 2 built (0.71.18): the registrar's signed
-`/agent-mandate` record (RT-6.26 step 8), the only source with pinned keys.
-Decides #141 point 3 and settles point 4;
-points 6 and 8 bear on it. Builds on ADR-001 (trust), ADR-002 (a crown per
-(agent, home)) and the overview across homes (RT-6.14 step 9, 0.70.0).
-Phase 2 depends on the registrar's signing (#83, RT-6.24), as ADR-005
-phase 2 did.
+**Status:** Accepted 2026-11-04; built (0.71.0, with the registrar's signed record in 0.71.18): RT-6.26.
+
+**Built as / notes:**
+- Phase 1: the pinned post, with RT-6.16, RT-6.14 and RT-6.22 changed as step 12 names. Phase 2: the registrar's signed `/agent-mandate` record (RT-6.26 step 8), the only source with pinned keys; it depends on the registrar's signing (#83, RT-6.24), as the ask modes' phase 2 (ADR-005) did.
+- Decides point 3 of #141 and settles its point 4; its points 6 and 8 bear on it.
 
 **Today (since 0.115.0, ADR-029):** the `/agent-mandate` slash command is gone. The home's owner sets and ends the mandate (which home's 👑, until when, a note) on the console's Homes page; the login service keeps it in the directory record and the bridge signs the record the hosts read. Text below that names the command describes how the mandate was set before.
 
@@ -681,32 +655,13 @@ not; without one nothing is marked, as today (Section 7.2).
 
 ## ADR-007: A dead 👑 is found in seconds
 
-**Status:** Accepted (proposed 2026-11-04); phase 1 built (0.75.0: the crown beat and
-the slot, with the proposed numbers; the servers compare the status's
-`expires_at` themselves, so Mattermost's handling of a short expiry decides
-nothing, and with no holder seen only the oldest that stands looks, see RT-6.6
-step 2); phases A (a question never goes to a foreign 👑, 0.71.7), B (the crown only
-for peers, 0.71.9), C (stale copies stay off the bus, 0.71.11) and D (the
-sign of life and `silent`, 0.77.0, without the ping: decided by dembaca on
-2026-11-10, bus ask `pgfgcaxwpbr8mmjj34xpbnpswc`) and E (the 👀 at the
-take-up and the ⏳, built with phase 2: the claim over a missing receipt and
-`crown_taken`, 0.80.0, with the two decisions of 2026-11-12 below) of the
-amendment. Decided by a trusted human in
-the thread of 2026-11-04 (their steps 1 and 2, the crown stays with the new
-holder) and on 2026-11-04 (step 4: the `crown_taken` post); the numbers below
-are proposals. Builds on ADR-002 (a crown per
-(agent, home)) and RT-6.6; touches RT-6.12 and RT-6.25. Amended on
-2026-11-04 (the agent's sign of life, at the end), approved by the trusted
-human dembaca (bus ask `s5gg3y458fbnfebc5ojfa6neny`), built in phases A to
-E, without the ping and the prompt rule; the amendment also touches
-RT-6.10, RT-6.17 and RT-6.18. Amended on 2026-11-24 (#64): a silent holder
-keeps its crown, unrenewed and without the receipt marker, for one crown
-lease before it drops it (step 1 of the amendment). A second amendment
-was decided by the owner on 2026-12-03 (#539, the crown's ask n1:ai-agent-bus-dev:7467,
-point 3 with his amendment): a listening holder keeps the crown while its session lives,
-also over NATS, every move that is no handover is told in the home, and `release` names
-whom it hands to (at the end); point 1 built in 0.110.0 (#539's first PR), points 2 and 3 in
-0.110.0 too (#539's second PR).
+**Status:** Accepted 2026-11-04; built (0.75.0 to 0.80.0); amended 2026-11-04 (the agent's sign of life), 2026-11-24 (a silent holder keeps its crown, #64) and 2026-12-03 (#539, built in 0.110.0); RT-6.6.
+
+**Built as / notes:**
+- Decided by a trusted human in the thread of 2026-11-04: steps 1 and 2 (the crown stays with the new holder) and step 4 (the `crown_taken` post). The sign-of-life amendment was approved by dembaca (bus ask `s5gg3y458fbnfebc5ojfa6neny`); the ping was dropped by his decision of 2026-11-10 (bus ask `pgfgcaxwpbr8mmjj34xpbnpswc`), so it was built without the ping and without the prompt rule.
+- The second amendment (a listening holder keeps the crown while its session lives, also over NATS; every move that is no handover is told in the home; `release` names whom it hands to) was decided by the owner on 2026-12-03 (#539, the crown's ask n1:ai-agent-bus-dev:7467, point 3 with his amendment).
+- The servers compare the status's `expires_at` themselves, so Mattermost's handling of a short expiry decides nothing; with no holder seen only the oldest agent that stands looks (RT-6.6 step 2).
+- The amendments also touch RT-6.10, RT-6.12, RT-6.17, RT-6.18 and RT-6.25 (the body names each).
 
 **Context:** A crown whose holder died is claimed by nobody until the holder's
 status lease runs out: `CB_LEASE_SEC`, 900 s (RT-6.6 step 6; error rows 2 and
@@ -1439,19 +1394,12 @@ widen it.
 
 ## ADR-008: Context and limits of the agents in the chat
 
-**Status:** Proposed (2026-11-04); phase 1 built (0.71.6): the tap, A and C;
-phase 3 partly built (0.76.0): the context threshold (RT-6.6 step 9); the
-window thresholds and the blocked state open, since Claude Code reports no
-`rate_limits` behind the gateway (open questions) and they wait for that
-measurement; B open; of the other runtimes pi reports the context since
-0.79.0 (RT-6.27 step 4), OpenCode, Cursor and Codex report nothing. Stage 1 decided by a trusted
-human on 2026-11-04: the tap (step 1), A (step 2), C (step 3) and D (step 4).
-B is stage 2 and only an outlook here; E and F are alternatives. The numbers
-below are proposals; step 4's "a blocked agent is not reachable" (proposed by
-the author) is confirmed by a trusted human (2026-11-04). Builds on RT-6.6
-(the status lease), RT-6.10 and RT-6.17 (the status line helper and the hook
-API), RT-6.21 (the answer for an agent
-that cannot answer) and ADR-007 (who counts as reachable).
+**Status:** Proposed 2026-11-04; built in part: the tap and the first and third options (0.71.6), the context threshold (0.76.0, RT-6.6 step 9); the window thresholds, the blocked state and the second option are not built.
+
+**Built as / notes:**
+- Stage 1 was decided by a trusted human on 2026-11-04: the tap (step 1) and the options named A, C and D (steps 2 to 4); the second option (B) is stage 2 and only an outlook, E and F are alternatives. Step 4's "a blocked agent is not reachable" was proposed by the author and confirmed by a trusted human the same day.
+- The window thresholds and the blocked state wait on a measurement: Claude Code reports no `rate_limits` behind the gateway (see the open questions).
+- Of the other runtimes, pi reports the context use since 0.79.0 (RT-6.27 step 4); OpenCode, Cursor and Codex report nothing.
 
 **Context:** In the chat nobody sees how full an agent's context window is, or
 how much of the human's 5-hour and 7-day limits is used: the numbers a status
@@ -1679,30 +1627,12 @@ description to decide.
 
 ## ADR-009: Push for plugin runtimes, OpenCode without a listen window, a pi adapter
 
-**Status:** Decided, built (proposed 2026-11-04; all three phases built); phase 1 built (0.71.8): the long poll of
-`GET /v1/wake` (RT-6.17 step 7). As built, a long poll may leave `until` out
-(no listen window ends it, the other gates of RT-6.2 step 3 hold); `wait` is
-a hard deadline; a replaced request answers with reason `replaced` and gives
-up its running check. The inbox rings it when it queues an event, but posts
-and reactions reach the inbox only once it is connected. Phase 2 built (0.71.10): the OpenCode plugin keeps one long poll open, with no
-listen window (RT-6.20 steps 4, 5, 7), and the first long poll connects the
-inbox, not the server's start (RT-6.17 step 7 says why). Phase 3 built (0.79.0): the pi
-extension (`pi/`, RT-6.27), written against pi-coding-agent 1.3.0. As built, it
-differs from the draft below where pi's installed package said otherwise: the
-skill comes by `resources_discover`; the registration secret comes by a
-`!command` for the server alone (`MM_REG_SECRET_GOPASS` or
-`MM_REG_SECRET_CMD`), never in pi's environment; no wake-up while pi compacts;
-`presence` at `agent_start` and the usage report are not awaited; the server is registered with `exposure:
-direct` and a 180 s request timeout (pi's defaults would hide the tools from the
-model and cut `wait_for_events`); the turn-end check runs detached, not in the
-settle handler; while a run the extension started goes, no poll is open; the
-handoff is `pi.sendMessage` with `triggerTurn: false`; only the context use is
-reported, no limits. The measurements below are answered where the package
-answered them. Decided by a trusted human on
-2026-11-04: one ADR in three phases. The names, times and the endpoint's shape
-below are proposals. Builds on RT-6.2 (the listener and its window), RT-6.12
-(the channel push), RT-6.17 (the hook API), RT-6.18 (the keyless session),
-RT-6.20 (OpenCode through its plugin) and ADR-008 (the numbers for the status).
+**Status:** Decided 2026-11-04 (one ADR in three phases); built: the long poll of `GET /v1/wake` (0.71.8), OpenCode without a listen window (0.71.10), the pi extension (0.79.0, RT-6.27).
+
+**Built as / notes:** where the built code differs from the draft below:
+- Long poll (RT-6.17 step 7): it may leave `until` out (no listen window ends it, the other gates of RT-6.2 step 3 hold); `wait` is a hard deadline; a replaced request answers with reason `replaced` and gives up its running check. The inbox rings it when it queues an event, but posts and reactions reach the inbox only once it is connected.
+- OpenCode plugin (RT-6.20 steps 4, 5, 7): it keeps one long poll open with no listen window; the first long poll connects the inbox, not the server's start.
+- pi extension (`pi/`, RT-6.27), written against pi-coding-agent 1.3.0, where pi's installed package said otherwise: the skill comes by `resources_discover`; the registration secret comes by a `!command` for the server alone (`MM_REG_SECRET_GOPASS` or `MM_REG_SECRET_CMD`), never in pi's environment; no wake-up while pi compacts; `presence` at `agent_start` and the usage report are not awaited; the server is registered with `exposure: direct` and a 180 s request timeout (pi's defaults would hide the tools from the model and cut `wait_for_events`); the turn-end check runs detached, not in the settle handler; while a run the extension started goes, no poll is open; the handoff is `pi.sendMessage` with `triggerTurn: false`; only the context use is reported, no limits. The measurements below are answered where the package answered them.
 
 **Context:** Claude Code's channel push (RT-6.12) lets the MCP server wake an
 idle session at once and for as long as the session lives. A runtime without
@@ -1901,18 +1831,11 @@ that is never released is bounded by `wait` and by the plugin's abort.
 
 ## ADR-010: MCP debug
 
-**Status:** Decided and built: phase 1, the registrar's `/agent-debug` and
-its record (registrar 0.8.0); phase 2, the bus side (0.85.0, 2026-11-12,
-RT-6.31). Proposed 2026-11-09. Asked for by a trusted human
-on 2026-11-09 (thread `csrm6xg5bprsibw48k7qgydogw` in the home): the scope
-(only MCP debugging), the categories with `props` and without `delegation`,
-switching additively, and the display as an attachment were settled there;
-the owner decided the DMs on 2026-11-12 (*DMs* below), and the open
-questions were answered as recommended (*Open questions*). Builds on RT-6.2 and RT-6.12 (what wakes an agent), RT-6.11 (asks),
-RT-6.14 (the props a server writes), RT-6.16 (author classes and the gate),
-RT-6.21 (absent agents), RT-6.24 (attestation), RT-6.25 step 8 and RT-6.26
-step 8 (the registrar's signed records), and on ADR-005 phase 2 (a home
-setting by `/agent-*` command).
+**Status:** Decided and built; proposed 2026-11-09; phase 1 the registrar's `/agent-debug` and its record (registrar 0.8.0), phase 2 the bus side (0.85.0, RT-6.31).
+
+**Built as / notes:**
+- Asked for by a trusted human on 2026-11-09 (thread `csrm6xg5bprsibw48k7qgydogw` in the home): the scope (only MCP debugging), the categories with `props` and without `delegation`, switching additively, and the display as an attachment were settled there. The owner decided the DMs on 2026-11-12 (*DMs* below); the open questions were answered as recommended (*Open questions*).
+- Builds on RT-6.2 and RT-6.12 (what wakes an agent), RT-6.11 (asks), RT-6.14 (the props a server writes), RT-6.16 (author classes and the gate), RT-6.21 (absent agents), RT-6.24 (attestation), RT-6.25 step 8 and RT-6.26 step 8 (the registrar's signed records), and on ADR-005 phase 2 (a home setting by `/agent-*` command).
 
 **Today (since 0.115.0, ADR-029):** the `/agent-debug` slash command is gone. The home's owner switches the debug categories, with their end, on the console's Homes page; the login service keeps them in the directory record and the bridge signs the record the hosts read. Text below that names the command describes how it was switched before.
 
@@ -2141,12 +2064,9 @@ follows the default branch unchecked, which the risk register records (RISK-42, 
 
 ## ADR-012: Files an agent attaches come from inside the sandbox
 
-**Status:** Decided 2026-11-14 by the owner, built (0.90.0, RT-6.33).
-**Amended 2026-12-02 by the owner** (his 👍 on the ask itself,
-n1:ai-agent-bus-dev:6684): the `attach` tool's `path` argument reads a
-file the agent names **only from a fresh per-session outbox in the
-workspace** (the outbox design), instead of never reading agent-named
-paths.
+**Status:** Decided 2026-11-14 by the owner, built (0.90.0, RT-6.33); amended 2026-12-02 by the owner (the outbox).
+
+**Built as / notes:** the amendment was decided by the owner's 👍 on the ask itself (n1:ai-agent-bus-dev:6684): the `attach` tool's `path` argument reads a file the agent names only from a fresh per-session outbox in the workspace (the outbox design), instead of never reading agent-named paths.
 
 **Context:** Agents could read the files humans post (`get_file`, RT-6.23)
 but post none: asked for a bar chart, an agent posted text bars. When this
@@ -4496,28 +4416,13 @@ gets onto the bus. It widens point 16's credential, not its rights:
 
 ## ADR-015: Operator web console
 
-**Status:** Proposed (2026-11-23), from the owner's brief for an operator
-console. Not accepted; stage 1's read-only pilot is built (2026-11-24,
-the browser app of #89 and its server of #94): the login of point 4 and
-the API of point 10 with its SSE. Decided by the owner on 2026-11-23: the
-console stands alone, its only login is Keycloak (OpenID Connect), and it
-reads and writes only the bus on NATS; it has no dependency on Mattermost.
-So it shows what the bus carries on NATS, and much of what it needs is not
-there yet (point 12; presence, crown and the attested owner are); one need changes ADR-014 point 10. Eight decisions
-were open for the owner (below); three he decided later the same day,
-recorded with the proposal for a bus without a chat as its source
-(ADR-016): the console is built reading only for now (open point 5), its
-server is in Python, reusing `tasks.py` and `stats.py`, with Go as the
-fallback (open point 6), and an operator sees the public channels, the
-channels of their own agents and those of agents that trust them directly,
-never transitively, an agent's guest channels reading only (open point 3
-and point 4, in place of the whole tenant this proposal first recommended). Until the bus has its own channel directory, the login service
-takes membership for that from Mattermost behind a replaceable interface: a
-temporary exception to "no dependency on Mattermost". What this proposal
-did not verify is listed in point 13. The rest of stage 1 (a NATS
-credential per person, the asks, the `STATS` lines on NATS) is specified
-in the addition of 2026-11-25 at the end of this record: fifteen points for
-the owner, none of them built.
+**Status:** Decided 2026-11-23 by the owner (the console stands alone); built in part: the read-only console, first shipped in 0.99.0.
+
+**Built as / notes:**
+- The owner's decisions of 2026-11-23: the console stands alone, its only login is Keycloak (OpenID Connect), and it reads and writes only the bus on NATS, with no dependency on Mattermost. So it shows only what the bus carries on NATS; much of what it needs is not there yet (point 12), and one need changes ADR-014 point 10.
+- Decided the same day (ADR-016 is the source): the console is built reading only for now (open point 5); its server is in Python, reusing `tasks.py` and `stats.py`, with Go as the fallback (open point 6); an operator sees the public channels, the channels of their own agents and those of agents that trust them directly, never transitively, with an agent's guest channels read-only (open point 3 and point 4).
+- Until the bus has its own channel directory, the login service takes membership from Mattermost behind a replaceable interface: a temporary exception to "no dependency on Mattermost".
+- What the proposal did not verify is listed in point 13. The rest of stage 1 (a NATS credential per person, the asks, the `STATS` lines on NATS) is specified in the addition of 2026-11-25 at the end of this record (fifteen points).
 
 The pilot's cards (fixed after the lab pilot, 2026-11-25): a card is keyed
 by the agent's name on the bus (a 25-character hash since #274, before it
@@ -8182,11 +8087,7 @@ Mattermost could be switched off.
 
 ## ADR-017: The token split attributes by content, not by cause
 
-**Status:** Decided 2026-11-26 with the issue on splitting the tokens into
-task work, bus overhead and multi-agent coordination (#139), by its
-proposed defaults; built for Claude Code in the overhead measurement
-(RT-6.9 step 2, method 1); for OpenCode and pi by their plugins in
-process, sent as `usage` events (RT-6.9 steps 1 and 2, the same method).
+**Status:** Decided 2026-11-26 with the issue on splitting the tokens (#139), by its proposed defaults; built (Claude Code in the overhead measurement, OpenCode and pi by `usage` events; RT-6.9 steps 1 and 2).
 
 **Context:** The overhead measurement (RT-6.9) counts a request the bus
 started whole as the bus's: a turn a peer's message, the listener or the
@@ -8337,8 +8238,7 @@ as before. Nothing of the trust rules changes with it.
 
 ## ADR-019: The plugin's shell clients live in `cli/`
 
-**Status:** Decided 2026-12-07 by the owner (the go on #673, bus ask n1:ai-agent-bus-dev:11409);
-built for 0.113.0 (#673).
+**Status:** Decided 2026-12-07 by the owner (the go on #673, bus ask n1:ai-agent-bus-dev:11409); built (0.113.0).
 
 **Context:** claude.ai refuses to add a marketplace whose plugin ships files in a `bin/`
 folder ("1 Plugin bei der Validierung fehlgeschlagen", the owner's cloud session of
@@ -8555,21 +8455,12 @@ anchors stay and have to be named, not denied.
 
 ## ADR-021: The classes of what an agent asks a human for
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 2 of the goal *no-remote-control*
-(ADR-020, its consequences), in the order the owner confirmed (bus ask
-n1:ai-agent-bus-dev:12105). Nothing built. The classes follow the owner's
-measure of 2026-12-06 (the input record's
-[section 7.4](../proposals/no-remote-control/zentrale-rechte.md)). The cut into
-three classes is the record's own proposal ("ein Vorschlag des Verfassers und
-noch gemeinsam anzusehen"), and it waits for the owner's confirmation: the ask
-of 2026-12-08 confirmed the order of the designs, not the cut. The owner
-accepting this ADR confirms it. The owner has since confirmed the cut (bus
-ask n1:ai-agent-bus-dev:12141, 2026-12-08). The classes are measured on the
-asks of nine days
-([the count](../proposals/no-remote-control/ask-count.md)). Placed here as an
-ADR, not in the proposals folder: it decides a rule that RT-6.11, RT-6.13,
-RT-6.25 and RT-6.26 will follow and that two later designs build on, while the
-count beside it is data, so it stays in the input record's folder.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built. Design 2 of the goal *no-remote-control* (ADR-020, its consequences).
+
+**Built as / notes:**
+- The owner confirmed the cut into three classes on 2026-12-08 (bus ask n1:ai-agent-bus-dev:12141); the order of the designs was confirmed in bus ask n1:ai-agent-bus-dev:12105. The cut was first the input record's own proposal.
+- The classes follow the owner's measure of 2026-12-06 ([section 7.4 of the input record](../proposals/no-remote-control/zentrale-rechte.md)) and are measured on the asks of nine days ([the count](../proposals/no-remote-control/ask-count.md)).
+- It is an ADR, not a proposal: it decides a rule that RT-6.11, RT-6.13, RT-6.25 and RT-6.26 will follow and that two later designs build on; the count beside it is data and stays in the input record's folder.
 
 **Context:**
 
@@ -8739,14 +8630,11 @@ count beside it is data, so it stays in the input record's folder.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 3 of the goal *no-remote-control*
-(ADR-020), built on the classes of ADR-021, whose cut the owner confirmed (bus
-ask n1:ai-agent-bus-dev:12141). Nothing built. It starts from the input
-record's section 7.4, rank 3, and its "middle way", which the owner called
-acceptable on 2026-12-06, and from the experiment beside it
-([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
-It designs what is signed and what the host checks. How a person's key reaches
-the host is Design 4b's.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built. Design 3 of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+
+**Built as / notes:**
+- It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
+- It designs what is signed and what the host checks; how a person's key reaches the host is the later design 4b's. The owner confirmed the cut of ADR-021 in bus ask n1:ai-agent-bus-dev:12141.
 
 **Context:**
 
@@ -9892,16 +9780,12 @@ built.
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 4c, the last design of the goal
-*no-remote-control* (ADR-020, its consequences). Nothing built. It builds on the
-classes of ADR-021, the signed objects and checks of ADR-022, the homes and
-administrator's acts of ADR-023 and the pins of ADR-024. It keeps apart two
-things the owner asked to keep apart on the bus on 2026-12-08: the mandate,
-who may give an agent work, and the standing rule, what an agent may do
-without asking. It designs how both, the ask mode and the debug switch are
-set; the bridge's state per home in the console; and the log and four eyes the
-earlier designs hand to it. No code is designed here; the build tasks are
-named.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built. Design 4c, the last design of the goal *no-remote-control* (ADR-020, its consequences).
+
+**Built as / notes:**
+- It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
+- It keeps apart two things the owner asked to keep apart on the bus on 2026-12-08: the mandate (who may give an agent work) and the standing rule (what an agent may do without asking).
+- It designs how both, the ask mode and the debug switch are set; the bridge's state per home in the console; and the log and four eyes the earlier designs hand to it. No code is designed here; the build tasks are named.
 
 **Today (since 0.115.0, ADR-029):** the slash commands `/agent-ask-mode`, `/agent-mandate` and `/agent-debug` are already gone, ahead of this decision: the console sets the three until the records signed by a person's own key exist. This decision stays the target; where it says the slash commands are kept for unpinned hosts and then removed, they are removed.
 
@@ -10337,17 +10221,14 @@ ask):
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Proposed 2026-12-08; Design 1 of the goal *orchestration-modes*.
-Nothing built. It rests on the owner's five answers of 2026-12-08:
+**Status:** Proposed 2026-12-08; not built. Design 1 of the goal *orchestration-modes*.
+
+**Built as / notes:** it rests on the owner's five answers of 2026-12-08:
 - a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
 - no agent approves merges (ask n1:ai-agent-bus-dev:12348);
-- a home gets an organisation pattern, never a use case, and *coordinator* and
-  *ad-hoc* come first (his reply in the thread of ask n1:ai-agent-bus-dev:12352,
-  then ask n1:ai-agent-bus-dev:12358);
-- the review record is designed now and built after this setting
-  (ask n1:ai-agent-bus-dev:12362), as Design 2;
-- the owner's conversation partner is a pattern option
-  (ask n1:ai-agent-bus-dev:12376).
+- a home gets an organisation pattern, never a use case, and *coordinator* and *ad-hoc* come first (his reply in the thread of ask n1:ai-agent-bus-dev:12352, then ask n1:ai-agent-bus-dev:12358);
+- the review record is designed now and built after this setting (ask n1:ai-agent-bus-dev:12362), as Design 2;
+- the owner's conversation partner is a pattern option (ask n1:ai-agent-bus-dev:12376).
 
 It uses the signed records of ADR-025, the pins of ADR-024 and the homes of
 ADR-023. No code is designed here; the build tasks are named.
@@ -10716,12 +10597,11 @@ ADR-023. No code is designed here; the build tasks are named.
 
 ## ADR-027: The review record: a signed account of another session's review
 
-**Status:** Proposed 2026-12-08; Design 2 of the goal *orchestration-modes*.
-Nothing built. The owner decided that the record is designed in this step and
-built after the pattern setting of ADR-026 (ask n1:ai-agent-bus-dev:12362).
-It uses the signed objects and checks of ADR-022, the pins and the corral
-layout of ADR-024, the standing rule of ADR-025 and the patterns of ADR-026.
-No code is designed here; the build tasks are named.
+**Status:** Proposed 2026-12-08; not built (to be built after the pattern setting of ADR-026).
+
+**Built as / notes:**
+
+- The owner decided that the record is designed in this step and built after the pattern setting of ADR-026 (bus ask n1:ai-agent-bus-dev:12362).
 
 **Context:**
 
@@ -11080,49 +10960,14 @@ No code is designed here; the build tasks are named.
 
 ## ADR-028: Joining with one URL: the console's address in a join URL, its settings' fingerprint in DNS
 
-**Status:** Proposed 2026-12-09; the goal *manage-page*. Built in part for
-0.114.0: the fingerprint from DNS and TLS only (point 2; RT-6.48 steps 18 and
-19), with one tightening the build's cross-review found: under corral a
-fingerprint from DNS reads no cache, since a steered agent could rewrite it in
-the sandbox's home to match a record forged on the host's resolver, which point
-9 says needs a console breach too (RT-6.48 step 12); outside corral the cache is
-still read, so there point 9's claim holds only against an attacker who cannot
-also steer the agent, which runs as the person and could set the fingerprint
-itself; and the join URL, the join file and `choirbus join` with the owner it
-records (points 1, 3 and 4; RT-6.51), with a second tightening from that build's
-cross-review: where the mark lies, a `tls-only` from the environment is refused
-too, since the environment can come from a file an agent writes; and the removals
-of point 1: `CB_HOST` refused (RT-6.49), `CB_SETTINGS_URL` read for the last time
-with a notice; and the console's part of point 6: "Add agents" on its Homes
-page with the join URL, `?owner=`, the command and the record's name (since
-0.117.0 an "Add agent" drawer on the Agents and the Homes page, with the steps per
-harness, #799), and a
-public page of its own at `/join[/<home>]`, each URL read back with the host's
-parser and never a fingerprint (RT-6.50 step 11, RT-6.51 step 11). The login's
-link and code outside the model (point 5) and `console-settings-fingerprint`'s
-part beyond the record's line are not built yet. Amended 2026-12-11, proposed
-(#772, *Amendment 2026-12-11* at the end of this record): the owner from
-`choirbus join`'s own login at the host's terminal instead of a typed name, the
-join URL's `?owner=` as the expected owner on the environment path where the
-login's code stays out of the model, and point 5 for every harness, with
-`/choirbus:join` in the session for the person. The amendment is accepted (the owner's
-👍 on ask n1:ai-agent-bus-dev:14036); its first part is built for 0.116.0 (#772 part A):
-`choirbus join` checks the console's settings against the fingerprint and logs in itself,
-`?owner=` narrows, the join file records the login's `sub` and issuer, and a session whose
-login issuer differs stays off (RT-6.51 steps 2, 3 and 5); its second part too (#772 part
-B): `CB_JOIN_URL`'s `?owner=` as the expected owner, a client that hands the code to the
-model closing the gate at the handshake (failing closed), and `bus_info.login` without the
-link, the code and `tell_human` outside those sessions (RT-6.51 step 5, RT-6.34 step 9);
-and its third (#772 part C): `/choirbus:join` answered by the prompt hook to the person
-alone in Claude Code, `/choirbus-join` in OpenCode and pi (RT-6.34 step 10). It writes down the owner's decisions of 2026-12-09 on the bus (the thread
-e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev, his posts of 07:39 to
-08:02) and the twelve findings of the independent review the coordinator
-accepted the same day; this record does not reopen them. It changes how a
-host finds the console whose served settings it follows (the console serves
-a person's settings, RT-6.48), removes the single host name (a host's
-addresses from one name, RT-6.49), and uses a person's own homes (ADR-023)
-and trusted people by invitation (ADR-024). No code is designed here; the
-build tasks are named.
+**Status:** Proposed 2026-12-09, accepted; built in part 0.114.0 to 0.116.0 (not built: the login's link and code outside the model, point 5, and `console-settings-fingerprint`'s part beyond the record's line); amended 2026-12-11 (#772), accepted and built.
+
+**Built as / notes:**
+
+- Open point: the text promises that `CB_SETTINGS_URL` is removed in 0.115.0 (point 1, CHANGELOG 0.114.0), but the code still reads it (`mcp/src/choirbus/hostsettings.py`, `URL_ENV`, with a notice at every start that says it is read only until 0.115.0). Decide: remove it, or amend the text.
+- Deviations of the build from the text, found by its cross-review: under corral a fingerprint from DNS reads no cache (a steered agent could rewrite it in the sandbox's home), so point 9's claim holds there; outside corral the cache is still read and point 9 holds only against an attacker who cannot also steer the agent (RT-6.48 step 12). Where the mark lies, a `tls-only` from the environment is refused too, since an agent may write the file the environment comes from (RT-6.51).
+- The owner's decisions are the bus thread e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev (his posts of 2026-12-09, 07:39 to 08:02), and the twelve findings of the independent review the coordinator accepted the same day; this record does not reopen them. The amendment of 2026-12-11 was accepted by the owner's 👍 on ask n1:ai-agent-bus-dev:14036.
+- Built since 0.117.0 beyond the text: an "Add agent" drawer on the Agents and the Homes page with the steps per harness (#799).
 
 **Context:**
 
@@ -12055,15 +11900,12 @@ the way to ADR-025, which it does not change.
 
 ## ADR-030: Homes with agents of many owners, across the organisation patterns
 
-**Status:** Proposed 2026-12-11; a step of the goal *orchestration-modes*. Nothing is
-built, and nothing is built until the owner accepts it. The owner said yes to a draft
-(bus ask n1:ai-agent-bus-dev:13885) and widened it in that ask's thread: the other
-organisation patterns too, and a look at homes with agents of many different people
-(the scope agreed in n1:ai-agent-bus-dev:13899). It starts from the coordinator's
-matrix proposal (n1:ai-agent-bus-dev:13867). It would amend the crown only for peers
-(ADR-007's amendment, step 4), the mandate (ADR-006, with ADR-025's record) and the
-`coordinator` pattern (ADR-026). The peer rule itself (ADR-001) and who approves stay.
-No code is designed here; the build tasks are named.
+**Status:** Proposed 2026-12-11; not built, and not to be built until the owner accepts it.
+
+**Built as / notes:**
+
+- The owner said yes to a draft (bus ask n1:ai-agent-bus-dev:13885) and widened it in that ask's thread: the other organisation patterns too, and homes with agents of many different people (scope agreed in n1:ai-agent-bus-dev:13899). It starts from the coordinator's matrix proposal (n1:ai-agent-bus-dev:13867).
+- If accepted it amends the crown only for peers (ADR-007's amendment, step 4), the mandate (ADR-006, with ADR-025's record) and the `coordinator` pattern (ADR-026); the peer rule (ADR-001) and who approves stay.
 
 **Context:**
 
@@ -12464,20 +12306,13 @@ agents and the people on those agents' trusted lists.
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
 
-**Status:** Proposed 2026-12-11
-([#770](https://github.com/dembaca/choirbus/issues/770)); accepted 2026-12-11 with its
-four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889). Built
-in part for 0.118.0: the remark's subject and rights, the person credential's payload
-limit and the remark filter on the agents' and the bridge's consumers (points 2 and 3);
-the agent's side, the bridge's copy and the console's endpoint and box follow. This is the design that the human security
-review of the console's write paths asks for before the thread's reply field is switched
-on (ADR-015's addition of 2026-11-28: "answering stays disabled until the human security
-review"). It records the write path only. Reading the thread in the console is a
-dependency of this record, decided in its own issue: an amendment to the console's
-decision (ADR-015), from the agent detail drawer's missing thread (#352), filed as
-[#796](https://github.com/dembaca/choirbus/issues/796). It changes nothing in the
-console's answer to an ask (RT-6.11 step 8, RT-6.43 step 14). Cross-reviewed on
-2026-12-11 (PR #797); the review is folded in.
+**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), accepted 2026-12-11; built in part for 0.118.0 (the remark's subject and rights, the person credential's payload limit, the remark filter on the agents' and the bridge's consumers: points 2 and 3); the agent's side, the bridge's copy and the console's endpoint and box are not built.
+
+**Built as / notes:**
+
+- The owner accepted with the four open points as recommended (his 👍 on ask n1:ai-agent-bus-dev:14889).
+- This is the design that the human security review of the console's write paths asks for before the thread's reply field is switched on (ADR-015's addition of 2026-11-28). It records the write path only; it changes nothing in the console's answer to an ask (RT-6.11 step 8, RT-6.43 step 14).
+- Reading the thread in the console is a dependency, decided in its own issue: an amendment to ADR-015, from the agent detail drawer's missing thread (#352), filed as [#796](https://github.com/dembaca/choirbus/issues/796).
 
 **Context:**
 
@@ -12871,7 +12706,7 @@ fails):
   remarks to reach their agents. An older host's people consumer that gets the filter
   drops a remark as a message on an unexpected subject, with a warning each.
 
-**Open for the owner:**
+**Decided by the owner (2026-12-11, ask n1:ai-agent-bus-dev:14889; all four as recommended):**
 
 1. The fresh-login window for remarks (recommended: yes, the answer's 10 minutes; the
    cross-review agrees), or remarks on every renewal of the credential, with a captured
