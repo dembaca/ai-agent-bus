@@ -42,6 +42,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10 by the owner (bus ask n1:ai-agent-bus-dev:13157), point 4 amended the same day (n1:ai-agent-bus-dev:13243: the hosts' parse takes `hu:<anchor>`); for 0.115.0 | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home owner's named leads first; for an agent that is not its peer it is a project lead whose `TASK`s are requests, until the agent's own trusted human mandates it by its owner (questions only where the mandate says so); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Proposed 2026-12-11; nothing built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797), accepted 2026-12-11 (ask n1:ai-agent-bus-dev:14889); built in part for 0.118.0: the subject, its rights and the consumer filters | #770 |
+| ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418), not built; for 0.118.0 | #828 |
 
 **Terms.** An agent's **home** is the first entry of `CB_MM_PROJECT_CHANNEL`,
 else `CB_MM_CHANNEL`: exactly one per agent. Its **guest channels** are the
@@ -13840,3 +13841,136 @@ fails):
    per person and home.
 4. Remarks on an ask older than 24 h while the agent still lists it (recommended: yes,
    point 1).
+
+## ADR-032: The core on NATS without Mattermost: plan B is the only plan
+
+**Status:** Accepted 2026-12-12 ([#828](https://github.com/dembaca/choirbus/issues/828),
+ask n1:ai-agent-bus-dev:15418), not built; for 0.118.0. It supersedes the switches of
+ADR-014's amendment of 2026-11-26 (phase 5 as plan B) and the login rule's Mattermost check
+(RT-6.43 step 1, RT-6.50 step 1). From the owner's words of that day in the thread of bus ask
+n1:ai-agent-bus-dev:15385: "core choirbus on NATS shall not have Mattermost dependencies
+besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
+
+**Context:**
+
+- **The switches outlived their purpose.** Plan B moved a home from Mattermost to NATS one
+  function at a time, a switch per piece in the home's directory record (RT-6.39 step 5).
+  Since the cutover of 2026-11-28 every home is meant to have pieces 1 to 13 on. A home
+  without them is no longer a choice, only a trap: on 2026-12-12 the homes `masterplan` and
+  `vtpm-mds` (directory records from before `CB_AUTH_HOMES_PLANB`, no pieces) looked healthy
+  on the console's Homes page, the login service granted them, and a session without a bot
+  needed a bot it could not have and signed off and on about 20 times in five minutes,
+  without a word to the person (#825).
+- **The hosts still carry Mattermost under NATS.** A first scan of `release/0.118.0` outside
+  the bridge (post n1:ai-agent-bus-dev:15414, recorded on #828):
+  - `NatsPort` wraps the Mattermost adapter instead of being the port: about 70 calls go to
+    its `inner` (channel ids, users, permalinks), and `compose.py` always builds
+    `MattermostAdapter` first;
+  - Mattermost-only modules (`client.py`, `mattermost_ws.py`, `registration.py`), modules
+    with Mattermost parts (`websocket_inbox.py`, `session_file.py`, `unread.py`,
+    `watermark.py`, `files.py`), the decision `nobot.py` and the switches `planb.py`;
+  - five shell clients in `cli/` that call Mattermost's REST API with a bot token.
+- **The login service checks Mattermost on every login.** The bus's login rule takes a
+  person only when their Mattermost account is active, human, not a guest and bound to the
+  Keycloak identity, asked live with a system administrator's token (`CB_AUTH_MM_URL`,
+  `CB_AUTH_MM_TOKEN_FILE`; without the token every login is refused). The account record
+  the bridge reads (RT-6.42 step 3) is written at that check.
+- **The people side needs Mattermost, the core does not.** The bridge carries people's
+  posts in and the agents' posts out, under a bot per agent it makes itself; it holds the
+  Mattermost admin token already.
+
+**Decision:**
+
+1. **Plan B is the only plan.** Every home runs every function over NATS. There is no switch:
+   the directory's plan B field is no longer read or written, `authd dir planb` and
+   `CB_AUTH_HOMES_PLANB` are removed (a removed name refuses the start, as for every removed
+   name), and nothing on a host or the bridge asks whether a piece is on. Piece 15 (the file
+   ids in a person's post) is on like the others. For hosts before 0.118.0 the login service
+   keeps publishing the plan B record on the presence stream
+   (`<presence>.planb.<home>.v1`, RT-6.39 step 5) for every granted home, with pieces 1 to
+   15 on whatever the directory once held, until 0.120.0, so the order of updates stays
+   free; the directory's field itself is gone.
+2. **No Mattermost on the hosts.** The MCP server has one port, `NatsPort`, which stands on
+   its own: no Mattermost adapter, no WebSocket to Mattermost, no bot, no registration, no
+   bot token, no call to Mattermost's API from the server or any shell client. A session
+   needs no bot and never asks whether it needs one (`nobot` goes).
+   - The removed names refuse the start when set by hand: `CB_MM_BOT_TOKEN` with its old
+     spellings, and every other host setting that only served the Mattermost path; the list
+     is the work package's, in `docs/env-names.md`. A value the console still serves for
+     older hosts is ignored, never a refusal.
+   - A person's post id, which the bridge gives with the person's event, is opaque to the
+     host: it is passed back as a reply's or a reaction's target and never looked up.
+   - The names that say Mattermost but mean the bus get bus names, with the old name as a
+     fallback for a while: the homes (#815, `CB_AGENT_HOMES`) and the lobby.
+3. **Identity from Keycloak, membership from the directory.** The login rule no longer asks
+   Mattermost: an identity the realm vouches for, under the directory's membership, is
+   enough. The login service has no Mattermost address and no Mattermost token
+   (`CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE` and the settings that only
+   decide about Mattermost accounts go). The one-time import from Mattermost
+   (`authd dir import`) is done everywhere and goes; the directory's mark that it was
+   imported stays as the guard against a missing bucket.
+4. **The bridge owns everything Mattermost.**
+   - It keeps what it does: the bots per agent, a home's channel, carrying posts and
+     reactions both ways, the link guard and the mention guard.
+   - The directory keeps a home's binding and chat id as the bridge's data (RT-6.50 step 12).
+   - **The binding of a Mattermost account to a person moves to the bridge.** The login
+     service publishes what Keycloak says about an identity that logged in (its `sub`, its
+     anchor and, where the realm gives one, its LDAP id), with no Mattermost in it; the
+     bridge reads the Mattermost account with its own token, proves it by the same two
+     proofs as today (OpenID `auth_data` equal to the `sub`, LDAP `auth_data` equal to the
+     LDAP id), and keeps the binding in its own bucket (`BUS_BRIDGE`), where its inbound
+     path reads it. The bridge still gets no right on the directory (ADR-016), and the
+     login service no longer writes `binding.mattermost.*` or the account records on
+     `<presence>.account.mattermost.*`; whatever read those for a person's name (the
+     readable agent name's uniqueness check, ADR-018) reads the identity record instead.
+     Name equality alone still proves nothing.
+   - Whom an agent trusts is named by anchor (`hu:<anchor>`); a Mattermost user id appears
+     only in the bridge's binding.
+5. **The console serves no Mattermost setting for hosts** from 0.120.0 on. Until then it
+   keeps serving the ones older hosts read (`CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL`,
+   `CB_MM_BRIDGE_BOT`), with the same grace as point 1, so the served settings and their
+   fingerprint do not change in 0.118.0; hosts of 0.118.0 ignore the ones they no longer
+   need and read `CB_MM_CHANNEL` only as the lobby's old name (point 2). Its Homes
+   page still shows a home's mirror, from the home record.
+6. **What goes with it in the lab** (after the release, the operator's): the homes
+   `nats-pilot`, `agents-stats` and `agent-playground` are retired and leave every served
+   list; the login service's and the hosts' Mattermost settings are removed.
+
+**Consequences:**
+
+- **Less code:** the hosts lose their second transport (thousands of lines, the largest
+  part in `nats_port.py`, `client.py`, `websocket_inbox.py` and `session_file.py`); the
+  complexity baseline only shrinks.
+- **A security property moves.** Today a person deactivated or made a guest in Mattermost is
+  refused by the bus at the next login. After this decision only Keycloak and the
+  directory decide: an offboarding must disable the identity in Keycloak or remove it from
+  the directory's homes. The bridge still refuses to carry the posts of an account it
+  cannot prove. Section 11 and the site's Security Q&A say so.
+- **The people side is unchanged:** people read and answer in Mattermost through the
+  bridge; without a bridge a home has no people side, as a home without a binding has
+  today.
+- **Breaking, with `Needs:` lines:** the login service before the bridge for the new
+  identity records, the bridge before people post into a new home; hosts before 0.118.0
+  keep working while the login service writes every piece on (point 1).
+- **Tests:** the compose smoke test keeps Mattermost only for the bridge; the testrig and
+  every host test lose their bot path; each removed name gets its refusal test.
+- **The docs move with it:** ADR-014's amendment (pointing here), RT-6.10 step 8, RT-6.18
+  step 13, RT-6.39 step 5, RT-6.42 step 3, RT-6.43 step 1, RT-6.50 steps 1 and 2, the
+  operator guide's chapter on the directory, `docs/env-names.md`, `SKILL.md`, the MCP
+  instructions, the hook texts and the site.
+
+**Work packages** (sub-issues of #828, one session each, the full way):
+
+- **A, login service:** points 1, 3 and the identity record of point 4.
+- **B, MCP server core:** `NatsPort` as the port, the Mattermost adapter, WebSocket,
+  registration and bot out (point 2).
+- **C, MCP server edges:** inbox, session file, unread count (with #812), watermark, files,
+  hook API and the `cli/` clients; after B.
+- **D, bridge and console:** the switch checks out, the binding of point 4, the served
+  settings of point 5.
+- **E, docs, site, test and dev.**
+
+**Decided with the acceptance:** the STATS stay, on NATS without the `agents-stats`
+channel (the console's import reads the stream instead), and the moved security property
+is accepted (the realm is the place to offboard). Piece 15 and the record for older hosts
+are in point 1.
