@@ -652,7 +652,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # moved from SKILL.md to coordinator.md; members keep the short crown block.
 # 0.117.1 (RT-6.51, RT-6.34 step 10): the OpenCode and pi "Join: none yet..." literals name no line any more,
 # the line is its own "Join with, in your own shell on this host: ..." line:
-_MODEL_TEXT_SHA256 = "6d02a84d39f07d1b5af2d2f41a4ca9eee7316c67a4220898546279abd7d59e80"
+_MODEL_TEXT_SHA256 = "ae1529438d9d20ee7ff6b7149fac0fcab9aea129c8122e8a479d6554a12be821"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

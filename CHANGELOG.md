@@ -40,6 +40,11 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **`GET /v1/pending` counts the NATS inbox in a session without a bot** (#812, ADR-032, part of
+  package C): the count is what `wait_for_events` would hand over now (a DM from the DM lane, a
+  mention, a reply in an own thread, a reaction on an open ask; no gated post), not a chat's unread
+  counters, which a session over NATS never had. A Cursor, Codex, Vibe, OpenCode or pi listener
+  without hooks now wakes.
 - **`choirbus-sweep.sh` removes files only; `cli/choirbus-unregister.sh` is gone** (ADR-032, #832, part of
   package C): the sweep unregisters no bot and calls no Mattermost API; a session file of an older
   release (and the token in it) is removed once its session is over, with its host state. The orphan
