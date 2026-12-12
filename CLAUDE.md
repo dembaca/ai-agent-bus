@@ -123,7 +123,9 @@ full suite once, and the tag is made on that merge as under *Releasing*.
   merges into `main` only after that suite ran completely and green on it**, and the
   release PR into `main` runs the full suite once more. A run by hand covers a branch,
   not a PR: `checks.yml` that way makes no doc map check (each PR's doc-check is in its
-  local checks), and `testrig.yml` by hand starts the hours-long `full-nats` run. The
+  local checks), and `testrig.yml` by hand starts the `full-nats` run: with its input `stops` at 5 for the
+  consolidated run (about 20 min), at 50 (about 90 min) only for a change to the crown or presence
+  timers; check that every stop shows a take-over in its summary. The
   `ci` label and the jobs' gate stay for a PR that needs a run of its own after all.
 - **The gate for a merge into a release branch** is the local checks (*Before you
   push*), the compose smoke rows that cover the change, the cross-review (Fable counts)
