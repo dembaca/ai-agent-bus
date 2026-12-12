@@ -1269,3 +1269,30 @@ func TestOursTriesTheHashFormWhenTheReadableOneIsForeign(t *testing.T) {
 		t.Fatalf("ours found %v, want the hash bot", f.bots[a.ID]["username"])
 	}
 }
+
+// pendingOwners is an Owners whose bindings may still come (#856).
+type pendingOwners struct {
+	owners
+	pending map[string]bool
+}
+
+func (p pendingOwners) Pending(anchor string) bool { return p.pending[anchor] }
+
+// #856: while the binding of the agent's owner is pending, Client answers the
+// coded transient refusal (the MCP server asks again); once the anchor is
+// known unbound, a final refusal that says "binding".
+func TestAPendingOwnerIsAskedAgainAndAnUnboundOneIsFinal(t *testing.T) {
+	f := newFake(t)
+	p := pendingOwners{owners: owners{}, pending: map[string]bool{"alice.x": true}}
+	b := newBotsOf(t, f, aliceAgent(), p)
+	_, err := b.Client(context.Background(), "agent-a", "home")
+	var pend *OwnerPending
+	if !errors.As(err, &pend) || pend.Code() != PendingCode {
+		t.Fatalf("pending owner: %v", err)
+	}
+	p.pending["alice.x"] = false
+	_, err = b.Client(context.Background(), "agent-a", "home")
+	if err == nil || errors.As(err, &pend) || !strings.Contains(err.Error(), "binding") {
+		t.Fatalf("unbound owner: %v", err)
+	}
+}

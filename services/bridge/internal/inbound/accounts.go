@@ -120,6 +120,11 @@ type Accounts struct {
 	read     bool // caught up once since the start (caughtUp goes false at each new consumer)
 	watch    []chan struct{}
 	kick     chan struct{}
+	// fresh are the anchors whose first record came after the last sweep began
+	// (#856): their binding is pending until the next sweep ends, and their
+	// arrival asks for that sweep at once (urgent), not after the debounce.
+	fresh  map[string]bool
+	urgent bool
 }
 
 // Watch is told when an account may have become bound anew: a sweep that
@@ -254,6 +259,19 @@ func (a *Accounts) Owner(anchor string) string {
 	return owner
 }
 
+// Pending says whether the binding of anchor may still come (#856): the
+// records are not read or not swept yet, or the anchor's first record came
+// after the last sweep began. False without an admin token (nothing binds) and
+// for an anchor the last sweep saw: unbound then is final.
+func (a *Accounts) Pending(anchor string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.Users == nil {
+		return false
+	}
+	return !a.caughtUp || !a.swept || a.fresh[anchor]
+}
+
 // CaughtUp says the consumer has handed out every record it holds and, with an
 // admin token, that the first sweep finished.
 func (a *Accounts) CaughtUp() bool {
@@ -290,7 +308,7 @@ func (a *Accounts) Sweep(ctx context.Context) {
 		case <-kick:
 		case <-tick.C:
 		}
-		if wait := debounce - time.Since(last); !last.IsZero() && wait > 0 {
+		if wait := a.debounceWait(debounce, last); wait > 0 {
 			select {
 			case <-ctx.Done():
 				return
@@ -313,6 +331,20 @@ func (a *Accounts) Sweep(ctx context.Context) {
 			})
 		}
 	}
+}
+
+// debounceWait is how long the sweep waits before it runs: the rest of the
+// debounce since the last one, none for the first and none when a new person
+// asked for it (urgent, #856), which it clears.
+func (a *Accounts) debounceWait(debounce time.Duration, last time.Time) time.Duration {
+	a.mu.Lock()
+	urgent := a.urgent
+	a.urgent = false
+	a.mu.Unlock()
+	if urgent || last.IsZero() {
+		return 0
+	}
+	return debounce - time.Since(last)
 }
 
 // listAll pages through every account.
@@ -356,7 +388,7 @@ func (a *Accounts) sweep(ctx context.Context) error {
 			anew = true
 		}
 	}
-	a.bindings, a.swept = next, true
+	a.bindings, a.swept, a.fresh = next, true, nil
 	a.Log.Info("accounts: the accounts are swept", "accounts", len(users), "bound", len(next))
 	if anew {
 		a.changed()
@@ -608,9 +640,22 @@ func (a *Accounts) take(subject string, data []byte) {
 		a.ids[key] = id
 	}
 	a.reindex()
+	a.noteNew(key, had, err)
 	if a.caughtUp && (err == nil && (!had || !sameBinding(old, id)) || err != nil && had) {
 		a.wake()
 	}
+}
+
+// noteNew marks a person the bridge did not know (#856): their binding is
+// pending, and the sweep that proves it runs at once; a.mu is held.
+func (a *Accounts) noteNew(key string, had bool, err error) {
+	if !a.caughtUp || err != nil || had {
+		return
+	}
+	if a.fresh == nil {
+		a.fresh = map[string]bool{}
+	}
+	a.fresh[key], a.urgent = true, true
 }
 
 // identitySubject is the token of presence.identity.<token>.v1.
