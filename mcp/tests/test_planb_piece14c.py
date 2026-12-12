@@ -56,14 +56,6 @@ def _on(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return session_file.latch(NAME, HOME, UID)
 
 
-def test_switch_off_every_file_keeps_its_bot_id_name(state: Path) -> None:
-    assert session_file.latch(NAME, HOME, UID) == []
-    assert {k: p.name if p else None for k, p in _paths(UID).items()} == _names(UID)
-    assert session_file.state_key("") == ""
-    assert sorted(p.name for p in state.iterdir()) == []  # no lock, no marker
-    assert session_file.latch_refused() == ""
-
-
 def test_switch_on_every_file_takes_the_name(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _on(monkeypatch)
     assert {k: p.name if p else None for k, p in _paths(UID).items()} == _names(NAME)
@@ -379,19 +371,6 @@ def test_the_tie_holds_no_raw_id(state: Path, tmp_path: Path, monkeypatch: pytes
     assert session_file.tie() == "workspace:" + hashlib.sha1(str(tmp_path.resolve()).encode()).hexdigest()[:16]
     # The workspace's hash is keyed_path's: the two stay comparable.
     assert session_file.keyed_path("x").name == f"x-{session_file.tie().split(':')[1]}.env"
-
-
-def test_switch_off_nothing_moves_for_any_harness(state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Piece 2 off, the ephemeral key: no marker, no tie, no lock, and the nonce and endpoint
-    files keep their names (session_id and keyed_path ignore OPENCODE_SESSION_ID and PI_SESSION_ID)."""
-    for harness in ("opencode", "pi"):
-        _harness(monkeypatch, tmp_path, harness)
-        before = session_file.keyed_path("nonce")
-        assert session_file.session_id() == ""
-        assert before == state / f"nonce-{hashlib.sha1(str(tmp_path.resolve()).encode()).hexdigest()[:16]}.env"
-        (state / f"asks-{UID}.env").write_text("x\n")
-        assert session_file.latch(NAME, HOME, UID) == []
-        assert sorted(p.name for p in state.iterdir()) == [f"asks-{UID}.env"]
 
 
 # --- review round 2: the takeover's lineage, its claim, the crash-safe move -----------------

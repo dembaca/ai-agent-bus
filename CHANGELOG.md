@@ -40,6 +40,9 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **The kept state is keyed by the NATS name without asking a switch** (ADR-032, #832, part of package C):
+  `session_file` no longer reads plan B piece 2, and the hook API's 503 for a session without a name
+  yet always says `no_bot` (every session is without a bot). The tests of a switch that is off are gone.
 - **The bridge runs every plan B piece in every home** (ADR-032, #833, part one): it keeps no
   switch, no longer reads `presence.planb.<channel>.v1` and has no consumer `bridge_planb`; no home
   waits for a first replay of switches. Its signal names pieces 6 and 7 always, 8 while its file

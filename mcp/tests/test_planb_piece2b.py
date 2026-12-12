@@ -33,12 +33,6 @@ def _on(monkeypatch: pytest.MonkeyPatch) -> None:
     session_file.use_nats_name(NAME, HOME)
 
 
-def test_state_key_switch_off_is_the_bot_id(state: Path) -> None:
-    session_file.use_nats_name(NAME, HOME)
-    assert session_file.state_key(UID) == UID
-    assert planb.on(2, HOME) is False
-
-
 def test_state_key_switch_on(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _on(monkeypatch)
     assert session_file.state_key(UID) == NAME

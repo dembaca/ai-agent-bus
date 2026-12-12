@@ -109,7 +109,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, nobot, ownpost, release,
+    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, ownpost, release,
     session_file, stall, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import guest_ids, watched_channel_ids
