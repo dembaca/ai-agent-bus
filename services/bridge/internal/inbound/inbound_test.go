@@ -1166,6 +1166,7 @@ type fakeUsers struct {
 	users []mm.User
 	pages []int // the pages asked for
 	err   error
+	hook  func() // called once per listing, before it answers (outside the lock)
 }
 
 func (f *fakeUsers) set(users ...mm.User) {
@@ -1175,6 +1176,13 @@ func (f *fakeUsers) set(users ...mm.User) {
 }
 
 func (f *fakeUsers) ListUsers(_ context.Context, page, perPage int) ([]mm.User, error) {
+	f.mu.Lock()
+	hook := f.hook
+	f.hook = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pages = append(f.pages, page)
@@ -1754,5 +1762,39 @@ func TestANewPersonsBindingIsPendingAndSweptAtOnce(t *testing.T) {
 	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", true)))
 	if acc.Pending("alice") {
 		t.Fatal("a login's record of a known person made them pending")
+	}
+}
+
+// #856 (the review of #861): a person whose first record arrives while a
+// sweep lists the users stays pending after that sweep: it settles only the
+// people fresh when it began, and the newcomer's own sweep follows.
+func TestAPersonWhoArrivesMidSweepStaysPending(t *testing.T) {
+	acc := newAccounts()
+	users := &fakeUsers{users: []mm.User{person(a1, "alice", "openid", "sub-alice")}}
+	acc.Users = users
+	acc.caught()
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", false)))
+	users.mu.Lock()
+	users.hook = func() {
+		acc.one(identitySubjectOf("bob"), []byte(identityBody("sub-bob", "bob", "", false)))
+	}
+	users.mu.Unlock()
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Pending("alice") || acc.Owner("alice") != a1 {
+		t.Fatal("alice, fresh at the sweep's start, is not settled")
+	}
+	if !acc.Pending("bob") {
+		t.Fatal("bob, who arrived mid-sweep, reads as final")
+	}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Pending("bob") {
+		t.Fatal("bob is still pending after his own sweep")
 	}
 }

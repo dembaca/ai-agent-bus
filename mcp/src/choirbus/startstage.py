@@ -161,10 +161,11 @@ def _update(change: Callable[[dict[str, dict[str, Any]]], object]) -> None:
         log.debug("start stage file not written: %s", type(exc).__name__)
 
 
-def report(stage: str, why: str, step: str, *, key: str | None = None) -> None:
+def report(stage: str, why: str, step: str, *, key: str | None = None, log_it: bool = True) -> None:
     """A stage failed: remember it, log it, persist it with the key of the inputs now
     (`inputs_key`). The same (stage, why) again within WINDOW seconds counts up, else it
-    starts at 1."""
+    starts at 1. `log_it` False: the caller's own line is the report (a refusal at the start
+    prints exactly one line, #856), so nothing is logged here."""
     if stage not in STAGES:
         raise ValueError(f"unknown start stage {stage!r}")
     why, step = sanitise(why), sanitise(step)
@@ -183,7 +184,8 @@ def report(stage: str, why: str, step: str, *, key: str | None = None) -> None:
     _update(change)
     if stage not in _entries:  # the file could not be read or written: count in this process alone
         _entries[stage] = {"stage": stage, "why": why, "step": step, "at": now, "count": 1, "key": key}
-    log.warning("start stage %s: %s; next: %s", stage, why, step)
+    if log_it:
+        log.warning("start stage %s: %s; next: %s", stage, why, step)
 
 
 def clear(stage: str) -> None:
