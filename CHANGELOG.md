@@ -54,6 +54,8 @@ For the release entry (`Needs:` lines go there, not here):
 
 - `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or no post of a person is carried.` (#840: the
   proof of the account binding is always required.)
+- `Needs: the login service at 0.118.0 before the bridge, for the identity record.`
+- `Needs: the hosts at 0.118.0 together with the login service, older hosts lose the approver flag.`
 - `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
   console's endpoint ships.)
 
