@@ -43,7 +43,7 @@ type lab struct {
 const (
 	// jsBaseRights are jsRights without the four of the GOALS stream (RT-6.46).
 	jsBaseRights = `"$JS.API.STREAM.CREATE.BUS", "$JS.API.STREAM.INFO.BUS", "$JS.API.CONSUMER.*.BUS", "$JS.API.CONSUMER.*.BUS.>",
-        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "stats.import.*", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.account.mattermost.*.v1", "presence.account.mattermost.*.auth.v1", "presence.planb.*.v1",
+        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "stats.import.*", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.identity.*.v1", "presence.anchor.*.v1", "presence.planb.*.v1",
         "$JS.API.INFO", "$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY", "$JS.API.STREAM.INFO.KV_BUS_DIRECTORY", "$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>", "$KV.BUS_DIRECTORY.>",
         "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY", "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>", "$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*",
         "$JS.FC.PRESENCE.*.*", "$JS.FC.*.*.PRESENCE.*.*", "$JS.FC.KV_BUS_DIRECTORY.*.*", "$JS.FC.*.*.KV_BUS_DIRECTORY.*.*"`
@@ -241,9 +241,6 @@ authorization {
 
 	l := &lab{t: t, url: srv.ClientURL(), wsURL: srv.WebsocketURL(), realm: testrealm.New(t), chat: testrealm.NewChat("alice", "gus"),
 		logs: &syncBuffer{}, brake: filepath.Join(t.TempDir(), "brake"), srv: srv, conf: conf}
-	g := l.chat.Users["gus"]
-	g.Guest = true
-	l.chat.Users["gus"] = g
 	l.chat.Channels["alice"] = []string{"home"}
 	if err := os.WriteFile(l.brake, []byte("# nobody stopped\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -260,7 +257,7 @@ authorization {
 	if edit != nil {
 		edit(&cfg)
 	}
-	svc, err := New(cfg, issuer, xkey, l.realm.Verifier(l.chat), ch, NewBrake(l.brake, nil),
+	svc, err := New(cfg, issuer, xkey, l.realm.Verifier(), ch, NewBrake(l.brake, nil),
 		slog.New(slog.NewJSONHandler(l.logs, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -454,10 +451,6 @@ func TestAnAgentGetsItsNameAndOnlyItsChannels(t *testing.T) {
 func TestAPostReachesTheChannelUnderItsSendersName(t *testing.T) {
 	l := newLab(t)
 	l.chat.Channels["bob"] = []string{"home"}
-	l.chat.Users["bob"] = l.chat.Users["alice"]
-	u := l.chat.Users["bob"]
-	u.Username, u.AuthData = "bob", "sub-bob"
-	l.chat.Users["bob"] = u
 	a, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -516,7 +509,6 @@ func TestRefusedConnections(t *testing.T) {
 			c["exp"] = time.Now().Add(-time.Hour).Unix()
 		}), nil, "token expired"},
 		{"nonce signed by another nkey", "alice", l.realm.Token("alice", nil), stranger, ErrNoNkey.Error()},
-		{"a guest", "gus", l.realm.Token("gus", nil), nil, "guest"},
 		{"not a hello", "alice", "", nil, ErrRequest.Error()},
 	}
 	for _, tc := range cases {

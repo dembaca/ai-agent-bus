@@ -25,8 +25,6 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
-	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // cl is a lab with the consumer manager wired into the service, on the
@@ -84,7 +82,6 @@ func (c *cl) login(owner string, host nkeys.KeyPair, hello Hello) (*agent, error
 }
 
 func (c *cl) setup() {
-	c.chat.Users["bob"] = token.User{Username: "bob", ID: testrealm.ChatID("bob"), AuthKnown: true, AuthService: token.OpenIDService, AuthData: "sub-bob"}
 	c.chat.Channels["bob"] = []string{"home", "secret"}
 }
 
@@ -289,7 +286,7 @@ func TestALoginMakesTheConsumers(t *testing.T) {
 		// the channel's people and their answers from the console (issue 285)
 		{"BUS", "_hu_home", "hu.home", []string{"bus.hu.home.*", "bus.ans.home.*", "bus.remark.home.*"}},
 		{"BUS", "_hu_secret", "hu.secret", []string{"bus.hu.secret.*", "bus.ans.secret.*", "bus.remark.secret.*"}},
-		{"PRESENCE", "_presence", "presence", []string{"presence.*.*", "presence.attest.*.v1", "presence.account.mattermost.*.v1", "presence.bot.*.v1", "presence.notice.bob.copied.v1", "presence.notice.bob.moved.v1", "presence.crown.home.*", "presence.member.home.*", "presence.bridge.home.v1", "presence.planb.home.v1", "presence.crown.secret.*", "presence.member.secret.*", "presence.bridge.secret.v1", "presence.planb.secret.v1", "presence.directory." + bob.name + ".v1", "presence.homestate." + bob.name + ".v1"}},
+		{"PRESENCE", "_presence", "presence", []string{"presence.*.*", "presence.attest.*.v1", "presence.anchor.*.v1", "presence.bot.*.v1", "presence.notice.bob.copied.v1", "presence.notice.bob.moved.v1", "presence.crown.home.*", "presence.member.home.*", "presence.bridge.home.v1", "presence.planb.home.v1", "presence.crown.secret.*", "presence.member.secret.*", "presence.bridge.secret.v1", "presence.planb.secret.v1", "presence.directory." + bob.name + ".v1", "presence.homestate." + bob.name + ".v1"}},
 	} {
 		ci := c.info(w.stream, bob.name+w.name)
 		if ci == nil {
@@ -970,16 +967,16 @@ func TestTheDocumentedMinimalRightsSuffice(t *testing.T) {
 	if n := len(c.consumersOf(a)); n != 4 {
 		t.Fatalf("%d consumers", n)
 	}
-	// The account record (RT-6.42) needs only its own publish right: a login of
-	// a proven account with the real stream's read-back, under these rights.
+	// The identity record (RT-6.42) needs only its own publish right: a login
+	// with the real stream's read-back, under these rights.
 	l.svc.SetAttester(NATSAttester{NC: nc, Stream: consumers.PresenceStream})
 	l.svc.SetAnchors(guardedAnchor("alice"))
 	if _, err := c.login("alice", newHost(), Hello{Home: "home"}); err != nil {
-		t.Fatalf("login with an account record: %v", err)
+		t.Fatalf("login with an identity record: %v", err)
 	}
-	if m, err := c.js.GetLastMsg("PRESENCE", "presence.account.mattermost."+testrealm.ChatID("alice")+".v1"); err != nil ||
-		!strings.Contains(string(m.Data), `"account":"`+testrealm.ChatID("alice")+`"`) {
-		t.Fatalf("the account record is not there: %v", err)
+	if m, err := c.js.GetLastMsg("PRESENCE", "presence.identity.alice.v1"); err != nil ||
+		!strings.Contains(string(m.Data), `"sub":"sub-alice"`) {
+		t.Fatalf("the identity record is not there: %v", err)
 	}
 	// History needs no more rights: a login with since reads only the
 	// stream's info, never a message.

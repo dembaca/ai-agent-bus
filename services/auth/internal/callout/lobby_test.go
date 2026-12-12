@@ -128,7 +128,7 @@ func TestALobbyTheDirectoryDoesNotHoldIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.svc.SetAnchors(directory.Anchors{Store: dir})
-	l.svc.channels = directory.Channels{Store: dir, Fallback: l.chat}
+	l.svc.channels = directory.Channels{Store: dir}
 	l.chat.Channels["alice"] = []string{"home", "lobby"} // Mattermost would say yes: the directory decides now
 	if _, err := dir.Login(ctx5(t), "sub-alice", "alice", "alice"); err != nil {
 		t.Fatal(err)

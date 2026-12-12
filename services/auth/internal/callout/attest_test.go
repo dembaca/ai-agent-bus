@@ -17,7 +17,6 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 type published struct {
@@ -257,7 +256,6 @@ func TestOnlyTheServiceWritesTheAttestation(t *testing.T) {
 	}
 	l.svc.SetConsumers(mgr)
 	l.svc.SetAttester(NATSAttester{NC: svcNC, Stream: consumers.PresenceStream})
-	l.chat.Users["attest"] = token.User{Username: "attest", AuthKnown: true, AuthService: token.OpenIDService, AuthData: "sub-attest"}
 	l.chat.Channels["attest"] = []string{"home"}
 	alice, bob := l.twoAgents()
 	atk, err := l.connect("attest", l.realm.Token("attest", nil), Hello{Home: "home"}, nil)

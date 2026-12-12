@@ -55,7 +55,7 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 	pc.ClientID, pc.OtherClients = consoleClient, []string{testrealm.Client}
 	ctx2, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	pv, err := token.New(ctx2, pc, chat)
+	pv, err := token.New(ctx2, pc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 	if err := store.MarkImported(ctx(t), now); err != nil { // homes come after the import
 		t.Fatal(err)
 	}
-	h, err := New(cfg, realm.Verifier(chat), store, &fakeMM{})
+	h, err := New(cfg, realm.Verifier(), store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +419,7 @@ func TestHomeConsoleTokenOnPersonRoutesOnly(t *testing.T) {
 	e.send(t, "GET", "/v1/directory/channels/mine", e.console("carol", false), "", 200)
 	adm := e.console("alice", true)
 	for _, r := range [][2]string{
-		{"PUT", "/v1/directory/channels/x"}, {"POST", "/v1/directory/import"}, {"POST", "/v1/stats/import"},
+		{"PUT", "/v1/directory/channels/x"},
 		{"GET", "/v1/directory/pending"}, {"POST", "/v1/directory/pending/x/confirm"}, {"DELETE", "/v1/directory/pending/x"},
 		{"GET", "/v1/directory/accounts/mattermost/x"}, {"PUT", "/v1/directory/accounts/mattermost/x"},
 		{"DELETE", "/v1/directory/accounts/mattermost/x"}, {"POST", "/v1/admin/homes/mine/halt"},
@@ -481,19 +481,6 @@ func TestAnOwnerlessHomeIsOfferedWithoutARealm(t *testing.T) {
 	e.send(t, "POST", "/v1/admin/homes/imported/offer", e.admin, `{"to":"dave"}`, 200)
 	if o := e.home(t, "imported").Offer; o == nil || o.To != "sub-dave" {
 		t.Fatalf("offer %+v", o)
-	}
-}
-
-// Before the import membership is Mattermost's: no home is made in the
-// directory, by a person or by an administrator's offer.
-func TestNoHomeBeforeTheImport(t *testing.T) {
-	e := setup(t, Config{HomesPerPerson: 3})
-	code, body, _ := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"early"}`)
-	want(t, "create before the import", code, 409, body)
-	code, body, _ = e.do(t, "POST", "/v1/admin/homes/early/offer", e.admin, `{"to":"carol"}`)
-	want(t, "offer before the import", code, 409, body)
-	if _, _, ok, _ := e.store.Channel(ctx(t), "early"); ok {
-		t.Fatal("a home was written before the import")
 	}
 }
 
@@ -809,73 +796,13 @@ func TestHomeListNamesThePeople(t *testing.T) {
 	}
 }
 
-// The agents' live check of the chat account holds on the console's path
-// too (the build's review): a person whose chat account was deactivated,
-// made a guest, or bound to another identity is out, though the directory
-// still holds their name; a chat that cannot be asked is a 503.
-func TestHomeConsoleTokenTakesTheAgentsChatCheck(t *testing.T) {
-	e := setupHomes(t, Config{})
-	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
-	for what, change := range map[string]func(u *token.User){
-		"chat account is not an active human":     func(u *token.User) { u.Deactivated = true },
-		"chat account is a guest":                 func(u *token.User) { u.Guest = true },
-		"chat account belongs to another subject": func(u *token.User) { u.AuthData = "sub-someone-else" },
-	} {
-		u := e.chat.Users["carol"]
-		was := u
-		change(&u)
-		e.chat.Users["carol"] = u
-		out := e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 403)
-		if !strings.Contains(out, "not under the bus's login rule: your chat account: "+what) {
-			t.Fatalf("%s: %s", what, out)
-		}
-		e.chat.Users["carol"] = was
-	}
-	// a chat that cannot say how the account logs in: 503, as on the agents' path
-	u := e.chat.Users["carol"]
-	was := u
-	u.AuthKnown = false
-	e.chat.Users["carol"] = u
-	e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 503)
-	e.chat.Users["carol"] = was
-	if _, _, ok, _ := e.store.Channel(ctx(t), "mine"); ok {
-		t.Fatal("a home was made by a refused person")
-	}
-	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
-}
-
-// Before the directory import a console token is told so, not that its name
-// is unbound.
-func TestHomeConsoleTokenBeforeTheImport(t *testing.T) {
-	e := setupHomes(t, Config{})
-	store := newStore(t)
-	for _, n := range []string{"carol"} {
-		if _, err := store.Login(ctx(t), "sub-"+n, n, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e.store = store
-	h, err := New(Config{AdminGroup: testrealm.Group, Person: e.personVerifier(t), PersonClient: consoleClient,
-		HomesPerPerson: 2, HomesRetiredTerm: time.Hour}, e.realm.Verifier(e.chat), store, &fakeMM{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	e.srv = srv
-	out := e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 403)
-	if !strings.Contains(out, "the directory is not imported yet") {
-		t.Fatal(out)
-	}
-}
-
 func (e *homesEnv) personVerifier(t *testing.T) PersonVerifier {
 	t.Helper()
 	pc := e.realm.Config()
 	pc.ClientID, pc.OtherClients = consoleClient, []string{testrealm.Client}
 	c, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	pv, err := token.New(c, pc, e.chat)
+	pv, err := token.New(c, pc)
 	if err != nil {
 		t.Fatal(err)
 	}

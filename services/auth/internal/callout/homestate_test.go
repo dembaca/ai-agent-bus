@@ -39,7 +39,7 @@ func TestTheCredentialNamesTheClosedHomesItDidNotGrant(t *testing.T) {
 	f := &fakeAttester{}
 	l.svc.SetAttester(f)
 	l.svc.SetAnchors(directory.Anchors{Store: dir})
-	l.svc.channels = directory.Channels{Store: dir, Fallback: l.chat}
+	l.svc.channels = directory.Channels{Store: dir}
 	if _, err := dir.Login(ctx5(t), "sub-alice", "alice", "alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestAFailedHomeStatePublishIsAWarningNotARefusedLogin(t *testing.T) {
 	}
 	l.svc.SetAttester(&fakeAttester{failOn: ".homestate."})
 	l.svc.SetAnchors(directory.Anchors{Store: dir})
-	l.svc.channels = directory.Channels{Store: dir, Fallback: l.chat}
+	l.svc.channels = directory.Channels{Store: dir}
 	if _, err := dir.Login(ctx5(t), "sub-alice", "alice", "alice"); err != nil {
 		t.Fatal(err)
 	}

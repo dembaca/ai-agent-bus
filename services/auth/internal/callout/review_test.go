@@ -18,7 +18,6 @@ import (
 	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 func (l *lab) admin() (*nats.Conn, nats.JetStreamContext) {
@@ -37,7 +36,6 @@ func (l *lab) admin() (*nats.Conn, nats.JetStreamContext) {
 
 func (l *lab) twoAgents() (alice, bob *agent) {
 	l.t.Helper()
-	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true, AuthService: token.OpenIDService, AuthData: "sub-bob"}
 	l.chat.Channels["alice"] = []string{"home"}
 	l.chat.Channels["bob"] = []string{"home", "secret"}
 	a, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil)
@@ -368,7 +366,7 @@ func unit(t *testing.T, xkey nkeys.KeyPair) (*Service, nkeys.KeyPair, *testrealm
 	r := testrealm.New(t)
 	chat := testrealm.NewChat("alice")
 	chat.Channels["alice"] = []string{"home", "lobby"} // the lobby needs a membership too
-	s, err := New(Config{Account: "BUS", Lobby: "lobby"}.WithDefaults(), issuer, xkey, r.Verifier(chat), chat, nil,
+	s, err := New(Config{Account: "BUS", Lobby: "lobby"}.WithDefaults(), issuer, xkey, r.Verifier(), chat, nil,
 		slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

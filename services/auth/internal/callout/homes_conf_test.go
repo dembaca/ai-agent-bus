@@ -95,9 +95,8 @@ func TestTheHomesRunWithTheExamplesRights(t *testing.T) {
 	if err := os.WriteFile(brake, []byte("# nobody stopped\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	chat := testrealm.NewChat()
 	svc, err := New(Config{Account: "BUS", Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey,
-		testrealm.New(t).Verifier(chat), directory.Channels{Store: dir, Fallback: chat}, NewBrake(brake, nil), log)
+		testrealm.New(t).Verifier(), directory.Channels{Store: dir}, NewBrake(brake, nil), log)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,9 +60,8 @@ type AliasReads interface {
 	// subject states it, "" for none.
 	LastAlias(ctx context.Context, subject string) (string, error)
 	// Taken returns the names the live records hold: every fresh agent's
-	// alias with every holder of it (attestFilter), and every known chat
-	// account's name (accountFilter).
-	Taken(ctx context.Context, attestFilter, accountFilter string) (map[string][]string, map[string]bool, error)
+	// alias with every holder of it (attestFilter).
+	Taken(ctx context.Context, attestFilter string) (map[string][]string, error)
 }
 
 // projectRE is the hello's project word (#413): one lower-case word, at most
@@ -146,7 +145,7 @@ func (s *Service) wordHeld(prev, project, owner, hash string) bool {
 // as it is (decision 3: a resumed session keeps it; only a newcomer
 // lengthens). Without one it is `<owner>-<project>-<short>` (decision 2),
 // the short part the first characters of the agent's NATS name, lengthened
-// while a fresh agent or a known chat account holds the formed name
+// while a fresh agent or a chat name of the account index holds the formed name
 // (decision 1: unique among the fresh names, refused while a Mattermost
 // account of that name exists — the lengthening is that refusal, made
 // useful). The project word drops before the whole name gives way, for it is
@@ -162,19 +161,25 @@ func (s *Service) alias(ctx context.Context, r AliasReads, owner, project, agent
 	if err != nil {
 		return ""
 	}
-	aliases, accounts, err := r.Taken(ctx,
-		s.cfg.Subjects.Presence+".attest.*.v1",
-		s.cfg.Subjects.Presence+".account.mattermost.*.v1")
+	aliases, err := r.Taken(ctx, s.cfg.Subjects.Presence+".attest.*.v1")
 	if err != nil {
 		return ""
 	}
+	names, _ := s.anchorHook().(NameHolder)
 	taken := func(a string) bool {
 		for _, holder := range aliases[a] { // every holder, never one of them (#523)
 			if holder != agent {
 				return true
 			}
 		}
-		return accounts[a]
+		if names == nil {
+			return false
+		}
+		// a chat name the account index holds (ADR-032 point 3): the bridge
+		// makes the agent's bot under this name; a read that fails counts as
+		// taken, so no alias is formed on a guess
+		held, err := names.NameHeld(ctx, a)
+		return held || err != nil
 	}
 	// the short part comes from the name's 25-character hash, never from a
 	// configured prefix (#523's whole read): a prefix would be every agent's
@@ -274,14 +279,12 @@ func (n aliasReads) LastAlias(ctx context.Context, subject string) (string, erro
 	return rec.Alias, nil
 }
 
-// Taken implements AliasReads: every fresh agent's alias by agent, and
-// every known chat account's name, each read through an ephemeral consumer
-// with the last-per-subject policy (#413) — the stream keeps allow_direct
-// off (turning it on would put the account and proof records behind a
-// second door), so the read is a consumer that deletes itself once its
-// deliver subscription goes. A record that does not decode is skipped: one
-// bad record costs its alias, never the newcomer's.
-func (n aliasReads) Taken(ctx context.Context, attestFilter, accountFilter string) (map[string][]string, map[string]bool, error) {
+// Taken implements AliasReads: every fresh agent's alias by agent, read
+// through an ephemeral consumer with the last-per-subject policy (#413) — the
+// stream keeps allow_direct off, so the read is a consumer that deletes itself
+// once its deliver subscription goes. A record that does not decode is
+// skipped: one bad record costs its alias, never the newcomer's.
+func (n aliasReads) Taken(ctx context.Context, attestFilter string) (map[string][]string, error) {
 	aliases := map[string][]string{}
 	if err := n.lastPerSubject(ctx, attestFilter, func(m *nats.Msg) {
 		var rec struct {
@@ -292,20 +295,9 @@ func (n aliasReads) Taken(ctx context.Context, attestFilter, accountFilter strin
 			aliases[rec.Alias] = append(aliases[rec.Alias], rec.Agent)
 		}
 	}); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	accounts := map[string]bool{}
-	if err := n.lastPerSubject(ctx, accountFilter, func(m *nats.Msg) {
-		var rec struct {
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(m.Data, &rec) == nil && rec.Name != "" {
-			accounts[strings.ToLower(rec.Name)] = true
-		}
-	}); err != nil {
-		return nil, nil, err
-	}
-	return aliases, accounts, nil
+	return aliases, nil
 }
 
 // readableName is the agent's readable name (#413), "" when the attester has

@@ -19,7 +19,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
-	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
@@ -57,13 +56,17 @@ func TestEachGrantedChannelGetsAPeopleConsumer(t *testing.T) {
 	if n := len(c.consumersOf(bob)); n != 6 {
 		t.Errorf("%d consumers: %v", n, c.consumersOf(bob))
 	}
-	// The presence consumer adds the account records and, per granted channel,
-	// the bridge's signal; nothing for a channel that is not granted.
+	// The presence consumer adds the anchor records (never the identity records,
+	// which are the bridge's alone) and, per granted channel, the bridge's
+	// signal; nothing for a channel that is not granted.
 	f := strings.Join(filtersOfInfo(c.info("PRESENCE", bob.name+"_presence")), " ")
-	for _, want := range []string{"presence.account.mattermost.*.v1", "presence.bridge.home.v1", "presence.bridge.secret.v1"} {
+	for _, want := range []string{"presence.anchor.*.v1", "presence.bridge.home.v1", "presence.bridge.secret.v1"} {
 		if !strings.Contains(f, want) {
 			t.Errorf("presence filters lack %s: %s", want, f)
 		}
+	}
+	if strings.Contains(f, "presence.identity") {
+		t.Errorf("an agent's presence consumer reads the identity records (sub and LDAP id): %s", f)
 	}
 	if strings.Contains(f, "presence.bridge.*") {
 		t.Errorf("presence reads the signal of every channel: %s", f)
@@ -141,7 +144,7 @@ func TestAByeRemovesThePeopleConsumersToo(t *testing.T) {
 }
 
 // RT-6.42 step 8: a person is vouched for by the bridge's publish right alone.
-func TestNoAgentMayPublishPeopleAccountRecordsOrTheBridgesSignal(t *testing.T) {
+func TestNoAgentMayPublishIdentityRecordsOrTheBridgesSignal(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	c.setup()
 	bob, err := c.login("bob", newHost(), Hello{Home: "home", Guests: []string{"secret"}})
@@ -156,8 +159,8 @@ func TestNoAgentMayPublishPeopleAccountRecordsOrTheBridgesSignal(t *testing.T) {
 		// a person's answer from the console (issue 285): no agent may write it,
 		// under a person's anchor, its owner's or its own name
 		"bus.ans.home.alice", "bus.ans.home.bob", "bus.ans.home." + bob.name, "bus.ans.secret.alice",
-		"presence.account.mattermost." + testrealm.ChatID("bob") + ".v1",
-		"presence.account.mattermost." + testrealm.ChatID("bob") + ".auth.v1", // its proof (#266)
+		"presence.identity.bob.v1", "presence.identity.alice.v1", // the identity records (ADR-032 point 4)
+		"presence.anchor.bob.v1", "presence.anchor.alice.v1", // and the hosts' anchor records
 		"presence.bridge.home.v1", "presence.bridge.secret.v1",
 	} {
 		if err := bob.nc.Publish(subj, []byte("{}")); err != nil || !bob.denied(t) {
@@ -184,12 +187,12 @@ func accountLab(t *testing.T) (*lab, *fakeAttester, *directory.Store) {
 	return l, f, dir
 }
 
-func (f *fakeAttester) records() (out []AccountRecord) {
+func (f *fakeAttester) records() (out []IdentityRecord) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, p := range f.got {
-		if strings.Contains(p.subject, ".account.") && !strings.HasSuffix(p.subject, ".auth.v1") {
-			var r AccountRecord
+		if strings.Contains(p.subject, ".identity.") {
+			var r IdentityRecord
 			if err := json.Unmarshal(p.body, &r); err == nil {
 				out = append(out, r)
 			}
@@ -198,34 +201,53 @@ func (f *fakeAttester) records() (out []AccountRecord) {
 	return out
 }
 
-// RT-6.42 step 3: a login whose chat account is proven publishes the
-// account's record: its anchor, the approver flag of the token, the token's
-// issue time and the credential's expiry.
-func TestALoginWritesTheAccountRecord(t *testing.T) {
+// RT-6.42 step 3, ADR-032 point 4: a login publishes the identity's record:
+// its `sub`, its anchor, its LDAP id where the token has one, the approver flag
+// of the token, the token's issue time and the credential's expiry; no
+// Mattermost in it.
+func TestALoginWritesTheIdentityRecord(t *testing.T) {
 	l, f, _ := accountLab(t)
 	before := time.Now().Unix()
 	iat := time.Now().Add(-time.Minute).Unix()
-	if _, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { c["iat"] = iat }), Hello{Home: "home"}, nil); err != nil {
+	if _, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { c["iat"] = iat; c["ldap_id"] = "8d1f" }), Hello{Home: "home"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	var subject string
+	var subject, body string
 	f.mu.Lock()
 	for _, p := range f.got {
-		if strings.Contains(p.subject, ".account.") && !strings.HasSuffix(p.subject, ".auth.v1") {
-			subject = p.subject
+		if strings.Contains(p.subject, ".identity.") {
+			subject, body = p.subject, string(p.body)
 		}
 	}
 	f.mu.Unlock()
-	id := testrealm.ChatID("alice")
-	if subject != "presence.account.mattermost."+id+".v1" {
+	if subject != "presence.identity.alice.v1" {
 		t.Fatalf("subject %q", subject)
+	}
+	if strings.Contains(body, "mattermost") || strings.Contains(body, "account") {
+		t.Errorf("Mattermost in the record: %s", body)
+	}
+	// The hosts' record carries the anchor and the flag, never the person's sub or LDAP id.
+	var host string
+	f.mu.Lock()
+	for _, p := range f.got {
+		if p.subject == "presence.anchor.alice.v1" {
+			host = string(p.body)
+		}
+	}
+	f.mu.Unlock()
+	var ar AnchorRecord
+	dec := json.NewDecoder(strings.NewReader(host))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&ar); err != nil || ar.V != 1 || ar.Anchor != "alice" || !ar.Approver || ar.TokenIat != iat ||
+		strings.Contains(host, "sub-alice") || strings.Contains(host, "8d1f") {
+		t.Errorf("the hosts' record %q: %+v %v", host, ar, err)
 	}
 	rs := f.records()
 	if len(rs) != 1 {
 		t.Fatalf("%d records", len(rs))
 	}
 	r := rs[0]
-	if r.V != 1 || r.Account != id || r.Anchor != "alice" || r.Name != "alice" || !r.Approver || r.TokenIat != iat ||
+	if r.V != 1 || r.Sub != "sub-alice" || r.Anchor != "alice" || r.LDAPID != "8d1f" || !r.Approver || r.TokenIat != iat ||
 		r.Iat < before || r.Exp-r.Iat != int64(Lifetime/time.Second) {
 		t.Errorf("record %+v", r)
 	}
@@ -236,7 +258,7 @@ func TestALoginWritesTheAccountRecord(t *testing.T) {
 // library stamps its own iat then). A clock one second behind the real one
 // makes that second read differ every time, so the test needs no luck with a
 // second boundary and no sleep (issue 179).
-func TestTheAccountRecordLifetimeDoesNotDependOnASecondBoundary(t *testing.T) {
+func TestTheIdentityRecordLifetimeDoesNotDependOnASecondBoundary(t *testing.T) {
 	l, f, _ := accountLab(t)
 	l.svc.now = func() time.Time { return time.Now().Add(-time.Second) }
 	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
@@ -296,7 +318,7 @@ func TestAnOlderTokenNeverReplacesTheRecord(t *testing.T) {
 	}
 }
 
-// Without the directory there is no guard, and so no record: an account record
+// Without the directory there is no guard, and so no record: an identity record
 // could otherwise be replaced by an older token's.
 func TestWithoutAGuardNoRecordIsWritten(t *testing.T) {
 	l := newLab(t)
@@ -313,28 +335,10 @@ func TestWithoutAGuardNoRecordIsWritten(t *testing.T) {
 
 func TestAFailedRecordRefusesTheLoginLikeAFailedAttestation(t *testing.T) {
 	l, f, _ := accountLab(t)
-	f.failOn = ".account."
+	f.failOn = ".identity."
 	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err == nil {
-		t.Fatal("the login passed without its account record")
+		t.Fatal("the login passed without its identity record")
 	}
-}
-
-// A chat account that logs in otherwise than over OpenID Connect is not proven
-// to be the identity's: no record.
-func TestAPasswordAccountGetsNoRecord(t *testing.T) {
-	l, f, _ := accountLab(t)
-	l.chat.Users["pw"] = tokenUserPassword("pw")
-	l.chat.Channels["pw"] = []string{"home"}
-	if _, err := l.connect("pw", l.realm.Token("pw", nil), Hello{Home: "home"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if rs := f.records(); len(rs) != 0 {
-		t.Errorf("records %+v", rs)
-	}
-}
-
-func tokenUserPassword(name string) token.User {
-	return token.User{Username: name, ID: testrealm.ChatID(name), AuthKnown: true}
 }
 
 // gatedAttester blocks the publish of the record with `gate` set until
@@ -347,8 +351,8 @@ type gatedAttester struct {
 }
 
 func (g *gatedAttester) Publish(ctx context.Context, subject string, body []byte) error {
-	var r AccountRecord
-	if json.Unmarshal(body, &r) == nil && r.TokenIat == g.gateIat && strings.Contains(subject, ".account.") {
+	var r IdentityRecord
+	if json.Unmarshal(body, &r) == nil && r.TokenIat == g.gateIat && strings.Contains(subject, ".identity.") {
 		close(g.entered)
 		<-g.release
 	}
@@ -362,10 +366,10 @@ func TestTheGuardAndTheWriteAreOneStepPerIdentity(t *testing.T) {
 	l, _, dir := accountLab(t)
 	g := &gatedAttester{gateIat: 100, entered: make(chan struct{}), release: make(chan struct{})}
 	guard := directory.Anchors{Store: dir}
-	id := testrealm.ChatID("alice")
 	yes := true
 	rec := func(iat int64) {
-		if _, err := l.svc.accountRecord(ctx5(t), g, guard, "sub-alice", id, "alice", &yes, "alice", time.Unix(iat, 0), iat, iat+900, "openid", "sub-alice"); err != nil {
+		id := token.Identity{Subject: "sub-alice", Owner: "alice", IssuedAt: time.Unix(iat, 0)}
+		if _, err := l.svc.identityRecord(ctx5(t), g, guard, id, &yes, "alice", iat, iat+900); err != nil {
 			t.Error(err)
 		}
 	}
@@ -388,7 +392,7 @@ func TestTheGuardAndTheWriteAreOneStepPerIdentity(t *testing.T) {
 	}
 }
 
-// The account record's subject is the account's, not the agent's: agents of
+// The identity record's subject is the person's, not the agent's: agents of
 // one person logging in at once (here against the real stream, which reads
 // the record back) are all let in.
 func TestSeveralAgentsOfOnePersonLoggingInAtOnceAreAllLetIn(t *testing.T) {
@@ -419,12 +423,12 @@ func TestSeveralAgentsOfOnePersonLoggingInAtOnceAreAllLetIn(t *testing.T) {
 			t.Errorf("a login was refused: %v", err)
 		}
 	}
-	m, err := c.js.GetLastMsg("PRESENCE", "presence.account.mattermost."+testrealm.ChatID("bob")+".v1")
+	m, err := c.js.GetLastMsg("PRESENCE", "presence.identity.bob.v1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var r AccountRecord
-	if err := json.Unmarshal(m.Data, &r); err != nil || r.Account != testrealm.ChatID("bob") || r.Anchor != "bob" {
+	var r IdentityRecord
+	if err := json.Unmarshal(m.Data, &r); err != nil || r.Sub != "sub-bob" || r.Anchor != "bob" {
 		t.Errorf("record %s: %v", m.Data, err)
 	}
 }
@@ -438,3 +442,5 @@ func (g guardedAnchor) Anchor(context.Context, string, string) (string, error) {
 func (guardedAnchor) NewestToken(context.Context, string, int64, bool) (bool, error) {
 	return true, nil
 }
+
+func (guardedAnchor) TokenApprover(context.Context, string) (bool, error) { return false, nil }

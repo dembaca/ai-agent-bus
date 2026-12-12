@@ -37,9 +37,6 @@ func TestAShortListingFailsTheDirectoryListings(t *testing.T) {
 	if _, err := s.keysWith(c, pendingPrefix); !errors.Is(err, kvlist.ErrShortListing) {
 		t.Fatalf("approvals: %v", err)
 	}
-	if _, err := s.keysWith(c, bindingPrefix); !errors.Is(err, kvlist.ErrShortListing) {
-		t.Fatalf("bindings: %v", err)
-	}
 	if _, err := s.keysWith(c, agentTrustPrefix); !errors.Is(err, kvlist.ErrShortListing) {
 		t.Fatalf("trust index: %v", err)
 	}

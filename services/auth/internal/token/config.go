@@ -75,9 +75,6 @@ type Config struct {
 	// background refresh and from Verify at once, so it must be safe for
 	// concurrent use.
 	KeyFetchError func(error)
-	// Binding decides whether `sub` may stand for the chat account of that
-	// name, after the chat lookup. Nil: Open.
-	Binding NameBinding
 	// OtherClients are the other path's client and audience (RT-6.43,
 	// ADR-015 addition point 2): a token whose `aud` names one is refused,
 	// so a token that names both the bus's client and the console's gets
@@ -132,9 +129,6 @@ func (c Config) withDefaults() (Config, error) {
 		c.UnknownKeyRefresh = DefaultUnknownKeyRefresh
 	case c.UnknownKeyRefresh < MinUnknownKeyRefresh:
 		return Config{}, fmt.Errorf("UnknownKeyRefresh: %s is less than %s", c.UnknownKeyRefresh, MinUnknownKeyRefresh)
-	}
-	if c.Binding == nil {
-		c.Binding = Open{}
 	}
 	if c.KeyRefresh <= 0 {
 		c.KeyRefresh = DefaultKeyRefresh

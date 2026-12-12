@@ -234,7 +234,7 @@ func TestASourceOverItsLimitNeverReachesTheTokenCheck(t *testing.T) {
 	r := testrealm.New(t)
 	chat := testrealm.NewChat("alice")
 	chat.Channels["alice"] = []string{"home", "lobby"}
-	v := &countingVerifier{Verifier: r.Verifier(chat)}
+	v := &countingVerifier{Verifier: r.Verifier()}
 	s, err := New(Config{Account: "BUS", Lobby: "lobby", Limit: Limit{Rate: 0.01, Burst: 10}}.WithDefaults(),
 		issuer, nil, v, chat, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
