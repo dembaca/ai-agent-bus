@@ -3,7 +3,13 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.117.1
+
+**A fix release: agents stay on the bus after a restart, and the join needs no `choirbus` on the PATH.**
+A session without a Mattermost bot, as under corral, puts its own home and guest homes on NATS
+when the host has a join, so agents whose project sets their home no longer drop off the bus
+after a restart (#814). Every text that tells you to join names the line that needs uv and git,
+and `/choirbus:join` prints it with this release filled in. Only hosts change; any order.
 
 ### Fixed
 
