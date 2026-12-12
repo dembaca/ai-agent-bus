@@ -69,6 +69,13 @@ For the release entry (`Needs:` lines go there, not here):
   that the always-on path made reachable: a send while the bus is not up names that cause rather
   than the missing channel record, and with the NATS side gone before the channel record was read a
   person's event from Mattermost is dropped, not kept.
+- **The hosts read the login service's anchor record, and take the bridge's bot record on its word**
+  (ADR-032 point 4, #831, part 2a of package B, after #842): `<presence>.anchor.<token>.v1` is
+  decoded strictly (the newest token wins, at most 15 min from its write) and carries the approver
+  flag; a bot is a NATS name's link by the bridge's fresh record alone (username rule kept), since
+  no account record binds its owner account any more; the people an agent's @mention may ping are
+  the people of the session's own attestation. Without this, every link read as unproven and every
+  mention of a person went out plain.
 - **The kept state is keyed by the NATS name without asking a switch** (ADR-032, #832, part of package C):
   `session_file` no longer reads plan B piece 2, and the hook API's 503 for a session without a name
   yet always says `no_bot` (every session is without a bot). The tests of a switch that is off are gone.
