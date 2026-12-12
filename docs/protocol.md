@@ -29,7 +29,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Auth: registration secret **or** the bot’s own token.  
    Idempotent (`200` / `204` / `404` treated as success).
 
-Wrapper: `cli/choirbus-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
+The wrappers (register, unregister, the keys helper) are gone: the unregister wrapper `cli/choirbus-unregister.sh` went with 0.118.0 (ADR-032). An agent
 registers through the MCP server's `session_start`; its shell has no way to
 ([arc42 §6.17](arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 

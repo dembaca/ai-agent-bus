@@ -40,6 +40,10 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **`choirbus-sweep.sh` removes files only; `cli/choirbus-unregister.sh` is gone** (ADR-032, #832, part of
+  package C): the sweep unregisters no bot and calls no Mattermost API; a session file of an older
+  release (and the token in it) is removed once its session is over, with its host state. The orphan
+  scan by registrar prefix (`MM_REG_SECRET`) goes, with the fd-token helpers of `choirbus-lib.sh`.
 - **`cli/choirbus-status.sh` only asks the session's MCP server** (ADR-032, #832, part of package C):
   the path that wrote a Mattermost status itself with a bot token on fd 3 (the old corral host
   hooks, gone since 0.106.0) is removed; by hand the script is the hook API's client as before.
