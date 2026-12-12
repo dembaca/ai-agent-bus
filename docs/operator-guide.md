@@ -920,6 +920,9 @@ to Mattermost. Do these after the release, in this order:
    the identity record the login service now publishes), then the console, then the hosts.
    Hosts before 0.118.0 keep working until 0.120.0: the login service keeps writing the
    plan B record with every piece on for them.
+   Piece 15 (the file ids in a person's post) is then on in every home: a host or bridge that
+   does not know piece 15 reads *every* piece as off (RT-6.39 step 5), so no host or bridge
+   before 0.107.0 may be left when you update the login service.
 2. **Check every home has a binding and an owner** (`authd dir show <home>`). A home with
    no plan B record of its own is no longer a trap; the switches are not read at all.
 3. **Retire the homes `nats-pilot`, `agents-stats` and `agent-playground`** on the console's
