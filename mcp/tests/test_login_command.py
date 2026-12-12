@@ -685,56 +685,6 @@ def test_a_home_left_out_of_nats_homes_is_named(monkeypatch):
     assert out["reason"] == note
 
 
-def test_a_missing_membership_is_named_by_the_home_alone(monkeypatch):
-    class Port:
-        NOT_READ = "the plan B records are not read"
-
-        def bot_needed(self) -> str:
-            return ("~home was not granted by the login service: this session's person is no "
-                    "member of it in its directory")
-
-    nobot.reset()
-    monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(nobot, "_port", lambda client: Port())
-    monkeypatch.setattr(nobot, "has_bot", lambda client: False)
-    try:
-        asyncio.run(nobot.decide(_NoBotClient(), timeout=0))
-        out = json.loads(asyncio.run(server.bus_info()))
-    finally:
-        nobot.reset()
-    assert out["reason"].startswith("a bot is needed (~home was not granted")
-    assert "no member" in out["reason"] and "bot token required" not in out["reason"]
-
-
-def test_a_token_held_with_the_home_not_granted_is_not_on_the_bus(monkeypatch):
-    """fcae45's read of c2685467 (RT-6.34 step 9 and its row): the login holds a token, the
-    session's home was not granted: `bus_info` reads `on_bus: false` with the reason, and the
-    login's own state is `token`, never `on_bus`."""
-    class Port:
-        NOT_READ = "the plan B records are not read"
-
-        def bot_needed(self) -> str:
-            return ("~home was not granted by the login service: this session's person is no "
-                    "member of it in its directory")
-
-    class Held:
-        def state(self) -> login.LoginState:
-            return login.LoginState("token")
-
-    nobot.reset()
-    monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(nobot, "_port", lambda client: Port())
-    monkeypatch.setattr(nobot, "has_bot", lambda client: False)
-    monkeypatch.setattr(login, "current", lambda: Held())
-    try:
-        asyncio.run(nobot.decide(_NoBotClient(), timeout=0))
-        out = json.loads(asyncio.run(server.bus_info()))
-    finally:
-        nobot.reset()
-    assert out["on_bus"] is False and "not granted" in out["reason"]
-    assert out["login"]["state"] == "token" and "on_bus" not in out["login"].values()
-
-
 # --- the hook API's login routes (RT-6.34 step 10) -------------------------------------------
 
 def _no_join(got: dict[str, Any]) -> dict[str, Any]:

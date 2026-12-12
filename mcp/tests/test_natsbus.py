@@ -25,7 +25,7 @@ import pytest
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError
 
-from choirbus import a2a, natsbus, planb
+from choirbus import a2a, natsbus
 from choirbus.login import NKey
 from choirbus.natsbus import (
     Event,
@@ -3050,15 +3050,10 @@ async def _planb_rec(bus: NatsBus, ch: str, seq: int, t: float, body: bytes, cse
 async def test_a_plan_b_record_switches_its_pieces_on_for_a_granted_channel() -> None:
     """RT-6.39 step 5: the record of a channel the bus has is read; one it has not gives nothing."""
     bus, _ = _unit_bus()
-    planb.attach(bus.planb_pieces)
-    try:
-        await _planb_rec(bus, "home", 1, T0, _planb_body())
-        await _planb_rec(bus, "elsewhere", 2, T0, _planb_body("elsewhere"))
-        assert planb.on(1, "home") and planb.on(3, "home") and not planb.on(2, "home")
-        assert not planb.on(1, "elsewhere")
-    finally:
-        planb.detach(bus.planb_pieces)
-    assert not planb.on(1, "home")
+    await _planb_rec(bus, "home", 1, T0, _planb_body())
+    await _planb_rec(bus, "elsewhere", 2, T0, _planb_body("elsewhere"))
+    assert bus.planb_pieces("home") == frozenset({1, 3})
+    assert bus.planb_pieces("elsewhere") == frozenset()
 
 
 @pytest.mark.parametrize("body", [
@@ -3303,8 +3298,9 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 # --- #274: names without a prefix, and the reserved tokens (RT-6.36 step 8) ----------------------
 
 RESERVED = ("account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-            "copied", "crown", "deliver", "directory", "dm", "hu", "import", "mattermost", "member",
-            "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x")
+            "copied", "crown", "deliver", "directory", "dm", "hu", "import", "mattermost",
+            "member", "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1",
+            "x")
 
 
 def test_the_reserved_names_are_the_login_services() -> None:

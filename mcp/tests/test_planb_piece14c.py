@@ -28,7 +28,6 @@ HOME = "work"
 @pytest.fixture
 def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     d = session_file.state_dir()
     d.mkdir(parents=True)
@@ -52,16 +51,7 @@ def _names(key: str) -> dict[str, str]:
 
 
 def _on(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     return session_file.latch(NAME, HOME, UID)
-
-
-def test_switch_off_every_file_keeps_its_bot_id_name(state: Path) -> None:
-    assert session_file.latch(NAME, HOME, UID) == []
-    assert {k: p.name if p else None for k, p in _paths(UID).items()} == _names(UID)
-    assert session_file.state_key("") == ""
-    assert sorted(p.name for p in state.iterdir()) == []  # no lock, no marker
-    assert session_file.latch_refused() == ""
 
 
 def test_switch_on_every_file_takes_the_name(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,7 +107,6 @@ def test_the_copy_comes_before_the_key(state: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_latch_without_a_bot_writes_the_marker(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     assert session_file.latch(NAME, HOME, "") == []
     # No bot id to tie to: the sweep's day rule applies; the tie names the session.
     assert (state / f"copied-{NAME}.env").read_text() == f"CB_TIE={session_file.tie()}\n"
@@ -381,19 +370,6 @@ def test_the_tie_holds_no_raw_id(state: Path, tmp_path: Path, monkeypatch: pytes
     assert session_file.keyed_path("x").name == f"x-{session_file.tie().split(':')[1]}.env"
 
 
-def test_switch_off_nothing_moves_for_any_harness(state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Piece 2 off, the ephemeral key: no marker, no tie, no lock, and the nonce and endpoint
-    files keep their names (session_id and keyed_path ignore OPENCODE_SESSION_ID and PI_SESSION_ID)."""
-    for harness in ("opencode", "pi"):
-        _harness(monkeypatch, tmp_path, harness)
-        before = session_file.keyed_path("nonce")
-        assert session_file.session_id() == ""
-        assert before == state / f"nonce-{hashlib.sha1(str(tmp_path.resolve()).encode()).hexdigest()[:16]}.env"
-        (state / f"asks-{UID}.env").write_text("x\n")
-        assert session_file.latch(NAME, HOME, UID) == []
-        assert sorted(p.name for p in state.iterdir()) == [f"asks-{UID}.env"]
-
-
 # --- review round 2: the takeover's lineage, its claim, the crash-safe move -----------------
 
 UID2 = "c" * 26
@@ -431,7 +407,6 @@ def test_with_a_bot_only_its_own_names_are_predecessors(state: Path, tmp_path: P
     _name_run(state, NAME, UID, "mine")
     _name_run(state, NAME_C, UID2, "theirs")
     _age(state / f"copied-{NAME}.env", 60)  # the other session's name is newer
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, UID)
     assert (state / f"asks-{NAME_B}.env").read_text() == "mine\n"
     assert (state / f"asks-{NAME_C}.env").exists() and (state / f"stats-{NAME_C}.jsonl").exists()
@@ -448,7 +423,6 @@ def test_without_a_bot_the_newest_gone_name_of_the_tie_is_taken(state: Path, tmp
     _age(state / f"copied-{NAME}.env", 60)
     fd = _hold(state, NAME_C)
     try:
-        monkeypatch.setenv("CB_PLANB_TEST", "2")
         session_file.latch(NAME_B, HOME, "")
         assert (state / f"asks-{NAME_B}.env").read_text() == "mine\n"
         assert (state / f"stats-{NAME_B}.jsonl").read_text() == '{"k":"mine"}\n'
@@ -502,7 +476,6 @@ def test_the_first_start_after_the_upgrade_takes_a_lockless_predecessor(state: P
     (state / "mcp-x.env").write_text(f"export CB_MM_BOT_USER_ID='{UID}'\n")
     assert session_file._claim(NAME) is None  # its bot runs and the marker is young
     _age(state / f"copied-{NAME}.env", session_file.GONE_SEC + 1)
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, UID)
     assert (state / f"asks-{NAME_B}.env").read_text() == "run 1\n"
 
@@ -566,7 +539,6 @@ def test_two_servers_without_a_bot_on_one_workspace_tie(state: Path, tmp_path: P
     (so no later start mixes it in), and bus_info says so."""
     _harness(monkeypatch, tmp_path, "workspace")
     _name_run(state, NAME, "", "run 1")
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, "")
     assert (state / f"asks-{NAME_B}.env").read_text() == "run 1\n"
     assert (state / f"tie-{session_file.tie().partition(':')[2]}.lock").exists()
@@ -592,7 +564,6 @@ def test_a_counters_file_that_is_not_utf8_is_skipped(state: Path, tmp_path: Path
     (state / f"stats-{NAME}.jsonl").write_bytes(b'{"k":"\xff\xfe"}\n')
     (state / f"remind-{NAME}.env").write_bytes(b"\xff\n")
     (state / f"stats-{NAME}.jsonl.moving-999999").write_bytes(b"\xc3\x28\n")
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     with caplog.at_level("WARNING"):
         session_file.latch(NAME_B, HOME, UID)
     assert session_file.state_key(UID) == NAME_B
@@ -639,7 +610,7 @@ def _killed_latch(state: Path, tmp_path: Path, at: int, mode: str, name: str, ui
     import sys
 
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "XDG_STATE_HOME": str(state.parent),
-           "CB_PLANB_TEST": "2", "CLAUDE_CODE_SESSION_ID": "s-1", "CB_WORKSPACE": str(tmp_path),
+           "CLAUDE_CODE_SESSION_ID": "s-1", "CB_WORKSPACE": str(tmp_path),
            "CB_MM_BOT_USER_ID": uid, "PYTEST_CURRENT_TEST": os.environ.get("PYTEST_CURRENT_TEST", "x")}
     r = subprocess.run([sys.executable, "-c", _KILLED_LATCH, str(at), mode, name, uid], env=env,
                        capture_output=True, text=True, timeout=60)
@@ -675,7 +646,6 @@ def test_a_kill_anywhere_in_the_takeover_loses_and_doubles_nothing(state: Path, 
     the next start: every counter line is in the new name's file exactly once, no claim is
     left, no takeover stays unfinished, and the kept state came along."""
     _harness(monkeypatch, tmp_path, "claude")
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     killed = 0
     for at in range(1, 60):
         expected = _scenario(state, kind)
@@ -709,7 +679,6 @@ def test_a_claim_of_a_pid_that_runs_keeps_the_takeover_open(state: Path, tmp_pat
     _age(state / f"copied-{NAME}.env", 60)
     left = state / f"stats-{NAME}.jsonl.moving-1"  # pid 1 runs (and may not be signalled)
     left.write_text('{"k":"left"}\n')
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, UID)
     marked = (state / f"copied-{NAME_B}.env").read_text()
     assert left.exists() and f"CB_MOVING={NAME}" in marked and "CB_TAKING" not in marked
@@ -739,7 +708,6 @@ def test_a_failed_journal_write_keeps_the_takeover_open(state: Path, tmp_path: P
         return real(marker, add_ids, add, drop)
 
     monkeypatch.setattr(session_file, "_mark", no_journal)
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, UID)
     assert list(state.glob(f"stats-{NAME}.jsonl.moving-*"))
     assert f"CB_MOVING={NAME}" in (state / f"copied-{NAME_B}.env").read_text()
@@ -787,7 +755,6 @@ def test_a_source_another_name_took_is_not_taken_again(state: Path, tmp_path: Pa
         f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\nCB_TAKING={NAME}\n"
         f"CB_APPENDING=stats-{NAME}.jsonl.moving-999999:{len(part)}\n")
     (state / f"key-{NAME_B}.lock").write_text("")
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_C, HOME, UID)
     assert _lines(state, NAME_C) == ['{"k":"b"}', '{"k":"x"}']
     assert not (state / f"asks-{NAME_C}.env").exists()
@@ -807,7 +774,6 @@ def test_a_name_that_ran_with_an_open_move_gets_only_its_counters_moved(state: P
     _age(state / f"copied-{NAME}.env", 60)
     (state / f"unanswered-{NAME}.env").write_text("post 1\n")
     (state / f"stats-{NAME}.jsonl.moving-1").write_text('{"k":"left"}\n')  # pid 1 runs
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, UID)
     assert (state / f"unanswered-{NAME_B}.env").exists()
     (state / f"unanswered-{NAME_B}.env").unlink()  # N's own work
@@ -838,7 +804,6 @@ def test_a_short_write_leaves_no_fragment(state: Path, tmp_path: Path, monkeypat
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(session_file, "_append_bytes", short)
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, UID)
     assert (state / f"stats-{NAME_B}.jsonl").read_text().splitlines() == ['{"k":"left"}']
     # Cut back at the narrowing: a plain claim, no size line that the name's own appends
@@ -869,7 +834,6 @@ def test_a_narrowing_that_cannot_be_written_refuses_the_latch(state: Path, tmp_p
         return real(marker, add_ids, add, drop)
 
     monkeypatch.setattr(session_file, "_mark", no_narrowing)
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, UID)
     assert session_file.state_key(UID) == UID
     assert "could not be recorded" in session_file.latch_refused()
@@ -902,7 +866,6 @@ def test_an_appended_claim_whose_removal_failed_is_never_appended_again(state: P
         real(self, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", stuck)
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.latch(NAME_B, HOME, UID)
     monkeypatch.setattr(Path, "unlink", real)
     claim = f"stats-{NAME}.jsonl.moving-{os.getpid()}"

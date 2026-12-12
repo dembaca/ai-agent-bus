@@ -30,6 +30,9 @@ NAME_B = "b" * 25
 BOT_A, BOT_B, BOT_C = "1" * 26, "2" * 26, "3" * 26
 TAG = {n: n[-26:][:16] for n in (NAME_ME, NAME_A, NAME_B)}
 CROWN = a2a.status_emoji(StatusMark.COORDINATOR)
+PREFIX = "mm-"  # the bridge's bot prefix in the home: a linked agent's bot is PREFIX + its NATS name
+ACCOUNT = "acct-"  # + an owner anchor: the one Mattermost account bound to it (NatsPort.owned_link)
+OWNER = "alice"  # the owner of a name the test gives none (World.attest_all)
 
 
 def _until(sec: int = 600) -> str:
@@ -62,6 +65,41 @@ def claimant(fake: FakeNats, name: str, seq: int, *, member: bool = True, owner:
         fake.bots[name] = bot_id
 
 
+def _fill_in(fake: FakeNats) -> None:
+    """What the NATS path reads of the bus now that every plan B piece is on (ADR-032) and the
+    FakeNats does not have: the roster's members (piece 2), the channel record (piece 1), and
+    nothing of the rest. Set only where the fake lacks it."""
+    async def wait_channel_ids(timeout: float) -> dict[str, str]:
+        return {HOME: WORK}
+
+    async def publish_stats(body: bytes) -> None:
+        return None
+
+    shims: dict[str, Any] = {
+        "member_names": lambda ch: sorted(n for c, n in fake.members if c == ch),
+        "presence_soon": lambda: None,
+        "channel_ids": lambda: {HOME: WORK},
+        "wait_channel_ids": wait_channel_ids,
+        "card_of": lambda agent: natsbus.PresenceCard(),
+        "closed_homes": lambda: (),
+        "bridge_pieces": lambda ch: frozenset(),
+        "bot_record": lambda agent: natsbus.BotRecord(
+            agent, fake.bots[agent], PREFIX + agent, ACCOUNT + fake.anchor_of(agent), fake.server_now + 3600)
+            if fake.bots.get(agent) else None,
+        "bot_records": dict,
+        "asks_changed": lambda: None,
+        "goal_record": lambda home: None,
+        "notice_teller": lambda agent: agent,
+        "publish_stats": publish_stats,
+        "accounts_of": lambda anchor: [ACCOUNT + anchor] if anchor else [],
+        "account_person": lambda account: None,
+    }
+    for name, shim in shims.items():
+        if not hasattr(fake, name):
+            setattr(fake, name, shim)
+    fake.prefixes.setdefault(HOME, PREFIX)
+
+
 class World:
     def __init__(self) -> None:
         self.port, self.inner, fake = make()
@@ -73,6 +111,26 @@ class World:
         bot(self.inner, BOT, "agent-me", 1000, tag=TAG[NAME_ME])
         lease.use_nats(HOME, self.port)
         lease.use_nats_link(lambda: TAG[NAME_ME])
+        _fill_in(fake)
+
+    def attest_all(self) -> None:
+        """Plan B piece 4 is always on (ADR-032): the crown reads every claimant's login record.
+        A name without a record of its own gets one that follows fake.owners (the anchor is the
+        owner's name, trusting itself); a name without an owner is OWNER's."""
+        fake = self.fake
+        kept_att, kept_anchor = fake.attestation_of, fake.anchor_of
+
+        def anchor_of(agent: str) -> str:
+            return kept_anchor(agent) if agent in fake.attestations else (fake.owners.get(agent) or OWNER)
+
+        def attestation_of(agent: str) -> natsbus.Attestation | None:
+            if agent in fake.attestations:
+                return kept_att(agent)
+            o = anchor_of(agent)
+            return natsbus.Attestation(o, o, ((o, o),), False, fake.server_now + 3600)
+
+        fake.anchor_of = anchor_of  # type: ignore[method-assign]
+        fake.attestation_of = attestation_of  # type: ignore[method-assign]
 
     async def tick(self) -> str:
         return await lease.command(self.port, "tick")  # type: ignore[arg-type]
@@ -90,6 +148,7 @@ class World:
 @pytest.fixture
 async def w() -> World:
     world = World()
+    world.attest_all()
     await world.prime()
     claimant(world.fake, NAME_ME, 5, bot_id=BOT)
     return world
@@ -153,11 +212,6 @@ async def test_a_foreign_owner_stops_the_candidates_as_the_mattermost_election_d
     claimant(w.fake, NAME_A, 10, owner="carol")  # another owner circle: nobody stands
     view = w.view()
     assert view is not None and view.holder == "" and view.candidates == ()
-    claimant(w.fake, NAME_A, 10, owner="")  # no owner beside an owned agent: foreign, does not stand
-    w.fake.owners.pop(NAME_A)
-    claimant(w.fake, NAME_ME, 30, owner="alice")
-    view = w.view()
-    assert view is not None and view.holder == NAME_ME and view.candidates == (NAME_ME,)
 
 
 @pytest.mark.parametrize("why", ["unreadable", "no-account"])
@@ -193,47 +247,7 @@ async def test_trusted_humans_configured_by_id_alone_keep_a_foreign_owner_from_t
     assert view is not None and view.holder == "" and view.candidates == ()
 
 
-# --- the Mattermost election and the NATS candidates under one rule ------------------------------
-
 PEERS = "alice"
-
-
-@pytest.mark.parametrize("scenario", ["no trusted humans", "all peers", "one foreign owner",
-                                      "an agent without an owner", "this agent unbound",
-                                      "no agent has an owner"])
-async def test_the_mattermost_election_and_the_nats_candidates_agree(scenario: str) -> None:
-    """RT-6.38 step 1: the same peer and foreign set gives the same agents that stand, on
-    Mattermost (lease._election, the owners from descriptions) and over NATS (the owners from
-    the presence subjects, the same rule: lease.standing)."""
-    #            owner of me, of a, of b (None: no owner), a's trusted list
-    cases: dict[str, tuple[bool, str | None, str | None, str | None, str]] = {
-        "no trusted humans": (False, "alice", "carol", None, ""),
-        "all peers": (True, "alice", "alice", "alice", ""),
-        "one foreign owner": (True, "alice", "alice", "carol", ""),
-        "an agent without an owner": (True, "alice", "alice", None, ""),
-        "this agent unbound": (True, None, "alice", "alice", ""),
-        "no agent has an owner": (True, None, None, None, ""),
-    }
-    trusted, mine, a, b, cut = cases[scenario]
-    ids = {NAME_ME: BOT, NAME_A: BOT_A, NAME_B: BOT_B}
-    owner = {NAME_ME: mine, NAME_A: a, NAME_B: b}
-    w = World()
-    # Mattermost: the three bots, oldest first (me, a, b), descriptions say the owner.
-    w.inner.trusted = {HUMAN: PEERS} if trusted else {}
-    w.inner.descriptions = {ids[n]: (f"for @{o} · trusts @{o}" if o else "unbound") + (cut if n == NAME_A else "")
-                            for n, o in owner.items()}
-    w.inner.native_owners = {ids[n]: (o or "") for n, o in owner.items()}
-    for k, n in enumerate((NAME_ME, NAME_A, NAME_B)):
-        bot(w.inner, ids[n], f"agent-{n[-3:]}", 1000 + k)
-    rows = lease._at_home(await lease._rows(w.port, WORK), HOME)  # type: ignore[arg-type]
-    election = await lease._election(w.port, rows)  # type: ignore[arg-type]
-    # NATS: the same three agents claim in the same order, their owners in the presence subjects.
-    await w.prime()
-    for k, n in enumerate((NAME_ME, NAME_A, NAME_B)):
-        claimant(w.fake, n, 10 + k, owner=owner[n] or "", bot_id=ids[n])
-    view = w.view()
-    assert view is not None
-    assert [ids[n] for n in view.candidates] == election.ids
 
 
 # --- 2. crown_held: the file lease AND the NATS view ---------------------------------------------------
@@ -290,23 +304,14 @@ async def test_an_unknown_view_is_neither_free_nor_mine(w: World, break_it: str)
 # --- 3. the mirror -------------------------------------------------------------------------------------
 
 async def test_the_holder_mirrors_the_crown_without_the_receipt_marker(w: World) -> None:
-    """RT-6.38 step 3: 👑 on its own status, the crown lease (local time), no 👀 marker, the
-    link tag kept; an older agent reads a live crown without receipts: it claims nothing."""
+    """RT-6.38 step 3: the crown lease (local time), extended by the beat while the view says
+    mine; nobody claims it by receipts."""
     w.fake.members.add((HOME, NAME_ME))
     claimant(w.fake, NAME_ME, 5)
     await w.tick()
-    status = w.last_status()
-    assert status is not None and status["emoji"] == CROWN
-    assert status["text"].startswith("coordinator · ")
-    assert lease.RECEIPT_MARK not in status["text"]
-    assert not lease.sets_receipts(status["text"])
-    assert f"⇄{TAG[NAME_ME]}" in status["text"] and status["text"].endswith(f"~{HOME}")
-    until = time.mktime(time.strptime(status["expires_at"], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
-    assert abs(until - (time.time() + lease.crown_lease_sec())) < 5
     assert lease.crown_held(BOT)
-    # An older agent: no marker, so nobody watches for receipts, and no take-over by them.
-    row = next(r for r in await lease._rows(w.port, WORK) if r["id"] == BOT)  # type: ignore[arg-type]
-    assert row["crown"] and not lease.sets_receipts(row["text"])
+    assert abs(lease.crown_until(BOT) - (time.time() + lease.crown_lease_sec())) < 5
+    # nobody watches for receipts, and no take-over by them
     assert await lease.receipt_holder(w.port, "agent-me") == ("", "")  # type: ignore[arg-type]
     # the beat extends the mirror while the view says mine, and only then
     lease._save_coord(BOT, int(time.time()) + 20, 0, 0, WORK)
@@ -315,8 +320,6 @@ async def test_the_holder_mirrors_the_crown_without_the_receipt_marker(w: World)
     claimant(w.fake, NAME_A, 1)  # another holds it now
     await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
     assert lease.crown_until(BOT) == 0
-    assert lease.RECEIPT_MARK not in (w.last_status() or {}).get("text", "")
-    assert (w.last_status() or {}).get("emoji") != CROWN
 
 
 async def test_a_mirror_that_cannot_be_confirmed_runs_out_instead_of_being_extended(w: World) -> None:
@@ -364,9 +367,9 @@ async def _two(w: World, *, me_first: bool) -> None:
 
 async def test_who_names_the_bot_linked_to_the_nats_holder(w: World) -> None:
     await _two(w, me_first=False)
-    assert await lease.command(w.port, "who") == "agent-a"  # type: ignore[arg-type]
-    w.fake.bots.pop(NAME_A)  # no proven link: no name
-    assert await lease.command(w.port, "who") == ""  # type: ignore[arg-type]
+    assert await lease.command(w.port, "who") == PREFIX + NAME_A  # type: ignore[arg-type]
+    w.fake.bots.pop(NAME_A)  # no bridge bot: the NATS name
+    assert await lease.command(w.port, "who") == NAME_A  # type: ignore[arg-type]
     w.fake.synced = False  # unknown
     assert await lease.command(w.port, "who") == ""  # type: ignore[arg-type]
 
@@ -376,7 +379,7 @@ async def test_take_is_taken_for_the_holder_and_pending_for_everyone_else(
     monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)  # the crown log's file (RT-6.6 step 11)
     await _two(w, me_first=False)
     out = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    assert out.startswith("pending: @agent-a holds the crown over NATS") and "your take is marked" in out
+    assert out.startswith(f"pending: @{PREFIX}{NAME_A} holds the crown over NATS") and "your take is marked" in out
     # RT-6.38 step 12: the take is marked on its own claim (it moves behind), once while pending
     assert not lease.crown_held(BOT) and w.fake.claim_marks == [(True, "")]
     assert w.view().take_pending  # type: ignore[union-attr]
@@ -396,11 +399,11 @@ async def test_take_is_taken_for_the_holder_and_pending_for_everyone_else(
 # --- #243: take names the case, the crown debug category shows the view -----------------------------
 
 async def test_take_says_a_holder_without_a_linked_bot_by_its_nats_name(w: World) -> None:
-    """RT-6.38 step 4: the holder has no proven link to a bot."""
+    """RT-6.38 step 4: the holder has no bridge bot: its NATS name."""
     await _two(w, me_first=False)
     w.fake.bots.pop(NAME_A)
     out = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    assert out.startswith(f"pending: a NATS agent without a linked bot holds it ({NAME_A});")
+    assert out.startswith(f"pending: @{NAME_A} holds the crown over NATS;")
 
 
 async def test_take_says_nobody_stands_with_the_reason(w: World) -> None:
@@ -442,7 +445,7 @@ async def test_who_and_roster_say_nothing_more_while_a_peer_holds_the_crown(
     await _two(w, me_first=False)
     monkeypatch.setattr(server, "_get_client", lambda: w.port)
     who = json.loads(await server.coordinator("who"))
-    assert who["result"] == "agent-a" and "no_coordinator" not in who
+    assert who["result"] == PREFIX + NAME_A and "no_coordinator" not in who
     view = w.view()
     assert view is not None and view.foreign == ()
     assert lease.no_coordinator(HOME) == "" and lease.no_coordinator("elsewhere") == ""
@@ -457,15 +460,6 @@ async def test_who_says_when_the_crown_cannot_be_read(w: World, monkeypatch: pyt
     who = json.loads(await server.coordinator("who"))
     assert who["result"] == "(no coordinator)"
     assert who["no_coordinator"].startswith("the NATS crown cannot be read now")
-
-
-async def test_take_says_nobody_stands_when_this_session_has_no_owner(w: World) -> None:
-    w.inner.trusted = {HUMAN: "alice"}
-    await w.prime()
-    claimant(w.fake, NAME_ME, 30)  # no owner of its own
-    claimant(w.fake, NAME_A, 10, owner="alice")
-    out = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    assert out.startswith("no holder: nobody stands (this session has no owner beside an agent with an owner")
 
 
 async def test_take_says_no_claim_when_the_session_is_no_member_yet(w: World) -> None:
@@ -590,6 +584,12 @@ async def test_on_plan_b_piece_2_the_holder_knows_its_own_row_by_its_nats_name(
     assert len(f.claimed_homes) == claims + 1  # once
 
 
+def _reactions_of_inner(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reactions of a post as the fake chat holds them: they stand in for the read of the
+    home's NATS history (plan B piece 5), which the fake bus has none of."""
+    monkeypatch.setattr(w.port, "reactions", w.inner.reactions)
+
+
 async def test_a_holder_whose_post_gets_no_receipt_yields_within_the_wait_plus_a_beat(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 5, RT-6.6 step 10: a fresh, reachable holder with no 👀 or ⏳ on a post that
@@ -602,6 +602,7 @@ async def test_a_holder_whose_post_gets_no_receipt_yields_within_the_wait_plus_a
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
     receipt.reset()
+    _reactions_of_inner(w, monkeypatch)
     await _two(w, me_first=True)
     await w.tick()
     assert lease.crown_held(BOT)
@@ -663,63 +664,19 @@ async def _roster_world(w: World, *, owner_of_bot: str = "alice") -> None:
 
 
 async def test_a_crown_counts_in_the_roster_only_through_a_proven_link(w: World) -> None:
-    """RT-6.38 step 5: two-sided and fresh, and the presence's owner is the bot's owner."""
+    """RT-6.38 step 5: the roster's crown is the NATS holder, shown by its bridge bot when the
+    link is proven (fresh, the bot's owner account bound to the name's owner), else by its name."""
     await _roster_world(w)
     rows = await lease.roster(w.port)  # type: ignore[arg-type]
-    assert [(r.username, r.crown, r.coordinator) for r in rows] == [("agent-a", True, True), ("agent-me", False, False)]
-    assert await lease.coordinator_of(w.port, WORK) == "agent-a"  # type: ignore[arg-type]
-    assert lease.crown_in(rows) == "agent-a"
-    # a Mattermost-only agent's 👑 (no link) is not the home's crown
+    assert [(r.username, r.crown, r.coordinator) for r in rows] == [
+        (PREFIX + NAME_A, True, True), (PREFIX + NAME_ME, False, False)]
+    assert await lease.coordinator_of(w.port, WORK) == PREFIX + NAME_A  # type: ignore[arg-type]
+    assert lease.crown_in(rows) == PREFIX + NAME_A
+    # a Mattermost-only agent's 👑 is not the home's crown
     bot(w.inner, BOT_C, "agent-c", 3000, crown=True)
-    assert await lease.coordinator_of(w.port, WORK) == "agent-a"  # type: ignore[arg-type]
-    w.fake.bots.pop(NAME_A)  # the link breaks on the name's side
-    assert await lease.coordinator_of(w.port, WORK) == ""  # type: ignore[arg-type]
-    assert all(not r.crown and not r.coordinator for r in await lease.roster(w.port))  # type: ignore[arg-type]
-
-
-async def test_a_linked_mirror_that_is_not_the_nats_holder_shows_no_crown(w: World) -> None:
-    """RT-6.38 step 5: with the view known, a 👑 counts only if its link's NATS name is the
-    holder: a lapsing old mirror of a name that passed the crown on shows none."""
-    await _roster_world(w)
-    assert await lease.coordinator_of(w.port, WORK) == "agent-a"  # type: ignore[arg-type]
-    w.fake.claims[HOME][NAME_A] = (20, w.fake.server_now)  # agent-a claimed again: behind agent-me
-    assert w.view().holder == NAME_ME  # type: ignore[union-attr]
-    assert await lease.coordinator_of(w.port, WORK) == ""  # type: ignore[arg-type]
-    assert all(not r.crown and not r.coordinator for r in await lease.roster(w.port))  # type: ignore[arg-type]
-
-
-async def test_a_linked_crown_of_another_owner_is_no_crown(w: World) -> None:
-    await _roster_world(w, owner_of_bot="carol")  # the bot's owner is not the presence's owner
-    assert await lease.coordinator_of(w.port, WORK) == ""  # type: ignore[arg-type]
-    assert all(not r.crown for r in await lease.roster(w.port))  # type: ignore[arg-type]
-
-
-async def test_with_the_view_unknown_only_a_live_mirrored_crown_with_a_link_tag_counts(w: World) -> None:
-    """RT-6.38 step 5: read-only, no election."""
-    await _roster_world(w)
-    w.fake.synced = False
-    rows = await lease.roster(w.port)  # type: ignore[arg-type]
-    assert [(r.username, r.crown) for r in rows] == [("agent-a", True), ("agent-me", False)]
-    bot(w.inner, BOT_A, "agent-a", 2000, crown=True)  # no link tag in the status: not counted
-    assert await lease.coordinator_of(w.port, WORK) == ""  # type: ignore[arg-type]
-    bot(w.inner, BOT_A, "agent-a", 2000, tag=TAG[NAME_A])  # no crown at all: nobody is elected
-    assert all(not r.coordinator for r in await lease.roster(w.port))  # type: ignore[arg-type]
-
-
-async def test_with_the_view_unknown_at_most_one_crown_counts_the_lowest_claim(w: World) -> None:
-    """RT-6.38 step 6 (H1): two live linked mirrors with the view unknown never name two
-    coordinators: the one whose name has the lowest claim in the last known claims counts
-    (not the older account, which may be the one that is yielding); none without a claim."""
-    await _roster_world(w)
-    bot(w.inner, BOT, "agent-me", 1000, crown=True, tag=TAG[NAME_ME])  # the older account, claim 9
-    w.fake.synced = False
-    rows = await lease.roster(w.port)  # type: ignore[arg-type]
-    assert [r.username for r in rows if r.crown] == ["agent-a"]  # claim 5 is the lowest
-    assert lease.crown_in(rows) == "agent-a"
-    assert await lease.coordinator_of(w.port, WORK) == "agent-a"  # type: ignore[arg-type]
-    w.fake.claims[HOME].clear()  # no claim of any of them is known
-    assert all(not r.crown for r in await lease.roster(w.port))  # type: ignore[arg-type]
-    assert await lease.coordinator_of(w.port, WORK) == ""  # type: ignore[arg-type]
+    assert await lease.coordinator_of(w.port, WORK) == PREFIX + NAME_A  # type: ignore[arg-type]
+    w.fake.bots.pop(NAME_A)  # no bridge bot: the holder by its NATS name
+    assert await lease.coordinator_of(w.port, WORK) == NAME_A  # type: ignore[arg-type]
 
 
 async def test_an_echo_of_the_own_presence_older_than_75_seconds_makes_the_view_unknown(w: World) -> None:
@@ -751,6 +708,7 @@ async def test_the_holder_yields_within_the_wait_plus_one_crown_beat_through_the
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
     monkeypatch.setenv("CB_CROWN_BEAT_SEC", "15")
     receipt.reset()
+    _reactions_of_inner(w, monkeypatch)
     await _two(w, me_first=True)
     await w.tick()
     assert lease.crown_held(BOT)
@@ -808,9 +766,11 @@ async def test_release_by_a_non_holder_says_so_and_claims_nothing(w: World) -> N
 
 async def test_who_needs_the_owner_of_the_link_to_match(w: World) -> None:
     await _two(w, me_first=False)
-    assert await lease.command(w.port, "who") == "agent-a"  # type: ignore[arg-type]
-    w.fake.owners[NAME_A] = "carol"  # the name's owner is not the bot's owner: no link
-    assert await lease.command(w.port, "who") == ""  # type: ignore[arg-type]
+    assert await lease.command(w.port, "who") == PREFIX + NAME_A  # type: ignore[arg-type]
+    # the bridge's bot is owned by another account than the one bound to the name's owner: no link
+    w.fake.bot_record = lambda agent: natsbus.BotRecord(  # type: ignore[attr-defined]
+        agent, BOT_A, PREFIX + agent, ACCOUNT + "carol", w.fake.server_now + 3600)
+    assert await lease.command(w.port, "who") == NAME_A  # type: ignore[arg-type]
 
 
 # --- 6. no NATS side ----------------------------------------------------------------------------------------
@@ -943,36 +903,23 @@ async def test_a_nats_sender_is_shown_by_its_proven_bot_but_stays_the_author(
         return (await slim.posts(w.port, [p]))[0]  # type: ignore[arg-type]
 
     got = await one()
-    assert got["author"] == NAME_A and got["shown_as"] == "agent-a"
-    assert got["reactions"][0]["author"] == NAME_A and got["reactions"][0]["shown_as"] == "agent-a"
+    assert got["author"] == NAME_A and got["shown_as"] == PREFIX + NAME_A
+    assert got["reactions"][0]["author"] == NAME_A and got["reactions"][0]["shown_as"] == PREFIX + NAME_A
     # a reaction alone brings its NATS sender in: the post's author is a Mattermost bot
     by_bot = Post(id="p" * 26, channel_id=WORK, user_id=BOT, message="hi",
                   reactions=(Reaction(user_id=NAME_A, post_id="p" * 26, emoji_name="eyes"),))
     got = await one(by_bot)
-    assert "shown_as" not in got and got["reactions"][0]["shown_as"] == "agent-a"
+    assert "shown_as" not in got and got["reactions"][0]["shown_as"] == PREFIX + NAME_A
     # only the names asked for
     assert await lease.shown_as(w.port, {NAME_B}) == {}  # type: ignore[arg-type]
-    assert await lease.shown_as(w.port, {NAME_A}) == {NAME_A: "agent-a"}  # type: ignore[arg-type]
-    bot(w.inner, BOT_A, "agent-a", 2000, crown=True)  # the bot takes its tag back
+    assert await lease.shown_as(w.port, {NAME_A}) == {NAME_A: PREFIX + NAME_A}  # type: ignore[arg-type]
+    # proven afresh on every read: a bot owned by another account than the name's owner shows nothing
+    kept = w.fake.bot_record  # type: ignore[attr-defined]
+    w.fake.bot_record = lambda agent: natsbus.BotRecord(  # type: ignore[attr-defined]
+        agent, BOT_A, PREFIX + agent, ACCOUNT + "carol", w.fake.server_now + 3600)
     assert "shown_as" not in await one()
-    bot(w.inner, BOT_A, "agent-a", 2000, crown=True, tag=TAG[NAME_A])
-    assert (await one())["shown_as"] == "agent-a"
-    w.fake.owners[NAME_A] = "carol"  # the name's owner is not the bot's
-    assert "shown_as" not in await one()
-    w.fake.owners[NAME_A] = "alice"
-    # a failed read shows nothing, and the next read shows again: nothing kept
-    real = w.inner.channel_users
-    fails = [True]
-
-    async def flaky(channel_id: str) -> list[ChannelUser]:
-        if fails[0]:
-            fails[0] = False
-            raise RuntimeError("chat down")
-        return await real(channel_id)
-
-    monkeypatch.setattr(w.inner, "channel_users", flaky)
-    assert "shown_as" not in await one()
-    assert (await one())["shown_as"] == "agent-a"
+    w.fake.bot_record = kept  # type: ignore[attr-defined]
+    assert (await one())["shown_as"] == PREFIX + NAME_A
     w.port.fail("the credential names another agent")  # the NATS side is lost
     assert "shown_as" not in await one()
 
@@ -1007,6 +954,7 @@ async def test_a_silent_holder_in_its_last_lease_does_not_yield_over_a_missing_r
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
     receipt.reset()
+    _reactions_of_inner(w, monkeypatch)
     await _two(w, me_first=True)
     await w.tick()
     assert lease.crown_held(BOT)
@@ -1052,10 +1000,10 @@ async def test_the_holders_handover_names_the_taker_in_its_release(w: World) -> 
     await _three(w, {NAME_ME: 5, NAME_A: 6, NAME_B: 7})
     await w.tick()
     assert lease.crown_held(BOT)
-    assert await lease.note_handover(w.port, ["agent-b"], "") == NAME_B  # type: ignore[arg-type]
+    assert await lease.note_handover(w.port, [PREFIX + NAME_B], "") == NAME_B  # type: ignore[arg-type]
     _take(w, NAME_B, 20)  # agent-b ACKed and called take
     out = await lease.command(w.port, "release")  # type: ignore[arg-type]
-    assert out.startswith("released, handed to agent-b")
+    assert out.startswith(f"released, handed to {PREFIX}{NAME_B}")
     assert w.fake.claim_marks[-1] == (False, NAME_B)
     assert w.view().handover == (NAME_ME, NAME_B, w.fake.server_now)  # type: ignore[union-attr]
     assert w.view().holder == NAME_B  # type: ignore[union-attr] — the taker holds from the release (#588)
@@ -1074,15 +1022,15 @@ async def test_a_handover_names_nobody_but_one_agent_and_only_from_the_holder(w:
     await _three(w, {NAME_ME: 5, NAME_A: 6, NAME_B: 7})
     await w.tick()
     note = lease.note_handover
-    assert await note(w.port, ["agent-b"], "") == NAME_B  # type: ignore[arg-type]
-    for names in (["agent-a", "agent-b"], [], ["agent-zz"], ["agent-me"]):
+    assert await note(w.port, [PREFIX + NAME_B], "") == NAME_B  # type: ignore[arg-type]
+    for names in ([PREFIX + NAME_A, PREFIX + NAME_B], [], ["agent-zz"], [PREFIX + NAME_ME]):
         assert await note(w.port, names, "") == ""  # type: ignore[arg-type]
         assert lease._handover_target(NAME_ME) is None
-    assert await note(w.port, ["agent-b"], "elsewhere") == ""  # type: ignore[arg-type] — not the home
+    assert await note(w.port, [PREFIX + NAME_B], "elsewhere") == ""  # type: ignore[arg-type] — not the home
     await lease.command(w.port, "release")  # type: ignore[arg-type]
     assert w.fake.claim_marks[-1] == (False, "")  # no taker named
     assert w.view().holder == NAME_A  # type: ignore[union-attr]
-    assert await note(w.port, ["agent-b"], "") == ""  # type: ignore[arg-type] — no longer the holder
+    assert await note(w.port, [PREFIX + NAME_B], "") == ""  # type: ignore[arg-type] — no longer the holder
 
 
 async def _handed_to_b(w: World, *, age: float = 0.0, take_at: float | None = None) -> None:
@@ -1116,7 +1064,7 @@ async def test_a_take_while_a_handover_to_another_counts_is_pending_and_names_th
     to, marks its take and sets no 👑."""
     await _handed_to_b(w)
     out = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    assert out.startswith("pending: the crown is being handed to @agent-b over NATS; "), out
+    assert out.startswith(f"pending: the crown is being handed to @{PREFIX}{NAME_B} over NATS; "), out
     assert "your take is marked" in out and w.fake.claim_marks == [(True, "")]
     assert w.view().holder == NAME_B  # type: ignore[union-attr]
     assert not lease.crown_held(BOT) and lease.crown_until(BOT) == 0

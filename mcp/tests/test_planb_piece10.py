@@ -1,12 +1,12 @@
 """Plan B piece 10 (#244, ADR-014 phase 5, RT-6.13 step 7): permission prompts by DM to the
 responsible human over the bridge.
 
-With `planb.on(10, home)` on, the session sends the prompt to the bridge as a request
+Plan B is the only plan (ADR-032): piece 10 is on, and the session sends the prompt to the bridge as a request
 (`<req>.permission.<agent>`, op `prompt`), makes no Mattermost call for it, and takes the
 verdict only from what the bridge carries on `<bus>.hu.dm.<agent>.<anchor>`: from the very
 person the prompt went to, one of the session's attested trusted anchors who approves, within
 the prompt's 24 h. Without a bridge whose fresh signal names piece 10 the prompt stays in the
-terminal. With the switch off nothing changes (test_permission.py). Against a real nats-server
+terminal. Against a real nats-server
 (CB_TEST_NATS=1) the request goes out and a person's answer comes back on the DM consumer.
 """
 
@@ -54,7 +54,7 @@ class World:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> World:
-    port, inner, fake = _world(monkeypatch, on="10")
+    port, inner, fake = _world(monkeypatch)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.setattr(server, "_relay", permission.Relay())
@@ -88,28 +88,9 @@ async def _prompted(w: World) -> None:
 
 # --- the switch and the prompt ------------------------------------------------------------------
 
-def test_the_switch_names_piece_10(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    assert planb.on(10, "home") is False
-    monkeypatch.setenv(planb.TEST_ENV, "10")
+def test_the_bridge_takes_permission_requests() -> None:
     assert planb.on(10, "home") is True
     assert "permission" in requests.KINDS
-
-
-async def test_off_the_prompt_takes_the_mattermost_path_and_the_lane_reads_nothing(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: with piece 10 off the session's port says so, and a person's DM the
-    bridge might carry reaches no relay."""
-    port, _inner, _fake = _world(monkeypatch, on="")
-    assert port.piece10() is False
-    got: list[Any] = []
-
-    async def keep(anchor: str, m: PersonMessage) -> None:
-        got.append((anchor, m))
-    port.on_permission = keep
-    await port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, "dembaca", 1, time.time(),
-                                                 PersonMessage("post", ANSWER, "dembaca", text="yes abcde")))
-    assert got == []
 
 
 async def test_on_the_prompt_goes_to_the_bridge_and_mattermost_is_not_called(world: World) -> None:
@@ -212,20 +193,16 @@ async def test_on_anyone_but_the_responsible_human_approves_nothing(world: World
 
 
 async def test_on_a_responsible_human_who_no_longer_approves_approves_nothing(world: World) -> None:
-    """RT-6.42 step 9's rule with piece 4 off: a fresh approver record; with the attestation gone,
-    nobody (fail closed)."""
+    """RT-6.42 step 9's rule with piece 4: with the session's attestation gone, nobody approves
+    (fail closed)."""
     await _prompted(world)
-    world.fake.approvers.clear()
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
-    world.fake.approvers.add("dembaca")
     world.fake.attestations.clear()
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
     assert _verdicts(world) == []
-    assert world.notes.count(("verdict refused", "abcde", "not a trusted approver")) == 2
+    assert world.notes.count(("verdict refused", "abcde", "not a trusted approver")) == 1
 
 
 async def test_on_with_piece_4_the_attested_anchor_alone_approves(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(planb.TEST_ENV, "4,10")
     world.fake.approvers.clear()
     await _prompted(world)
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde"))
@@ -314,7 +291,6 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
     """RT-6.13 step 7: the prompt goes on `req.permission.<agent>`, the bridge answers it, and the
     person's `yes <id>` it publishes on `bus.hu.dm.<agent>.<anchor>` arrives on the agent's DM
     consumer and becomes the verdict; no Mattermost call."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     name = rig.names["alice"]
@@ -322,9 +298,6 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
         if cname.endswith("_presence"):  # the bridge's signal and the attestation, as manager.go adds them
             cfg = cfg | {"filter_subjects": [*cfg["filter_subjects"], "presence.bridge.home.v1"]}
         await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{cname}", {"stream_name": stream, "config": cfg})
-    await rig.admin.publish("presence.planb.home.v1",
-                            json.dumps({"v": 1, "channel": "home", "pieces": [4, 10]}).encode())
-    await rig.admin.flush()
     from test_planb_piece6 import Recording
     from fakes import FakeRegistrar
     inner = Recording(FakeRegistrar())
@@ -351,7 +324,6 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
     sub = await rig.admin.subscribe(f"req.permission.{name}", cb=bridge)
     await port.start(rig.logins["alice"], owner="alice")
     try:
-        await until(lambda: planb.on(10, "home"), what="the plan B record naming piece 10")
         bus = port._bus
         assert bus is not None
         monkeypatch.setattr(bus, "attestation_of", lambda agent: _att())
@@ -388,54 +360,12 @@ def test_a_bridge_answer_without_a_post_id_is_refused(world: World, monkeypatch:
 
 # --- the review's fixes ---------------------------------------------------------------------
 
-async def test_on_a_switch_not_read_yet_keeps_the_terminal(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: before plan B's records are read, piece 10 reads off but is not known off:
-    the prompt stays in the terminal, no Mattermost DM."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    monkeypatch.setattr(planb, "known", lambda: False)
-    await server._permission_request(REQUEST)
-    assert world.requests == [] and world.inner.mm_calls == [] and server._relay.get("abcde") is None
-    assert ("not relayed", "abcde", "plan B switch not read") in world.notes
-
-
-async def test_on_a_switch_seen_on_and_then_off_keeps_the_terminal(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: piece 10 read on once in this session, then off (a stale record): terminal."""
-    assert world.port.piece10() is True
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    monkeypatch.setattr(planb, "known", lambda: True)
-    await server._permission_request(REQUEST)
-    assert world.requests == [] and world.inner.mm_calls == []
-    assert ("not relayed", "abcde", "plan B switch not read") in world.notes
-
-
-async def test_on_a_stale_record_never_read_on_keeps_the_terminal(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: the bus holds the home's plan B record naming piece 10, but it went stale
-    (2 h) before this session ever read it on: not known off, so the terminal, no Mattermost DM."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    monkeypatch.setattr(planb, "known", lambda: True)
-    bus = world.port._bus
-    assert bus is not None and world.port._piece10_seen is False
-    monkeypatch.setattr(bus, "planb_held", lambda ch: frozenset({10}), raising=False)
-    assert world.port.piece10() is False and world.port.permission_undecided() is True
-    await server._permission_request(REQUEST)
-    assert world.requests == [] and world.inner.mm_calls == []
-    assert ("not relayed", "abcde", "plan B switch not read") in world.notes
-    monkeypatch.setattr(bus, "planb_held", lambda ch: frozenset({4}), raising=False)
-    assert world.port.permission_undecided() is False  # a stale record without piece 10: known off
-
-
 def test_the_bus_holds_a_stale_plan_b_record() -> None:
     """natsbus.planb_held reads the stored record, stale or not; planb_pieces reads it off."""
     bus = natsbus.NatsBus.__new__(natsbus.NatsBus)
     bus._planb = {"home": (3, 0.0, frozenset({10}))}
     bus._planb_prev = {}
     assert bus.planb_held("home") == frozenset({10}) and bus.planb_held("other") == frozenset()
-
-
-async def test_off_and_known_off_the_port_takes_the_old_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    port, _inner, _fake = _world(monkeypatch, on="")
-    monkeypatch.setattr(planb, "known", lambda: True)
-    assert port.piece10() is False and port.permission_undecided() is False
 
 
 async def test_on_a_reply_outside_the_prompts_thread_approves_nothing(world: World) -> None:

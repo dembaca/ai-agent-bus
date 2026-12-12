@@ -23,7 +23,7 @@ from test_ask_mode_signed import _key, _sign
 from test_mandate import HUB, MINE, NOW_MS, _event, _items
 from test_mandate_signed import record
 from test_planb_gate6 import _adapter, bridge  # noqa: F401 — the fixture
-from test_planb_gate6_mandate import HOLDER_NAME, OTHER_NAME, _chat, records_only  # noqa: F401
+from test_planb_gate6_mandate import HOLDER_NAME, OTHER_NAME, _chat
 
 HUB_NAME = "agent-hubco-ddddddddddddddddddddddddd"  # the NATS name holding ~hub's crown
 KID = "Vkdap1RjR0wChd9d"
@@ -62,7 +62,7 @@ def _no_channel_reads(c):
 
 
 @pytest.fixture
-def hub(monkeypatch, records_only):  # noqa: F811 — the fixture
+def hub(monkeypatch):
     """A mandate in this home (~agents) for ~hub's crown, the bridge's address set."""
     monkeypatch.setenv(release.RECORDS_ENV, "https://bridge.example")
     c = _chat(monkeypatch, own=False)

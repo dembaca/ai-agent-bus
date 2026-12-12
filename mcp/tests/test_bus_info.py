@@ -42,25 +42,3 @@ def test_while_the_no_bot_decision_is_open_it_says_the_login_is_awaited(monkeypa
         nobot.reset()
     assert out["on_bus"] is False
     assert out["reason"].startswith("waiting for the NATS login")
-
-
-def test_once_the_decision_needs_a_bot_it_names_the_reason(monkeypatch):
-    """#427 point 4: after decide said a bot is needed, bus_info gives that reason."""
-    class Port:
-        NOT_READ = "the plan B records are not read"
-
-        def bot_needed(self) -> str:
-            return "a person's post in a guest needs Mattermost"
-
-    nobot.reset()
-    monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(nobot, "_port", lambda client: Port())
-    monkeypatch.setattr(nobot, "has_bot", lambda client: False)
-    try:
-        why = asyncio.run(nobot.decide(_NoBotClient(), timeout=0))
-        assert why == "a person's post in a guest needs Mattermost"
-        out = json.loads(asyncio.run(server.bus_info()))
-    finally:
-        nobot.reset()
-    assert out["on_bus"] is False
-    assert out["reason"] == "a bot is needed (a person's post in a guest needs Mattermost)"

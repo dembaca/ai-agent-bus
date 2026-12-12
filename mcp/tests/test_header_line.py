@@ -67,11 +67,13 @@ def holder(monkeypatch):
 
 
 def _mandate(home: str = "hub", end_ms: int = END) -> None:
-    """A mandate read for the home (RT-6.26 step 1), as mandate.refresh keeps it."""
-    m = mandate.Mandate(post="m" * 26, home=home, home_id="g" * 26, by="dembaca", by_id=HUMAN,
-                        at_ms=end_ms - 7 * DAY_MS, until_ms=end_ms)
-    mandate._reads[WORK] = mandate._Read(m, "")
-    mandate._fetched[WORK] = time.time()
+    """A mandate read for the home (RT-6.26 step 1), as mandate.refresh keeps it: the registrar's
+    signed record, the only source with every plan B piece on (ADR-032)."""
+    m = mandate.Mandate(post=f"registrar-{end_ms - 7 * DAY_MS}", home=home, home_id="g" * 26, by="dembaca",
+                        by_id=HUMAN, at_ms=end_ms - 7 * DAY_MS, until_ms=end_ms, source=mandate.SIGNED)
+    read = min(time.time(), end_ms / 1000 - 60)  # read just now, or a minute before an end that passed
+    mandate._reads[WORK] = mandate._Read(m, "", at=read)
+    mandate._fetched[WORK] = read
 
 
 def _no_mandate() -> None:

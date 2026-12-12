@@ -29,8 +29,8 @@ ALL_PIECES = frozenset(range(1, 14))
 _held = ""
 # What bus_info and session_start say of a session decided without a bot (#637): its state,
 # not the refusal above, which is for what still takes the old path.
-STATE = ("no Mattermost bot needed: every channel and plan B piece of this session ran over "
-         "NATS when it started (plan B piece 14, RT-6.18 step 13)")
+STATE = ("no Mattermost bot needed: every channel of this session runs over NATS "
+         "(plan B is the only plan, ADR-032; RT-6.18 step 13)")
 # Why a bot is needed, once the decision said so: bus_info names it (#427).
 _needed = ""
 def reason() -> str:
@@ -137,9 +137,9 @@ def hold(client: Any) -> None:
     """Keep the decision: no bot for the rest of this session. What still takes the old path
     fails with `reason()`'s text."""
     global _held
-    _held = ("no Mattermost bot in this session: every channel and plan B piece ran over NATS when "
-             "it started (plan B piece 14, RT-6.18 step 13, RT-6.10 step 8); this needs Mattermost, "
-             "so a switch went off or its record went stale since: restart the session to register one")
+    _held = ("no Mattermost bot in this session: every channel runs over NATS (plan B is the only "
+             "plan, ADR-032; RT-6.18 step 13, RT-6.10 step 8); this still takes the Mattermost path, "
+             "which a session without a bot cannot use")
     _show(client, _held)
     from . import identity, stats
 

@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 from fakes import BOT, WORK
-from test_crown_nats import BOT_A, HOME, HUMAN, NAME_A, NAME_ME, TAG, World, _two, bot, claimant
+from test_crown_nats import BOT_A, HOME, HUMAN, NAME_A, NAME_ME, TAG, World, _reactions_of_inner, _two, bot, claimant
 
 from choirbus import a2a, channel, crownlog, lease, life, natsbus, receipt
 from choirbus.model import StatusMark
@@ -52,19 +52,13 @@ def _log() -> list[tuple[str, str]]:
     return [(e["event"], e["way"]) for e in map(json.loads, f.read_text().splitlines())] if f and f.exists() else []
 
 
-async def _holder(monkeypatch: pytest.MonkeyPatch, *, confirmed: bool = True, peer: bool = True,
-                  nats_roster: bool = False) -> World:
+async def _holder(monkeypatch: pytest.MonkeyPatch, *, confirmed: bool = True, peer: bool = True) -> World:
     """This agent holds the crown of a NATS home (claim 5), agent-a (claim 9) stands behind it
     (peer); the turn ended, so the state is idle, with (confirmed) or without a channel."""
-    if nats_roster:  # plan B piece 2: the roster from NATS, the own row by the NATS name
-        monkeypatch.setenv("CB_PLANB_TEST", "2")
     w = World()
+    w.attest_all()
+    _reactions_of_inner(w, monkeypatch)
     await w.prime()
-    if nats_roster:
-        f = w.fake
-        monkeypatch.setattr(f, "member_names", lambda ch: sorted(n for c, n in f.members if c == ch), raising=False)
-        monkeypatch.setattr(f, "card_of", lambda n: natsbus.PresenceCard(), raising=False)
-        monkeypatch.setattr(f, "bot_record", lambda n: None, raising=False)
     if peer:
         await _two(w, me_first=True)
         bot(w.inner, BOT_A, "agent-a", 2000, tag=TAG[NAME_A], expires=48 * 3600)  # stays live
@@ -129,8 +123,9 @@ def _unknown_at_claim(monkeypatch: pytest.MonkeyPatch, switch: Callable[[bool], 
 
 def _unknown(w: World, monkeypatch: pytest.MonkeyPatch, how: str) -> Callable[[bool], None]:
     """A switch that makes the NATS view unknown (None) the way `how` names (nats_port.crown_view)."""
-    records = [False]
-    monkeypatch.setattr(w.port, "_records_on", lambda: records[0])
+    missing = [False]
+    kept = w.fake.attestation_of
+    monkeypatch.setattr(w.fake, "attestation_of", lambda agent: None if missing[0] else kept(agent))
 
     def switch(on: bool) -> None:
         if how == "disconnected":  # a reconnect, also the planned one at each credential (14 min)
@@ -139,20 +134,19 @@ def _unknown(w: World, monkeypatch: pytest.MonkeyPatch, how: str) -> Callable[[b
             w.fake.synced = not on
         elif how == "echo":  # the own presence has not come back for more than 75 s
             w.fake.echo_age = natsbus.OWN_ECHO_SEC + 5 if on else 1.0
-        else:  # "record": records on, a claimant's login record missing or expired (#397)
-            records[0] = on
+        else:  # "record": the claimants' login records missing or expired (#397)
+            missing[0] = on
     return switch
 
 
 # --- point 1: the listening holder keeps it -------------------------------------------------------------
 
-@pytest.mark.parametrize("nats_roster", [False, True], ids=["mattermost_roster", "nats_roster"])
 async def test_a_listening_holder_keeps_the_crown_for_30_minutes_while_the_view_stays_known(
-        clock: list[float], monkeypatch: pytest.MonkeyPatch, nats_roster: bool) -> None:
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """The plain case: idle, channel confirmed, the view known throughout; the own roster row
-    (Mattermost status, or the NATS presence `online` the bus publishes in every state) stays
-    reachable, so no lapse, no re-arm, no self-yield."""
-    w = await _holder(monkeypatch, nats_roster=nats_roster)
+    (the NATS presence `online` the bus publishes in every state) stays reachable, so no
+    lapse, no re-arm, no self-yield."""
+    w = await _holder(monkeypatch)
     claims = len(w.fake.claimed_homes)
     seen = await _run(w, clock, monkeypatch, 30 * 60)
     assert all(held for _, held in seen)
@@ -494,7 +488,7 @@ async def test_a_holder_without_a_channel_shows_idle_and_loses_the_crown_after_o
     lost = next(t for t, held in seen if not held)
     assert lost <= LEASE + BEAT
     assert not any(held for t, held in seen if t > lost)  # never re-armed
-    assert (w.last_status() or {}).get("emoji") == IDLE
+    assert (lease._shown or {}).get("emoji") == IDLE  # as its presence states it (plan B piece 9)
     assert [x for x in _log() if x[0] == "gained"] == [("gained", "nats")]
     if peer:
         assert w.view().holder == NAME_A  # type: ignore[union-attr]
