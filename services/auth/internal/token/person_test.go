@@ -10,7 +10,7 @@ import (
 )
 
 // The console's path (RT-6.43): the console's client checked against the
-// realm without the chat, and neither path takes a token naming both clients.
+// realm without the chat or anything but the realm, and neither path takes a token naming both clients.
 
 const console = "bus-console"
 
@@ -20,12 +20,12 @@ func consoleClaims(c jwt.MapClaims) {
 
 func TestVerifyRealmTakesTheConsolesTokenWithoutTheChat(t *testing.T) {
 	r := newRealm(t)
-	v := verifier(t, r, brokenChat{}, func(c *Config) { c.ClientID, c.ApproverGroup, c.OtherClients = console, "", []string{client} })
+	v := verifier(t, r, func(c *Config) { c.ClientID, c.ApproverGroup, c.OtherClients = console, "", []string{client} })
 	id, err := v.VerifyRealm(context.Background(), r.token(consoleClaims))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id.Subject != aliceSub || len(id.Groups) != 2 || id.ChatProven || time.Until(id.Expires) <= 0 {
+	if id.Subject != aliceSub || len(id.Groups) != 2 || time.Until(id.Expires) <= 0 {
 		t.Fatalf("%+v", id)
 	}
 	if got := Client(r.token(consoleClaims)); got != console {
@@ -60,7 +60,7 @@ func TestVerifyRealmTakesTheConsolesTokenWithoutTheChat(t *testing.T) {
 // which never opens it.
 func TestVerifyRealmReadsTheLoginsAuthTime(t *testing.T) {
 	r := newRealm(t)
-	v := verifier(t, r, brokenChat{}, func(c *Config) { c.ClientID, c.ApproverGroup, c.OtherClients = console, "", []string{client} })
+	v := verifier(t, r, func(c *Config) { c.ClientID, c.ApproverGroup, c.OtherClients = console, "", []string{client} })
 	at := time.Now().Add(-3 * time.Minute).Unix()
 	id, err := v.VerifyRealm(context.Background(), r.token(func(c jwt.MapClaims) { consoleClaims(c); c["auth_time"] = at }))
 	if err != nil || !id.AuthTime.Equal(time.Unix(at, 0)) {
@@ -84,7 +84,7 @@ func TestVerifyRealmReadsTheLoginsAuthTime(t *testing.T) {
 
 func TestTheBusPathRefusesATokenThatAlsoNamesTheConsole(t *testing.T) {
 	r := newRealm(t)
-	v := verifier(t, r, human(nil), func(c *Config) { c.OtherClients = []string{console} })
+	v := verifier(t, r, func(c *Config) { c.OtherClients = []string{console} })
 	if _, err := v.Verify(context.Background(), r.token(nil)); err != nil {
 		t.Fatalf("the bus's own token: %v", err)
 	}

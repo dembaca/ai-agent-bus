@@ -6,40 +6,29 @@ import (
 	"log/slog"
 )
 
-// ByName is the membership lookup by chat username that the directory
-// replaces: Mattermost's (mattermost.Client), until the import has run.
-type ByName interface {
-	Memberships(ctx context.Context, username string, channels []string) (map[string]bool, error)
-}
-
 // ErrNoSub: after the import membership needs the identity's `sub`.
 var ErrNoSub = errors.New("directory: membership needs the identity's sub")
 
-// Channels is callout.Channels over the directory (ADR-016 point 2): until
-// the import has written meta.imported, Mattermost (Fallback) answers by
-// username, as before; from then on the directory answers by `sub`. No
-// switch to set: the import decides, once, as its last step (decision 2).
+// Channels is callout.Channels over the directory (ADR-016 point 2): the
+// directory answers by `sub` (ADR-032 point 3; Mattermost no longer answers
+// for anyone). The import's mark is read on each call only as the guard
+// against a lost bucket (Store.Imported: ErrImportMissing when the operator
+// said the directory is imported and it holds no mark).
 type Channels struct {
-	Store    *Store
-	Fallback ByName
+	Store *Store
 }
 
-// Memberships is the lookup by username alone: Mattermost's until the
-// import; after it the directory needs the `sub` and refuses.
+// Memberships is the lookup by username alone, which the directory cannot
+// answer: it needs the `sub` and refuses.
 func (c Channels) Memberships(ctx context.Context, username string, channels []string) (map[string]bool, error) {
 	return c.MembershipsFor(ctx, username, "", channels)
 }
 
-// MembershipsFor answers for the identity: by username through Mattermost
-// before the import, by `sub` through the directory after it. An error is an
-// unknown answer, never a "no".
+// MembershipsFor answers for the identity by `sub`. An error is an unknown
+// answer, never a "no".
 func (c Channels) MembershipsFor(ctx context.Context, username, sub string, channels []string) (map[string]bool, error) {
-	imported, err := c.Store.Imported(ctx)
-	if err != nil {
+	if _, err := c.Store.Imported(ctx); err != nil {
 		return nil, err
-	}
-	if !imported {
-		return c.Fallback.Memberships(ctx, username, channels)
 	}
 	if sub == "" {
 		return nil, ErrNoSub
@@ -48,11 +37,9 @@ func (c Channels) MembershipsFor(ctx context.Context, username, sub string, chan
 }
 
 // ClosedHomes are the halted or retired channels among those asked that the
-// identity would read (RT-6.50 step 8). Before the import none: Mattermost
-// says who is a member then, and grants a halted home as before.
+// identity would read (RT-6.50 step 8).
 func (c Channels) ClosedHomes(ctx context.Context, sub string, channels []string) ([]ClosedHome, error) {
-	imported, err := c.Store.Imported(ctx)
-	if err != nil || !imported {
+	if _, err := c.Store.Imported(ctx); err != nil {
 		return nil, err
 	}
 	if sub == "" {
@@ -62,25 +49,19 @@ func (c Channels) ClosedHomes(ctx context.Context, sub string, channels []string
 }
 
 // ListChannels is the directory's channels, for the bridge's credential
-// (#318): none before the import, when Mattermost still says who is a member.
+// (#318).
 func (c Channels) ListChannels(ctx context.Context) ([]Channel, error) {
-	imported, err := c.Store.Imported(ctx)
-	if err != nil || !imported {
+	if _, err := c.Store.Imported(ctx); err != nil {
 		return nil, err
 	}
 	return c.Store.ListChannels(ctx)
 }
 
-// ChatIDs is the chat's own ids of the channels (RT-6.39 step 6): from the
-// directory once the import has run, none before it (the directory then holds
-// no ids, and the session reads them from the chat as before).
+// ChatIDs is the chat's own ids of the channels (RT-6.39 step 6), from the
+// directory.
 func (c Channels) ChatIDs(ctx context.Context, product string, names []string) (map[string]string, error) {
-	imported, err := c.Store.Imported(ctx)
-	if err != nil {
+	if _, err := c.Store.Imported(ctx); err != nil {
 		return nil, err
-	}
-	if !imported {
-		return map[string]string{}, nil
 	}
 	return c.Store.ChatIDs(ctx, product, names)
 }
@@ -121,19 +102,26 @@ func (a Anchors) Known(ctx context.Context, sub string) (string, bool, error) {
 	return Persons{Store: a.Store}.Anchor(ctx, sub)
 }
 
-// Account keeps the Mattermost account index current from a verified login:
-// the caller (the callout) calls it only when the login's chat account is
-// proven to be the token's (token.Identity.ChatOpenID). Before the import it
-// writes nothing. An error fails the login: a stale index could hand trust
+// NameHeld says whether the account index holds the chat name for an
+// identity (callout.NameHolder).
+func (a Anchors) NameHeld(ctx context.Context, name string) (bool, error) {
+	_, _, _, ok, err := a.Store.Account(ctx, "mattermost", name)
+	if errors.Is(err, ErrBadKey) { // not a name the index can hold: nobody holds it
+		return false, nil
+	}
+	return ok, err
+}
+
+// Account keeps the account index (a person's chat name beside their `sub`)
+// current from a verified login, by the token's `preferred_username`: the
+// caller (the callout) calls it at every login that names one. A name now
+// carried by another `sub` moves only by the rules of ClaimAccount (refused
+// until confirmed). An error fails the login: a stale index could hand trust
 // meant for the new holder of a name to the old one. A name that moves from
 // another identity is logged.
 func (a Anchors) Account(ctx context.Context, sub, name string) error {
-	imported, err := a.Store.Imported(ctx)
-	if err != nil {
+	if _, err := a.Store.Imported(ctx); err != nil {
 		return err
-	}
-	if !imported {
-		return nil
 	}
 	m, err := a.Store.ClaimAccount(ctx, sub, "mattermost", name)
 	log := a.Log

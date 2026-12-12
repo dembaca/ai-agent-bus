@@ -13,7 +13,6 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // fakeAlias is the attester with the reads the alias needs (#413): a map of
@@ -23,20 +22,29 @@ type fakeAlias struct {
 	prev    string // LastAlias's answer
 	lastErr error
 	taken   map[string]string
-	acc     map[string]bool
 	err     error
 }
+
+// heldNames is an anchor source that also is the account index's NameHolder
+// (directory.Anchors has it): the chat names the index holds.
+type heldNames struct {
+	fixedAnchor
+	held map[string]bool
+	err  error
+}
+
+func (h heldNames) NameHeld(_ context.Context, name string) (bool, error) { return h.held[name], h.err }
 
 func (f *fakeAlias) LastAlias(context.Context, string) (string, error) {
 	return f.prev, f.lastErr
 }
 
-func (f *fakeAlias) Taken(context.Context, string, string) (map[string][]string, map[string]bool, error) {
+func (f *fakeAlias) Taken(context.Context, string) (map[string][]string, error) {
 	out := map[string][]string{}
 	for a, holder := range f.taken {
 		out[a] = []string{holder}
 	}
-	return out, f.acc, f.err
+	return out, f.err
 }
 
 // TestTheAliasIsFormedOwnerProjectShort
@@ -64,8 +72,6 @@ func TestTheAliasDropsTheProjectWordBeforeTheWholeName(t *testing.T) {
 	l := newLab(t)
 	f := &fakeAlias{}
 	l.svc.SetAttester(f)
-	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
-		AuthService: token.OpenIDService, AuthData: "sub-bob"}
 	a, err := l.connect("bob", l.realm.Token("bob", nil), Hello{Home: "home"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -78,11 +84,7 @@ func TestTheAliasDropsTheProjectWordBeforeTheWholeName(t *testing.T) {
 	l2 := newLab(t)
 	f2 := &fakeAlias{}
 	l2.svc.SetAttester(f2)
-	l2.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
-		AuthService: token.OpenIDService, AuthData: "sub-bob"}
 	long := "verylongownername-" + strings.Repeat("x", 20)
-	l2.chat.Users[long] = token.User{Username: long, AuthKnown: true,
-		AuthService: token.OpenIDService, AuthData: "sub-" + long}
 	if _, err := l2.connect(long, l2.realm.Token(long, nil), Hello{Home: "home", Project: "p"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +150,9 @@ func TestTheAliasLengthensOnCollision(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
 	agent := "abcdefghijklmnopqrstuvwxyz23456"[:25] // a NATS name's form
-	f := &fakeAlias{taken: map[string]string{}, acc: map[string]bool{}}
+	f := &fakeAlias{taken: map[string]string{}}
+	names := heldNames{held: map[string]bool{}}
+	l.svc.SetAnchors(names)
 	// nothing taken: four characters, readable above all
 	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "bob-"+agent[:4] {
 		t.Errorf("alias %q, want bob-%s", a, agent[:4])
@@ -158,8 +162,8 @@ func TestTheAliasLengthensOnCollision(t *testing.T) {
 	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "bob-"+agent[:6] {
 		t.Errorf("alias %q, want bob-%s", a, agent[:6])
 	}
-	// a known chat account holds the 6-char one: eight
-	f.acc["bob-"+agent[:6]] = true
+	// a chat name of the account index holds the 6-char one: eight
+	names.held["bob-"+agent[:6]] = true
 	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "bob-"+agent[:8] {
 		t.Errorf("alias %q, want bob-%s", a, agent[:8])
 	}
@@ -282,21 +286,16 @@ func TestTheAliasReadsTheRealStream(t *testing.T) {
 	own := `{"v":1,"agent":"a1","home":"home","alias":"alice-bus-ab12","owner":{"anchor":"alice","name":"alice"},"trusted":[],"cut":false,"iat":0,"exp":9}`
 	publish("presence.attest.a1.v1", own)
 	publish("presence.attest.a2.v1", `{"v":1,"agent":"a2","home":"","alias":"bob-cd34","owner":{"anchor":"bob","name":"bob"},"trusted":[],"cut":false,"iat":0,"exp":9}`)
-	publish("presence.account.mattermost.u1.v1", `{"v":1,"account":"u1","anchor":"carol","name":"carol","approver":false,"token_iat":0,"iat":0,"exp":9}`)
 	got, err := n.LastAlias(ctx, "presence.attest.a1.v1")
 	if err != nil || got != "alice-bus-ab12" {
 		t.Errorf("LastAlias: %q, %v", got, err)
 	}
-	aliases, accounts, err := n.Taken(ctx,
-		"presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	aliases, err := n.Taken(ctx, "presence.attest.*.v1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fmt.Sprint(aliases["alice-bus-ab12"]) != "[a1]" || fmt.Sprint(aliases["bob-cd34"]) != "[a2]" || len(aliases) != 2 {
 		t.Errorf("aliases: %v", aliases)
-	}
-	if !accounts["carol"] || len(accounts) != 1 {
-		t.Errorf("accounts: %v", accounts)
 	}
 	// nothing stored: no alias, no error
 	got, err = n.LastAlias(ctx, "presence.attest.nobody.v1")
@@ -333,18 +332,11 @@ func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i := 0; i < 500; i++ {
-		body := fmt.Sprintf(`{"v":1,"account":%q,"anchor":"u%03d","name":"user%03d","approver":false,"token_iat":0,"iat":0,"exp":9}`, fmt.Sprintf("u%03d", i), i, i)
-		if err := n.NC.Publish(fmt.Sprintf("presence.account.mattermost.u%03d.v1", i), []byte(body)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := n.NC.FlushWithContext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	scanStart := time.Now()
-	aliases, accounts, err := n.Taken(ctx,
-		"presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	aliases, err := n.Taken(ctx, "presence.attest.*.v1")
 	took := time.Since(scanStart)
 	if err != nil {
 		t.Fatalf("Taken under load: %v", err)
@@ -352,13 +344,10 @@ func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
 	if len(aliases) != 200 {
 		t.Errorf("aliases: %d of 200 seen — records silently lost", len(aliases))
 	}
-	if len(accounts) != 500 {
-		t.Errorf("accounts: %d of 500 seen — records silently lost", len(accounts))
-	}
 	// the filled stream's number, named (#523's delta read): the scan must
 	// stay inside the login's budget, or no login would ever get a name
 	if took > aliasScanBudget {
-		t.Errorf("the filled scan (700 records) took %s, over the %s budget — a login would get no alias", took, aliasScanBudget)
+		t.Errorf("the filled scan (200 records) took %s, over the %s budget — a login would get no alias", took, aliasScanBudget)
 	}
 }
 
@@ -389,13 +378,12 @@ func TestTheScanEndsOnAnEmptyStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), aliasScanBudget*2)
 	defer cancel()
 	start := time.Now()
-	aliases, accounts, err := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}.Taken(ctx,
-		"presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	aliases, err := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}.Taken(ctx, "presence.attest.*.v1")
 	if err != nil {
 		t.Fatalf("Taken on an empty stream: %v", err)
 	}
-	if len(aliases) != 0 || len(accounts) != 0 {
-		t.Errorf("an empty stream yielded %d aliases, %d accounts", len(aliases), len(accounts))
+	if len(aliases) != 0 {
+		t.Errorf("an empty stream yielded %d aliases", len(aliases))
 	}
 	if took := time.Since(start); took > aliasScanBudget {
 		t.Errorf("an empty stream took %s, over the scan's budget", took)
@@ -403,8 +391,6 @@ func TestTheScanEndsOnAnEmptyStream(t *testing.T) {
 	// and the wired path: a login through the service on the fresh stream
 	// gets its credential and a readable name in its record, and a second
 	// one keeps it (fcae45's delta: the record proves the name, not a.name)
-	l.chat.Users["alice"] = token.User{Username: "alice", AuthKnown: true,
-		AuthService: token.OpenIDService, AuthData: "sub-alice"}
 	first, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil)
 	if err != nil {
 		t.Fatalf("the first login on a fresh stream: %v", err)
@@ -483,8 +469,6 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	}
 	l.svc.SetConsumers(mgr)
 	l.svc.SetAttester(NATSAttester{NC: svcNC, Stream: "PRESENCE"}.WithAlias())
-	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
-		AuthService: token.OpenIDService, AuthData: "sub-bob"}
 	// Each login is timed alone: settle waits for every request in work, so
 	// inside connect it would time the whole burst. The burst settles once,
 	// before its records are read.
@@ -512,8 +496,8 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 		t.Error(err)
 	}
 	// no two agents hold one name (fcae45's delta): the consumer's own read
-	taken, _, err := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}.Taken(
-		context.Background(), "presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	taken, err := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}.Taken(
+		context.Background(), "presence.attest.*.v1")
 	if err != nil {
 		t.Fatalf("the burst's records: %v", err)
 	}
@@ -538,14 +522,14 @@ type fakeReflect struct {
 	publish map[string][]string
 }
 
-func (f *fakeReflect) Taken(context.Context, string, string) (map[string][]string, map[string]bool, error) {
+func (f *fakeReflect) Taken(context.Context, string) (map[string][]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[string][]string{}
 	for a, hs := range f.publish {
 		out[a] = append([]string{}, hs...)
 	}
-	return out, nil, nil
+	return out, nil
 }
 
 func (f *fakeReflect) Publish(_ context.Context, subject string, body []byte) error {
@@ -609,7 +593,9 @@ func TestStickyGivesWayToAnotherHolder(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
 	agent := "abcdefghijklmnopqrstuvwxyz23456"[:25]
-	f := &fakeAlias{taken: map[string]string{}, acc: map[string]bool{}}
+	f := &fakeAlias{taken: map[string]string{}}
+	names := heldNames{held: map[string]bool{}}
+	l.svc.SetAnchors(names)
 	held := "alice-bus-" + agent[:4]
 	f.taken[held] = "somebodyelse"
 	f.prev = held // the sticky candidate, held by another agent

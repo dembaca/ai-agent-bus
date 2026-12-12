@@ -20,7 +20,6 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 func ctx(t *testing.T) context.Context {
@@ -71,16 +70,16 @@ type env struct {
 
 func setup(t *testing.T, cfg Config) *env {
 	t.Helper()
-	return setupWith(t, cfg, testrealm.NewChat("alice", "bob", "carol", "mal"), &fakeMM{})
+	return setupWith(t, cfg, testrealm.NewChat("alice", "bob", "carol", "mal"))
 }
 
-func setupWith(t *testing.T, cfg Config, chat *testrealm.Chat, src Source) *env {
+func setupWith(t *testing.T, cfg Config, chat *testrealm.Chat) *env {
 	t.Helper()
 	realm := testrealm.New(t)
-	v := realm.Verifier(chat)
+	v := realm.Verifier()
 	store := newStore(t)
 	cfg.AdminGroup = testrealm.Group
-	h, err := New(cfg, v, store, src)
+	h, err := New(cfg, v, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,10 +119,10 @@ func want(t *testing.T, what string, got, code int, body string) {
 }
 
 func TestNewNeedsAnAdminGroup(t *testing.T) {
-	if _, err := New(Config{}, nil, nil, nil); err == nil {
+	if _, err := New(Config{}, nil, nil); err == nil {
 		t.Fatal("no admin group accepted")
 	}
-	if _, err := New(Config{AdminGroup: "/"}, nil, nil, nil); err == nil {
+	if _, err := New(Config{AdminGroup: "/"}, nil, nil); err == nil {
 		t.Fatal("empty admin group accepted")
 	}
 }
@@ -146,11 +145,8 @@ func TestAuthMatrix(t *testing.T) {
 	}
 	code, body, _ = e.do(t, "PUT", "/v1/directory/channels/town", e.bob, `{"owner":"sub-carol"}`, "If-None-Match", "*")
 	want(t, "non-admin put", code, 403, body)
-	for _, p := range []string{"/v1/directory/pending", "/v1/directory/import"} {
+	for _, p := range []string{"/v1/directory/pending"} {
 		m := "GET"
-		if strings.HasSuffix(p, "import") {
-			m = "POST"
-		}
 		code, body, _ = e.do(t, m, p, e.bob, "")
 		want(t, "non-admin "+p, code, 403, body)
 	}
@@ -361,8 +357,7 @@ func TestTheConfirmRouteWantsTheAdminGroup(t *testing.T) {
 // not that someone: membership and ownership compare the sub.
 func TestOwnershipComparesTheSubNotTheUserName(t *testing.T) {
 	chat := testrealm.NewChat("alice", "carol", "mal")
-	chat.Users["sub-carol"] = token.User{Username: "sub-carol", AuthKnown: true, AuthService: token.OpenIDService, AuthData: "sub-mal"}
-	e := setupWith(t, Config{Burst: 100}, chat, &fakeMM{})
+	e := setupWith(t, Config{Burst: 100}, chat)
 	_, _, h := e.do(t, "PUT", "/v1/directory/channels/secret", e.admin, `{"owner":"sub-carol","public":false,"bindings":{}}`, "If-None-Match", "*")
 	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"}; c["preferred_username"] = "sub-carol" })
 	code, body, _ := e.do(t, "PATCH", "/v1/directory/channels/secret/members", mal, `{"add":["x"]}`, "If-Match", h.Get("ETag"))
@@ -402,7 +397,7 @@ func TestAnIDTokenIsRefusedEverywhere(t *testing.T) {
 	id := e.realm.Token("alice", func(c jwt.MapClaims) { c["typ"] = "ID" })
 	for _, r := range [][2]string{
 		{"GET", "/v1/directory/channels"}, {"GET", "/v1/directory/channels/x"}, {"PUT", "/v1/directory/channels/x"},
-		{"PATCH", "/v1/directory/channels/x/members"}, {"POST", "/v1/directory/import"},
+		{"PATCH", "/v1/directory/channels/x/members"},
 		{"GET", "/v1/directory/pending"}, {"POST", "/v1/directory/pending/x/confirm"},
 	} {
 		code, body, _ := e.do(t, r[0], r[1], id, `{}`, "If-None-Match", "*", "If-Match", `"1"`)

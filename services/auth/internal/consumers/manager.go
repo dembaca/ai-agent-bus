@@ -355,10 +355,10 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 	var out []spec
 	// every agent: owner token and name; everyone's attestation (the login
 	// service's vouching for an agent's owner and trust list)
-	// and the account records of the people (RT-6.42: who a Mattermost
-	// account is, and whether it approves)
+	// and the identity records of the people (RT-6.42, ADR-032 point 4: who
+	// logged in, and whether they approve)
 	filters := []string{m.cfg.Presence + ".*.*", m.cfg.Presence + ".attest.*.v1",
-		m.cfg.Presence + ".account.mattermost.*.v1",
+		m.cfg.Presence + ".identity.*.v1",
 		// the bridge's record of the bot it made for each agent (RT-6.44 step 3)
 		m.cfg.Presence + ".bot.*.v1",
 		// The login service's notices about this owner's sessions and host keys

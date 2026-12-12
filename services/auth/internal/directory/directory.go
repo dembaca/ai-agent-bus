@@ -1372,15 +1372,14 @@ func (s *Store) ResolveTrusted(ctx context.Context, names []string, imported boo
 	return out, cut, nil
 }
 
-// Trust gives the callout a host's resolved trust list: before the import by
-// name, after it by the accounts the import recorded.
+// Trust gives the callout a host's resolved trust list, by the accounts the
+// account index holds.
 type Trust struct{ Store *Store }
 
 // Resolve is ResolveTrusted with the import's state read from the store.
 func (t Trust) Resolve(ctx context.Context, names []string) ([]Trusted, bool, error) {
-	imported, err := t.Store.Imported(ctx)
-	if err != nil {
+	if _, err := t.Store.Imported(ctx); err != nil {
 		return nil, false, err
 	}
-	return t.Store.ResolveTrusted(ctx, names, imported)
+	return t.Store.ResolveTrusted(ctx, names, true)
 }

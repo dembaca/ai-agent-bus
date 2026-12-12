@@ -617,10 +617,10 @@ same rule for its STATS import (RT-6.45).
 | `AUTH_LISTEN_ADDR` | `CB_AUTH_LISTEN_ADDR` | no | `internal/config/config.go` | |
 | `AUTH_LOBBY` | `CB_AUTH_LOBBY` | no | `internal/app/callout.go`; a comment in `natsbus.py` | the lobby on NATS; must equal the sessions' `CB_MM_CHANNEL`. A session without a bot gets the lobby only from here: unset, the hello's lobby is not granted, the login service logs `CB_AUTH_LOBBY is unset` (or `names another lobby`), and the session's no-bot reason names the ungranted lobby (#428) |
 | `AUTH_LOG_LEVEL` | `CB_AUTH_LOG_LEVEL` | no | `internal/config/config.go` | |
-| `AUTH_MATTERMOST_TEAM` | `CB_AUTH_MM_TEAM` | yes | `internal/app/callout.go` | `MATTERMOST` shortened to `MM`, as in the bridge |
-| `AUTH_MATTERMOST_TOKEN_FILE` | `CB_AUTH_MM_TOKEN_FILE` | yes | `internal/app/callout.go` | as above |
-| `AUTH_MATTERMOST_URL` | `CB_AUTH_MM_URL` | yes | `internal/app/callout.go` | as above |
-| `AUTH_NAME_BINDING` | `CB_AUTH_NAME_BINDING` | no | `internal/app/callout.go` | decides about Mattermost password accounts at the import, but binds names on NATS |
+| `AUTH_MATTERMOST_TEAM` | `CB_AUTH_MM_TEAM` | yes | `internal/app/callout.go` | `MATTERMOST` shortened to `MM`, as in the bridge; removed in 0.118.0 (ADR-032 point 3): set, it refuses the login service's start in one line naming the setting; still a known name |
+| `AUTH_MATTERMOST_TOKEN_FILE` | `CB_AUTH_MM_TOKEN_FILE` | yes | `internal/app/callout.go` | as above, removed alike: the login service holds no Mattermost token |
+| `AUTH_MATTERMOST_URL` | `CB_AUTH_MM_URL` | yes | `internal/app/callout.go` | as above, removed alike |
+| `AUTH_NAME_BINDING` | `CB_AUTH_NAME_BINDING` | no | `internal/app/callout.go` | removed in 0.118.0 (ADR-032 point 3): it judged a Mattermost account's way of logging in, which the login service no longer asks; set, it refuses the start; still a known name |
 | `AUTH_NAME_PREFIX` | `CB_AUTH_NAME_PREFIX` | no | `internal/app/callout.go` | |
 | `AUTH_NATS_CA_FILE` | `CB_AUTH_NATS_CA_FILE` | no | `internal/app/callout.go` | |
 | `AUTH_NATS_CERT_FILE` | `CB_AUTH_NATS_CERT_FILE` | no | `internal/app/callout.go` | |

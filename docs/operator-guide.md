@@ -234,19 +234,20 @@ the names with their old spellings in
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
 | `CB_AUTH_APPROVER_GROUP` | the approvers' group |
-| `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM` | `https://chat.example.test` and the team of the bus's channels |
-| `CB_AUTH_MM_TOKEN_FILE` | a Mattermost access token that may see how accounts log in, a system admin's (chapter 5). Without that right every login is refused |
 | `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_MM_CHANNEL`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
 | `CB_AUTH_ADMIN_LISTEN_ADDR`, `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | the channel directory's admin listener and its certificate (without one, a loopback address only) |
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
-| `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the import of chapter 7 has run |
+| `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the directory has its `meta.imported` mark (chapter 7): a missing bucket or mark then refuses every login |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
 | `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
-Start it after NATS, Keycloak and Mattermost's steps 1 to 3 (chapter 5): it needs the
-Mattermost token at its start. It makes the streams, the channel directory's bucket and every
+Start it after NATS and Keycloak: since 0.118.0 (ADR-032) it asks Mattermost nothing and holds
+no Mattermost setting; `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE` and
+`CB_AUTH_NAME_BINDING` set refuse its start. Who may log in is decided by Keycloak and the
+channel directory alone: an offboarding disables the identity in Keycloak or removes it from the
+directory's homes, since a person deactivated in Mattermost is no longer refused by the bus. It makes the streams, the channel directory's bucket and every
 agent's consumers itself, and does not start without its JetStream rights. An invalid
 setting stops it at the start with a message naming the variable.
 
@@ -259,14 +260,10 @@ setting stops it at the start with a message naming the variable.
    (chapter 12, *The stats channel*).
 2. **System Console:** *Enable Bot Account Creation* and *Enable Personal Access
    Tokens* on.
-3. **The login service's token:** a personal access token of a dedicated system admin
-   account of its own (a regular user, used by nobody interactively, with MFA), as a
-   file for `CB_AUTH_MM_TOKEN_FILE`. Only an admin's token shows how an account logs
-   in, which the login checks.
-
-   Every token file of this chapter (this one, the bridge bot's and the admin
-   account's below) is mode 0600 (or 0400), owned by the user its service runs as:
-   two of them are system admins.
+3. **The login service holds no Mattermost token** (since 0.118.0, ADR-032): the bridge
+   reads Mattermost, with the admin account's token below. The bridge's admin token file
+   is mode 0600 (or 0400), owned by the user the bridge runs as, as every token file of this
+   chapter.
 4. **The bridge's bot:** a bot account, for example `bus-bridge` (every person's
    `CB_MM_BRIDGE_BOT`), with no role beyond `system_user`, `system_post_all` and
    `system_post_all_public`, a member of the team and of every channel the bridge
@@ -470,16 +467,12 @@ administrators' group to let them keep members. Point it at the admin listener w
 `CB_AUTH_KEYCLOAK_CLIENT_ID`, and an extra CA with `CB_AUTHD_DIR_CA_FILE`
 ([every command](../services/auth/README.md#the-directory-from-the-command-line-authd-dir)).
 
-1. **The import, once.** It reads the team's channels and their members from
-   Mattermost and prints a report:
-
-   ```bash
-   authd dir import
-   ```
-
-   Then set `CB_AUTH_DIRECTORY_IMPORTED=true` and restart the login service: from then
-   on a missing or unmarked directory refuses every login instead of falling back to
-   Mattermost.
+1. **The directory is the source** (since 0.118.0; `authd dir import` is gone, the import
+   ran once, everywhere, before it). A fresh bucket needs no import: the first login makes
+   its identity, and channels and members are made with the commands below. Set
+   `CB_AUTH_DIRECTORY_IMPORTED=true` once the directory holds its `meta.imported` mark:
+   from then on a missing or unmarked directory refuses every login. The `binding.mattermost.*`
+   keys the login service once kept in the bucket are no longer read and can be deleted by hand.
 2. **Every channel is on NATS.** Plan B is the only plan (ADR-032): a home has no
    switch, `authd dir planb` and `CB_AUTH_HOMES_PLANB` are gone (set, the login
    service does not start; the command answers with a usage error), and the

@@ -137,14 +137,13 @@ func (h *handler) adminOffer(w http.ResponseWriter, r *http.Request, id token.Id
 	})
 }
 
-// mayOffer: a home that does not exist yet (only after the import: before
-// it membership is Mattermost's), one with no owner, or one whose owner the
+// mayOffer: a home that does not exist yet, one with no owner, or one whose owner the
 // realm says is gone (asked again now; only that case needs the realm's read
 // right).
 func (h *handler) mayOffer(ctx context.Context, c directory.Channel, exists bool) (*deny, error) {
 	switch {
 	case !exists:
-		return h.afterImport(ctx)
+		return nil, nil
 	case c.Retired != nil:
 		return &deny{http.StatusConflict, "retired"}, nil
 	case c.Owner == "":

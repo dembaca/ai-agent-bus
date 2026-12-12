@@ -60,12 +60,12 @@ func (r *Realm) Config() token.Config {
 		ClientID: Client, ApproverGroup: Group}
 }
 
-// Verifier is a token check against this realm and dir.
-func (r *Realm) Verifier(dir token.Directory) *token.Verifier {
+// Verifier is a token check against this realm.
+func (r *Realm) Verifier() *token.Verifier {
 	r.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	r.t.Cleanup(cancel)
-	v, err := token.New(ctx, r.Config(), dir)
+	v, err := token.New(ctx, r.Config())
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -94,39 +94,18 @@ func (r *Realm) Token(owner string, edit func(jwt.MapClaims)) string {
 	return s
 }
 
-// Chat is a token.Directory and a channel directory: humans by name, and
-// the channels each is a member of.
+// Chat is a channel directory: the channels each human is a member of.
 type Chat struct {
-	Users    map[string]token.User
 	Channels map[string][]string // username → channels
 }
 
-// NewChat has the given humans, each logging in over OpenID with
-// "sub-<name>".
+// NewChat has the given humans.
 func NewChat(names ...string) *Chat {
-	c := &Chat{Users: map[string]token.User{}, Channels: map[string][]string{}}
+	c := &Chat{Channels: map[string][]string{}}
 	for _, n := range names {
-		c.Users[n] = token.User{Username: n, ID: ChatID(n), AuthKnown: true, AuthService: token.OpenIDService, AuthData: "sub-" + n}
+		c.Channels[n] = nil
 	}
 	return c
-}
-
-// User implements token.Directory.
-func (c *Chat) User(_ context.Context, name string) (token.User, error) {
-	if u, ok := c.Users[name]; ok {
-		return u, nil
-	}
-	return token.User{}, token.ErrNoSuchUser
-}
-
-// UserByID implements callout.ChatAccounts: the human whose chat id is id.
-func (c *Chat) UserByID(_ context.Context, id string) (token.User, error) {
-	for _, u := range c.Users {
-		if u.ID == id {
-			return u, nil
-		}
-	}
-	return token.User{}, token.ErrNoSuchUser
 }
 
 // Memberships implements callout.Channels.
@@ -142,8 +121,8 @@ func (c *Chat) Memberships(_ context.Context, name string, channels []string) (m
 	return out, nil
 }
 
-// ChatID is the chat id NewChat gives a human: 26 characters of [a-z0-9], as
-// Mattermost's user ids are.
+// ChatID is a chat id of a name: 26 characters of [a-z0-9], as Mattermost's
+// ids are.
 func ChatID(name string) string {
 	h := sha256.Sum256([]byte(name))
 	return hex.EncodeToString(h[:])[:26]

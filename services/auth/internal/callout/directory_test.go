@@ -12,7 +12,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // RT-6.39: the channel directory (ADR-016) changes no agent's name and no presence
@@ -72,7 +71,6 @@ func TestTheDirectoryKeepsNamesAndPresenceTokens(t *testing.T) {
 	}
 	presenceOK(again, "sub-alice")
 	const carolSub = "0b6f3c1e-1111-4222-8333-444455556666" // Keycloak subs are UUIDs
-	l.chat.Users["carol"] = token.User{Username: "carol", AuthKnown: true, AuthService: token.OpenIDService, AuthData: carolSub}
 	l.chat.Channels["carol"] = []string{"home"}
 	// The lab computes the name from "carol", as the host does (RT-6.39 step 2).
 	carol, err := l.connect("carol", l.realm.Token("carol", func(c gojwt.MapClaims) { c["sub"] = carolSub }), Hello{Home: "home"}, nil)
@@ -92,7 +90,6 @@ func TestTheDirectoryKeepsNamesAndPresenceTokens(t *testing.T) {
 	// computes from "alice" is refused (NameMismatch on the host), never a
 	// credential under alice's name.
 	const newAliceSub = "5c4b3a29-1111-4222-8333-444455556666"
-	l.chat.Users["alice"] = token.User{Username: "alice", AuthKnown: true, AuthService: token.OpenIDService, AuthData: newAliceSub}
 	other, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { c["sub"] = newAliceSub }), Hello{Home: "home"}, nil)
 	if err != nil {
 		t.Fatalf("the new alice after the import: %v", err)
@@ -162,25 +159,13 @@ func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
 	l.svc.SetAnchors(spy)
 	const carolSub = "0b6f3c1e-1111-4222-8333-444455556666"
 	const malSub = "9e8d7c6b-5a49-4382-9716-151413121110"
-	l.chat.Users["carol"] = token.User{Username: "carol", AuthKnown: true, AuthService: token.OpenIDService, AuthData: carolSub}
 	l.chat.Channels["carol"] = []string{"home"}
 	login := func(sub string) error {
 		_, err := l.connect(sub, l.realm.Token("carol", func(c gojwt.MapClaims) { c["sub"] = sub }), Hello{Home: "home"}, nil)
 		return err
 	}
 
-	// Before the import nothing is written, though the login is proven.
-	if err := login(carolSub); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, ok, _ := dir.Account(ctx5(t), "mattermost", "carol"); ok {
-		t.Fatal("the index was written before the import")
-	}
-	if err := dir.MarkImported(ctx5(t), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-
-	// A proven login sets the entry.
+	// Every login sets the entry (ADR-032 point 3: the realm vouches for the name).
 	if err := login(carolSub); err != nil {
 		t.Fatal(err)
 	}
@@ -188,22 +173,7 @@ func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
 		t.Fatalf("after an OpenID login: %+v %v %v", id, ok, err)
 	}
 
-	// The chat account of that name now logs in with a password; its human
-	// has another sub. The name binding lets it pass, the index must not move.
-	l.chat.Users["carol"] = token.User{Username: "carol", AuthKnown: true}
-	calls := len(spy.calls)
-	if err := login(malSub); err != nil {
-		t.Fatal(err)
-	}
-	if len(spy.calls) != calls {
-		t.Fatalf("a password account reached the account index: %v", spy.calls[calls:])
-	}
-	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != carolSub {
-		t.Fatalf("a password account took the name over: %+v %v", id, ok)
-	}
-
 	// An index that cannot be written fails the login.
-	l.chat.Users["carol"] = token.User{Username: "carol", AuthKnown: true, AuthService: token.OpenIDService, AuthData: malSub}
 	spy.err = errors.New("bucket unavailable")
 	if err := login(malSub); err == nil {
 		t.Fatal("the login passed although the index could not be written")
@@ -212,7 +182,7 @@ func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
 	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != carolSub {
 		t.Fatalf("a failed login changed the index: %+v %v", id, ok)
 	}
-	// With a working index the proven new holder takes the name.
+	// With a working index the new holder takes the name (the rules of a name that moves stay).
 	if err := login(malSub); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +211,7 @@ func TestTheCredentialWritesTheChannelRecordWithTheChatsIds(t *testing.T) {
 	f := &fakeAttester{}
 	l.svc.SetAttester(f)
 	l.svc.SetAnchors(directory.Anchors{Store: dir})
-	l.svc.channels = directory.Channels{Store: dir, Fallback: l.chat}
+	l.svc.channels = directory.Channels{Store: dir}
 
 	record := func() ChannelRecord {
 		t.Helper()
@@ -263,15 +233,15 @@ func TestTheCredentialWritesTheChannelRecordWithTheChatsIds(t *testing.T) {
 		return ChannelRecord{}
 	}
 
-	// Before the import: Mattermost grants, the directory has no ids.
+	// An empty directory grants nothing: the record names no channel.
 	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if r := record(); r.V != 1 || len(r.Channels) != 1 || r.Channels["home"] != "" || r.Exp-r.IAT != int64(Lifetime/time.Second) {
-		t.Fatalf("before the import: %+v", r)
+	if r := record(); r.V != 1 || len(r.Channels) != 0 || r.Exp-r.IAT != int64(Lifetime/time.Second) {
+		t.Fatalf("an empty directory: %+v", r)
 	}
 
-	// After it: the directory grants by sub and gives the ids.
+	// With records: the directory grants by sub and gives the ids.
 	if _, err := dir.Login(ctx5(t), "sub-alice", "alice", "alice"); err != nil {
 		t.Fatal(err)
 	}

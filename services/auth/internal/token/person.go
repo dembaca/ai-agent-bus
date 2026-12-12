@@ -2,7 +2,6 @@ package token
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -31,12 +30,8 @@ func Client(raw string) string {
 // VerifyRealm checks raw as Verify does (signature by the realm's JWKS,
 // issuer, `exp`, `aud` naming Config.Audience, `azp` = Config.ClientID, an
 // access token, no `aud` naming one of Config.OtherClients) and returns the identity
-// with its `sub` and groups. The chat decides nothing here: Owner is the
-// token's preferred_username, for the log, and only when the chat account of
-// that name is proven to be the token's (OpenID or LDAP, as Verify proves
-// it, RT-6.42 step 3) are ChatProven, ChatID and the proof set, so the login
-// can store the binding; a lookup that fails, a mismatch or a name alone
-// leave them unset and refuse nothing.
+// with its `sub` and groups. Owner is the token's preferred_username, for the
+// log; it may be empty.
 func (v *Verifier) VerifyRealm(ctx context.Context, raw string) (Identity, error) {
 	if len(raw) > MaxTokenBytes {
 		return Identity{}, ErrInvalid
@@ -64,23 +59,7 @@ func (v *Verifier) VerifyRealm(ctx context.Context, raw string) (Identity, error
 	}
 	id.AuthTime = authTime(claims) // the answer right's window (RT-6.43 step 2, #628)
 	id.OfflineAccess = hasRealmRole(claims, "offline_access")
-	if name == "" {
-		id.ChatErr = ErrIdentity
-		return id, nil
-	}
-	u, err := v.chatAccount(ctx, name)
-	if err != nil {
-		id.ChatErr = err
-		return id, nil
-	}
-	p, err := prove(u, sub, v.ldapID(claims))
-	if err == nil && p.service != "" {
-		id.ChatProven, id.ChatID, id.ChatAuthService, id.ChatAuthData = true, p.id, p.service, p.data
-	}
-	id.ChatErr = err
-	if err == nil {
-		id.ChatErr = v.bindingErr(ctx, sub, u)
-	}
+	id.LDAPID = v.ldapID(claims)
 	return id, nil
 }
 
@@ -95,18 +74,6 @@ func hasRealmRole(claims jwt.MapClaims, role string) bool {
 		}
 	}
 	return false
-}
-
-// bindingErr is the name binding's word on the pairing, as checkChat maps it.
-func (v *Verifier) bindingErr(ctx context.Context, sub string, u User) error {
-	err := v.cfg.Binding.Check(ctx, sub, u)
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, ErrBinding):
-		return ErrBinding
-	}
-	return ErrDirectory
 }
 
 // namesOther: the token's `aud` names the other path's client.

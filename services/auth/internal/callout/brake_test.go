@@ -22,8 +22,6 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
-	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 var brakeTick atomic.Int64
@@ -104,8 +102,6 @@ func TestTheBrakeHoldsAnIdentityAcrossARename(t *testing.T) {
 	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
 		t.Fatalf("alice's first login: %v", err)
 	}
-	l.chat.Users["alice2"] = token.User{Username: "alice2", ID: testrealm.ChatID("alice2"), AuthKnown: true,
-		AuthService: token.OpenIDService, AuthData: "sub-alice"}
 	l.chat.Channels["alice2"] = []string{"home"}
 	renamed := func() error {
 		t.Helper()
@@ -140,8 +136,6 @@ func TestABrakedNewIdentityIsHeldByItsFirstAnchor(t *testing.T) {
 	if err := dir.MarkImported(ctx5(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	l.chat.Users["erin"] = token.User{Username: "erin", ID: testrealm.ChatID("erin"), AuthKnown: true,
-		AuthService: token.OpenIDService, AuthData: "sub-erin"}
 	l.chat.Channels["erin"] = []string{"home"}
 	setBrake(t, l.brake, "erin\n")
 	if _, err := l.connect("erin", l.realm.Token("erin", nil), Hello{Home: "home"}, nil); err == nil {

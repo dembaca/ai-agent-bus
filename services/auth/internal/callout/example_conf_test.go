@@ -729,7 +729,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// removed; remade on the bare subject during a reconnect (#767)
 				"$JS.API.CONSUMER.CREATE."+kv, "$JS.API.CONSUMER.CREATE."+kv+".>", "$JS.API.CONSUMER.DELETE."+kv+".*", "$JS.FC."+kv+".*.*", "$JS.FC.*.*."+kv+".*.*",
 				"$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1",
-				"presence.account.mattermost.*.v1", "presence.account.mattermost.*.auth.v1",
+				"presence.identity.*.v1",
 				// plan B's switches per channel (RT-6.39 step 5)
 				"presence.planb.*.v1",
 				// each agent's channel record (RT-6.39 step 6)
@@ -872,7 +872,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if err := os.WriteFile(brake, []byte("# nobody stopped\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(Config{Account: "BUS", Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey, realm.Verifier(chat), chat,
+	svc, err := New(Config{Account: "BUS", Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey, realm.Verifier(), chat,
 		NewBrake(brake, nil), slogTo(logs))
 	if err != nil {
 		t.Fatal(err)

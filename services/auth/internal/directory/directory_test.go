@@ -102,7 +102,7 @@ func TestAReadThatFailsIsUnknownNotNo(t *testing.T) {
 	if got, err := s.Memberships(ctx(t), "sub-alice", []string{"home"}); err == nil {
 		t.Fatalf("a closed connection answered %v", got)
 	}
-	ch := Channels{Store: s, Fallback: byName{"alice": {"home"}}}
+	ch := Channels{Store: s}
 	if got, err := ch.MembershipsFor(ctx(t), "alice", "sub-alice", []string{"home"}); err == nil {
 		t.Fatalf("the switch answered %v without the directory", got)
 	}
@@ -339,7 +339,7 @@ func TestALostBucketAfterTheImportRefusesEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = fresh
-	ch := Channels{Store: strict, Fallback: byName{"alice": {"home"}}}
+	ch := Channels{Store: strict}
 	if got, err := ch.MembershipsFor(ctx(t), "alice", "sub-alice", []string{"home"}); !errors.Is(err, ErrImportMissing) {
 		t.Fatalf("membership without the mark: %v %v", got, err)
 	}
@@ -367,13 +367,13 @@ func TestAnUnsafeBucketIsRefused(t *testing.T) {
 // directory, by sub.
 func TestTheImportSwitchesMembershipToTheDirectory(t *testing.T) {
 	s, _ := open(t)
-	ch := Channels{Store: s, Fallback: byName{"alice": {"home"}}}
+	ch := Channels{Store: s}
 	if _, err := s.PutChannel(ctx(t), Channel{Name: "other", Owner: "sub-alice", Members: []string{"sub-alice"}}, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ch.MembershipsFor(ctx(t), "alice", "sub-alice", []string{"home", "other"})
-	if err != nil || !got["home"] || got["other"] {
-		t.Fatalf("before the import (Mattermost): %v %v", got, err)
+	if err != nil || got["home"] || !got["other"] {
+		t.Fatalf("unmarked (the directory answers, not Mattermost): %v %v", got, err)
 	}
 	if err := s.MarkImported(ctx(t), time.Now()); err != nil {
 		t.Fatal(err)
@@ -531,7 +531,7 @@ func TestResolveTrusted(t *testing.T) {
 
 // RT-6.41 step 2, issue #59: the account index follows a verified login; the import's
 // SetAccount never takes a name over.
-func TestAnAccountIsClaimedOnlyAfterTheImportAndMovesWithItsHolder(t *testing.T) {
+func TestAnAccountIsClaimedAndMovesWithItsHolder(t *testing.T) {
 	s, _ := open(t)
 	var logs strings.Builder
 	a := Anchors{Store: s, Log: slog.New(slog.NewTextHandler(&logs, nil))}
@@ -539,16 +539,6 @@ func TestAnAccountIsClaimedOnlyAfterTheImportAndMovesWithItsHolder(t *testing.T)
 		if _, err := s.Login(ctx(t), sub, "x", ""); err != nil {
 			t.Fatal(err)
 		}
-	}
-	// Before the import nothing is written.
-	if err := a.Account(ctx(t), "sub-a", "alice"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, ok, _ := s.Account(ctx(t), "mattermost", "alice"); ok {
-		t.Fatal("an index entry was written before the import")
-	}
-	if err := s.MarkImported(ctx(t), time.Now()); err != nil {
-		t.Fatal(err)
 	}
 	// A new person: entry set.
 	if err := a.Account(ctx(t), "sub-a", "alice"); err != nil {

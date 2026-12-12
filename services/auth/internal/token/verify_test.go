@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -147,42 +146,11 @@ func (r *realm) token(edit func(jwt.MapClaims)) string {
 	return sign(r.t, c, "k1", r.key("k1"))
 }
 
-// chat is the Directory: a map of accounts, as Mattermost would answer.
-type chat map[string]User
-
-func (c chat) User(_ context.Context, name string) (User, error) {
-	if u, ok := c[name]; ok {
-		return u, nil
-	}
-	return User{}, ErrNoSuchUser
-}
-
-// caseless answers like a chat that matches names regardless of case.
-type caseless chat
-
-func (c caseless) User(ctx context.Context, name string) (User, error) {
-	return chat(c).User(ctx, strings.ToLower(name))
-}
-
-type brokenChat struct{}
-
-func (brokenChat) User(context.Context, string) (User, error) {
-	return User{}, errors.New("dial tcp 10.0.0.1:8065: connection refused")
-}
-
-func human(edit func(*User)) chat {
-	u := User{Username: owner, AuthKnown: true, AuthService: OpenIDService, AuthData: aliceSub}
-	if edit != nil {
-		edit(&u)
-	}
-	return chat{owner: u}
-}
-
 func (r *realm) config() Config {
 	return Config{Issuer: r.issuer(), JWKSURL: r.srv.URL + "/certs", ClientID: client, ApproverGroup: group}
 }
 
-func verifier(t *testing.T, r *realm, dir Directory, edit func(*Config)) *Verifier {
+func verifier(t *testing.T, r *realm, edit func(*Config)) *Verifier {
 	t.Helper()
 	cfg := r.config()
 	if edit != nil {
@@ -190,7 +158,7 @@ func verifier(t *testing.T, r *realm, dir Directory, edit func(*Config)) *Verifi
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	v, err := New(ctx, cfg, dir)
+	v, err := New(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +167,7 @@ func verifier(t *testing.T, r *realm, dir Directory, edit func(*Config)) *Verifi
 
 func TestAValidTokenNamesItsOwnerAndApprover(t *testing.T) {
 	r := newRealm(t)
-	v := verifier(t, r, human(nil), nil)
+	v := verifier(t, r, nil)
 	id, err := v.Verify(context.Background(), r.token(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +186,7 @@ func TestAValidTokenNamesItsOwnerAndApprover(t *testing.T) {
 
 func TestTheApproversGroupNeverGatesTheStart(t *testing.T) {
 	r := newRealm(t)
-	v := verifier(t, r, human(nil), nil)
+	v := verifier(t, r, nil)
 	for name, edit := range map[string]func(jwt.MapClaims){
 		"other groups":      func(c jwt.MapClaims) { c["groups"] = []string{"staff"} },
 		"no groups":         func(c jwt.MapClaims) { delete(c, "groups") },
@@ -233,12 +201,12 @@ func TestTheApproversGroupNeverGatesTheStart(t *testing.T) {
 		}
 	}
 	// Without a configured group nobody is an approver.
-	v = verifier(t, r, human(nil), func(c *Config) { c.ApproverGroup = "" })
+	v = verifier(t, r, func(c *Config) { c.ApproverGroup = "" })
 	if id, err := v.Verify(context.Background(), r.token(nil)); err != nil || id.Approver {
 		t.Fatalf("%+v, %v", id, err)
 	}
 	// The claim's name is configurable.
-	v = verifier(t, r, human(nil), func(c *Config) { c.ApproverClaim = "bus_groups" })
+	v = verifier(t, r, func(c *Config) { c.ApproverClaim = "bus_groups" })
 	tok := r.token(func(c jwt.MapClaims) { c["bus_groups"] = []string{group}; delete(c, "groups") })
 	if id, err := v.Verify(context.Background(), tok); err != nil || !id.Approver {
 		t.Fatalf("%+v, %v", id, err)
@@ -247,7 +215,7 @@ func TestTheApproversGroupNeverGatesTheStart(t *testing.T) {
 
 func TestRefusedTokens(t *testing.T) {
 	r := newRealm(t)
-	v := verifier(t, r, human(nil), nil)
+	v := verifier(t, r, nil)
 	stranger := newKey(t)
 	edited := func(edit func(jwt.MapClaims)) func() string {
 		return func() string { return r.token(edit) }
@@ -317,14 +285,14 @@ func TestRefusedTokens(t *testing.T) {
 func TestOnlyTheConfiguredMethodsPass(t *testing.T) {
 	r := newRealm(t)
 	r.noAlg = true
-	v := verifier(t, r, human(nil), nil)
+	v := verifier(t, r, nil)
 	for _, m := range []jwt.SigningMethod{jwt.SigningMethodRS384, jwt.SigningMethodPS256} {
 		tok := signWith(t, m, r.claims(), "k1", r.key("k1"))
 		if _, err := v.Verify(context.Background(), tok); err != ErrInvalid {
 			t.Errorf("%s: %v", m.Alg(), err)
 		}
 	}
-	both := verifier(t, r, human(nil), func(c *Config) { c.Algorithms = []string{"RS256", "PS256"} })
+	both := verifier(t, r, func(c *Config) { c.Algorithms = []string{"RS256", "PS256"} })
 	if _, err := both.Verify(context.Background(), signWith(t, jwt.SigningMethodPS256, r.claims(), "k1", r.key("k1"))); err != nil {
 		t.Fatalf("PS256 configured: %v", err)
 	}
@@ -336,7 +304,7 @@ func TestOnlySigningKeysCount(t *testing.T) {
 	for _, use := range []string{"enc", "-"} {
 		r := newRealm(t)
 		r.noAlg, r.use = true, use
-		v := verifier(t, r, human(nil), nil)
+		v := verifier(t, r, nil)
 		if _, err := v.Verify(context.Background(), r.token(nil)); err != ErrInvalid {
 			t.Errorf("use %q: %v", use, err)
 		}
@@ -345,7 +313,7 @@ func TestOnlySigningKeysCount(t *testing.T) {
 
 func TestTheLeewayCoversSmallClockSkew(t *testing.T) {
 	r := newRealm(t)
-	v := verifier(t, r, human(nil), nil)
+	v := verifier(t, r, nil)
 	tok := r.token(func(c jwt.MapClaims) {
 		c["exp"] = time.Now().Add(-20 * time.Second).Unix()
 		c["nbf"] = time.Now().Add(20 * time.Second).Unix()
@@ -354,87 +322,38 @@ func TestTheLeewayCoversSmallClockSkew(t *testing.T) {
 	if _, err := v.Verify(context.Background(), tok); err != nil {
 		t.Fatalf("within 30 s: %v", err)
 	}
-	strict := verifier(t, r, human(nil), func(c *Config) { c.Leeway = -1 })
+	strict := verifier(t, r, func(c *Config) { c.Leeway = -1 })
 	if _, err := strict.Verify(context.Background(), tok); err != ErrExpired {
 		t.Fatalf("without leeway: %v", err)
 	}
 }
 
-func TestTheOwnerIsCheckedAgainstTheChat(t *testing.T) {
+// ADR-032 point 3: the token alone says who logs in; no chat account is asked.
+// A name in other case is another name, and a token without `sub` or
+// `preferred_username` is no identity.
+func TestTheRealmAloneVouchesForTheIdentity(t *testing.T) {
 	r := newRealm(t)
-	cases := []struct {
-		name string
-		dir  Directory
-		want error
-	}{
-		{"chat logs in over OpenID with the same sub", human(nil), nil},
-		{"chat logs in with a password: the name binds", human(func(u *User) { u.AuthService, u.AuthData = "", "" }), nil},
-		{"chat logs in over LDAP: the name binds", human(func(u *User) { u.AuthService, u.AuthData = "ldap", "uid=alice" }), nil},
-		{"chat logs in over OpenID with another sub", human(func(u *User) { u.AuthData = "another-sub" }), ErrSubjectMismatch},
-		{"chat logs in over OpenID without a sub", human(func(u *User) { u.AuthData = "" }), ErrSubjectMismatch},
-		{"the lookup could not see how the account logs in",
-			human(func(u *User) { u.AuthKnown, u.AuthService, u.AuthData = false, "", "" }), ErrDirectory},
-		{"no such account", chat{"bob": {Username: "bob", AuthKnown: true}}, ErrUnknownHuman},
-		{"a directory answering with another name", human(func(u *User) { u.Username = "mallory" }), ErrUnknownHuman},
-		{"a bot of that name", human(func(u *User) { u.Bot = true }), ErrNotHuman},
-		{"a deactivated account", human(func(u *User) { u.Deactivated = true }), ErrNotHuman},
-		{"a guest account", human(func(u *User) { u.Guest = true }), ErrGuest},
-		{"the chat cannot be asked", brokenChat{}, ErrDirectory},
+	v := verifier(t, r, nil)
+	if _, err := v.Verify(context.Background(), r.token(nil)); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			v := verifier(t, r, tc.dir, nil)
-			_, err := v.Verify(context.Background(), r.token(nil))
-			if err != tc.want {
-				t.Fatalf("got %v; want exactly %v", err, tc.want)
-			}
-		})
+	if id, err := v.Verify(context.Background(), r.token(func(c jwt.MapClaims) { c["preferred_username"] = "Alice" })); err != nil || id.Owner != "Alice" {
+		t.Fatalf("Alice: %+v %v", id, err)
 	}
-	// The name binding decides after the lookup: OpenIDOnly refuses an
-	// account that logs in otherwise and lets an OpenID account pass.
-	only := func(c *Config) { c.Binding = OpenIDOnly{} }
-	v0 := verifier(t, r, human(func(u *User) { u.AuthService, u.AuthData = "", "" }), only)
-	if _, err := v0.Verify(context.Background(), r.token(nil)); err != ErrBinding {
-		t.Fatalf("OpenIDOnly, password account: %v", err)
-	}
-	v0 = verifier(t, r, human(nil), only)
-	if _, err := v0.Verify(context.Background(), r.token(nil)); err != nil {
-		t.Fatalf("OpenIDOnly, OpenID account: %v", err)
-	}
-	// A name in other case is another name, even for a chat that ignores case.
-	v := verifier(t, r, caseless(human(nil)), nil)
-	if _, err := v.Verify(context.Background(), r.token(func(c jwt.MapClaims) { c["preferred_username"] = "Alice" })); err != ErrUnknownHuman {
-		t.Fatalf("Alice: %v", err)
-	}
-}
-
-func TestChatProvenSaysTheNameIsBoundToTheSub(t *testing.T) {
-	r := newRealm(t)
-	for _, tc := range []struct {
-		name string
-		dir  Directory
-		want bool
-	}{
-		{"OpenID account with the same sub", human(nil), true},
-		{"password account, Open binding", human(func(u *User) { u.AuthService, u.AuthData = "", "" }), false},
-		{"LDAP account, a token without the LDAP id claim", human(func(u *User) { u.AuthService, u.AuthData = "ldap", "uid=alice" }), false},
+	for name, edit := range map[string]func(jwt.MapClaims){
+		"no sub":      func(c jwt.MapClaims) { delete(c, "sub") },
+		"no username": func(c jwt.MapClaims) { delete(c, "preferred_username") },
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			id, err := verifier(t, r, tc.dir, nil).Verify(context.Background(), r.token(nil))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if id.ChatProven != tc.want {
-				t.Fatalf("ChatProven = %v; want %v", id.ChatProven, tc.want)
-			}
-		})
+		if _, err := v.Verify(context.Background(), r.token(edit)); err != ErrIdentity {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
 func TestAKeyRotationIsPickedUpFromASlowRealm(t *testing.T) {
 	r := newRealm(t)
 	r.delay = 50 * time.Millisecond
-	v := verifier(t, r, human(nil), nil)
+	v := verifier(t, r, nil)
 	if _, err := v.Verify(context.Background(), r.token(nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +387,7 @@ func TestARealmDownAtTheStartIsFetchedOnTheFirstToken(t *testing.T) {
 	r.delay = 50 * time.Millisecond
 	r.down.Store(true)
 	var failed atomic.Int32
-	v := verifier(t, r, human(nil), func(c *Config) { c.KeyFetchError = func(error) { failed.Add(1) } })
+	v := verifier(t, r, func(c *Config) { c.KeyFetchError = func(error) { failed.Add(1) } })
 	if failed.Load() == 0 {
 		t.Fatal("the failed first fetch was not reported")
 	}
@@ -489,7 +408,7 @@ func TestTheJWKSFetchFollowsNoRedirectAndReadsNoMegabytes(t *testing.T) {
 	for name, url := range map[string]string{"redirect": moved.URL, "oversize": huge.URL} {
 		var errs []error
 		var mu sync.Mutex
-		v := verifier(t, r, human(nil), func(c *Config) {
+		v := verifier(t, r, func(c *Config) {
 			c.JWKSURL = url
 			c.KeyFetchError = func(err error) { mu.Lock(); errs = append(errs, err); mu.Unlock() }
 		})
@@ -504,9 +423,9 @@ func TestTheJWKSFetchFollowsNoRedirectAndReadsNoMegabytes(t *testing.T) {
 	}
 }
 
-func TestErrorsCarryNoTokenNoKeyIdAndNoChatError(t *testing.T) {
+func TestErrorsCarryNoTokenAndNoKeyId(t *testing.T) {
 	r := newRealm(t)
-	v := verifier(t, r, human(nil), nil)
+	v := verifier(t, r, nil)
 	kid := "kid-chosen-by-the-attacker"
 	for _, tok := range []string{
 		r.token(func(c jwt.MapClaims) { c["aud"] = "account" }),
@@ -522,10 +441,6 @@ func TestErrorsCarryNoTokenNoKeyIdAndNoChatError(t *testing.T) {
 				t.Fatalf("error %q carries %q", err, part)
 			}
 		}
-	}
-	v = verifier(t, r, brokenChat{}, nil)
-	if _, err := v.Verify(context.Background(), r.token(nil)); err == nil || strings.Contains(err.Error(), "10.0.0.1") {
-		t.Fatalf("chat error: %v", err)
 	}
 }
 
@@ -555,82 +470,37 @@ func TestConfig(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := New(context.Background(), ok, nil); err == nil {
-		t.Error("no Directory: accepted")
-	}
 }
 
-// RT-6.42 step 3: the identity carries the chat's id of the account and the
-// token's issue time for the account record, the id only when the account is
-// proven to be the token's.
-func TestTheIdentityCarriesTheChatIDOfAProvenAccountAndTheIssueTime(t *testing.T) {
+// RT-6.42 step 3, ADR-032 point 4: the identity carries what the bridge
+// needs for the identity record: the token's issue time, and its LDAP id claim
+// (CB_AUTH_LDAP_ID_CLAIM, ldap_id by default) when it is a non-empty string.
+func TestTheIdentityCarriesTheIssueTimeAndTheLDAPID(t *testing.T) {
 	r := newRealm(t)
 	iat := time.Now().Add(-time.Minute).Unix()
-	tok := r.token(func(c jwt.MapClaims) { c["iat"] = iat })
-	id, err := verifier(t, r, human(func(u *User) { u.ID = "abcdefghijklmnopqrstuvwxyz" }), nil).Verify(context.Background(), tok)
-	if err != nil {
-		t.Fatal(err)
+	claim := func(name string, v any) func(jwt.MapClaims) {
+		return func(c jwt.MapClaims) { c["iat"] = iat; c[name] = v }
 	}
-	if id.ChatID != "abcdefghijklmnopqrstuvwxyz" || id.IssuedAt.Unix() != iat {
-		t.Errorf("ChatID %q, IssuedAt %v", id.ChatID, id.IssuedAt)
-	}
-	pw := human(func(u *User) { u.ID, u.AuthService, u.AuthData = "abcdefghijklmnopqrstuvwxyz", "", "" })
-	id, err = verifier(t, r, pw, nil).Verify(context.Background(), tok)
-	if err != nil || id.ChatID != "" {
-		t.Errorf("a password account: ChatID %q, %v", id.ChatID, err)
-	}
-}
-
-// RT-6.42 step 3 (#266, the owner's decision of 2026-11-27): the two proofs
-// of a binding. OpenID: the account's auth_data is the token's `sub`; LDAP:
-// its auth_data is the token's LDAP id claim (CB_AUTH_LDAP_ID_CLAIM, ldap_id by
-// default). A name alone, LDAP without the claim and a claim that is no
-// string prove nothing and let the login in as before; a mismatch refuses.
-func TestTheBindingIsProvenOverOpenIDOrLDAP(t *testing.T) {
-	r := newRealm(t)
-	const id = "abcdefghijklmnopqrstuvwxyz"
-	account := func(service, data string) chat {
-		return human(func(u *User) { u.ID, u.AuthService, u.AuthData = id, service, data })
-	}
-	claim := func(name string, v any) func(jwt.MapClaims) { return func(c jwt.MapClaims) { c[name] = v } }
 	for _, tc := range []struct {
-		name          string
-		dir           Directory
-		edit          func(jwt.MapClaims)
-		cfg           func(*Config)
-		want          error
-		service, data string // the proof; "" for none
+		name string
+		edit func(jwt.MapClaims)
+		cfg  func(*Config)
+		want string
 	}{
-		{"OpenID: auth_data is the sub", account(OpenIDService, aliceSub), nil, nil, nil, OpenIDService, aliceSub},
-		{"OpenID: another sub", account(OpenIDService, "another-sub"), nil, nil, ErrSubjectMismatch, "", ""},
-		{"OpenID: an LDAP id equal to its auth_data proves nothing", account(OpenIDService, "8d1f"),
-			claim("ldap_id", "8d1f"), nil, ErrSubjectMismatch, "", ""},
-		{"LDAP: auth_data is the LDAP id", account(LDAPService, "8d1f"), claim("ldap_id", "8d1f"), nil, nil, LDAPService, "8d1f"},
-		{"LDAP: another LDAP id", account(LDAPService, "8d1f"), claim("ldap_id", "0000"), nil, ErrSubjectMismatch, "", ""},
-		{"LDAP: no claim, the name alone", account(LDAPService, "8d1f"), nil, nil, nil, "", ""},
-		{"LDAP: an empty claim", account(LDAPService, "8d1f"), claim("ldap_id", ""), nil, nil, "", ""},
-		{"LDAP: a claim that is no string", account(LDAPService, "8d1f"), claim("ldap_id", []any{"8d1f"}), nil, nil, "", ""},
-		{"LDAP: the sub is no LDAP id", account(LDAPService, aliceSub), nil, nil, nil, "", ""},
-		{"LDAP: the claim the setting names", account(LDAPService, "8d1f"), claim("entry_uuid", "8d1f"),
-			func(c *Config) { c.LDAPIDClaim = "entry_uuid" }, nil, LDAPService, "8d1f"},
-		{"LDAP: the default claim when another is set", account(LDAPService, "8d1f"), claim("ldap_id", "8d1f"),
-			func(c *Config) { c.LDAPIDClaim = "entry_uuid" }, nil, "", ""},
-		{"a password: the name alone", account("", ""), claim("ldap_id", "8d1f"), nil, nil, "", ""},
-		{"SAML: the name alone", account("saml", "8d1f"), claim("ldap_id", "8d1f"), nil, nil, "", ""},
+		{"the default claim", claim("ldap_id", "8d1f"), nil, "8d1f"},
+		{"no claim", claim("other", "x"), nil, ""},
+		{"an empty claim", claim("ldap_id", ""), nil, ""},
+		{"a claim that is no string", claim("ldap_id", []any{"8d1f"}), nil, ""},
+		{"the claim the setting names", claim("entry_uuid", "8d1f"), func(c *Config) { c.LDAPIDClaim = "entry_uuid" }, "8d1f"},
+		{"the default claim when another is set", claim("ldap_id", "8d1f"), func(c *Config) { c.LDAPIDClaim = "entry_uuid" }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := verifier(t, r, tc.dir, tc.cfg).Verify(context.Background(), r.token(tc.edit))
-			if err != tc.want {
-				t.Fatalf("got %v; want exactly %v", err, tc.want)
-			}
-			if err != nil {
-				return
-			}
-			proven := tc.service != ""
-			if got.ChatProven != proven || got.ChatAuthService != tc.service || got.ChatAuthData != tc.data ||
-				(got.ChatID == id) != proven {
-				t.Fatalf("proof %v %q %q %q; want %v %q %q", got.ChatProven, got.ChatID, got.ChatAuthService,
-					got.ChatAuthData, proven, tc.service, tc.data)
+			v := verifier(t, r, tc.cfg)
+			for path, verify := range map[string]func(context.Context, string) (Identity, error){"agent": v.Verify, "console": v.VerifyRealm} {
+				got, err := verify(context.Background(), r.token(tc.edit))
+				if err != nil || got.LDAPID != tc.want || got.IssuedAt.Unix() != iat {
+					t.Errorf("%s: LDAPID %q (want %q), IssuedAt %v, %v", path, got.LDAPID, tc.want, got.IssuedAt, err)
+				}
 			}
 		})
 	}
@@ -643,7 +513,7 @@ func TestTheLDAPIDClaimIsNoClaimWithAnotherMeaning(t *testing.T) {
 	for _, name := range []string{"sub", "preferred_username", "azp", "groups", "jti"} {
 		cfg := r.config()
 		cfg.LDAPIDClaim = name
-		if _, err := New(context.Background(), cfg, human(nil)); err == nil {
+		if _, err := New(context.Background(), cfg); err == nil {
 			t.Errorf("LDAPIDClaim %q was taken", name)
 		}
 	}
@@ -652,35 +522,6 @@ func TestTheLDAPIDClaimIsNoClaimWithAnotherMeaning(t *testing.T) {
 	got, err := cfg.withDefaults()
 	if err != nil || got.LDAPIDClaim != DefaultLDAPIDClaim {
 		t.Fatalf("blank: %q %v", got.LDAPIDClaim, err)
-	}
-}
-
-// RT-6.42 step 3 (#266): the console's path proves the binding as an agent's
-// does, and the chat refuses nothing there: a mismatch, a lookup that fails
-// or a name alone only leave the proof out.
-func TestTheConsolesPathProvesTheBindingAndRefusesNothingForIt(t *testing.T) {
-	r := newRealm(t)
-	const id = "abcdefghijklmnopqrstuvwxyz"
-	iat := time.Now().Add(-time.Minute).Unix()
-	tok := r.token(func(c jwt.MapClaims) { c["iat"] = iat; c["ldap_id"] = "8d1f" })
-	got, err := verifier(t, r, human(func(u *User) { u.ID, u.AuthService, u.AuthData = id, LDAPService, "8d1f" }), nil).
-		VerifyRealm(context.Background(), tok)
-	if err != nil || !got.ChatProven || got.ChatID != id || got.ChatAuthService != LDAPService ||
-		got.ChatAuthData != "8d1f" || !got.Approver || got.IssuedAt.Unix() != iat {
-		t.Fatalf("%+v %v", got, err)
-	}
-	for name, dir := range map[string]Directory{
-		"another LDAP id": human(func(u *User) { u.ID, u.AuthService, u.AuthData = id, LDAPService, "0000" }),
-		"another sub":     human(func(u *User) { u.ID, u.AuthData = id, "another-sub" }),
-		"a password":      human(func(u *User) { u.ID, u.AuthService, u.AuthData = id, "", "" }),
-		"a bot":           human(func(u *User) { u.ID, u.Bot = id, true }),
-		"no such account": chat{},
-		"the chat down":   brokenChat{},
-	} {
-		got, err := verifier(t, r, dir, nil).VerifyRealm(context.Background(), tok)
-		if err != nil || got.ChatProven || got.ChatID != "" || got.ChatAuthData != "" {
-			t.Errorf("%s: %+v %v", name, got, err)
-		}
 	}
 }
 
@@ -737,11 +578,11 @@ func TestAFullPathClaimMatchesAShortApproversGroup(t *testing.T) {
 		"a subgroup's path":      {group, "/parent/" + group, false},
 	} {
 		groups := func(c jwt.MapClaims) { c["groups"] = []string{"staff", tc.claim} }
-		agent := verifier(t, r, human(nil), func(c *Config) { c.ApproverGroup = tc.configured })
+		agent := verifier(t, r, func(c *Config) { c.ApproverGroup = tc.configured })
 		if id, err := agent.Verify(context.Background(), r.token(groups)); err != nil || id.Approver != tc.want || !id.ApproverKnown {
 			t.Errorf("%s, agent: %+v, %v", name, id, err)
 		}
-		cons := verifier(t, r, brokenChat{}, func(c *Config) {
+		cons := verifier(t, r, func(c *Config) {
 			c.ClientID, c.ApproverGroup, c.OtherClients = console, tc.configured, []string{client}
 		})
 		tok := r.token(func(c jwt.MapClaims) { consoleClaims(c); groups(c) })
@@ -768,7 +609,7 @@ func TestApproverKnownNeedsTheGroupAndTheClaim(t *testing.T) {
 		{"a claim that is no list", group, func(c jwt.MapClaims) { c["groups"] = group }, false},
 		{"no approvers' group", "", nil, false},
 	} {
-		v := verifier(t, r, human(nil), func(c *Config) { c.ApproverGroup = tc.group })
+		v := verifier(t, r, func(c *Config) { c.ApproverGroup = tc.group })
 		for path, check := range map[string]func(context.Context, string) (Identity, error){
 			"agent": v.Verify, "console": v.VerifyRealm} {
 			id, err := check(context.Background(), r.token(tc.edit))
