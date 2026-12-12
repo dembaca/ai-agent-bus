@@ -91,9 +91,12 @@ func run(log *slog.Logger) error {
 	// `shown_as` needs the presence of the names and the home's roster; without
 	// presences the bridge runs as before, naming the NATS name.
 	snapshot := presence.New()
-	// The account records map a person's account to the anchor (RT-6.42) and,
-	// the other way round, an agent bot's owner to the account (RT-6.44).
-	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".accounts", Stream: "PRESENCE"}
+	// The login service's identity records and the bridge's own binding sweep
+	// map a person's account to the anchor (RT-6.42) and, the other way round,
+	// an agent bot's owner to the account (RT-6.44; ADR-032). The sweep reads the
+	// accounts with the admin token; without it no account binds.
+	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".accounts", Stream: "PRESENCE",
+		Users: sweepUsers(cfg)}
 	// The login service's attestations of the agents, read through the bridge's
 	// own consumer (made here so the agents' bots can read the readable names
 	// #413, ADR-018): piece 10 reads whose request it is and whom it may reach,
@@ -300,18 +303,24 @@ func run(log *slog.Logger) error {
 		car.run(ctx, nc)
 	}()
 
-	// People onto NATS (RT-6.42): the account records, the WebSocket and the
+	// People onto NATS (RT-6.42): the identity records, the WebSocket and the
 	// inbound path. A lost socket or a stopped home does not stop the bridge:
 	// the signal runs out and sessions read people on Mattermost (step 9); a
-	// subscription to the account records that cannot be made does.
+	// subscription to the identity records that cannot be made does.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		if err := accounts.Run(ctx, nc); err != nil && ctx.Err() == nil {
-			log.Error("bridge: the account records stopped", "error", err)
+			log.Error("bridge: the identity records stopped", "error", err)
 			h.failed.Store(true)
 			stop()
 		}
+	}()
+	// the binding sweep: at the start, at a change of the identities and every 15 minutes
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		accounts.Sweep(ctx)
 	}()
 	ws := mmws.New(cfg.MMURL, cfg.MMToken).WithPlainHTTP(cfg.MMAllowHTTP)
 	if cfg.MMPlainHTTP {
@@ -609,4 +618,13 @@ func homeKeeper(cfg config.Config, set *homes.Set, client *mm.Client, botID stri
 		}
 	}
 	return k
+}
+
+// sweepUsers is the binding sweep's reader of the accounts: the admin token's
+// client, nil (nothing binds) without the token.
+func sweepUsers(cfg config.Config) inbound.UserLister {
+	if cfg.AdminToken == "" {
+		return nil
+	}
+	return mm.New(cfg.MMURL, cfg.AdminToken)
 }

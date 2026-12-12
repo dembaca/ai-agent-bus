@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,24 +18,36 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
 
-// AccountsConsumer is the bridge's own consumer of the login service's account
-// records (RT-6.42 step 3), made by the bridge at every start.
-const AccountsConsumer = "bridge_accounts"
+// IdentityConsumer is the bridge's own consumer of the login service's identity
+// records (RT-6.42 step 3, ADR-032), made by the bridge at every start.
+const IdentityConsumer = "bridge_identity"
 
-// AccountsFilter is the consumer's filter: each account's record
-// (<id>.v1) and its binding's proof (<id>.auth.v1, #266). The bridge's create
-// right names the consumer and the filter ($JS.API.CONSUMER.CREATE.PRESENCE.
-// bridge_accounts.presence.account.mattermost.>): it can make or change no
-// other consumer, and read nothing but what the login service alone writes.
-const AccountsFilter = "presence.account.mattermost.>"
+// IdentityFilter is the consumer's filter: each person's identity record
+// (presence.identity.<token>.v1, the token the anchor with "." as "~"). The
+// bridge's create right names the consumer and the filter
+// ($JS.API.CONSUMER.CREATE.PRESENCE.bridge_identity.presence.identity.*.v1): it
+// can make or change no other consumer, and read nothing but what the login
+// service alone writes.
+const IdentityFilter = "presence.identity.*.v1"
 
 // The bridge's own consumer: an idle heartbeat says nothing is pending, and a
 // consumer nobody listens to is gone after the threshold, before the next.
 const (
 	accountsHeartbeat = 5 * time.Second
 	accountsInactive  = 30 * time.Second
+)
+
+// The binding sweep's defaults: at most one sweep a minute after the identity
+// set changed, and one every 15 minutes whatever happened; users per page.
+const (
+	sweepDebounce = time.Minute
+	sweepEvery    = 15 * time.Minute
+	sweepPage     = 200
+	sweepPages    = 5000 // a bound against a server that never ends a listing
 )
 
 func (a *Accounts) beats() (heartbeat, inactive time.Duration) {
@@ -48,18 +61,31 @@ func (a *Accounts) beats() (heartbeat, inactive time.Duration) {
 	return heartbeat, inactive
 }
 
-// Accounts maps a Mattermost account to the person's anchor from the login
-// service's records on `presence.account.mattermost.<user id>.v1`, and keeps
-// each record itself for the history read (ADR-014 phase 5, piece 5). An
-// account without a record that decodes, or with `anchor` null, is unbound:
-// Anchor answers "", and the bridge carries it under `-` (points 3, 4 and 10).
-// The record's `exp` and `approver` are the reader's to judge: a stale record
-// still names the person, it only approves nothing (point 8). Beside each record
-// the login service publishes the binding's proof on
-// `presence.account.mattermost.<user id>.auth.v1` (#266): Bound binds a post's
-// account only while it still logs in as it was proven.
+// UserLister reads the accounts page by page with the bridge's admin token
+// (mm.Client.ListUsers): only that token sees how an account logs in.
+type UserLister interface {
+	ListUsers(ctx context.Context, page, perPage int) ([]mm.User, error)
+}
+
+// binding is one Mattermost account proven to be a person's, as the sweep found it.
+type binding struct {
+	anchor, username, authService, authData string
+}
+
+// Accounts maps a Mattermost account to the person's anchor (ADR-032). The
+// login service writes one identity record per person on
+// `presence.identity.<token>.v1` (Keycloak sub, optional LDAP id, anchor, the
+// approver mark and times) and knows no Mattermost account; the bridge proves
+// the binding itself: an account is a person's when it logs in as openid with
+// auth_data equal to the record's sub, or as ldap with auth_data equal to its
+// ldap_id (Bound), never by name. The bridge's binding sweep (Sweep) reads all
+// accounts with its admin token and keeps the ones that prove out; Anchor,
+// Record and Owner answer nothing until its first sweep finished. The record's
+// `exp` and `approver` are the reader's to judge: a record past its exp still
+// names the person, it only approves nothing (point 8). Two records that claim
+// one sub or ldap_id bind nobody.
 //
-// At every start the bridge makes its consumer bridge_accounts with a fresh
+// At every start the bridge makes its consumer bridge_identity with a fresh
 // delivery subject (deliver.bridge.accounts.<nonce>): deliver last per
 // subject, ack none, an idle heartbeat, gone 30 s after nobody listens. It
 // holds no delete right. A consumer of that name that is still there (a
@@ -77,21 +103,28 @@ type Accounts struct {
 	// Heartbeat and Inactive set the consumer's idle heartbeat (5 s) and its
 	// inactive threshold (30 s); the tests shorten them.
 	Heartbeat, Inactive time.Duration
+	// Users lists the accounts for the sweep; nil without an admin token: no
+	// account binds then. Debounce (1 min) and Every (15 min) set the sweep's
+	// pace; the tests shorten them.
+	Users           UserLister
+	Debounce, Every time.Duration
 
 	mu       sync.Mutex
-	records  map[string]Account // every account's newest record; Anchor "" is unbound
-	staging  map[string]Account // a new consumer's records until it caught up
-	proofs   map[string]Proof   // accounts with a proof that decodes
-	sproofs  map[string]Proof   // a new consumer's proofs until it caught up
+	ids      map[string]Identity // every person's newest record, by anchor
+	staging  map[string]Identity // a new consumer's records until it caught up
+	bySub    map[string][]string // anchors by sub
+	byLdap   map[string][]string // anchors by ldap_id
+	bindings map[string]binding  // Mattermost user id -> the proven binding
+	swept    bool                // a sweep finished since the start
 	caughtUp bool
 	read     bool // caught up once since the start (caughtUp goes false at each new consumer)
 	watch    []chan struct{}
+	kick     chan struct{}
 }
 
-// Watch is told when an account may have become bound anew: the records read
-// to their end, a record whose anchor is new or changed, or a proof whose
-// binding is new or changed. A record or proof renewed as it was (each login
-// writes them again) tells nothing. The home keeper adds a person to their
+// Watch is told when an account may have become bound anew: a sweep that
+// found a binding new or changed, or the first one. A sweep that finds
+// everything as it was tells nothing. The home keeper adds a person to their
 // homes' channels then, not only every 15 minutes (#318).
 func (a *Accounts) Watch() <-chan struct{} {
 	c := make(chan struct{}, 1)
@@ -111,60 +144,106 @@ func (a *Accounts) changed() {
 	}
 }
 
+// kicks returns the channel that asks for a sweep; a.mu is held.
+func (a *Accounts) kicks() chan struct{} {
+	if a.kick == nil {
+		a.kick = make(chan struct{}, 1)
+	}
+	return a.kick
+}
+
+// wake asks for a sweep, without waiting; a.mu is held.
+func (a *Accounts) wake() {
+	select {
+	case a.kicks() <- struct{}{}:
+	default:
+	}
+}
+
+// anchorOfLocked is the anchor the identity records give a login, "" when no
+// record or more than one claims it; a.mu is held.
+func (a *Accounts) anchorOfLocked(authService, authData string) string {
+	if authData == "" {
+		return ""
+	}
+	var anchors []string
+	switch authService {
+	case "openid":
+		anchors = a.bySub[authData]
+	case "ldap":
+		anchors = a.byLdap[authData]
+	}
+	if len(anchors) != 1 {
+		return ""
+	}
+	return anchors[0]
+}
+
 // Bound is the anchor a post of the Mattermost account userID goes out
-// under (RT-6.42 step 3, #266): the record's anchor, while the account still
-// logs in as its binding was proven (authService and authData as Mattermost
-// shows them now, equal to the proof's); "" for an account without a record
-// or a proof that decodes, for `anchor` null, and for one that logs in
-// otherwise now (another auth_data, a password, another way).
+// under (RT-6.42 step 3): the anchor of the identity whose sub equals
+// authData when authService is "openid", or whose ldap_id does when it is
+// "ldap", as Mattermost shows them now; "" for an empty authData, another
+// way of logging in, no identity, and two identities claiming the same value.
+// Names prove nothing; userID takes no part.
 func (a *Accounts) Bound(userID, authService, authData string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	p, ok := a.proofs[userID]
-	if !ok || authService == "" || authData == "" || p.AuthService != authService || p.AuthData != authData {
-		return ""
-	}
-	return a.records[userID].Anchor
+	return a.anchorOfLocked(authService, authData)
 }
 
-// Anchor is the anchor bound to a Mattermost user id, "" when unbound.
+// bindingOf is an account's binding with the anchor the records give it now;
+// a.mu is held.
+func (a *Accounts) bindingOf(userID string) (binding, bool) {
+	b, ok := a.bindings[userID]
+	if !a.swept || !ok {
+		return binding{}, false
+	}
+	b.anchor = a.anchorOfLocked(b.authService, b.authData)
+	return b, b.anchor != ""
+}
+
+// Anchor is the anchor bound to a Mattermost user id, "" when unbound or
+// before the first sweep finished.
 func (a *Accounts) Anchor(userID string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.records[userID].Anchor
+	b, _ := a.bindingOf(userID)
+	return b.anchor
 }
 
-// Record is the login service's newest record of a Mattermost account, false
-// when the records are not read yet, when there is none that decodes, or when
-// it binds no anchor (unbound). The record's `exp` and `approver` are the
+// Record is the identity record of the person an account is bound to, with the
+// account's username as Name: false before the first sweep and the records are
+// read, and for an unbound account. The record's `exp` and `approver` are the
 // reader's to judge: the history read answers it beside each post, and the
 // session applies RT-6.42's freshness rule as it does to a live person's event.
 func (a *Accounts) Record(userID string) (Account, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	rec, ok := a.records[userID]
-	if !a.caughtUp || !ok || rec.Anchor == "" {
+	b, ok := a.bindingOf(userID)
+	if !a.caughtUp || !ok {
 		return Account{}, false
 	}
-	return rec, true
+	id := a.ids[b.anchor]
+	return Account{Account: userID, Anchor: b.anchor, Name: b.username, Approver: id.Approver,
+		TokenIat: id.TokenIat, Iat: id.Iat, Exp: id.Exp}, true
 }
 
-// Owner is the Mattermost user id whose record binds anchor, the other way
-// round from Anchor (RT-6.44: an agent bot's owner). "" until the records are
-// read, for an anchor no record binds, and for one that more than one record
-// binds: never a guess.
+// Owner is the Mattermost user id bound to anchor, the other way round from
+// Anchor (RT-6.44: an agent bot's owner). "" until the records are read and a
+// sweep finished, for an anchor no account is bound to, and for one that more
+// than one account is bound to: never a guess.
 func (a *Accounts) Owner(anchor string) string {
 	if anchor == "" {
 		return ""
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.caughtUp {
+	if !a.caughtUp || !a.swept {
 		return ""
 	}
 	owner := ""
-	for uid, rec := range a.records {
-		if rec.Anchor != anchor {
+	for uid := range a.bindings {
+		if b, ok := a.bindingOf(uid); !ok || b.anchor != anchor {
 			continue
 		}
 		if owner != "" {
@@ -175,11 +254,114 @@ func (a *Accounts) Owner(anchor string) string {
 	return owner
 }
 
-// CaughtUp says the consumer has handed out every record it holds.
+// CaughtUp says the consumer has handed out every record it holds and, with an
+// admin token, that the first sweep finished.
 func (a *Accounts) CaughtUp() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.caughtUp
+	return a.caughtUp && (a.Users == nil || a.swept)
+}
+
+// Sweep proves the bindings: at the start (once the identities are read), then
+// whenever the identity set changed, at most once a Debounce, and every Every,
+// until ctx ends. Without Users it does nothing.
+func (a *Accounts) Sweep(ctx context.Context) {
+	if a.Users == nil {
+		return
+	}
+	debounce, every := a.Debounce, a.Every
+	if debounce == 0 {
+		debounce = sweepDebounce
+	}
+	if every == 0 {
+		every = sweepEvery
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	a.mu.Lock()
+	a.wake()
+	kick := a.kicks()
+	a.mu.Unlock()
+	var last time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-kick:
+		case <-tick.C:
+		}
+		if wait := debounce - time.Since(last); !last.IsZero() && wait > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+		a.mu.Lock()
+		read := a.read
+		a.mu.Unlock()
+		if !read {
+			continue // the first catch-up wakes the sweep
+		}
+		last = time.Now()
+		if err := a.sweep(ctx); err != nil && ctx.Err() == nil {
+			a.Log.Warn("accounts: the sweep of the accounts failed; trying again", "error", err)
+			time.AfterFunc(debounce, func() {
+				a.mu.Lock()
+				a.wake()
+				a.mu.Unlock()
+			})
+		}
+	}
+}
+
+// listAll pages through every account.
+func (a *Accounts) listAll(ctx context.Context) ([]mm.User, error) {
+	var all []mm.User
+	for page := 0; page < sweepPages; page++ {
+		users, err := a.Users.ListUsers(ctx, page, sweepPage)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, users...)
+		if len(users) < sweepPage {
+			return all, nil
+		}
+	}
+	return nil, errors.New("accounts: the listing of the accounts does not end")
+}
+
+// sweep reads all accounts and keeps the bindings they prove; an account that
+// is a bot, deactivated or a guest binds nothing. A failed read keeps the
+// bindings as they were.
+func (a *Accounts) sweep(ctx context.Context) error {
+	users, err := a.listAll(ctx)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := map[string]binding{}
+	for _, u := range users {
+		if u.IsBot || u.Deactivated || u.Guest {
+			continue
+		}
+		if anchor := a.anchorOfLocked(u.AuthService, u.AuthData); anchor != "" {
+			next[u.ID] = binding{anchor: anchor, username: u.Username, authService: u.AuthService, authData: u.AuthData}
+		}
+	}
+	anew := !a.swept
+	for uid, b := range next {
+		if o, ok := a.bindings[uid]; !ok || o != b {
+			anew = true
+		}
+	}
+	a.bindings, a.swept = next, true
+	a.Log.Info("accounts: the accounts are swept", "accounts", len(users), "bound", len(next))
+	if anew {
+		a.changed()
+	}
+	return nil
 }
 
 // Run makes consumers and reads them until ctx ends.
@@ -197,7 +379,7 @@ func (a *Accounts) Run(ctx context.Context, nc *nats.Conn) error {
 			a.Log.Warn("accounts: the consumer of an earlier start is still there; waiting for it to go",
 				"wait", wait.String(), "error", err)
 		} else {
-			a.Log.Error("accounts: the account records cannot be read; trying again", "error", err)
+			a.Log.Error("accounts: the identity records cannot be read; trying again", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -213,7 +395,7 @@ func (a *Accounts) consume(ctx context.Context, nc *nats.Conn) error {
 	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
-	name := AccountsConsumer
+	name := IdentityConsumer
 	deliver := a.Deliver + "." + hex.EncodeToString(nonce)
 	ch := make(chan *nats.Msg, 256)
 	// the subscription first: a push consumer delivers to whom listens
@@ -229,7 +411,7 @@ func (a *Accounts) consume(ctx context.Context, nc *nats.Conn) error {
 	// replaces the old one once caught up: an account unbound while NATS was
 	// away must not keep its old anchor. Until then no home carries.
 	a.mu.Lock()
-	a.staging, a.sproofs, a.caughtUp = map[string]Account{}, map[string]Proof{}, false
+	a.staging, a.caughtUp = map[string]Identity{}, false
 	a.mu.Unlock()
 	if err := a.create(ctx, nc, name, deliver); err != nil {
 		return err // errStale: Run waits the threshold, unsubscribed
@@ -300,7 +482,7 @@ func (a *Accounts) consume(ctx context.Context, nc *nats.Conn) error {
 func (a *Accounts) create(ctx context.Context, nc *nats.Conn, name, deliver string) error {
 	heartbeat, inactive := a.beats()
 	body, err := json.Marshal(map[string]any{"stream_name": a.Stream, "action": "create", "config": map[string]any{
-		"name": name, "filter_subject": AccountsFilter, "deliver_subject": deliver,
+		"name": name, "filter_subject": IdentityFilter, "deliver_subject": deliver,
 		"deliver_policy": "last_per_subject", "ack_policy": "none",
 		"idle_heartbeat": int64(heartbeat), "inactive_threshold": int64(inactive),
 	}})
@@ -309,7 +491,7 @@ func (a *Accounts) create(ctx context.Context, nc *nats.Conn, name, deliver stri
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	m, err := nc.RequestWithContext(rctx, "$JS.API.CONSUMER.CREATE."+a.Stream+"."+name+"."+AccountsFilter, body)
+	m, err := nc.RequestWithContext(rctx, "$JS.API.CONSUMER.CREATE."+a.Stream+"."+name+"."+IdentityFilter, body)
 	if err != nil {
 		return fmt.Errorf("accounts: create %s: %w", name, err)
 	}
@@ -348,38 +530,33 @@ const errConsumerExists = 10148
 var errStale = errors.New("accounts: a consumer of an earlier start")
 
 // caught commits the new consumer's records over the old ones, once it caught
-// up. Watch is told at the first catch-up, and at a later one (a new consumer,
-// as after a reconnect) only when an account's binding is new or changed.
+// up. The first catch-up, and a later one (a new consumer, as after a
+// reconnect) that differs from the records held, wake the sweep.
 func (a *Accounts) caught() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	anew := !a.read
 	if a.staging != nil {
-		anew = anew || boundAnew(a.records, a.staging, a.proofs, a.sproofs)
-		a.records, a.staging = a.staging, nil
-		a.proofs, a.sproofs = a.sproofs, nil
-		a.Log.Info("accounts: the account records are read", "accounts", len(a.records), "proofs", len(a.proofs))
+		anew = anew || !maps.Equal(a.ids, a.staging)
+		a.ids, a.staging = a.staging, nil
+		a.reindex()
+		a.Log.Info("accounts: the identity records are read", "identities", len(a.ids))
 	}
 	a.caughtUp, a.read = true, true
 	if anew {
-		a.changed()
+		a.wake()
 	}
 }
 
-// boundAnew: an account of the new records has an anchor the old ones did not
-// give it, or a proof binding the old ones did not hold.
-func boundAnew(oldRecs, newRecs map[string]Account, oldProofs, newProofs map[string]Proof) bool {
-	for uid, r := range newRecs {
-		if o, ok := oldRecs[uid]; r.Anchor != "" && (!ok || o.Anchor != r.Anchor) {
-			return true
+// reindex rebuilds the indexes by sub and by ldap_id; a.mu is held.
+func (a *Accounts) reindex() {
+	a.bySub, a.byLdap = map[string][]string{}, map[string][]string{}
+	for anchor, id := range a.ids {
+		a.bySub[id.Sub] = append(a.bySub[id.Sub], anchor)
+		if id.LdapID != "" {
+			a.byLdap[id.LdapID] = append(a.byLdap[id.LdapID], anchor)
 		}
 	}
-	for uid, p := range newProofs {
-		if o, ok := oldProofs[uid]; !ok || o.AuthService != p.AuthService || o.AuthData != p.AuthData {
-			return true
-		}
-	}
-	return false
 }
 
 func (a *Accounts) one(subject string, data []byte) {
@@ -388,139 +565,73 @@ func (a *Accounts) one(subject string, data []byte) {
 	a.take(subject, data)
 }
 
-// take records one record or proof; a.mu is held.
+// take records one identity record; one that does not decode names nobody (the
+// person it was for, by the subject's token, is unbound). a.mu is held.
 func (a *Accounts) take(subject string, data []byte) {
-	if uid, ok := proofSubject(subject); ok {
-		p, err := DecodeProof(data)
-		if err == nil && p.Account != uid {
-			err = fmt.Errorf("the proof names account %q", p.Account)
-		}
-		a.setProof(uid, p, err)
-		return
-	}
-	uid, ok := accountSubject(subject)
+	token, ok := identitySubject(subject)
 	if !ok {
 		a.Log.Warn("accounts: unexpected subject", "subject", subject)
 		return
 	}
-	rec, err := DecodeAccount(data)
-	if err == nil && rec.Account != uid {
-		err = fmt.Errorf("the record names account %q", rec.Account)
-	}
-	a.set(uid, rec, err)
-}
-
-// set records an account's record; one that does not decode is unbound
-// (step 10). a.mu is held.
-func (a *Accounts) set(uid string, rec Account, err error) {
+	id, err := DecodeIdentity(subject, data)
 	if err != nil {
-		rec = Account{}
-		a.Log.Warn("accounts: a record that does not decode; unbound", "account", uid, "error", err)
+		id = Identity{}
+		a.Log.Warn("accounts: an identity record that does not decode; the person is unbound",
+			"subject", subject, "error", err)
 	}
 	if a.staging != nil {
-		a.staging[uid] = rec
+		if err != nil {
+			delete(a.staging, strings.ReplaceAll(token, "~", "."))
+			return
+		}
+		a.staging[id.Anchor] = id
 		return
 	}
-	if a.records == nil {
-		a.records = map[string]Account{}
+	if a.ids == nil {
+		a.ids = map[string]Identity{}
 	}
-	old, had := a.records[uid]
-	a.records[uid] = rec
-	if a.caughtUp && rec.Anchor != "" && (!had || old.Anchor != rec.Anchor) {
-		a.changed()
-	}
-}
-
-// setProof records an account's proof; one that does not decode is no proof
-// (the account binds nothing). a.mu is held.
-func (a *Accounts) setProof(uid string, p Proof, err error) {
-	proofs := a.sproofs
-	if proofs == nil {
-		if a.proofs == nil {
-			a.proofs = map[string]Proof{}
-		}
-		proofs = a.proofs
-	}
+	key := id.Anchor
 	if err != nil {
-		a.Log.Warn("accounts: a proof that does not decode; unbound", "account", uid, "error", err)
-		delete(proofs, uid)
-		return
+		key = strings.ReplaceAll(token, "~", ".")
 	}
-	old, had := proofs[uid]
-	proofs[uid] = p
-	if a.sproofs == nil && a.caughtUp && (!had || old.AuthService != p.AuthService || old.AuthData != p.AuthData) {
-		a.changed()
+	old, had := a.ids[key]
+	if err != nil {
+		delete(a.ids, key)
+	} else {
+		a.ids[key] = id
+	}
+	a.reindex()
+	if a.caughtUp && (err == nil && (!had || old != id) || err != nil && had) {
+		a.wake()
 	}
 }
 
-// proofSubject is the user id of presence.account.mattermost.<id>.auth.v1.
-func proofSubject(subject string) (string, bool) {
+// identitySubject is the token of presence.identity.<token>.v1.
+func identitySubject(subject string) (string, bool) {
 	parts := strings.Split(subject, ".")
-	if len(parts) != 6 || parts[0] != "presence" || parts[1] != "account" ||
-		parts[2] != "mattermost" || parts[4] != "auth" || parts[5] != "v1" || !mmID.MatchString(parts[3]) {
+	if len(parts) != 4 || parts[0] != "presence" || parts[1] != "identity" || parts[3] != "v1" || parts[2] == "" {
 		return "", false
 	}
-	return parts[3], true
+	return parts[2], true
 }
 
-// Proof is a decoded proof of a binding (format v1).
-type Proof struct {
-	Account     string
-	AuthService string // "openid" or "ldap"
-	AuthData    string
-	Iat         int64
+// Identity is a decoded identity record (format v1).
+type Identity struct {
+	Sub      string // the Keycloak sub
+	Anchor   string
+	LdapID   string // "" when the person has none
+	Approver bool
+	TokenIat int64
+	Iat      int64
+	Exp      int64
 }
 
-// proofFields are the proof's fields, all required, no other.
-var proofFields = []string{"v", "account", "auth_service", "auth_data", "iat"}
-
-// DecodeProof decodes a proof strictly, as DecodeAccount a record: format v1,
-// exactly its fields, no unknown or duplicate key; an auth_service other than
-// "openid" or "ldap", or an empty auth_data, is refused.
-func DecodeProof(data []byte) (Proof, error) {
-	fields, err := strictObject(data, proofFields, proofFields)
-	if err != nil {
-		return Proof{}, err
-	}
-	var p Proof
-	var v int
-	for key, dst := range map[string]any{"v": &v, "account": &p.Account, "auth_service": &p.AuthService,
-		"auth_data": &p.AuthData, "iat": &p.Iat} {
-		if string(fields[key]) == "null" {
-			return Proof{}, fmt.Errorf("%s is null", key)
-		}
-		if err := json.Unmarshal(fields[key], dst); err != nil {
-			return Proof{}, fmt.Errorf("%s: %w", key, err)
-		}
-	}
-	switch {
-	case v != 1:
-		return Proof{}, fmt.Errorf("format %d, not 1", v)
-	case !mmID.MatchString(p.Account):
-		return Proof{}, fmt.Errorf("account %q is no Mattermost id", p.Account)
-	case p.AuthService != "openid" && p.AuthService != "ldap":
-		return Proof{}, fmt.Errorf("auth_service %q", p.AuthService)
-	case p.AuthData == "" || len(p.AuthData) > 256:
-		return Proof{}, errors.New("auth_data empty or longer than 256")
-	}
-	return p, nil
-}
-
-// accountSubject is the user id of presence.account.mattermost.<id>.v1.
-func accountSubject(subject string) (string, bool) {
-	parts := strings.Split(subject, ".")
-	if len(parts) != 5 || parts[0] != "presence" || parts[1] != "account" ||
-		parts[2] != "mattermost" || parts[4] != "v1" || !mmID.MatchString(parts[3]) {
-		return "", false
-	}
-	return parts[3], true
-}
-
-// Account is a decoded account record; Anchor "" stands for null.
+// Account is what the history read and the permission DMs know of an
+// account bound to a person: the person's record beside the account.
 type Account struct {
 	Account  string
 	Anchor   string
-	Name     string
+	Name     string // the account's username
 	Approver bool
 	TokenIat int64
 	Iat      int64
@@ -530,41 +641,51 @@ type Account struct {
 // anchorRE is the login service's anchor (services/auth directory.anchorRE).
 var anchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// accountFields are the record's fields, all required, no other.
-var accountFields = []string{"v", "account", "anchor", "name", "approver", "token_iat", "iat", "exp"}
+// identityFields are the record's fields; ldap_id alone is optional.
+var (
+	identityFields   = []string{"v", "sub", "anchor", "ldap_id", "approver", "token_iat", "iat", "exp"}
+	identityRequired = []string{"v", "sub", "anchor", "approver", "token_iat", "iat", "exp"}
+)
 
-// DecodeAccount decodes a record strictly (RT-6.42 step 3): format v1, exactly
-// its fields, no unknown or duplicate key; an empty message is refused. A JSON
-// answer that landed on the subject (step 10) is never one.
-func DecodeAccount(data []byte) (Account, error) {
-	fields, err := strictObject(data, accountFields, accountFields)
+// DecodeIdentity decodes the record stored on subject strictly (RT-6.42 step
+// 3, ADR-032): format v1, its fields and no other (ldap_id may be left out),
+// no unknown or duplicate key, an anchor that fits anchorRE, and a subject
+// whose token is that anchor with "." as "~". An empty message is refused; a
+// JSON answer that landed on the subject (step 10) is never one.
+func DecodeIdentity(subject string, data []byte) (Identity, error) {
+	token, ok := identitySubject(subject)
+	if !ok {
+		return Identity{}, fmt.Errorf("subject %q is no identity subject", subject)
+	}
+	fields, err := strictObject(data, identityFields, identityRequired)
 	if err != nil {
-		return Account{}, err
+		return Identity{}, err
 	}
-	var rec Account
+	var rec Identity
 	var v int
-	var anchor *string
-	for key, dst := range map[string]any{"v": &v, "account": &rec.Account, "anchor": &anchor,
-		"name": &rec.Name, "approver": &rec.Approver, "token_iat": &rec.TokenIat,
+	for key, dst := range map[string]any{"v": &v, "sub": &rec.Sub, "anchor": &rec.Anchor,
+		"ldap_id": &rec.LdapID, "approver": &rec.Approver, "token_iat": &rec.TokenIat,
 		"iat": &rec.Iat, "exp": &rec.Exp} {
-		if key != "anchor" && string(fields[key]) == "null" {
-			return Account{}, fmt.Errorf("%s is null", key)
+		raw, has := fields[key]
+		if !has {
+			continue
 		}
-		if err := json.Unmarshal(fields[key], dst); err != nil {
-			return Account{}, fmt.Errorf("%s: %w", key, err)
+		if string(raw) == "null" {
+			return Identity{}, fmt.Errorf("%s is null", key)
+		}
+		if err := json.Unmarshal(raw, dst); err != nil {
+			return Identity{}, fmt.Errorf("%s: %w", key, err)
 		}
 	}
-	if v != 1 {
-		return Account{}, fmt.Errorf("format %d, not 1", v)
-	}
-	if !mmID.MatchString(rec.Account) {
-		return Account{}, fmt.Errorf("account %q is no Mattermost id", rec.Account)
-	}
-	if anchor != nil {
-		if !anchorRE.MatchString(*anchor) {
-			return Account{}, fmt.Errorf("anchor %q", *anchor)
-		}
-		rec.Anchor = *anchor
+	switch {
+	case v != 1:
+		return Identity{}, fmt.Errorf("format %d, not 1", v)
+	case rec.Sub == "":
+		return Identity{}, errors.New("sub is empty")
+	case !anchorRE.MatchString(rec.Anchor):
+		return Identity{}, fmt.Errorf("anchor %q", rec.Anchor)
+	case strings.ReplaceAll(rec.Anchor, ".", "~") != token:
+		return Identity{}, fmt.Errorf("subject token %q is not anchor %q", token, rec.Anchor)
 	}
 	return rec, nil
 }
