@@ -20,6 +20,13 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **The bridge runs every plan B piece in every home** (ADR-032, #833, part one): it keeps no
+  switch, no longer reads `presence.planb.<channel>.v1` and has no consumer `bridge_planb`; no home
+  waits for a first replay of switches. Its signal names pieces 6 and 7 always, 8 while its file
+  handler is wired and 10 while its permission handler is wired. A person's post binds only by the
+  proof of the account's binding (the admin token), as in a home with piece 4 on until now; without
+  `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` every person goes out under `-`.
+
 - **The bus skill's crown text split between members and the holder** (#806, text only, no
   behaviour changed): the election (the oldest peer, the lowest claim in a NATS home), the
   👑 status, the receipt timings and `for_crown` moved from `SKILL.md` to `coordinator.md`,
