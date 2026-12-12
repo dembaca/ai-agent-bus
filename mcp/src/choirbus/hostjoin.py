@@ -94,11 +94,11 @@ def _apply_owner(owner: str, env: MutableMapping[str, str], what: str = "the joi
     hand, hand_owner = _presets(env)
     if hand and not _same(hand, owner):
         raise served.Refused(f"{what} is {owner}, but {RESPONSIBLE} is set by hand to "
-                             f"{hand}: remove {RESPONSIBLE} or run the join line `/choirbus:join` shows again with the "
+                             f"{hand}: remove {RESPONSIBLE} or run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) again with the "
                              "right owner")
     if hand_owner and not _same(hand_owner, owner):
         raise served.Refused(f"{what} is {owner}, but {OWNER} is set by hand to "
-                             f"{hand_owner}: remove {OWNER} or run the join line `/choirbus:join` shows again with the "
+                             f"{hand_owner}: remove {OWNER} or run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) again with the "
                              "right owner")
     config.put(RESPONSIBLE, owner, env)
     # read as owners._trusted_names reads it: CB_TRUSTED_HUMANS, else CB_OWNER's list
@@ -168,7 +168,7 @@ def _from_env(state: State, env: MutableMapping[str, str]) -> None:
     if not _hand_responsible(env):
         raise served.Refused(f"{joinfile.ENV} is set without an owner: use the join URL from the "
                              f"console's Homes page, which names you (?owner=), set {RESPONSIBLE} "
-                             "beside it in your own shell profile, or run the join line `/choirbus:join` shows, "
+                             "beside it in your own shell profile, or run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi), "
                              "which logs you in")
     state.owner_from = "preset"
 
@@ -303,7 +303,7 @@ def issuer_differs(environ: Mapping[str, str] | None = None) -> str:
     if not recorded or not issuer or issuer == recorded:
         return ""
     return (f"the join file's owner {_state.owner} logged in at {served.shown(recorded)}, but this "
-            f"session's login issuer is {served.shown(issuer)}: run the join line `/choirbus:join` shows "
+            f"session's login issuer is {served.shown(issuer)}: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
             "again in your own shell (ADR-028)")
 
 

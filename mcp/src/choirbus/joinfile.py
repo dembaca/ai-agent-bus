@@ -270,7 +270,7 @@ def read() -> Recorded | None:
             raise Refused(f"{FILE} is a link: the command writes a plain file") from None
         if _exists(path):  # the file is there but not this process's to read
             raise Refused(f"{FILE} cannot be opened ({_errname(exc)}): it is not this user's "
-                          f"alone; run the join line `/choirbus:join` shows again") from None
+                          f"alone; run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) again") from None
         raise Unreadable(_errname(exc)) from None
     try:
         info = os.fstat(fd)
@@ -301,14 +301,14 @@ def _decode(raw: bytes, path: Path) -> Recorded:
     except (UnicodeDecodeError, ValueError):
         data = None
     if not isinstance(data, dict) or data.get("form") != FORM or isinstance(data.get("form"), bool):
-        raise Refused(f"{FILE} is not of form {FORM}: run the join line `/choirbus:join` shows again")
+        raise Refused(f"{FILE} is not of form {FORM}: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) again")
     url, owner, fp = data.get("url"), data.get("owner"), data.get("fingerprint", "")
     sub, issuer = data.get("sub", ""), data.get("issuer", "")
     if not (isinstance(url, str) and isinstance(owner, str)
             and all(isinstance(v, str) for v in (fp, sub, issuer))):
-        raise Refused(f"{FILE} holds no url and owner as text: run the join line `/choirbus:join` shows again")
+        raise Refused(f"{FILE} holds no url and owner as text: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) again")
     if not all(_plain(v) for v in (sub, issuer)):
-        raise Refused(f"{FILE} holds a sub or issuer that is no plain text: run the join line `/choirbus:join` shows again")
+        raise Refused(f"{FILE} holds a sub or issuer that is no plain text: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) again")
     try:
         return Recorded(parse_url(url), owner_name(owner), fp.strip(), path, sub, issuer.rstrip("/"))
     except Refused as exc:

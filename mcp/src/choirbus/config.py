@@ -220,7 +220,7 @@ REMOVED_IN = "0.106.0"
 # go: refuse, never ignore"): set, they refuse the start with this line, which names what
 # replaces them. Names only, never a value.
 REMOVED: dict[str, str] = {
-    "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): run the join line `/choirbus:join` shows "
+    "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): join with `" + JOIN_LINE + " '<url>'` "
                 "or set CB_JOIN_URL, and the NATS address comes from the console or by hand "
                 "(ADR-028)"),
 }

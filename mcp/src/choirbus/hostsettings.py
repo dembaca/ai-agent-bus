@@ -57,7 +57,7 @@ HOW = ("ask your operator for the TXT record at _choirbus.<the console's host>, 
        "(two, comma-separated, during a rotation) and restart; never the computed value. An "
        "agent proposes no such change: it tells its human")
 # CB_SETTINGS_URL's notice at every start, its last release (ADR-028 point 1)
-OLD_URL_NOTE = (f"{URL_ENV} is read only until 0.115.0, which removes it: run the join line `/choirbus:join` shows "
+OLD_URL_NOTE = (f"{URL_ENV} is read only until 0.115.0, which removes it: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
                 "in your own shell, or set CB_JOIN_URL (ADR-028)")
 # the start notice under tls-only, at every start (ADR-028 point 2)
 TLS_ONLY_NOTE = ("the settings from {console} are not checked against a fingerprint, by the "
@@ -335,7 +335,7 @@ def _hand_text(env_text: str, recorded: str) -> str:
             # terminal turns the comparison off (the build's cross-review, RT-6.51)
             raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here: {why}, and the "
                                  "environment may come from a file an agent writes. If your "
-                                 "operator chose TLS only, run the join line `/choirbus:join` shows with "
+                                 "operator chose TLS only, run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) with "
                                  "`--fingerprint tls-only` at its end, at your terminal")
         return env_text
     try:

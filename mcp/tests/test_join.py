@@ -806,7 +806,7 @@ def test_cb_host_set_refuses_the_start_in_one_line_naming_the_join(monkeypatch, 
         entry.main([])
     err = capsys.readouterr().err
     assert stop.value.code == 1 and err.count("\n") == 1
-    assert "CB_HOST is removed since 0.114.0" in err and "the join line" in err and "CB_JOIN_URL" in err
+    assert "CB_HOST is removed since 0.114.0" in err and config.JOIN_LINE in err and "CB_JOIN_URL" in err
     assert (value or "bus.example.org") not in err.replace("CB_HOST", "")
 
 
@@ -822,7 +822,7 @@ def test_cb_settings_url_alone_is_read_one_more_release_with_a_notice(tmp_path):
     state = boot({"CB_SETTINGS_URL": "https://console.example.org"}, tmp_path, transport=answering(seen))
     assert state.reason == "" and seen == ["https://console.example.org/settings/v1"]
     line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: run the join line "
-            "`/choirbus:join` shows in your own shell, or set CB_JOIN_URL (ADR-028)")
+            "`/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) in your own shell, or set CB_JOIN_URL (ADR-028)")
     assert line in hookapi.start_notes()
     assert not [n for n in hookapi.start_notes() if "no join URL" in n]
 

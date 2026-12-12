@@ -2602,7 +2602,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
 ### Sequence
 
-1. **The refusal** (`config.REMOVED`, checked by `config.check` in `entry.main` before anything is read). `CB_HOST` set, also empty, refuses the start in one line on stderr, `` choirbus: CB_HOST is removed since 0.114.0 (RT-6.49): join with `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` or set CB_JOIN_URL; the NATS address comes from the console or by hand (ADR-028) ``, never its value. An unexpanded `${CB_HOST}` from a plugin manifest counts as unset. `CB_HOST` stays a known name, so it is refused, never reported as an unknown setting.
+1. **The refusal** (`config.REMOVED`, checked by `config.check` in `entry.main` before anything is read). `CB_HOST` set, also empty, refuses the start in one line on stderr, `` choirbus: CB_HOST is removed since 0.114.0 (RT-6.49): join with `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` or set CB_JOIN_URL, and the NATS address comes from the console or by hand (ADR-028) ``, never its value. An unexpanded `${CB_HOST}` from a plugin manifest counts as unset. `CB_HOST` stays a known name, so it is refused, never reported as an unknown setting.
 2. **Nothing is derived any more.** `CB_NATS_URL`, `CB_RECORDS_URL` and the console's address come from a join URL and the console's served settings (RT-6.48) or by hand only; `bus_info.settings` has no `host` key and no `console_derived`.
 
 ### Error Handling
