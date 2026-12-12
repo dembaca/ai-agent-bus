@@ -85,17 +85,6 @@ async def test_a_guest_and_the_lobby_read_peoples_posts_as_a_home(
     assert b.calls == []
 
 
-async def test_with_piece_5_off_a_guest_reads_its_nats_posts_alone(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.22 step 7: piece 5 off (12 on), the guest's reads hold its NATS posts alone, without
-    a history request and without a Mattermost call."""
-    pieces = ",".join(str(p) for p in range(1, 14) if p != 5)
-    b, asked = await _world(monkeypatch)
-    monkeypatch.setenv("CB_PLANB_TEST", pieces)  # BotLess sets every piece on: off again
-    assert await b.port.list_recent(channel_id=GUEST_ID) == []
-    assert asked == [] and b.calls == []
-
-
 async def test_a_reply_whose_root_is_not_in_the_memory_stays_in_its_thread(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.22 step 7 (#430): the own reply's echo in a guest names a root from before this

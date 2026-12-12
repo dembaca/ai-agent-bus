@@ -421,7 +421,7 @@ async def test_rt_6_9_a_day_old_part_goes_on_nats_never_to_the_chat(monkeypatch)
     bot and plan B piece 13 off too; nothing is joined or posted in the chat. Without a NATS
     link nothing is cut, and the counts wait for the session's end."""
     from choirbus import stall
-    sent = _piece_13(monkeypatch, on=False)
+    sent = _piece_13(monkeypatch)
     publish = stats.nats_publish
     now = int(time.time())
     _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"},
@@ -454,7 +454,7 @@ async def test_rt_6_9_a_day_old_part_goes_on_nats_never_to_the_chat(monkeypatch)
 async def test_rt_6_9_a_part_whose_publish_failed_goes_out_before_the_next(monkeypatch):
     """RT-6.9 step 2: a part whose NATS publish fails after the cut is kept, not cut again; the
     session's last part publishes it first."""
-    sent = _piece_13(monkeypatch, on=False)
+    sent = _piece_13(monkeypatch)
     publish = stats.nats_publish
     down = [True]
 
@@ -1299,13 +1299,7 @@ class _NatsHome:
         raise AssertionError("no chat read or post over NATS")
 
 
-def _piece_13(monkeypatch, on=True):
-    from choirbus import planb
-    monkeypatch.setattr(planb, "_source", None)
-    if on:
-        monkeypatch.setenv("CB_PLANB_TEST", "13")
-    else:
-        monkeypatch.delenv("CB_PLANB_TEST", raising=False)
+def _piece_13(monkeypatch):
     sent = []
 
     async def publish(body):
@@ -1321,17 +1315,6 @@ async def test_rt_6_43_piece_13_a_part_goes_on_nats_alone(monkeypatch):
     """RT-6.43 step 7, plan B piece 13: no token, no channel join, no chat line; the part is
     published on NATS by the heartbeat's tick."""
     sent = _piece_13(monkeypatch)
-    now = int(time.time())
-    _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"})
-    monkeypatch.setattr(stats, "_source", lambda: ("0.104.0", None))
-    assert 0 < await stats.tick(_NatsHome(), UID) <= stats.PART_SEC
-    assert [p["v"] for p in sent] == ["0.104.0"]
-
-
-async def test_rt_6_43_piece_13_off_the_part_still_goes_on_nats_alone(monkeypatch):
-    """#542: piece 13 no longer decides where a part goes: with it off, a client without a
-    token publishes the part on NATS alone, as with it on."""
-    sent = _piece_13(monkeypatch, on=False)
     now = int(time.time())
     _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"})
     monkeypatch.setattr(stats, "_source", lambda: ("0.104.0", None))
@@ -1372,7 +1355,7 @@ async def test_rt_6_43_piece_13_tick_logs_by_the_answer(monkeypatch, caplog):
 async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch):
     """RT-6.9 step 2: a bot-less session's day part is published on NATS even with piece 13 off,
     and nothing is joined or posted in the chat (the fake client raises on both)."""
-    sent = _piece_13(monkeypatch, on=False)
+    sent = _piece_13(monkeypatch)
     from choirbus import identity
     monkeypatch.setattr(identity, "bot_less", lambda client: True)
     now = int(time.time())

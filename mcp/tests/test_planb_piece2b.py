@@ -1,6 +1,6 @@
 """RT-6.2 (state keys), ADR-014 phase 5 plan B piece 2b: the session's kept state is keyed by the
-NATS name when planb.on(2, home) and the bus has the name; copied once from the files keyed by
-the bot's Mattermost id, never moved. Switch off: every name is what it was."""
+NATS name when the bus has the name (plan B is the only plan, ADR-032); copied once from the
+files keyed by the bot's Mattermost id, never moved. Without a name every key is the bot id."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from choirbus import askroute, lease, ownpost, planb, session_file, unanswered
+from choirbus import askroute, lease, ownpost, session_file, unanswered
 from choirbus import websocket_inbox as _wi  # noqa: F401 — the wake rule's module
 from choirbus.model import Post
 
@@ -21,7 +21,6 @@ HOME = "work"
 @pytest.fixture
 def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.setattr(session_file, "_nats_name", None)
     d = session_file.state_dir()
     d.mkdir(parents=True)
@@ -29,7 +28,6 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.use_nats_name(NAME, HOME)
 
 
@@ -42,13 +40,12 @@ def test_state_key_switch_on(state: Path, monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_state_key_without_a_name_is_the_bot_id(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     assert session_file.state_key(UID) == UID
     session_file.use_nats_name("../x", HOME)  # no key
     assert session_file.state_key(UID) == UID
 
 
-def test_the_files_keep_their_names_with_the_switch_off(state: Path) -> None:
+def test_the_files_keep_their_names_without_a_name(state: Path) -> None:
     assert ownpost.path(UID) == state / f"last-{UID}.env"
     assert ownpost.threads_path(UID) == state / f"threads-{UID}.env"
     assert unanswered.path(UID) == state / f"unanswered-{UID}.env"
@@ -142,23 +139,6 @@ def test_remove_keeps_the_copy_marker_for_the_sweep(state: Path, monkeypatch: py
     assert (state / f"copied-{NAME}.env").exists()
 
 
-def test_the_key_survives_the_switch_going_away(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The bus detaches its switch source at stop(), before the exit handler's BYE: the key
-    was decided at start (RT-6.2 step 9)."""
-    src = lambda _ch: frozenset({2})  # noqa: E731
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    planb.attach(src)
-    try:
-        assert planb.on(2, HOME)
-        session_file.use_nats_name(NAME, HOME)
-        assert ownpost.path(UID) == state / f"last-{NAME}.env"
-    finally:
-        planb.detach(src)
-    assert planb.on(2, HOME) is False
-    assert ownpost.path(UID) == state / f"last-{NAME}.env"
-    assert unanswered.path(UID) == state / f"unanswered-{NAME}.env"
-
-
 def _age(path: Path, secs: int) -> None:
     import os
     st = path.stat()
@@ -208,7 +188,6 @@ def test_a_name_with_capitals_is_no_file_key(state: Path) -> None:
 def test_a_25_character_name_without_a_hyphen_is_a_key(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert session_file.key_ok(NAME25)
     assert lease._file("presence", NAME25) == state / f"presence-{NAME25}.env"
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     session_file.use_nats_name(NAME25, HOME)
     assert ownpost.path(UID) == state / f"last-{NAME25}.env"
     (state / f"last-{UID}.env").write_text("MSG=hi\n")

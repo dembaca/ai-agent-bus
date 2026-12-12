@@ -655,7 +655,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # 0.118.0 (#838, ADR-032, #832): choirbus-status.sh lost its Mattermost path and its comment and error lines
 # (the model reads that script's lines); the hash had not moved with #838 (the review ran two test files).
 # #844 (#812) changes no text the model reads.
-_MODEL_TEXT_SHA256 = "ae1529438d9d20ee7ff6b7149fac0fcab9aea129c8122e8a479d6554a12be821"
+# #831 (B1, ADR-032 point 1): the instructions' corral sentence drops "and plan B piece" (every piece is on).
+_MODEL_TEXT_SHA256 = "b93697310dff8cf79cc712792ff43a849f98fd59744ca0aae62b23598b63a8d8"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

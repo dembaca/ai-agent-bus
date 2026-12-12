@@ -3,7 +3,7 @@ human, its reminders, its answers (a person's reply and 👍/👎 on it) and res
 alone; the bridge posts the ask for people under the agent's bot, with its card and the one
 mention (services/bridge/internal/mirror/ask.go).
 
-The switch is planb.on(6, channel) (RT-6.39 step 5); CB_PLANB_TEST="6" turns it on here. Unit
+Plan B is the only plan (ADR-032): piece 6 is on in every channel. Unit
 tests drive a NatsPort over a fake bus beside a chat that records every call of Mattermost the
 ask could make; with CB_TEST_NATS=1 and CB_NATS_SERVER a real nats-server carries the ask as the
 bridge reads it and a person's 👍 back as the bridge publishes it.
@@ -21,7 +21,7 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings
 from test_natsbus import Rig, _api, _consumer_specs, until
 
-from choirbus import a2a, asks, compose, natsbus, planb, remind, server
+from choirbus import a2a, asks, compose, natsbus, remind, server
 from choirbus.events import ReactionEvent
 from choirbus.nats_port import (
     NatsEvents,
@@ -39,6 +39,7 @@ HUMAN = "h" * 26  # dembaca's Mattermost account
 MM_COPY = "c" * 26  # the bridge's copy of the ask in Mattermost
 MM_REPLY = "r" * 26
 P = a2a.DEFAULT_PREFIX
+ALL_PIECES = frozenset(n for n in range(1, 16) if n != 14)  # every plan B piece (ADR-032)
 
 # What an ask could call on Mattermost: none of it may run with the switch on.
 TRAPPED = ("post", "add_reaction", "remove_reaction", "reactions", "thread", "humans_among",
@@ -68,14 +69,20 @@ for _n in TRAPPED:
 class Records(FakeNats):
     """The fake bus with the login service's account records by name (RT-6.42 step 3)."""
 
-    carries: set[str] = {"home"}  # channels whose fresh bridge signal names piece 6
+    carries: set[str] = {"home"}  # channels whose fresh bridge signal names every piece
 
     def __init__(self, *a: Any, **kw: Any) -> None:
         super().__init__(*a, **kw)
         self.stale: set[str] = set()  # accounts whose own record is stale: they name nobody
 
     def bridge_pieces(self, channel: str) -> frozenset[int]:
-        return frozenset({6}) if channel in self.carries else frozenset()
+        return ALL_PIECES if channel in self.carries else frozenset()
+
+    def bot_records(self) -> dict[str, Any]:
+        return {}  # no agent's bot record: piece 2 names agents by their NATS names
+
+    def channel_ids(self) -> dict[str, str] | None:
+        return {"home": WORK}  # the credential's channel record (piece 1)
 
     def account_person(self, account: str) -> tuple[str, str] | None:
         anchor = self.accounts.get(account, "-")
@@ -87,11 +94,7 @@ def _att() -> Attestation:
                        cut=False, exp=1e12)
 
 
-def _world(monkeypatch: pytest.MonkeyPatch, on: bool = True) -> tuple[NatsPort, Recording, Records]:
-    if on:
-        monkeypatch.setenv(planb.TEST_ENV, "6")
-    else:
-        monkeypatch.delenv(planb.TEST_ENV, raising=False)
+def _world(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, Recording, Records]:
     inner = Recording(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
@@ -118,22 +121,6 @@ async def _ask(port: NatsPort) -> str:
     out = json.loads(await server.ask_human(need="Merge #42?", decision="merge #42 into main",
                                             human="dembaca", answers=["go", "no-go"]))
     return str(out["ask"])
-
-
-# --- the switch --------------------------------------------------------------------------------
-
-def test_the_switch_names_piece_6(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    assert planb.on(6, "home") is False
-    monkeypatch.setenv(planb.TEST_ENV, "6")
-    assert planb.on(6, "home") is True and planb.on(5, "home") is False
-
-
-async def test_off_an_ask_in_a_nats_home_stays_on_mattermost(monkeypatch: pytest.MonkeyPatch) -> None:
-    port, inner, fake = _world(monkeypatch, on=False)
-    ask = await _ask(port)
-    assert parse_post_id(ask) is None and "post" in inner.mm_calls
-    assert not [s for s in fake.sent if s[0] == "post"]
 
 
 # --- the ask over NATS ---------------------------------------------------------------------------
@@ -183,37 +170,6 @@ async def test_on_without_the_bridges_signal_for_piece_6_the_ask_fails(monkeypat
     assert not [s for s in fake.sent if s[0] == "post"]
 
 
-async def test_on_a_post_that_goes_on_to_mattermost_defuses_people_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
-    """humans_among knows only the directory's people with the switch on; a post that still goes
-    to Mattermost (a reply to a person's post, files, another channel) is checked again with
-    Mattermost's lookup, so a person the directory does not bind is not mentioned there."""
-    port, inner, fake = _world(monkeypatch)
-    inner.people = {"p" * 26: "carol"}  # a Mattermost person no account record binds
-    await port.post("thanks @carol and @dembaca", root_id=MM_REPLY)
-    (sent,) = [p for p in inner.posted if p.get("root_id") == MM_REPLY]
-    assert sent["message"] == "thanks carol and @dembaca"
-    monkeypatch.delenv(planb.TEST_ENV)  # off: the text as the server cleaned it
-    await port.post("hi @carol", root_id=MM_REPLY)
-    assert inner.posted[-1]["message"] == "hi @carol"
-
-
-async def test_on_a_reminder_of_an_ask_from_before_the_switch_keeps_its_mention(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.11 step 7: an ask posted on Mattermost before the switch went on is reminded in its
-    Mattermost thread; the reminder keeps the asked person's mention (the server cleaned it), so
-    the person is pinged again. Any other reply there is checked again as before."""
-    port, inner, fake = _world(monkeypatch)
-    inner.people = {"p" * 26: "carol"}  # a Mattermost person no account record binds
-    port.ask_source = lambda: [natsbus.OpenAsk(mm=MM_REPLY, kind="approval", human="carol",
-                                               title="t", asked=0)]
-    await port.post("@carol still waiting", root_id=MM_REPLY, props=a2a.props(kind=a2a.REMINDER))
-    assert inner.posted[-1]["message"] == "@carol still waiting"
-    await port.post("@carol thanks", root_id=MM_REPLY)  # not a reminder: checked again
-    assert inner.posted[-1]["message"] == "carol thanks"
-    port.ask_source = lambda: []  # not an open ask of this session: checked again
-    await port.post("@carol still waiting", root_id=MM_REPLY, props=a2a.props(kind=a2a.REMINDER))
-    assert inner.posted[-1]["message"] == "carol still waiting"
-
-
 async def test_on_a_failed_send_fails_the_ask_and_nothing_goes_to_mattermost(monkeypatch: pytest.MonkeyPatch) -> None:
     port, inner, fake = _world(monkeypatch)
 
@@ -231,9 +187,6 @@ async def test_on_humans_among_comes_from_the_account_records(monkeypatch: pytes
     fake.stale.add(HUMAN)  # a stale record names nobody
     assert await port.humans_among({"dembaca"}) == set()
     assert inner.mm_calls == []
-    monkeypatch.delenv(planb.TEST_ENV)
-    await port.humans_among({"dembaca"})
-    assert inner.mm_calls == ["humans_among"]  # off: Mattermost's lookup, as before
 
 
 # --- the answers ---------------------------------------------------------------------------------
@@ -262,22 +215,6 @@ async def test_on_a_trusted_persons_thumbs_up_on_the_copy_approves_the_ask(monke
     assert not item.get("not_approver") and not item.get("expired")
     assert [r.user_id for r in await port.reactions(ask)] == [person_id("dembaca")]
     assert inner.mm_calls == []
-
-
-async def test_on_a_thumbs_up_without_an_approver_record_approves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    port, inner, fake = _world(monkeypatch)
-    fake.approvers.clear()
-    ask = await _ask(port)
-    seq = parse_post_id(ask)[1]  # type: ignore[index]
-    inbox = await _inbox(port, monkeypatch)
-    try:
-        await port._on_person(_person(seq + 1, PersonMessage("reaction", MM_COPY, "dembaca", emoji="+1", ref=seq)))
-        items = await server._event_items(await inbox.take(timeout_sec=2, max_events=10))
-    finally:
-        await inbox.close()
-    (item,) = [i for i in items if i.get("kind") == "reaction"]
-    assert item["not_approver"] and ask in asks.blocking(BOT, "dembaca")
-    assert not (await remind._answered(port, BOT, ask, "", "dembaca"))[0]  # type: ignore[arg-type]
 
 
 async def test_on_a_yes_after_24_hours_comes_expired(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -366,38 +303,15 @@ async def test_on_an_answer_to_an_ask_the_memory_lost_still_names_the_ask(monkey
     await port._on_person(_person(503, PersonMessage("post", "s" * 26, "dembaca", text="re", mm_root=MM_REPLY,
                                                      root=90)))
     assert [p for p in port._person_replies.values() if p.id == "s" * 26] == []
-    monkeypatch.delenv(planb.TEST_ENV)  # off: as before, the copy's Mattermost id
-    ev2 = NatsEvents(port)
-    await ev2.open()
-    try:
-        await port._on_person(_person(502, PersonMessage("reaction", MM_COPY, "dembaca", emoji="-1", ref=78)))
-        q = ev2._queue
-        assert q is not None
-        # first the reply that came while no inbox listened, kept for this one (#450)
-        assert q.get_nowait().post.id == "s" * 26  # type: ignore[union-attr]
-        assert q.get_nowait().reaction.post_id == MM_COPY  # type: ignore[union-attr]
-    finally:
-        await ev2.close()
-
-
-async def test_on_an_ask_of_before_the_switch_is_resolved_where_it_was_asked(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The way across (an open point of the piece): an ask asked on Mattermost before the switch
-    keeps its ✅ there, as a reaction to a Mattermost post (piece 7's)."""
-    port, inner, fake = _world(monkeypatch)
-    old = "o" * 26
-    asks.add(BOT, old, "dembaca", old, title="old")
-    await server.resolve_ask(old)
-    assert inner.mm_calls == ["add_reaction"] and not [s for s in fake.sent if s[0] == "react"]
 
 
 # --- against a real server -------------------------------------------------------------------
 
 async def test_against_a_real_server_the_ask_goes_out_and_a_persons_thumbs_up_comes_back(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The home's plan B record names piece 6 on the PRESENCE stream; the ask goes on
+    """Piece 6 is on (ADR-032); the ask goes on
     `bus.ch.home.<agent>` with its card and mention as the bridge reads it, and the bridge's
     `bus.hu.home.<anchor>` event of a 👍 on its copy comes back as a reaction on the NATS ask."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
     name = rig.names["alice"]
     for stream, cname, cfg in _consumer_specs(name, ["home"], {}):
         if cname.endswith("_presence"):  # the bridge's signal, as consumers/manager.go adds it
@@ -406,8 +320,6 @@ async def test_against_a_real_server_the_ask_goes_out_and_a_persons_thumbs_up_co
     hu = {"durable_name": f"{name}_hu_home", "deliver_subject": f"deliver.{name}.hu.home", "ack_policy": "none",
           "deliver_policy": "new", "filter_subject": "bus.hu.home.*", "metadata": {"agent": name}}
     await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.BUS.{name}_hu_home", {"stream_name": "BUS", "config": hu})
-    await rig.admin.publish("presence.planb.home.v1", json.dumps({"v": 1, "channel": "home", "pieces": [6]}).encode())
-    await rig.admin.flush()
     inner = Recording(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
@@ -423,7 +335,6 @@ async def test_against_a_real_server_the_ask_goes_out_and_a_persons_thumbs_up_co
     await events.open()
     stream = events.events()
     try:
-        await until(lambda: planb.on(6, "home"), what="the plan B record naming piece 6")
         port._ids = {"home": WORK}
         card = a2a.attachment_props([("Decision", "merge it", False)], fallback="q", urgent=False, title="Merge?")
         ask_props = card | (a2a.props(kind=a2a.ASK) or {}) | {"ask_answers": ["go", "no-go"]}

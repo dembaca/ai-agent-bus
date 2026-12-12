@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from test_crown_nats import HOME, World
-from test_planb_piece14c2b import ALL, HOME_ID, BotLess, _clean, serve  # noqa: F401 — fixtures
+from test_planb_piece14c2b import HOME_ID, BotLess, _clean, serve  # noqa: F401 — fixtures
 
 from choirbus import homes, identity
 from choirbus.model import NotFound
@@ -89,7 +89,6 @@ async def test_the_channel_record_not_come_is_a_nats_failure_not_not_found(
 
 async def test_with_a_bot_the_adapter_answers(monkeypatch: pytest.MonkeyPatch) -> None:
     """With a bot nothing changes: a home's name goes to the Mattermost adapter."""
-    monkeypatch.setenv("CB_PLANB_TEST", ALL)
     world = World()
     await world.prime()
     asked: list[Any] = []

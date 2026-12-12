@@ -1,18 +1,17 @@
 """RT-6.6 steps 1 and 7, RT-6.37 step 6, RT-6.38 step 3 (ADR-014 phase 5, plan B piece 9): in a
-home over NATS with piece 9 on, and piece 2 (the roster from NATS) which it needs, the session
+home over NATS, with piece 9 and piece 2 (the roster from NATS) on as every piece is (ADR-032), the session
 writes no status, no presence and no header to Mattermost. Its presence states the status
 (`shown`) for the bridge to show under the agent's bridge bot (RT-6.44), the crown apart, which
 the bridge sets by the claims; the bus line of the header goes to the bridge on
 `<req>.header.<agent>`.
 
-The switch is planb.on(9, channel), CB_PLANB_TEST="2,9" in a test. Unit tests on the fake bus of
+Unit tests on the fake bus of
 test_nats_port.py; with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a real nats-server (the
 rig of test_natsbus.py) for the presence and the header request.
 """
 
 import asyncio
 import json
-import logging
 import re
 import subprocess
 import time
@@ -22,7 +21,7 @@ from typing import Any
 
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
-from test_crown_nats import CROWN, HOME, NAME_A, NAME_ME, TAG, World, claimant
+from test_crown_nats import CROWN, HOME, NAME_A, NAME_ME, World, claimant
 from test_natsbus import FakeLogin, Rig
 from test_natsbus import until as wait_until
 
@@ -41,13 +40,9 @@ BUS = a2a.status_emoji(StatusMark.BUS)
 
 @pytest.fixture
 async def world(monkeypatch: pytest.MonkeyPatch) -> World:
-    """test_crown_nats's world, with what piece 2's roster reads of the bus (piece 9 needs it):
-    the home's member names, each name's card and the bridge's bot records."""
+    """test_crown_nats's world, every claimant with its login record."""
     wd = World()
-    f = wd.fake
-    monkeypatch.setattr(f, "member_names", lambda ch: sorted(n for c, n in f.members if c == ch), raising=False)
-    monkeypatch.setattr(f, "card_of", lambda n: natsbus.PresenceCard(), raising=False)
-    monkeypatch.setattr(f, "bot_record", lambda n: None, raising=False)
+    wd.attest_all()
     await wd.prime()
     claimant(wd.fake, NAME_ME, 5, bot_id=BOT)
     return wd
@@ -90,22 +85,10 @@ class Header:
 
 # --- the status ------------------------------------------------------------------------------------
 
-async def test_with_the_switch_off_the_status_goes_to_mattermost_as_before(
-        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    await lease.set_status(world.port, "working", "proj")  # type: ignore[arg-type]
-    status = world.inner.status
-    assert status is not None and status["emoji"] == WORKING
-    assert status["text"] == f"working · proj · ⇄{TAG[NAME_ME]} · ~{HOME}"
-    assert world.inner.presence[BOT] == "online"
-    assert lease.presence_shown() is None  # the presence states nothing of it
-
-
-async def test_with_pieces_2_and_9_on_nothing_of_the_status_goes_to_mattermost(
+async def test_nothing_of_the_status_goes_to_mattermost(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.6 step 1: the presence states the status the registrar's bot would have shown,
     without the link tag (the bridge marks its own bot) and without the crown."""
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     calls = _no_mattermost_status(world.inner)
     before = world.inner.status
     await lease.set_status(world.port, "working", "proj")  # type: ignore[arg-type]
@@ -121,21 +104,7 @@ async def test_with_pieces_2_and_9_on_nothing_of_the_status_goes_to_mattermost(
     assert calls == [] and world.inner.status is before
 
 
-async def test_piece_9_without_piece_2_keeps_the_status_on_the_registrar_bot(
-        world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The registrar bot's status carries the link (RT-6.37) until piece 2 moves it: the old
-    path, said once."""
-    monkeypatch.setenv("CB_PLANB_TEST", "9")
-    with caplog.at_level(logging.WARNING, logger="choirbus.lease"):
-        await lease.set_status(world.port, "working", "proj")  # type: ignore[arg-type]
-        await lease.set_status(world.port, "working", "proj")  # type: ignore[arg-type]
-    assert world.inner.status is not None and f"⇄{TAG[NAME_ME]}" in world.inner.status["text"]
-    assert lease.presence_shown() is None
-    assert sum("piece 9 is on" in r.getMessage() for r in caplog.records) == 1
-
-
 async def test_a_home_not_over_nats_keeps_its_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     inner = FakeBus(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     await lease.set_status(inner, "working", "proj")  # type: ignore[arg-type]
@@ -147,7 +116,6 @@ async def test_the_crown_is_stated_apart_and_the_bridge_decides_it(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 3: the mirror's 👑 is `crown`, never the emoji or a `coordinator` head; the
     header line of the crown that passed goes to the bridge."""
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     calls = _no_mattermost_status(world.inner)
     header = Header()
     world.port.header_line = header  # type: ignore[method-assign]
@@ -177,7 +145,6 @@ async def test_the_crown_is_stated_apart_and_the_bridge_decides_it(
 
 async def test_a_change_sends_the_presence_at_once_and_a_renewal_waits(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     _no_mattermost_status(world.inner)
     early: list[int] = []
     world.fake.presence_soon = lambda: early.append(1)  # type: ignore[attr-defined]
@@ -189,21 +156,10 @@ async def test_a_change_sends_the_presence_at_once_and_a_renewal_waits(
     assert early == [1, 1]
 
 
-async def test_a_switch_that_turns_off_states_nothing_at_the_next_presence(
-        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
-    _no_mattermost_status(world.inner)
-    await lease.set_status(world.port, "working", "proj")  # type: ignore[arg-type]
-    assert lease.presence_shown() is not None
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
-    assert lease.presence_shown() is None  # the way back: the registrar's bot shows it again
-
-
 # --- the header line (RT-6.6 step 7) ---------------------------------------------------------------
 
 async def test_the_header_line_goes_to_the_bridge_and_mattermost_is_not_read(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     calls = _no_mattermost_status(world.inner)
     header = Header()
     world.port.header_line = header  # type: ignore[method-assign]
@@ -221,7 +177,6 @@ async def test_a_bridge_before_541_gets_the_old_form_once_per_change(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.6 step 7, one release: a bridge that refuses the new line as no bus line
     gets the old form for the same facts, once per change of the line."""
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     _no_mattermost_status(world.inner)
     header = Header(refuse=lambda line: None if line.startswith(lease.OLD_BUS_HEADER) else NOT_A_BUS_LINE)
     world.port.header_line = header  # type: ignore[method-assign]
@@ -241,7 +196,6 @@ async def test_an_unchanged_line_goes_to_the_bridge_again_at_most_hourly(
     holder's server sends it again at most hourly though unchanged; the bridge puts in
     its own mark and link and writes only when the header changes. Not to a bridge
     before #541 (it took only the old form)."""
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     _no_mattermost_status(world.inner)
     header = Header()
     world.port.header_line = header  # type: ignore[method-assign]
@@ -265,7 +219,6 @@ async def test_a_bridge_that_refuses_both_forms_is_logged_once_and_left(
         world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """RT-6.6 step 7: both forms refused as no bus line: logged once, nothing more is
     sent until the line changes."""
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     _no_mattermost_status(world.inner)
     header = Header(refuse=lambda line: NOT_A_BUS_LINE)
     world.port.header_line = header  # type: ignore[method-assign]
@@ -282,7 +235,6 @@ async def test_a_refused_header_line_is_tried_again(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """The bridge refuses a line from an agent the claims do not crown, or does not answer:
     nothing is recorded, the next heartbeat tries again."""
-    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
     _no_mattermost_status(world.inner)
     header = Header(RequestError("not the crown holder of ~home by the claims"))
     world.port.header_line = header  # type: ignore[method-assign]
@@ -291,16 +243,6 @@ async def test_a_refused_header_line_is_tried_again(
     header.answer = False  # the header had the line already
     await lease._header(world.port, WORK, BOT)  # type: ignore[arg-type]
     assert len(header.sent) == 2 and lease._header_line[WORK] == NEW
-
-
-async def test_with_the_switch_off_the_header_is_written_to_mattermost(
-        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    header = Header()
-    world.port.header_line = header  # type: ignore[method-assign]
-    world.inner.header = "what people wrote"
-    await lease._header(world.port, WORK, BOT)  # type: ignore[arg-type]
-    assert world.inner.header == f"what people wrote\n\n{lease.bus_line(custom=False)}" and header.sent == []
 
 
 # The lines and headers the bridge's header writer is checked against too (its Go test reads

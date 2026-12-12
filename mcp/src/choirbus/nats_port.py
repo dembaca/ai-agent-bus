@@ -1861,8 +1861,8 @@ class NatsPort:
         NatsPortError while no record came or the directory holds no id for the channel; for a
         home the login service closed it names the halt or the retirement (RT-6.50 step 8), so a
         post there without a channel id is refused for that cause."""
-        bus = self._live()
-        got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC) if bus is not None else None
+        bus = self._require()  # a bus not up yet or failed names that cause, not the record
+        got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC)
         if got is None:
             raise NatsPortError(f"the channel record of the login service for ~{name} has not come")
         if not got.get(name):
@@ -3363,8 +3363,13 @@ class NatsPort:
         ch: str | None = None
         try:
             ch = next((n for n, i in (await self._people_map()).items() if i == cid), None)
-            if ch is None or uid in await self.inner.bot_accounts({uid}):
+            if uid in await self.inner.bot_accounts({uid}):
                 return False
+            if ch is None:
+                # Piece 11 is always on (ADR-032): with the NATS side gone before the channel
+                # record was read, no channel can be told apart, so a person's event is
+                # dropped (fail closed); with it live, an unknown channel is none of the bus's.
+                return bus is None
         except Exception as exc:  # noqa: BLE001 — not known: kept, unless piece 11 is on
             if ch is not None and self._piece11(ch):
                 # Plan B piece 11: no person from Mattermost there, also in doubt (fail closed)
@@ -5369,9 +5374,11 @@ class NatsPort:
         `here` (fresh and a member of that home), else `elsewhere`; None when the channel
         is no NATS home of this port or the bus cannot tell (not attached, failed, not
         connected, not synced)."""
-        home = await self.nats_name(channel_id)
         bus = self._bus
-        if home is None or bus is None or self._fatal is not None or not bus.connected or not bus.synced:
+        if bus is None or self._fatal is not None or not bus.connected or not bus.synced:
+            return None  # before the name: without a bus the channel record cannot be read
+        home = await self.nats_name(channel_id)
+        if home is None:
             return None
         if bus.presence_of(name) == "offline":
             return "gone"

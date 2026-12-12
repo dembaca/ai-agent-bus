@@ -1,12 +1,11 @@
-"""Plan B piece 4 (ADR-014 phase 5, RT-6.41 step 6): with the switch `planb.on(4, home)` on,
-every check of a trusted human and every agent's owner come from the login service's
-attestation and account records, compared by anchor; nothing from the host's Mattermost ids,
-a lookup with the bot token or a bot's description. Off, today's path.
+"""Plan B piece 4 (ADR-014 phase 5, RT-6.41 step 6; always on since ADR-032): every check of a
+trusted human and every agent's owner come from the login service's attestation and account
+records, compared by anchor; nothing from the host's Mattermost ids, a lookup with the bot
+token or a bot's description.
 
-Unit tests on the fakes of test_nats_port.py (the switch from CB_PLANB_TEST, which counts only
-under pytest), the natsbus reading of the account records, and, with CB_TEST_NATS=1 and
-CB_NATS_SERVER, one test against a real nats-server where the switch, the attestation and the
-account record come from the PRESENCE stream as the login service writes them.
+Unit tests on the fakes of test_nats_port.py, the natsbus reading of the account records, and,
+with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a real nats-server where the attestation
+and the account record come from the PRESENCE stream as the login service writes them.
 """
 
 from __future__ import annotations
@@ -20,10 +19,10 @@ from typing import Any
 import pytest
 from fakes import BOT, FakeBus, FakeRegistrar
 from test_crown_nats import claimant
-from test_nats_port import FakeNats, make
+from test_nats_port import OTHER, FakeNats, make
 from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from choirbus import gate, lease, mandate, owners, planb, server
+from choirbus import gate, lease, owners, server
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import ChannelUser, Post, Reaction
 from choirbus.nats_port import NatsPort, person_id
@@ -38,11 +37,6 @@ FARBOT = "f" * 26     # a registrar bot of another owner's agent, linked to NAME
 NAME_A = "a" * 25
 NAME_B = "b" * 25
 ALICE = (("u1", "alice"),)
-
-
-@pytest.fixture
-def on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(planb.TEST_ENV, "4")
 
 
 def _boom(what: str) -> Any:
@@ -87,38 +81,16 @@ def _linked_bot(inner: FakeBus, fake: FakeNats, bot_id: str, username: str, name
     fake.bots[name] = bot_id
 
 
-# --- the switch off: today's path ----------------------------------------------------------------------
+# --- the hook's ids ------------------------------------------------------------------------------------
 
-async def test_off_the_trusted_humans_and_owners_are_mattermosts_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With the switch off, the host's Mattermost ids, the adapter's approval rule and the
-    bot's description count as before; the login service's anchors only add people over NATS."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    port, inner, _fake = _world(descriptions={PEERBOT: "for @alice · trusts @alice"})
-    assert await port.trusted_humans() == {HUMAN: "alice", "x" * 26: "bob", person_id("u1"): "alice"}
-    assert await port.may_approve(HUMAN) is None  # the adapter's rule
-    assert await port.bot_description(PEERBOT) == "for @alice · trusts @alice"
-    assert await port.attested_circle(PEERBOT) is None
-    assert port.trusted_source == inner.trusted_source
-    # the reads judge nothing at the read, and a missing attestation closes nothing
-    unseen = Post(id="q" * 26, channel_id="c" * 26, user_id=HUMAN, message="yes",
-                  reactions=(Reaction(user_id=HUMAN, post_id="q" * 26, emoji_name="+1", create_at=1),))
-    assert await port.unapproved([unseen]) == set()
-    del _fake.attestations[_fake.name]
-    assert not await port.trust_closed()
-
-
-async def test_the_hooks_ids_count_with_the_switch_off_and_are_ignored_with_it_on(
-        monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_hooks_ids_are_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.41 step 6: the start hook hands over CB_MM_TRUSTED_HUMAN_USER_IDS in every home,
-    also one over NATS. With the switch off the server uses them as before; with it on it
-    ignores them and takes the trusted humans from its own attestation alone."""
+    also one over NATS. The server ignores them and takes the trusted humans from its own
+    attestation alone."""
     monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", "z" * 26)
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "zed")
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
     port, inner, _fake = _world()
     inner.trusted = {"z" * 26: "zed"}  # what the client reads from those variables
-    assert await port.trusted_humans() == {"z" * 26: "zed", person_id("u1"): "alice"}
-    monkeypatch.setenv(planb.TEST_ENV, "4")
     _no_mattermost_trust(monkeypatch, inner)
     assert await port.trusted_humans() == {HUMAN: "alice", person_id("u1"): "alice"}
 
@@ -126,7 +98,7 @@ async def test_the_hooks_ids_count_with_the_switch_off_and_are_ignored_with_it_o
 # --- the trusted humans -------------------------------------------------------------------------------
 
 async def test_on_the_trusted_humans_are_the_attested_anchors_with_no_mattermost_read(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.41 step 6: the trusted humans are the anchors of this session's own fresh
     attestation: each as a person over NATS, and each Mattermost account the login service's
     record binds to one of them; never the host's ids, never a lookup."""
@@ -139,7 +111,7 @@ async def test_on_the_trusted_humans_are_the_attested_anchors_with_no_mattermost
 
 @pytest.mark.parametrize("state", ["none", "expired", "another-name", "no-bus"])
 async def test_on_without_a_fresh_own_attestation_nobody_is_trusted(
-        on: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, state: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, state: str) -> None:
     """Fail closed: a missing or expired own attestation (or none for this session's name, or
     no bus) makes nobody a trusted human, and the host's Mattermost ids never come back."""
     port, inner, fake = _world()
@@ -161,7 +133,7 @@ async def test_on_without_a_fresh_own_attestation_nobody_is_trusted(
         assert sum("no fresh attestation of this session" in r.getMessage() for r in caplog.records) == 1
 
 
-async def test_on_an_unbound_or_erased_account_is_no_trusted_human(on: None) -> None:
+async def test_on_an_unbound_or_erased_account_is_no_trusted_human() -> None:
     """An account without a record, one bound to a person this session does not trust, and
     one whose record a stray message erased (the keys still know its anchor) are trusted by
     no one: trust comes only from a record that decodes."""
@@ -197,7 +169,7 @@ async def test_the_bus_binds_an_account_only_by_a_record_that_decodes() -> None:
 
 # --- approvals ------------------------------------------------------------------------------------------
 
-async def test_on_an_approval_needs_the_binding_to_a_trusted_anchor_and_no_approver_flag(on: None) -> None:
+async def test_on_an_approval_needs_the_binding_to_a_trusted_anchor_and_no_approver_flag() -> None:
     """RT-6.41 step 6, the owner's decision of 2026-11-27 (#266): a Mattermost account approves
     when the login service's record binds it to one of the attested trusted anchors, and a
     person over NATS when its anchor is one of them; no approver record, so no 15 minutes
@@ -215,24 +187,25 @@ async def test_on_an_approval_needs_the_binding_to_a_trusted_anchor_and_no_appro
     assert await port.may_approve(HUMAN) is False and await port.may_approve(person_id("u1")) is False
 
 
-async def test_on_an_untrusted_persons_event_on_mattermost_is_marked_for_the_reads(on: None) -> None:
-    """A bound account's post or reaction that comes on Mattermost is judged as it comes: the
+async def test_on_an_untrusted_persons_event_on_mattermost_is_marked_for_the_reads() -> None:
+    """A bound account's post or reaction that comes on Mattermost (a channel not over NATS: in
+    one over NATS a person's event comes over NATS alone, plan B piece 11) is judged as it comes: the
     reads mark it not_approver when its anchor is not a trusted one, or while the session had
     no fresh own attestation; a trusted human's is approved, with no approver record (#266)."""
     port, _inner, fake = _world()
     fake.attestations.pop(fake.name)  # no own attestation yet: judged without approval
-    post = Post(id="q" * 26, channel_id="c" * 26, user_id=HUMAN, message="yes")
-    other = Post(id="r" * 26, channel_id="c" * 26, user_id=VISITOR, message="yes")
+    post = Post(id="q" * 26, channel_id=OTHER, user_id=HUMAN, message="yes")
+    other = Post(id="r" * 26, channel_id=OTHER, user_id=VISITOR, message="yes")
     assert not await port.skip(PostEvent(post=post, channel_type=None, edited=False))
     assert not await port.skip(PostEvent(post=other, channel_type=None, edited=False))
     react = Reaction(user_id=HUMAN, post_id="a" * 26, emoji_name="+1", create_at=1)
-    assert not await port.skip(ReactionEvent(react, "c" * 26))
-    asked = Post(id="a" * 26, channel_id="c" * 26, user_id=BOT, message="ask", reactions=(react,))
+    assert not await port.skip(ReactionEvent(react, OTHER))
+    asked = Post(id="a" * 26, channel_id=OTHER, user_id=BOT, message="ask", reactions=(react,))
     assert await port.unapproved([post, other, asked]) == {
         ("post", post.id), ("post", other.id), ("reaction", asked.id, "+1", HUMAN)}
     _attest(fake, fake.name, ("u1", "alice"), ALICE)
-    later = Post(id="s" * 26, channel_id="c" * 26, user_id=HUMAN, message="yes")
-    stranger = Post(id="t" * 26, channel_id="c" * 26, user_id=VISITOR, message="yes")
+    later = Post(id="s" * 26, channel_id=OTHER, user_id=HUMAN, message="yes")
+    stranger = Post(id="t" * 26, channel_id=OTHER, user_id=VISITOR, message="yes")
     assert not await port.skip(PostEvent(post=later, channel_type=None, edited=False))
     assert not await port.skip(PostEvent(post=stranger, channel_type=None, edited=False))
     # the visitor is bound to a person this session does not trust: no approval (the reads
@@ -241,7 +214,7 @@ async def test_on_an_untrusted_persons_event_on_mattermost_is_marked_for_the_rea
 
 
 @pytest.mark.parametrize("gap", ["down", "no-attestation"])
-async def test_on_an_answer_the_session_did_not_see_come_is_judged_by_the_binding(on: None, gap: str) -> None:
+async def test_on_an_answer_the_session_did_not_see_come_is_judged_by_the_binding(gap: str) -> None:
     """RT-6.42 step 9 at the read (the unmarked reads of the #264 review): a reaction or reply of a
     bound account that the session did not judge as it came, because it was down or reconnecting
     or read the thread from history, is judged by that account's record at the read: bound to a
@@ -250,9 +223,9 @@ async def test_on_an_answer_the_session_did_not_see_come_is_judged_by_the_bindin
     was judged then, without approval, and stays so."""
     from choirbus import tasks
     port, _inner, fake = _world()
-    ask = Post(id="a" * 26, channel_id="c" * 26, user_id=BOT, message="ask", create_at=1)
+    ask = Post(id="a" * 26, channel_id=OTHER, user_id=BOT, message="ask", create_at=1)
     react = Reaction(user_id=HUMAN, post_id=ask.id, emoji_name="+1", create_at=2)
-    reply = Post(id="b" * 26, channel_id="c" * 26, user_id=HUMAN, message="yes", root_id=ask.id, create_at=3)
+    reply = Post(id="b" * 26, channel_id=OTHER, user_id=HUMAN, message="yes", root_id=ask.id, create_at=3)
     names = {HUMAN: "alice"}
     if gap == "no-attestation":  # it came, but this session had no attestation of its own then
         att = fake.attestations.pop(fake.name)
@@ -272,14 +245,14 @@ async def test_on_an_answer_the_session_did_not_see_come_is_judged_by_the_bindin
     assert await port.unapproved([asked, reply]) == (set() if gap == "down" else seen)
     assert await answered() is (gap == "down")
     # a reply that comes now approves, with no approver record
-    later = Post(id="d" * 26, channel_id="c" * 26, user_id=HUMAN, message="yes", root_id=ask.id, create_at=4)
+    later = Post(id="d" * 26, channel_id=OTHER, user_id=HUMAN, message="yes", root_id=ask.id, create_at=4)
     assert not await port.skip(PostEvent(post=later, channel_type=None, edited=False))
     assert ("post", later.id) not in await port.unapproved([later])
     assert tasks.ask_answered(ask, [ask, later], [], names, "alice", await port.trusted_humans(),
                               await port.unapproved([ask, later]))
 
 
-async def test_on_each_account_bound_to_a_trusted_person_approves_without_a_flag(on: None) -> None:
+async def test_on_each_account_bound_to_a_trusted_person_approves_without_a_flag() -> None:
     """The owner's decision of 2026-11-27 (#266) in place of the #264 review's fresh record of the
     account itself: two Mattermost accounts bound to one trusted person (u1), neither with an
     approver flag. Both are trusted humans and both approve: the record binds an account as
@@ -293,8 +266,8 @@ async def test_on_each_account_bound_to_a_trusted_person_approves_without_a_flag
     assert await port.may_approve(HUMAN) is True
     assert await port.may_approve(second) is True
     assert HUMAN in await port.trusted_humans() and second in await port.trusted_humans()
-    post = Post(id="q" * 26, channel_id="c" * 26, user_id=HUMAN, message="yes")
-    other = Post(id="r" * 26, channel_id="c" * 26, user_id=second, message="yes")
+    post = Post(id="q" * 26, channel_id=OTHER, user_id=HUMAN, message="yes")
+    other = Post(id="r" * 26, channel_id=OTHER, user_id=second, message="yes")
     assert not await port.skip(PostEvent(post=post, channel_type=None, edited=False))
     assert not await port.skip(PostEvent(post=other, channel_type=None, edited=False))
     assert await port.unapproved([post, other]) == set()
@@ -323,7 +296,7 @@ async def test_the_bus_binds_a_stale_record_and_approves_off_only_by_a_fresh_one
     assert not bus.approver("dembaca") and bus.bound_accounts() == {ACCOUNT: "dembaca", second: "dembaca"}
 
 
-async def test_on_the_events_say_from_trusted_human_by_anchor(on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_on_the_events_say_from_trusted_human_by_anchor(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.8 step 3 by anchor: a post by the account bound to a trusted anchor is
     from_trusted_human and approves with no approver record (#266); the visitor's and an
     unbound account's are not; nothing reads the Mattermost trust."""
@@ -344,7 +317,7 @@ async def test_on_the_events_say_from_trusted_human_by_anchor(on: None, monkeypa
 # --- owners: peer or foreign ----------------------------------------------------------------------------
 
 async def test_on_a_peer_is_classed_by_its_linked_name_with_no_description_read(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """A peer's owner from its NATS name, which presence proves, and its trusted list from the
     login service's attestation: a registrar bot linked to a peer's name is a peer, one linked
     to another owner's name is foreign; no description, attestation or native owner is read."""
@@ -365,7 +338,7 @@ async def test_on_a_peer_is_classed_by_its_linked_name_with_no_description_read(
 @pytest.mark.parametrize("break_it", ["no-tag", "other-tag", "presence-names-another", "offline",
                                       "no-attestation", "cut"])
 async def test_on_a_bot_without_a_proven_link_and_attestation_is_foreign(
-        on: None, monkeypatch: pytest.MonkeyPatch, break_it: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, break_it: str) -> None:
     """In doubt foreign: a bot whose description says it is alice's is foreign without the
     two-sided link to a fresh NATS name with a usable attestation, or with a cut one."""
     port, inner, fake = _world(descriptions={PEERBOT: "for @alice · trusts @alice"})
@@ -384,7 +357,7 @@ async def test_on_a_bot_without_a_proven_link_and_attestation_is_foreign(
 
 
 async def test_a_lapsed_record_says_unknown_with_its_reason(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """#429 point 3: authority is unchanged — an expired record is foreign — but the event no
     longer says `owner: "none"`: it says `unknown` with `owner_reason: "record expired"`."""
     port, inner, fake = _world()
@@ -405,7 +378,7 @@ async def test_a_lapsed_record_says_unknown_with_its_reason(
 
 
 async def test_a_record_never_seen_says_no_record(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """#429 point 3: the label tells an expired record from one that never came."""
     port, inner, fake = _world()
     _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A)
@@ -416,7 +389,7 @@ async def test_a_record_never_seen_says_no_record(
 
 
 async def test_without_a_bot_the_own_bot_link_says_no_bot_link(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """#429 point 3, the second way in: a session without a bot cannot read an agent's own
     bot's status, so the two-sided link is unknown — the reason says why, not "none"."""
     port, inner, fake = _world()
@@ -430,7 +403,7 @@ async def test_without_a_bot_the_own_bot_link_says_no_bot_link(
 
 
 async def test_on_a_bot_no_fresh_presence_names_costs_no_mattermost_read(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """A Mattermost bot that no fresh NATS presence names has no owner, decided without a read."""
     port, inner, _fake = _world()
     _no_mattermost_trust(monkeypatch, inner)
@@ -441,7 +414,7 @@ async def test_on_a_bot_no_fresh_presence_names_costs_no_mattermost_read(
 
 
 async def test_on_my_own_bot_takes_my_attestation_and_its_absence_keeps_the_split_on(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """The session's own owner and trusted list come from its own attestation; without one my
     bot's owner is not readable (None), so the owner split stays on in doubt (ADR-016) and no
     agent becomes a peer by the gap."""
@@ -462,7 +435,7 @@ async def test_on_my_own_bot_takes_my_attestation_and_its_absence_keeps_the_spli
 
 
 async def test_on_without_a_fresh_own_attestation_fail_closed_needs_no_host_variable(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail closed without the host (the #264 review): with no trusted variable set (a harness without the corral
     hook) and no fresh own attestation, the gate stays on and names_in_doubt gives NOBODY, also
     right after names were read (no grace for the last ones): no agent becomes a peer and
@@ -485,13 +458,9 @@ async def test_on_without_a_fresh_own_attestation_fail_closed_needs_no_host_vari
     assert PEERBOT in await owners.foreign(port, {PEERBOT})  # type: ignore[arg-type]
     fake.attestations[fake.name] = att
     assert await owners.names_in_doubt(port) == ({"alice"}, BOT)  # type: ignore[arg-type]
-    monkeypatch.delenv(planb.TEST_ENV)
-    del fake.attestations[fake.name]
-    inner.trusted = {}
-    assert not await port.trust_closed() and not await gate.active(port)
 
 
-async def test_on_the_crown_compares_by_anchor_before_any_record_was_seen(on: None) -> None:
+async def test_on_the_crown_compares_by_anchor_before_any_record_was_seen() -> None:
     """With the switch on, a claimant without a usable record never stands by a name in its
     presence subject, also before any record was seen in this process (records_on)."""
     port, _inner, fake = _world()
@@ -501,7 +470,7 @@ async def test_on_the_crown_compares_by_anchor_before_any_record_was_seen(on: No
     assert await port.agent_owner(NAME_A) == ""
 
 
-async def test_on_the_crown_reads_the_trusted_names_without_a_lookup(on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_on_the_crown_reads_the_trusted_names_without_a_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     """NatsPort.prime (RT-6.38) takes the names of this session's own attestation."""
     port, inner, _fake = _world()
     _no_mattermost_trust(monkeypatch, inner)
@@ -509,7 +478,7 @@ async def test_on_the_crown_reads_the_trusted_names_without_a_lookup(on: None, m
     assert port._names == {"alice"}
 
 
-async def test_on_a_linked_mirror_keeps_its_crown_after_the_import(on: None) -> None:
+async def test_on_a_linked_mirror_keeps_its_crown_after_the_import() -> None:
     """lease._linked_owned: the bot's owner (the linked name's attested one, by anchor) is
     compared by the name it shows, so a mirror stays linked when anchor and name differ."""
     port, inner, fake = _world()
@@ -519,7 +488,7 @@ async def test_on_a_linked_mirror_keeps_its_crown_after_the_import(on: None) -> 
     assert await lease._linked_owned(port, port, rows) == {PEERBOT: NAME_A}  # type: ignore[arg-type]
 
 
-async def test_on_an_attestation_outage_gives_no_session_the_crown_until_the_records_return(on: None) -> None:
+async def test_on_an_attestation_outage_gives_no_session_the_crown_until_the_records_return() -> None:
     """RT-6.38 step 1, #397: two bot-less sessions of one circle claim the home while the login
     service writes no records (an outage). Neither sees itself as the only claimant and holder:
     both views are not known (never free, never mine). One record back is not enough; once
@@ -549,30 +518,6 @@ async def test_on_an_attestation_outage_gives_no_session_the_crown_until_the_rec
     # a record that expires again (a failed renewal) makes the view not known once more
     _attest(fake, NAME_A, ("u1", "alice"), ALICE, exp=fake.server_now - 1)
     assert view_of(me) is None and view_of(NAME_A) is None
-
-
-# --- the mandate ------------------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("author,counts", [(HUMAN, True), (VISITOR, False), (LOOSE, False)])
-async def test_on_a_mandate_counts_only_by_a_trusted_anchor(
-        on: None, monkeypatch: pytest.MonkeyPatch, author: str, counts: bool) -> None:
-    """RT-6.26 step 2 by anchor: a pinned mandate counts when its author's account is bound to
-    a trusted anchor of this session's attestation; a visitor's or an unbound one's does not.
-    The switches are read (piece 4 on, 5 off: the pinned-post path); CB_PLANB_TEST naming piece 4
-    alone does not stand in for them (#385)."""
-    port, inner, _fake = _world()
-    _no_mattermost_trust(monkeypatch, inner)
-    monkeypatch.setattr(planb, "_source", lambda _ch: frozenset({4}))
-    monkeypatch.setattr(planb, "_known", lambda: True)
-    monkeypatch.setattr(planb, "_held", lambda _ch: frozenset({4}))
-    inner.names.update({HUMAN: "alice", VISITOR: "visitor", LOOSE: "loose"})
-    inner.pinned = [{"id": "m" * 26, "user_id": author, "channel_id": "c" * 26,
-                     "message": "mandate: \U0001F451 of ~other", "create_at": int(time.time() * 1000) - 60_000,
-                     "is_pinned": True}]
-    got, why = await mandate.current(port)  # type: ignore[arg-type]
-    assert (got is not None) is counts, why
-    if counts:
-        assert got is not None and got.by == "alice" and got.by_id == HUMAN
 
 
 # --- against a real server ----------------------------------------------------------------------------------
@@ -607,7 +552,6 @@ async def test_against_a_real_server_no_records_give_no_crown_and_their_arrival_
     records) claim the home over a real server before the login service wrote any attestation:
     neither holds the crown, each view is not known. Once both records are on the PRESENCE
     stream, the normal election resumes and exactly one of them holds it."""
-    monkeypatch.setenv(planb.TEST_ENV, "4")
     a, _ia = await _agent4(rig, "alice")
     b, _ib = await _agent4(rig, "bob")
     try:
@@ -646,16 +590,13 @@ async def test_against_a_real_server_no_records_give_no_crown_and_their_arrival_
             await p.stop()
 
 
-async def test_against_a_real_server_the_switch_and_the_records_decide(
+async def test_against_a_real_server_the_records_decide(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The switch from the home's plan B record, this session's attestation and a person's
-    account record, all on the PRESENCE stream as the login service writes them: the trusted
-    humans are the attested anchor and the bound account, which approves without an approver
-    flag (#266) while an account bound to an untrusted anchor does not, and no Mattermost trust
-    is read. Before the record names piece 4, the old path."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
+    """This session's attestation and a person's account record, on the PRESENCE stream as the
+    login service writes them: the trusted humans are the attested anchor and the bound account,
+    which approves without an approver flag (#266) while an account bound to an untrusted anchor
+    does not, and no Mattermost trust is read."""
     now = int(time.time())
-    await _publish(rig, "presence.planb.home.v1", {"v": 1, "channel": "home", "pieces": []})
     port, inner = await _agent4(rig, "alice")
     try:
         inner.trusted = {"x" * 26: "bob"}
@@ -671,10 +612,6 @@ async def test_against_a_real_server_the_switch_and_the_records_decide(
         assert bus is not None
         await until(lambda: bus.attestation_of(name) is not None and len(bus.bound_accounts()) == 2,
                     what="the attestation and the account records")
-        assert not planb.on(4, "home")
-        assert "x" * 26 in await port.trusted_humans()  # off: the host's ids, as before
-        await _publish(rig, "presence.planb.home.v1", {"v": 1, "channel": "home", "pieces": [4]})
-        await until(lambda: planb.on(4, "home"), what="the plan B record naming piece 4")
         _no_mattermost_trust(monkeypatch, inner)
         assert await port.trusted_humans() == {HUMAN: "alice", person_id("alice"): "alice"}
         assert await port.may_approve(HUMAN) is True and await port.may_approve(VISITOR) is False
@@ -682,7 +619,7 @@ async def test_against_a_real_server_the_switch_and_the_records_decide(
         await port.stop()
 
 async def test_a_read_back_post_is_judged_by_the_record_that_covered_its_time(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """#438: a post read from history is judged by the attestation that covered its time, so an
     agent that was a peer when it posted stays one after its credential expired; a time no kept
     record covers takes the live rule (decision 11 as corrected), so it is "owner not known now"
@@ -747,7 +684,7 @@ def test_no_approval_path_passes_a_posts_time() -> None:
 
 
 async def test_a_bot_less_session_links_a_bot_by_its_record_alone(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """#438: a session without a bot cannot read a bot's Mattermost status, so a bot is linked
     by the bridge's fresh record alone - no Mattermost call. Without a record there is no link
     (never the presence's `bot` field alone), and that is logged once."""
@@ -784,7 +721,7 @@ async def _history_world(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, Fak
 
 
 async def test_decision_11_a_time_no_record_covered_takes_the_live_rule(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """Decision 11 (1), as corrected (fcae45, 2026-12-02): a post from a time no kept record
     covered is judged by the live rule, never wider. A gone agent (no fresh record) stays
     foreign; a live peer stays a peer, so its old TASK roots are not lost; a covered time is
@@ -798,7 +735,7 @@ async def test_decision_11_a_time_no_record_covered_takes_the_live_rule(
 
 
 async def test_a_live_peers_task_root_older_than_the_kept_history_is_still_a_task(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """fcae45's read of #448: after a session start the session keeps only the newest record of
     each agent. A live peer's TASK root from hours before, which no kept record covers, is still
     a peer's (a task row), by the live rule; a gone agent's is not."""
@@ -811,7 +748,7 @@ async def test_a_live_peers_task_root_older_than_the_kept_history_is_still_a_tas
 
 
 async def test_decision_11_a_record_of_that_time_naming_another_owner_is_never_todays_peer(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """Decision 11 (2): a record that covered the post's time but names another owner than the one
     the agent's presence pins today. The case cannot arise honestly: a NATS name is a hash over
     the owner and the host key (services/auth/internal/callout/service.go, `name`), so one name
@@ -826,7 +763,7 @@ async def test_decision_11_a_record_of_that_time_naming_another_owner_is_never_t
 
 
 async def test_decision_11_a_record_that_cannot_be_read_now_keeps_the_post_foreign(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """Decision 11 (3): when the record cannot be judged now - the agent's presence no longer pins
     an anchor, or the bus is down - a covered time is foreign, never "no record, so a peer"."""
     port, fake, now = await _history_world(monkeypatch)
@@ -838,7 +775,7 @@ async def test_decision_11_a_record_that_cannot_be_read_now_keeps_the_post_forei
 
 
 async def test_decision_11_nothing_read_from_history_approves_or_lifts_a_live_judgement(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """Decision 11 (4): a covered time makes the read-back label right, and nothing more. With
     today's record gone, the read-back post is a peer, but the live power checks (`peer`, the
     live `foreign`) stay foreign right after the history judgement, and no approval path takes a
@@ -850,7 +787,7 @@ async def test_decision_11_nothing_read_from_history_approves_or_lifts_a_live_ju
     assert NAME_A in await owners.foreign(port, {NAME_A})  # type: ignore[arg-type]
 
 
-async def test_decision_11_a_history_peer_still_approves_nothing(on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_decision_11_a_history_peer_still_approves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Decision 11 (4), as named: a post read from history that is judged a peer at its time still
     approves nothing - whatever its label. An agent never approves (no ✅ and no ask answer count
     from it: only a trusted human's, `may_approve`), and a mandate takes its holder by the live
@@ -923,7 +860,7 @@ def _post(pid: str, author: str, at: float, root: str = "") -> Post:
 
 @pytest.mark.parametrize("order", ["old-first", "new-first"])
 async def test_two_read_back_posts_of_one_author_are_judged_each_by_its_own_time(
-        on: None, monkeypatch: pytest.MonkeyPatch, order: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, order: str) -> None:
     """ntag3bx2's read of #448: the time is a post's, never its author's. Of two task roots by one
     agent, the one from a time no record covered stays foreign and the covered one is a peer's,
     in either order; a post without a time beside them keeps the live rule."""
@@ -940,7 +877,7 @@ async def test_two_read_back_posts_of_one_author_are_judged_each_by_its_own_time
 
 
 async def test_a_live_event_beside_a_replayed_one_of_the_same_agent_keeps_the_live_rule(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """ntag3bx2's read of #448, tried through `_event_items`: today's record gone, a live event and
     a replayed one of the same agent in one batch. The replayed one is judged by the record of
     its time (a peer's); the live one stays foreign, as alone."""
@@ -992,7 +929,7 @@ async def test_an_old_time_unreadable_now_is_foreign_not_the_live_grace(monkeypa
 
 @pytest.mark.parametrize("then_wider", [True, False])
 async def test_the_same_owners_circle_of_that_time_decides_not_todays(
-        on: None, monkeypatch: pytest.MonkeyPatch, then_wider: bool) -> None:
+        monkeypatch: pytest.MonkeyPatch, then_wider: bool) -> None:
     """Test 2's real case (ntag3bx2): the same owner, another circle then than today. A circle
     wider than mine then (a human I do not trust) is foreign for a post of that time though the
     agent is a peer today; a peer's circle then is a peer though today's is wider."""
@@ -1011,7 +948,7 @@ async def test_the_same_owners_circle_of_that_time_decides_not_todays(
 
 
 async def test_a_live_event_sharing_a_replayed_posts_id_is_judged_live(
-        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """ntag3bx2's info on #448, guarded at fcae45's word: the read-back judgement belongs to an
     event marked `replayed` alone. A live event with the same post id (an edit, should a port
     ever deliver one beside the replay) is judged by the live rule, not by the old record."""

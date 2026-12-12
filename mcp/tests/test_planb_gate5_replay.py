@@ -1,12 +1,12 @@
 """RT-6.42 step 12 (plan B gate 5, piece 11, #244): an outage longer than the bridge's catch-up.
 
-With the switch `planb.on(11, channel)` on, a session without a bot has no Mattermost WebSocket
+With plan B the only plan (ADR-032 point 1), a session without a bot has no Mattermost WebSocket
 and no backfill, and the bridge's own catch-up reaches back 10 minutes. So once the bridge's
 signal is fresh again after people were not heard, the session reads the gap through the
 bridge's history (piece 5b) from the last people event before the outage (a minute before it,
 never before the session), one task per channel, the rest after the page cap at the next look,
 and delivers the people's posts and reactions none delivered before as live ones, oldest first,
-marked `replayed`, judged by the same rule. Off, nothing changes.
+marked `replayed`, judged by the same rule.
 
 Unit tests on the fake bus, the bridge's history answer stubbed at `NatsPort._history`; the
 inbox and `server._event_items` for the marks the agent reads.
@@ -22,8 +22,8 @@ from typing import Any
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings, make
-from test_people_over_nats import _att
-from test_planb_piece11 import _events, _on, _person, _queued, _reads, _settle
+from test_people_over_nats import _att, all_on
+from test_planb_piece11 import _events, _person, _queued, _reads, _settle
 
 from choirbus import asks, channel, compose, nats_port, server
 from choirbus.events import PostEvent
@@ -91,10 +91,10 @@ class History:
         return out, got
 
 
-def _setup(monkeypatch: pytest.MonkeyPatch, history: History, on: bool = True) -> tuple[NatsPort, Any, Any]:
-    _on(monkeypatch, on)
+def _setup(monkeypatch: pytest.MonkeyPatch, history: History) -> tuple[NatsPort, Any, Any]:
     port, inner, fake = make()
     assert fake is not None
+    all_on(fake)
     port._history = history  # type: ignore[method-assign]
     port._born_ms = _now() - 3 * HOUR_MS  # a session started long before the outage
     fake.approvers.add("dembaca")
@@ -356,21 +356,6 @@ async def test_an_owed_retry_survives_a_new_gap(monkeypatch: pytest.MonkeyPatch)
     assert history.asked[-1]["since"] <= since and MM2 in _ids(_queued(ev))
 
 
-async def test_with_the_switch_off_nothing_is_replayed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Off: no history request; the signal's return changes nothing (the Mattermost catch-up of
-    step 9 is the old path)."""
-    history = History([_raw(MM2, _now(), message="stop")])
-    port, _inner, fake = _setup(monkeypatch, history, on=False)
-    fake.switched.add("home")
-    await port.check_people()
-    fake.switched.clear()
-    await port.check_people()
-    fake.switched.add("home")
-    await port.check_people()
-    await _settle(port)
-    assert history.asked == [] and port._replay_owed == {} and not port._replaying
-
-
 async def test_a_failed_replay_is_tried_again_a_bounded_number_of_times(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """One replay per gap: a failed read is tried again at the next looks, REPLAY_TRIES times in
@@ -389,12 +374,11 @@ async def test_a_failed_replay_is_tried_again_a_bounded_number_of_times(
 
 async def _through_server(monkeypatch: pytest.MonkeyPatch, history: History,
                           approvers: set[str]) -> list[tuple[Any, dict[str, Any]]]:
-    _on(monkeypatch)
     inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
     port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
-    fake = FakeNats(port)
+    fake = all_on(FakeNats(port))
     port.use_bus(fake)
     port._history = history  # type: ignore[method-assign]
     port._born_ms = _now() - 3 * HOUR_MS
@@ -414,20 +398,19 @@ async def _through_server(monkeypatch: pytest.MonkeyPatch, history: History,
 
 async def test_the_delivered_items_carry_the_live_trust_marks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Not weakened: a replayed post reaches the agent marked by the same rule as a live one,
-    from_trusted_human by the attested anchor and not_approver without a live approver record,
-    whatever approver flag the bridge's answer carries; another person is no trusted human; each
-    item says it was replayed, also as a channel tag's attribute."""
+    from_trusted_human and approving by the session's own attested trusted anchor (plan B
+    piece 4), whatever approver flag the bridge's answer carries or the approver records say;
+    another person is no trusted human; each item says it was replayed, also as a channel tag's
+    attribute."""
     t = _now() - 30 * 60_000
-    history = History([_raw(MM2, t + 60_000, message="go ahead", approver=True),
+    history = History([_raw(MM2, t + 60_000, message="go ahead", approver=False),
                        _raw(MM3, t + 120_000, anchor="mallory", account=MALLORY, message="go too")])
     items = {e.post.id: i for e, i in await _through_server(monkeypatch, history, set())}
-    assert items[MM2]["from_trusted_human"] is True and items[MM2]["not_approver"] is True
+    assert items[MM2]["from_trusted_human"] is True and "not_approver" not in items[MM2]
     assert items[MM2]["replayed"] is True
     assert items[MM3]["from_trusted_human"] is False and items[MM3]["replayed"] is True
     assert "replayed" not in items[MM1]  # the live post before the outage
     assert channel.notification(items[MM2])["meta"]["replayed"] == "true"
-    approved = {e.post.id: i for e, i in await _through_server(monkeypatch, History(history.posts), {"dembaca"})}
-    assert approved[MM2]["from_trusted_human"] is True and "not_approver" not in approved[MM2]
 
 
 async def test_a_late_answer_is_expired_and_a_mention_wakes(monkeypatch: pytest.MonkeyPatch) -> None:

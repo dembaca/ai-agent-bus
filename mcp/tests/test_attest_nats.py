@@ -226,15 +226,6 @@ async def test_an_attestation_for_another_anchor_than_the_presence_is_not_used(w
     assert await w.port.attested_circle(NAME_A) is None
 
 
-async def test_a_sender_without_attestation_keeps_the_presence_owner_by_name(w: World) -> None:
-    w.fake.owners[NAME_A] = "alice"  # before the import: anchor == name
-    assert await foreign(w, NAME_A) == {}
-    agent = await owners.read(w.port, NAME_A)  # type: ignore[arg-type]
-    assert agent is not None and not agent.by_anchor and agent.owner == "alice" and not agent.trusts
-    w.fake.owners[NAME_A] = "u1"  # after the import: a sub that matches no name
-    assert await foreign(w, NAME_A) == {NAME_A: "u1"}  # no attestation, no name to show
-
-
 async def test_the_mattermost_adapter_has_no_circle() -> None:
     from fakes import FakeBus, FakeRegistrar
     inner = FakeBus(FakeRegistrar())
@@ -477,11 +468,6 @@ async def test_a_lone_claimant_without_a_record_does_not_show_as_the_holder(w: W
                                               w.fake.server_now + 600)  # not the presence's anchor
     view = w.view()
     assert view is not None and view.holder == "" and view.candidates == ()
-
-
-async def test_without_any_record_the_name_comparison_stays(w: World) -> None:
-    w.fake.owners[NAME_A] = "alice"
-    assert await foreign(w, NAME_A) == {}
 
 
 async def test_an_older_record_states_no_home_at_all() -> None:
