@@ -196,25 +196,40 @@ def test_the_environment_paths_home_runs_over_nats_too(tmp_path):
     assert env["CB_NATS_HOMES"] == "agents,payments-dev"
 
 
-@pytest.mark.parametrize("hand", [
-    {"CB_MM_PROJECT_CHANNEL": "mine"},                               # a project setting, with a join
-    {"CB_MM_PROJECT_CHANNEL": "mine", "CB_NATS_HOMES": "agents"},    # and a hand-set list
-])
-def test_a_project_setting_never_adds_a_nats_home(tmp_path, hand):
-    """Only the home the join file or CB_JOIN_URL set: a home from a project's settings (which
-    an agent may write) is never added to CB_NATS_HOMES, joined or not."""
-    for join in (True, False):
-        for p in joinfile.file_path().parent.glob("*"):
-            p.unlink()
-        if join:
-            joined()
-        env = dict(hand)
-        boot(env, tmp_path, transport=serving(CB_NATS_HOMES="web-app"))
-        assert "mine" not in env.get("CB_NATS_HOMES", "")
-        assert "payments-dev" not in env.get("CB_NATS_HOMES", "")
-        # the hand-set list, else the served one when joined (no console without a join)
-        want = hand.get("CB_NATS_HOMES", "web-app" if join else None)
-        assert env.get("CB_NATS_HOMES") == want and hostjoin.state().nats_home is False
+def test_a_session_with_a_join_runs_its_home_and_guests_over_nats(tmp_path):
+    """RT-6.51 step 6 (#814): with a join, a hand-set or project CB_MM_PROJECT_CHANNEL (the home
+    and the guests) joins CB_NATS_HOMES; the lobby does not."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "proj,~guest", "CB_NATS_HOMES": "lobby", "CB_MM_CHANNEL": "other"}
+    assert boot(env, tmp_path).reason == ""
+    assert env["CB_NATS_HOMES"] == "lobby,proj,guest" and hostjoin.state().nats_home is True
+
+
+def test_a_home_already_listed_is_not_added_again(tmp_path):
+    """RT-6.51 step 6: listed in another case or with a ~, nothing changes."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "~Proj,guest", "CB_NATS_HOMES": "PROJ, ~Guest"}
+    boot(env, tmp_path)
+    assert env["CB_NATS_HOMES"] == "PROJ, ~Guest" and hostjoin.state().nats_home is False
+
+
+@pytest.mark.parametrize("hand", [{"CB_MM_PROJECT_CHANNEL": "mine"},
+                                  {"CB_MM_PROJECT_CHANNEL": "mine", "CB_NATS_HOMES": "agents"}])
+def test_without_a_join_no_home_is_added(tmp_path, hand):
+    """RT-6.51 step 6: no join file and no CB_JOIN_URL, nothing is added."""
+    env = {**hand, "CB_NATS_URL": "tls://nats.example.org:4222"}
+    boot(env, tmp_path)
+    hostjoin.nats_home(env)
+    assert env.get("CB_NATS_HOMES") == hand.get("CB_NATS_HOMES") and hostjoin.state().nats_home is False
+
+
+def test_a_join_without_a_nats_address_adds_nothing(tmp_path):
+    """RT-6.51 step 6: a join but no CB_NATS_URL."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "mine"}
+    hostjoin.start(env)
+    hostjoin.nats_home(env)
+    assert "CB_NATS_HOMES" not in env and hostjoin.state().nats_home is False
 
 
 def test_without_a_nats_address_no_home_is_added(tmp_path):

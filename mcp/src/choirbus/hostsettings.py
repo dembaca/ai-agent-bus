@@ -513,7 +513,8 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     _state = _start(env, store, transport, resolve)
     if not _state.reason and (why := hostjoin.issuer_differs(env)):
         _state.reason = why  # the join's owner is bound to its login's issuer (RT-6.51 step 5)
-    # the join's home runs over NATS too, once the served CB_NATS_HOMES is in (RT-6.51 step 6)
+    # with a join, the session's homes (home and guests, from any source) run over NATS too, once the
+    # served CB_NATS_HOMES is in; the list is a pre-filter, the login grants members only (RT-6.51 step 6)
     hostjoin.nats_home(env)
     if _state.reason:
         log.warning("served settings: %s", _state.reason)

@@ -10,10 +10,11 @@ sets it. From it:
   and compares the fingerprint (set by hand, the file's, or the TXT record);
 - the home, where none is set by hand: ``CB_MM_PROJECT_CHANNEL``, ahead of the default
   home the console serves; once the console's settings are applied, that home also runs over
-  NATS (``nats_home``): it joins ``CB_NATS_HOMES``, which the console serves as a fixed list
-  that a home made on the Homes page is not in (#318's walk). Only a home this join set: a
-  hand-set or project home never does, and the login service still grants it only to the
-  directory's members;
+  NATS (``nats_home``): with a join, the session's homes (home and guests from
+  ``CB_MM_PROJECT_CHANNEL``, set by the join, by hand or by the project) join
+  ``CB_NATS_HOMES``, which the console serves as a fixed list that a home made on the Homes
+  page is not in (#318's walk, #814). The list is a pre-filter: the login service grants a
+  home only to the directory's members (RT-6.39);
 - from the file, the expected owner: the responsible human (``CB_RESPONSIBLE_HUMAN``) and
   always a trusted human (``CB_TRUSTED_HUMANS``, which a hand-set list adds to, never
   replaces). A hand-set responsible human or owner (``CB_OWNER``) that differs keeps the
@@ -58,7 +59,7 @@ class State:
     file: str = ""                         # the join file's path
     unreadable: str = ""                   # why the file's place could not be looked at
     home_applied: bool = False             # the URL's home became CB_MM_PROJECT_CHANNEL
-    nats_home: bool = False                # and nats_home added it to CB_NATS_HOMES
+    nats_home: bool = False                # nats_home added a session home to CB_NATS_HOMES (with a join, any source)
     notices: tuple[str, ...] = ()
     reason: str = ""                       # not empty: the gate is closed
 
@@ -195,24 +196,37 @@ def start(environ: MutableMapping[str, str] | None = None) -> State:
     return _state
 
 
+def _names_of(text: str) -> list[str]:
+    """CB_NATS_HOMES as a list: comma or space separated channel names
+    (entries as given, a leading ~ kept)."""
+    return [n for n in re.split(r"[,\s]+", text) if n.lstrip("~")]
+
+
 def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
-    """After the console's settings are applied (``hostsettings.start``): the home this join
-    set runs over NATS. The console serves ``CB_NATS_HOMES`` as a fixed list, which a home made
+    """After the console's settings are applied (``hostsettings.start``): the session's homes
+    run over NATS. The console serves ``CB_NATS_HOMES`` as a fixed list, which a home made
     on the Homes page is not in, so its session would stay on Mattermost and start no NATS
-    login (RT-6.51 step 6). Only the home that came from the join file or ``CB_JOIN_URL``
-    (``home_applied``), never a hand-set or project home, and only with a NATS address. The
-    list is a pre-filter: the login service grants the home only to the directory's members."""
+    login (RT-6.51 step 6; #814). With a usable join (the join file or ``CB_JOIN_URL`` read,
+    the gate open) and a NATS address, every entry of ``CB_MM_PROJECT_CHANNEL`` (the home and
+    the guest homes, whether set by the join, by hand or by the project) that the list does
+    not name is added to it; the lobby never. Without a join nothing is added. The list is a
+    pre-filter: the login service grants a home only to the directory's members (RT-6.39)."""
     env = os.environ if environ is None else environ
     s = _state
-    if s.reason or not s.home_applied or s.url is None or not s.url.home:
+    if s.reason or s.url is None or not config.env(NATS_URL, environ=env).strip():
         return
-    if not config.env(NATS_URL, environ=env).strip():
-        return
-    listed = [n for n in re.split(r"[,\s]+", config.env(NATS_HOMES, environ=env)) if n.lstrip("~")]
-    if s.url.home in {n.lstrip("~").lower() for n in listed}:
-        return
-    config.put(NATS_HOMES, ",".join([*listed, s.url.home]), env)
-    s.nats_home = True
+    listed = _names_of(config.env(NATS_HOMES, environ=env))
+    seen = {n.lstrip("~").lower() for n in listed}
+    added: list[str] = []
+    # CB_MM_PROJECT_CHANNEL as client.channel_list reads it (comma-separated, a leading ~
+    # dropped), so exactly the session's channels are added (login.deferrable's rule)
+    for n in (n.strip().lstrip("~").strip() for n in config.env(HOME, environ=env).split(",")):
+        if n and n.lower() not in seen:
+            seen.add(n.lower())
+            added.append(n)
+    if added:
+        config.put(NATS_HOMES, ",".join([*listed, *added]), env)
+        s.nats_home = True
 
 
 # The harnesses that show the login's link and code to their person outside the model (ADR-028's

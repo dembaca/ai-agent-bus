@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Fixed
+
+- A session's own home and guest homes go over NATS when the host has a join (the join file or `CB_JOIN_URL`), not only the join's own home, so agents whose project sets `CB_MM_PROJECT_CHANNEL` no longer drop off the bus after a restart (#814, RT-6.51 step 6).
+
 ## 0.117.0
 
 Needs: the console and the bridge at 0.117.0 before a goal is paused.
