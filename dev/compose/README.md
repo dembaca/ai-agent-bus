@@ -95,8 +95,8 @@ The Mattermost accounts of alice, bob and carol are OpenID accounts bound to the
 Mattermost account to a person only when its OpenID `auth_data` is the person's Keycloak `sub`
 (ADR-032 point 4), and an agent of alice's is a peer of her other agents, not `foreign`.
 The homes are made by `seed_directory` with `authd dir create <home> --bridge mattermost`
-(`--public` for the public ones), each given its Mattermost channel's id (`chat-id`) and alice
-as its member; there is no import from Mattermost since 0.118.0. One home is private,
+(`--public` for the public ones, `--owner` alice's own `sub`, which makes her their one member),
+each given its Mattermost channel's id (`chat-id`); there is no import from Mattermost since 0.118.0. One home is private,
 `ops-private`: alice is its only member in the directory, bob is no member, and a pair of agents
 is homed there (row 10).
 

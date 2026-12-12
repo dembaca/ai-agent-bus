@@ -465,8 +465,8 @@ seed_nats() {
 
 # The channel directory (README): the homes are made with `authd dir create --bridge mattermost`
 # (the bridge carries them) and get the id of their Mattermost channel (`chat-id`), which the
-# bridge needs before it carries one; alice, whose Mattermost account is OpenID-bound, is the one
-# member of every home. Plan B is the only plan (ADR-032): no home has a switch to set. A home that
+# bridge needs before it carries one; alice (`--owner`, an administrator's own `sub`) owns every
+# home and so is its one member. Plan B is the only plan (ADR-032): no home has a switch to set. A home that
 # exists is kept, so the seed can run again; `authd dir init` marks the directory as made on purpose.
 seed_directory() {
     for _ in $(seq 60); do
@@ -479,15 +479,14 @@ seed_directory() {
     for c in "${CHANNELS[@]}" "$PRIVATE_CHANNEL"; do
         if ! ./dir.sh show "$c" >/dev/null 2>&1; then
             if [ "$c" = "$PRIVATE_CHANNEL" ]; then
-                ./dir.sh create "$c" --bridge mattermost 2>&1 | grep -v '^approve' >&2
+                ./dir.sh create "$c" --bridge mattermost --owner "$alice_sub" 2>&1 | grep -v '^approve' >&2
             else
-                ./dir.sh create "$c" --public --bridge mattermost 2>&1 | grep -v '^approve' >&2
+                ./dir.sh create "$c" --public --bridge mattermost --owner "$alice_sub" 2>&1 | grep -v '^approve' >&2
             fi
         fi
         id=$(api GET "/teams/name/$TEAM/channels/name/$c" | jq -r .id)
         [ -n "$id" ] && [ "$id" != null ] || { say "no Mattermost channel $c"; return 1; }
         quiet ./dir.sh chat-id "$c" mattermost "$id"
-        quiet ./dir.sh members add "$c" --sub "$alice_sub"
     done
     quiet ./dir.sh init
     # The private channel is private in the directory, and its one member is alice; bob is in
