@@ -24,6 +24,7 @@ import (
 	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
@@ -496,6 +497,54 @@ func TestRenewalsAndSecondLoginsOfAnOperator(t *testing.T) {
 	p2, _ := consumers.PersonConsumerNames("person-ann~k", loginToken(other))
 	if p2 == pres || c.info("PRESENCE", p2) == nil || c.info("PRESENCE", pres) == nil {
 		t.Fatal("a second login shares or drops consumers")
+	}
+}
+
+// #856 (RT-6.43 step 1): since ADR-032 no import makes a person known, so a
+// console login writes the person's directory entry as an agent's login does:
+// the anchor, then the account index from preferred_username. The same checks:
+// the realm role offline_access, and a name another identity holds refused.
+func TestAConsoleLoginMakesTheOperatorKnown(t *testing.T) {
+	c, _ := personLab(t)
+	js, err := jetstream.New(c.nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := directory.Open(ctx5(t), js, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.svc.SetAnchors(directory.Anchors{Store: dir})
+	offline := func(m jwt.MapClaims) { m["realm_access"] = map[string]any{"roles": []any{"offline_access"}} }
+
+	seen := len(c.logs.String())
+	if _, err := c.operator(c.consoleToken("bob", nil), newHost()); err == nil {
+		t.Fatal("connected without offline_access")
+	}
+	if !strings.Contains(c.logs.String()[seen:], ErrNoOfflineAccess.Error()) {
+		t.Fatal("no offline_access refusal in the log")
+	}
+	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-bob"); ok {
+		t.Fatal("a refused login wrote the identity")
+	}
+
+	if _, err := c.operator(c.consoleToken("bob", offline), newHost()); err != nil {
+		t.Fatalf("bob, never an agent's login: %v", err)
+	}
+	if id, _, ok, err := dir.Identity(ctx5(t), "sub-bob"); err != nil || !ok || id.Anchor != "bob" {
+		t.Fatalf("bob's identity %+v %v %v", id, ok, err)
+	}
+	if sub, state, err := dir.ResolveName(ctx5(t), "mattermost", "bob"); err != nil || state != directory.NameHeld || sub != "sub-bob" {
+		t.Fatalf("bob's name %q %v %v", sub, state, err)
+	}
+
+	seen = len(c.logs.String())
+	other := func(m jwt.MapClaims) { offline(m); m["sub"] = "sub-other" }
+	if _, err := c.operator(c.consoleToken("bob", other), newHost()); err == nil {
+		t.Fatal("another identity took bob's name")
+	}
+	if !strings.Contains(c.logs.String()[seen:], ErrNameHeld.Error()) {
+		t.Fatal("no held-name refusal in the log")
 	}
 }
 
