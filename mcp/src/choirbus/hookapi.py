@@ -109,7 +109,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, nobot, ownpost, release,
+    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, ownpost, release,
     session_file, stall, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import guest_ids, watched_channel_ids
@@ -580,9 +580,8 @@ class HookAPI:
             # with the 503, so a session without a bot (plan B) does not lose the
             # approval (review of #230).
             answer: dict[str, Any] = {"error": "no bus session"}
-            if client is not None and nobot.held():
-                # Plan B piece 14c-2b: decided without a bot and the NATS bus not up (no name
-                # yet); the host process's open or failed decision went with plan B piece 14d.
+            if client is not None:
+                # Every session runs without a bot (ADR-032): the NATS bus is not up (no name yet).
                 answer["no_bot"] = NO_NAME
             if route is turn_end:
                 if line := login_line():
