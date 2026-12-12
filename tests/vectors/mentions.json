@@ -1,0 +1,92 @@
+[
+ {
+  "why": "a mention in prose",
+  "in": "hello @dembaca, see this",
+  "out": "hello @​dembaca, see this"
+ },
+ {
+  "why": "everyone",
+  "in": "@channel deploy now",
+  "out": "@​channel deploy now"
+ },
+ {
+  "why": "after punctuation and in italics",
+  "in": "(@all) _@name_ and \"@x\"",
+  "out": "(@​all) _@​name_ and \"@​x\""
+ },
+ {
+  "why": "a mail address is no mention",
+  "in": "write to dembaca@example.com",
+  "out": "write to dembaca@example.com"
+ },
+ {
+  "why": "a lone @ and an @ before a dot name are no mention",
+  "in": "at @ home, `@` or @.name",
+  "out": "at @ home, `@` or @.name"
+ },
+ {
+  "why": "a fenced block keeps every @",
+  "in": "run:\n```\nkubectl get pods -o jsonpath='{.items[?(@.name==\"x\")]}'\n@all\n```\nthen @bob",
+  "out": "run:\n```\nkubectl get pods -o jsonpath='{.items[?(@.name==\"x\")]}'\n@all\n```\nthen @​bob"
+ },
+ {
+  "why": "a fence opened and never closed holds the rest",
+  "in": "```\n@all and @bob",
+  "out": "```\n@all and @bob"
+ },
+ {
+  "why": "a longer fence is closed by its own length",
+  "in": "````\n```\n@a\n```\n@b\n````\n@c",
+  "out": "````\n```\n@a\n```\n@b\n````\n@​c"
+ },
+ {
+  "why": "a code span keeps its scoped package",
+  "in": "install `npm i @choirbus/pi` and ask @alice",
+  "out": "install `npm i @choirbus/pi` and ask @​alice"
+ },
+ {
+  "why": "a double backtick span",
+  "in": "use ``a ` @x`` then @y",
+  "out": "use ``a ` @x`` then @​y"
+ },
+ {
+  "why": "two at signs: the one before the name is the mention",
+  "in": "@@all",
+  "out": "@@​all"
+ },
+ {
+  "why": "an @ after a letter in a word",
+  "in": "a@b @c",
+  "out": "a@b @​c"
+ },
+ {
+  "why": "an @ with a non-ASCII name start is no mention",
+  "in": "@über",
+  "out": "@über"
+ },
+ {
+  "why": "three backticks in mid-line are no fence: the rest is prose",
+  "in": "x ``` @channel",
+  "out": "x ``` @​channel"
+ },
+ {
+  "why": "a fence is closed by a line of its own",
+  "in": "```\n@a\n```\n@b",
+  "out": "```\n@a\n```\n@​b"
+ },
+ {
+  "why": "a fence is not closed by backticks inside a line: all of it is code",
+  "in": "```\n@a ``` x\n@channel",
+  "out": "```\n@a ``` x\n@channel"
+ },
+ {
+  "why": "a fence opens after up to three spaces of indent",
+  "in": "   ```\n@a\n   ```\n@b",
+  "out": "   ```\n@a\n   ```\n@​b"
+ },
+ {
+  "why": "a run of three can be an inline span closed on its line",
+  "in": "use ```@a``` and @b",
+  "out": "use ```@a``` and @​b"
+ }
+]

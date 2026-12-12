@@ -404,8 +404,7 @@ func DefuseMentionsExcept(text, keep string) string {
 	if !ok {
 		return DefuseMentions(text)
 	}
-	end := i + 1 + len(keep)
-	return DefuseMentions(text[:i]) + text[i:end] + DefuseMentions(text[end:])
+	return defuse(text, i)
 }
 
 type cardField struct {

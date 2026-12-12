@@ -71,7 +71,12 @@ For the release entry (`Needs:` lines go there, not here):
   name alone proves nothing) and finds the accounts with a sweep of the users through the admin
   token (at the start, at a change of the identities, every 15 minutes). The bridge's right for
   `bridge_identity` on `presence.identity.*.v1` comes with the login service's identity records.
-
+- **The bridge's mention guard leaves code alone** (#827): `mirror.DefuseMentions` put a zero-width
+  space after every `@`, also in fenced blocks and code spans, so a command copied from Mattermost
+  (a jsonpath `[?(@.name=="x")]`, `user@host`, `@choirbus/pi`) failed with `unrecognized character
+  U+200B`. It now defuses only an `@` outside code that Mattermost reads as a mention (no letter or
+  digit before it, a letter or digit after), as the MCP server reads one (RT-6.11 step 1); the cases
+  are shared in `tests/vectors/mentions.json`.
 - **Every plan B piece is on in the MCP server, and every session decides for no bot at once**
   (ADR-032 point 1, #831, part one of package B): `planb.on` is true for every piece and named
   channel, and the host no longer reads `<presence>.planb.<channel>.v1`; `nobot.decide` holds "no
