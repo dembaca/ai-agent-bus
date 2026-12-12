@@ -312,7 +312,7 @@ func TestTheAliasReadsTheRealStream(t *testing.T) {
 // must hand the last of every subject to the scan, none silently dropped.
 func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
 	l := newLabCfg(t, nil, 2800*time.Millisecond, nil)
-	adm, _ := l.admin()
+	adm, js := l.admin()
 	for name, cfg := range map[string]string{"BUS": busStreamCfg, "PRESENCE": presenceStreamCfg,
 		"GOALS": goalsStreamCfg} {
 		if r, err := adm.Request("$JS.API.STREAM.CREATE."+name, []byte(cfg), 3*time.Second); err != nil || strings.Contains(string(r.Data), `"error"`) {
@@ -336,6 +336,17 @@ func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
 	}
 	if err := n.NC.FlushWithContext(ctx); err != nil {
 		t.Fatal(err)
+	}
+	// A flush says the server has the publishes, not that JetStream has stored them: a
+	// scan that starts before the stream holds all 200 sees fewer (a flake under load).
+	// The test measures the scan, so it waits for the stream first.
+	for deadline := time.Now().Add(8 * time.Second); ; {
+		if si, err := js.StreamInfo("PRESENCE"); err == nil && si.State.Msgs >= 200 {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the stream holds %v of 200 records: %v", si, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	scanStart := time.Now()
 	aliases, err := n.Taken(ctx, "presence.attest.*.v1")
