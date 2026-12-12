@@ -349,6 +349,7 @@ func TestCommands(t *testing.T) {
 	}{
 		{"show", []string{"show", "dev team"}, "GET", "/v1/directory/channels/dev%20team", "", "", ""},
 		{"create", []string{"create", "a/b", "--owner", "u9", "--public"}, "PUT", "/v1/directory/channels/a%2Fb", "", "*", `{"owner":"u9","public":true,"bindings":null,"chat_ids":null}`},
+		{"create bridge", []string{"create", "a/b", "--public", "--bridge", "mattermost"}, "PUT", "/v1/directory/channels/a%2Fb", "", "*", `{"owner":"","public":true,"bindings":{"mattermost":"a/b"},"chat_ids":null}`},
 		{"offer", []string{"offer", "dev team", "bob"}, "POST", "/v1/admin/homes/dev%20team/offer", "", "", `{"to":"bob"}`},
 		{"halt", []string{"halt", "dev team"}, "POST", "/v1/admin/homes/dev%20team/halt", "", "", ""},
 		{"halt why", []string{"halt", "dev team", "--why", "spam run"}, "POST", "/v1/admin/homes/dev%20team/halt", "", "", `{"why":"spam run"}`},
@@ -481,7 +482,7 @@ func TestUsageErrors(t *testing.T) {
 		{"members", "add", "x", "Bob"}, {"members", "add", "x", "bo b"}, {"members", "add", "x", ""}, {"members", "rm", "x", "bo\x01b"},
 		{"members", "add", "x", "\u0430lice"}, {"members", "add", "x", "--sub"}, {"members", "add", "x", "bob", "--sub"},
 		{"members", "add", "x", "--sub", "a", "--sub", "b"}, {"members", "add", "--sub", "a"}, {"members", "add", "x", "--sub", ""},
-		{"show", "x", "--sub"}, {"ls", "--public"}, {"--bogus", "ls"}, {"import"}, {"stats-import"}, {"stats-import", "--all"}} {
+		{"show", "x", "--sub"}, {"ls", "--public"}, {"ls", "--bridge", "mattermost"}, {"--bogus", "ls"}, {"import"}, {"stats-import"}, {"stats-import", "--all"}} {
 		if code, _, _ := r.do(args...); code != 2 {
 			t.Fatalf("%v: exit %d", args, code)
 		}

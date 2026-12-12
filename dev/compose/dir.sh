@@ -3,7 +3,7 @@
 # by approve.py: the directory's admin API (RT-6.40) in one command.
 #
 #   ./dir.sh ls
-#   ./dir.sh import
+#   ./dir.sh create web-app --public --bridge mattermost
 #   ./dir.sh show web-app
 #
 # It builds authd from this checkout into secrets/.bin once (needs Go), and
