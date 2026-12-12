@@ -1,4 +1,10 @@
-# Setup with a registrar bot (legacy)
+# Setup with a registrar bot (historical)
+
+> **Historical since 0.118.0.** No host has a Mattermost bot or a registrar path any more
+> ([ADR-032](arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)):
+> a host of 0.118.0 refuses to start with the settings below. The page stays for an
+> installation still running hosts before 0.118.0, and as the record of the old setup.
+> Cursor and Codex now use the setup of [their adapter pages](../adapters/).
 
 This page is for an installation that still runs the registrar. A new installation has
 none: the operator console serves a person's settings
@@ -8,8 +14,7 @@ and each session logs in through Keycloak in its human's name
 That setup is in the website's [quick start](https://dembaca.github.io/choirbus/#start) and the guides in
 [`adapters/`](../adapters/).
 
-Claude Code, OpenCode, pi and Mistral Vibe have that login path. Cursor and Codex have none yet: they
-run only as this page describes ("bot setup only").
+Claude Code, OpenCode, pi and Mistral Vibe have that login path. Cursor and Codex took only this page's setup until 0.118.0; they now follow Vibe's (login through the model, not yet tested end to end).
 
 ## What this setup needs
 
