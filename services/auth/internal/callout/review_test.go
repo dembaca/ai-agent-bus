@@ -366,7 +366,7 @@ func unit(t *testing.T, xkey nkeys.KeyPair) (*Service, nkeys.KeyPair, *testrealm
 	r := testrealm.New(t)
 	chat := testrealm.NewChat("alice")
 	chat.Channels["alice"] = []string{"home", "lobby"} // the lobby needs a membership too
-	s, err := New(Config{Account: "BUS", Lobby: "lobby"}.WithDefaults(), issuer, xkey, r.Verifier(), chat, nil,
+	s, err := New(Config{Account: "BUS", MemberGroup: testrealm.MemberGroup, Lobby: "lobby"}.WithDefaults(), issuer, xkey, r.Verifier(), chat, nil,
 		slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

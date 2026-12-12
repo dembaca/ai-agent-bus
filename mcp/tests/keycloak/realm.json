@@ -12,6 +12,9 @@
   "groups": [
     {
       "name": "approvers"
+    },
+    {
+      "name": "members"
     }
   ],
   "clients": [
@@ -160,7 +163,8 @@
         "offline_access"
       ],
       "groups": [
-        "approvers"
+        "approvers",
+        "members"
       ]
     },
     {
@@ -179,6 +183,9 @@
       ],
       "realmRoles": [
         "offline_access"
+      ],
+      "groups": [
+        "members"
       ]
     }
   ]

@@ -26,7 +26,7 @@ func envMap(over map[string]string) map[string]string {
 		"CB_AUTH_NATS_URL": "tls://nats.example:4222", "CB_AUTH_NATS_SEED_FILE": "/run/secrets/nats",
 		"CB_AUTH_ISSUER_SEED_FILE": "/run/secrets/issuer", "CB_AUTH_JS_SEED_FILE": "/run/secrets/js", "CB_AUTH_XKEY_SEED_FILE": "/run/secrets/xkey", "CB_AUTH_ACCOUNT": "BUS",
 		"CB_AUTH_KEYCLOAK_ISSUER": "https://kc.example/realms/x", "CB_AUTH_KEYCLOAK_JWKS_URL": "https://kc.example/certs",
-		"CB_AUTH_KEYCLOAK_CLIENT_ID": "agent-bus",
+		"CB_AUTH_KEYCLOAK_CLIENT_ID": "agent-bus", "CB_AUTH_MEMBER_GROUP": "bus-members",
 	}
 	for k, v := range over {
 		base[k] = v
@@ -113,6 +113,29 @@ func TestHomesSettings(t *testing.T) {
 	} {
 		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) {
 			t.Errorf("%v: %v", over, err)
+		}
+	}
+}
+
+// The bus's member group (ADR-032 point 3): required, with or without a leading "/", and it
+// reaches the agents' callout and the admin API's person rule.
+func TestTheMemberGroupIsRequired(t *testing.T) {
+	m := envMap(nil)
+	delete(m, "CB_AUTH_MEMBER_GROUP")
+	for _, v := range []string{"", " ", "/"} {
+		m["CB_AUTH_MEMBER_GROUP"] = v
+		if _, _, err := LoadSettings(envname.New(envname.Map(m), nil)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "CB_AUTH_MEMBER_GROUP") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	delete(m, "CB_AUTH_MEMBER_GROUP")
+	if _, _, err := LoadSettings(envname.New(envname.Map(m), nil)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "CB_AUTH_MEMBER_GROUP") {
+		t.Errorf("unset: %v", err)
+	}
+	for _, v := range []string{"bus-members", "/bus-members"} {
+		s, _, err := LoadSettings(env(map[string]string{"CB_AUTH_MEMBER_GROUP": v}))
+		if err != nil || s.MemberGroup != v || s.Callout.MemberGroup != v {
+			t.Errorf("%q: %+v, %v", v, s.Callout, err)
 		}
 	}
 }
@@ -374,15 +397,22 @@ func TestTheNATSCAFileSetting(t *testing.T) {
 func TestOldNamesRefuseTheCallout(t *testing.T) {
 	old := map[string]string{}
 	for k, v := range envMap(nil) {
+		if k == "CB_AUTH_MEMBER_GROUP" {
+			continue // new with 0.118.0: no old spelling
+		}
 		k = strings.TrimPrefix(k, "CB_")
 		k = strings.Replace(k, "AUTH_MM_", "AUTH_MATTERMOST_", 1)
 		old[k] = v
 	}
+	old["CB_AUTH_MEMBER_GROUP"] = "bus-members"
 	_, _, err := LoadSettings(envname.New(envname.Map(old), nil))
 	if !errors.Is(err, ErrConfig) {
 		t.Fatalf("old names alone: %v", err)
 	}
 	for k := range old {
+		if k == "CB_AUTH_MEMBER_GROUP" {
+			continue
+		}
 		n := "CB_" + strings.Replace(k, "AUTH_MATTERMOST_", "AUTH_MM_", 1)
 		if !strings.Contains(err.Error(), k+" is no longer read since 0.106.0; set "+n+" instead") {
 			t.Errorf("no refusal of %s: %v", k, err)

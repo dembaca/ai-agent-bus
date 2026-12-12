@@ -253,7 +253,7 @@ authorization {
 	// The limit per source is off in the lab (#652): its tests log in many
 	// times from 127.0.0.1, refusals included; limit_test.go tests the limit,
 	// and a lab that wants it sets it in edit.
-	cfg := Config{Account: "BUS", Lobby: "lobby", Timeout: timeout, Limit: Limit{Off: true}}.WithDefaults()
+	cfg := Config{Account: "BUS", Lobby: "lobby", Timeout: timeout, Limit: Limit{Off: true}, MemberGroup: testrealm.MemberGroup}.WithDefaults()
 	if edit != nil {
 		edit(&cfg)
 	}
@@ -510,6 +510,13 @@ func TestRefusedConnections(t *testing.T) {
 		}), nil, "token expired"},
 		{"nonce signed by another nkey", "alice", l.realm.Token("alice", nil), stranger, ErrNoNkey.Error()},
 		{"not a hello", "alice", "", nil, ErrRequest.Error()},
+		// ADR-032 point 3: only the bus's members (CB_AUTH_MEMBER_GROUP) get a credential
+		{"outside the bus's group", "alice", l.realm.Token("alice", func(c gojwt.MapClaims) {
+			c["groups"] = []string{"other"}
+		}), nil, ErrNotMember.Error()},
+		{"no group claim at all", "alice", l.realm.Token("alice", func(c gojwt.MapClaims) {
+			delete(c, "groups")
+		}), nil, ErrNotMember.Error()},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -521,6 +528,23 @@ func TestRefusedConnections(t *testing.T) {
 				t.Fatalf("no refusal %q in the log:\n%s", tc.reason, l.logs.String())
 			}
 		})
+	}
+}
+
+// The member group is read as the group mapper writes it, with or without a leading "/" on either side
+// (ADR-032 point 3), and a refused token writes nothing about the identity.
+func TestTheMemberGroupMatchesWithOrWithoutASlash(t *testing.T) {
+	l := newLabCfg(t, nil, 0, func(c *Config) { c.MemberGroup = "/" + testrealm.MemberGroup })
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatalf("the group as the token writes it: %v", err)
+	}
+	slash := l.realm.Token("bob", func(c gojwt.MapClaims) { c["groups"] = []string{"/" + testrealm.MemberGroup} })
+	if _, err := l.connect("bob", slash, Hello{Home: "home"}, nil); err != nil {
+		t.Fatalf("the group with a slash in the token: %v", err)
+	}
+	sub := l.realm.Token("carol", func(c gojwt.MapClaims) { c["groups"] = []string{"/" + testrealm.MemberGroup + "/sub"} })
+	if _, err := l.connect("carol", sub, Hello{Home: "home"}, nil); err == nil {
+		t.Fatal("a subgroup of the member group got a credential")
 	}
 }
 

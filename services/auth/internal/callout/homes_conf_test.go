@@ -95,7 +95,7 @@ func TestTheHomesRunWithTheExamplesRights(t *testing.T) {
 	if err := os.WriteFile(brake, []byte("# nobody stopped\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(Config{Account: "BUS", Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey,
+	svc, err := New(Config{Account: "BUS", MemberGroup: testrealm.MemberGroup, Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey,
 		testrealm.New(t).Verifier(), directory.Channels{Store: dir}, NewBrake(brake, nil), log)
 	if err != nil {
 		t.Fatal(err)

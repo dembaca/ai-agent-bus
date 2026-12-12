@@ -89,6 +89,8 @@ var renamed = map[string][]string{
 	"CB_AUTH_HOMES_BRIDGES":      nil,
 	// New with the bridge's credential through the callout (#318): no old spelling.
 	"CB_AUTH_BRIDGE_NKEY": nil,
+	// New with the bus's member group (ADR-032 point 3, 0.118.0): no old spelling.
+	"CB_AUTH_MEMBER_GROUP": nil,
 	// New with the orphan check (ADR-023 point 5): no old spelling.
 	"CB_AUTH_REALM_CLIENT_ID":   nil,
 	"CB_AUTH_REALM_SECRET_FILE": nil,
