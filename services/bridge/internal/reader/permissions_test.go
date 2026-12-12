@@ -247,7 +247,7 @@ accounts {
 	// and the home's signal pass, in that home alone, the login service's
 	// callout naming each carried home (#318); an agent's post or a DM stays
 	// refused; the seen bucket binds; the account records arrive through
-	// bridge_accounts, and the bridge's ack lands there.
+	// bridge_identity, and the bridge's ack lands there.
 	if err := bridgeNC.Publish("bus.hu.home.alice", []byte(`{"v":1}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -285,21 +285,17 @@ accounts {
 		t.Fatal("the bridge created a consumer of the attestations")
 	}
 	// nor may it change another consumer through the create API with its filter
-	if err := bridgeNC.Publish("$JS.API.CONSUMER.CREATE.PRESENCE.bridge_presence."+inbound.AccountsFilter,
+	if err := bridgeNC.Publish("$JS.API.CONSUMER.CREATE.PRESENCE.bridge_presence."+inbound.IdentityFilter,
 		[]byte(`{"stream_name":"PRESENCE","config":{"name":"bridge_presence","filter_subject":"`+
-			inbound.AccountsFilter+`","deliver_subject":"deliver.bridge.x"}}`)); err != nil {
+			inbound.IdentityFilter+`","deliver_subject":"deliver.bridge.x"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	_ = bridgeNC.Flush()
 	deniedOn(t, denied, "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_presence.")
 	uid := "aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	// the binding's proof (#266) comes through the same consumer
-	if err := admin.Publish("presence.account.mattermost."+uid+".auth.v1", []byte(`{"v":1,"account":"`+uid+
-		`","auth_service":"openid","auth_data":"sub-alice","iat":1}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := admin.Publish("presence.account.mattermost."+uid+".v1", []byte(`{"v":1,"account":"`+uid+
-		`","anchor":"alice","name":"alice","approver":true,"token_iat":1,"iat":1,"exp":2}`)); err != nil {
+	// the person's identity record (ADR-032) comes through the consumer
+	if err := admin.Publish("presence.identity.alice.v1", []byte(`{"v":1,"sub":"sub-alice","anchor":"alice",`+
+		`"approver":true,"token_iat":1,"iat":1,"exp":2}`)); err != nil {
 		t.Fatal(err)
 	}
 	_ = admin.Flush()
@@ -511,7 +507,7 @@ func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []str
 	// bus subscribe.
 	for _, subject := range publish {
 		if strings.HasPrefix(subject, "$JS.API.CONSUMER.CREATE") &&
-			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+inbound.AccountsConsumer+"."+inbound.AccountsFilter &&
+			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+inbound.IdentityConsumer+"."+inbound.IdentityFilter &&
 			// the login service's callout still grants the retired plan B consumer's create
 			// right (services/auth, to go in a later change); the bridge makes none
 			subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1" &&
