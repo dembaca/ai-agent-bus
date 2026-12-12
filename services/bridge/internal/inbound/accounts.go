@@ -86,7 +86,7 @@ type binding struct {
 // one sub or ldap_id bind nobody.
 //
 // At every start the bridge makes its consumer bridge_identity with a fresh
-// delivery subject (deliver.bridge.accounts.<nonce>): deliver last per
+// delivery subject (deliver.bridge.identity.<nonce>): deliver last per
 // subject, ack none, an idle heartbeat, gone 30 s after nobody listens. It
 // holds no delete right. A consumer of that name that is still there (a
 // restart within the threshold) refuses the new config, or would hand out
@@ -97,7 +97,7 @@ type binding struct {
 // that goes silent (NATS was away past the threshold) is replaced by a new one.
 type Accounts struct {
 	Log     *slog.Logger
-	Deliver string        // deliver.bridge.accounts: the stem of the delivery subject
+	Deliver string        // deliver.bridge.identity: the stem of the delivery subject
 	Stream  string        // "PRESENCE"
 	Ready   chan struct{} // closed once the first consumer is made (tests wait on it)
 	// Heartbeat and Inactive set the consumer's idle heartbeat (5 s) and its
@@ -537,7 +537,7 @@ func (a *Accounts) caught() {
 	defer a.mu.Unlock()
 	anew := !a.read
 	if a.staging != nil {
-		anew = anew || !maps.Equal(a.ids, a.staging)
+		anew = anew || !maps.EqualFunc(a.ids, a.staging, sameBinding)
 		a.ids, a.staging = a.staging, nil
 		a.reindex()
 		a.Log.Info("accounts: the identity records are read", "identities", len(a.ids))
@@ -546,6 +546,13 @@ func (a *Accounts) caught() {
 	if anew {
 		a.wake()
 	}
+}
+
+// sameBinding says whether two records of one person bind the same accounts:
+// the anchor, the sub and the ldap_id. A login writes the record again with a
+// new iat and exp, which changes no binding and wakes no sweep.
+func sameBinding(a, b Identity) bool {
+	return a.Anchor == b.Anchor && a.Sub == b.Sub && a.LdapID == b.LdapID
 }
 
 // reindex rebuilds the indexes by sub and by ldap_id; a.mu is held.
@@ -601,7 +608,7 @@ func (a *Accounts) take(subject string, data []byte) {
 		a.ids[key] = id
 	}
 	a.reindex()
-	if a.caughtUp && (err == nil && (!had || old != id) || err != nil && had) {
+	if a.caughtUp && (err == nil && (!had || !sameBinding(old, id)) || err != nil && had) {
 		a.wake()
 	}
 }

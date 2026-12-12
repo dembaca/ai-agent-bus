@@ -251,7 +251,7 @@ func anchorOf(t *testing.T, a *Accounts, uid string) string {
 }
 
 func newAccounts() *Accounts {
-	return &Accounts{Log: quiet(), Deliver: "deliver.bridge.accounts", Stream: "PRESENCE",
+	return &Accounts{Log: quiet(), Deliver: "deliver.bridge.identity", Stream: "PRESENCE",
 		Ready: make(chan struct{}), Heartbeat: 100 * time.Millisecond, Inactive: 500 * time.Millisecond}
 }
 
@@ -1434,6 +1434,31 @@ func TestTheSweepLoopFollowsTheIdentities(t *testing.T) {
 	}
 	acc.one(identitySubjectOf("bob"), []byte(identityBody("sub-bob", "bob", "", false)))
 	wait(a2, "bob")
+}
+
+// RT-6.42 step 3: a login writes the identity record again with a new iat and
+// exp, which binds no other account, so it wakes no sweep; a changed sub does.
+func TestARenewedIdentityRecordWakesNoSweep(t *testing.T) {
+	acc := newAccounts()
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", false)))
+	acc.caught()
+	<-acc.kicks() // the first catch-up wakes the sweep
+	renewed := strings.Replace(identityBody("sub-alice", "alice", "", false), `"exp":2`, `"exp":99`, 1)
+	if renewed == identityBody("sub-alice", "alice", "", false) {
+		t.Fatal("the test's record carries no exp to renew")
+	}
+	acc.one(identitySubjectOf("alice"), []byte(renewed))
+	select {
+	case <-acc.kicks():
+		t.Fatal("a renewed record woke the sweep")
+	default:
+	}
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-other", "alice", "", false)))
+	select {
+	case <-acc.kicks():
+	default:
+		t.Fatal("a changed sub did not wake the sweep")
+	}
 }
 
 // RT-6.11 step 7, RT-6.42 step 13, RT-6.33, RT-6.13: the signal names pieces 6

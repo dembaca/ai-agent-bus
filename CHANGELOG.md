@@ -52,8 +52,12 @@ before 0.5.0 are described in the git history.
 
 For the release entry (`Needs:` lines go there, not here):
 
-- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or no post of a person is carried.` (#840: the
-  proof of the account binding is always required.)
+- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or every person goes out unbound.` (#840, #850: the
+  proof of the account binding is always required and the bridge lists the users with that token;
+  without it every person's post is carried under `-`.)
+- `Needs: the login service at 0.118.0 before the bridge.` (#850: the login service writes the identity
+  records and grants `bridge_identity`; without them the consumer is refused, logs every second and no
+  home carries.)
 - `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
   console's endpoint ships.)
 

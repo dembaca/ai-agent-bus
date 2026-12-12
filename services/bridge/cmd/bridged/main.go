@@ -95,7 +95,7 @@ func run(log *slog.Logger) error {
 	// map a person's account to the anchor (RT-6.42) and, the other way round,
 	// an agent bot's owner to the account (RT-6.44; ADR-032). The sweep reads the
 	// accounts with the admin token; without it no account binds.
-	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".accounts", Stream: "PRESENCE",
+	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".identity", Stream: "PRESENCE",
 		Users: sweepUsers(cfg)}
 	// The login service's attestations of the agents, read through the bridge's
 	// own consumer (made here so the agents' bots can read the readable names
