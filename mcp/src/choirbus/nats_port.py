@@ -770,6 +770,7 @@ class NatsPort:
         self._bus: BusLike | None = None
         self._fatal: NatsPortError | None = None
         self._ungranted_told: Any = None  # the bus whose ungranted channels were told (#825)
+        self._home_refused = ""  # why the credential does not grant the session's own home (#825)
         self._up = False  # the bus is started: once it is synced the switch can be read
         # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): the session may be fully switched and
         # has no bot yet, so the bus starts without one (nobot.deferrable); compose sets it.
@@ -1123,8 +1124,6 @@ class NatsPort:
         not grant (#428, #825): {channel, why, own}; `own` is the session's own home. A closed
         home (RT-6.50 step 8) is left out; [] while the bus is not up and synced or reads no
         channel record."""
-        from . import nobot
-
         bus = self._live()
         if not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False):
             return []
@@ -1133,11 +1132,17 @@ class NatsPort:
         if granted is None:
             return []
         on_nats = set(getattr(bus, "channels", ()))
-        lobby = (getattr(self.inner, "channel_name", "") or "").strip().lstrip("~").lower()
+        lobby = self._s.lobby_channel.strip().lstrip("~").lower() if self._s.lobby else ""
         own = self._s.home.strip().lstrip("~").lower()
+        # the session's channels as its settings name them: the homes, the guests, the lobby
+        names = [*self._homes, *self._s.guests, *([lobby] if lobby else [])]
         return [{"channel": ch, "why": self._not_granted(ch, lobby), "own": ch == own}
-                for ch in self._open(nobot.session_channels(self.inner))
+                for ch in self._open(list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n)))
                 if ch in on_nats and ch not in granted]
+
+    def home_refused(self) -> str:
+        """Why the session's own home is not granted, '' when it is (bus_info's `reason`)."""
+        return self._home_refused
 
     def check_homes(self) -> None:
         """Once per synced bus: say to the person which channel of the session the credential
@@ -1162,6 +1167,8 @@ class NatsPort:
         if own:
             startstage.report("home", own[0]["why"], "make or join it on the console's Homes page, "
                               "or take it out of CB_MM_PROJECT_CHANNEL/CB_AGENT_HOMES")
+            self._home_refused = own[0]["why"]  # final: the session stays off the bus (RT-6.10 step 8)
+            self.fail(NatsPortError(self._home_refused))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "

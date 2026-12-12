@@ -1436,15 +1436,15 @@ def _person_line() -> dict[str, str]:
     return {"for_person": line} if (line := startstage.line()) else {}
 
 
-def _own_home_reason(client: BusClient, up: bool) -> dict[str, str]:
-    """#825: once per bus, tells the person which channel the credential did not grant; the
-    session's own home among them is bus_info's `reason`, the session stays off the bus."""
-    port = compose.nats_port_of(client)
+def _own_home_reason(client: BusClient | None) -> dict[str, Any]:
+    """#825: once per bus, tells the person which channel the credential did not grant. The
+    session's own home among them keeps the session off the bus: on_bus False, `reason` its text
+    (a guest or the lobby not granted is only told)."""
+    port = compose.nats_port_of(client) if client is not None else None
     if port is None:
         return {}
     port.check_homes()
-    own = [m for m in port.ungranted() if m["own"]] if up else []
-    return {"reason": own[0]["why"]} if own else {}
+    return {"on_bus": False, "reason": why} if (why := port.home_refused()) else {}
 
 
 async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
@@ -1481,7 +1481,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         **await _no_bot_trust(client),
         **_joined_warning(sandbox.old_host_warning(), attest.keys_warning(), lease.closed_home_note()),
     }
-    out.update(_own_home_reason(client, up))
+    out.update(_own_home_reason(client))
     if identity.bot_less(client):
         name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
         out["nats_name"] = name
@@ -1690,6 +1690,7 @@ async def bus_info() -> str:
             **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
             **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                               sandbox.old_host_warning(), attest.keys_warning()),
+            **_own_home_reason(client),
         })
     trusted = await client.trusted_humans()
     humans: list[dict[str, str | None]] = []
@@ -1764,6 +1765,7 @@ async def bus_info() -> str:
         # RT-6.48 step 12: where the settings came from, what differs or changed, the pin.
         "settings": hostsettings.info(),
         **({"warning": "; ".join(warnings)} if warnings else {}),
+        **_own_home_reason(client),
     })
 
 

@@ -43,7 +43,7 @@ def test_the_file_holds_exactly_six_keys_mode_0600_and_nothing_else() -> None:
 
 
 def test_a_text_is_one_line_cut_at_300_and_report_takes_no_object() -> None:
-    startstage.report("login", "a\x1b[31m\nb" + "x" * 400, "go\x00on")
+    startstage.report("login", "a\x1b[31m\nb" + " x" * 200, "go\x00on")
     row = _rows()[0]
     assert "\x1b" not in row["why"] and "\n" not in row["why"] and len(row["why"]) == 300
     assert row["step"] == "goon"
@@ -108,7 +108,7 @@ def test_the_login_does_not_start_after_a_stop(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     _file().parent.mkdir(parents=True)
     _file().write_text(json.dumps([{"stage": "settings", "why": "w", "step": "s", "at": int(time.time()),
-                                    "count": 3, "key": ""}]))
+                                    "count": 3, "key": startstage.inputs_key()}]))
     monkeypatch.setattr(login, "_current", None)
     with caplog.at_level(logging.WARNING):
         assert login.start(lambda: None) is None  # type: ignore[arg-type, return-value]
@@ -228,9 +228,35 @@ def test_home_the_own_home_not_granted_reports_reason_and_step() -> None:
     row = _rows()[0]
     assert row["stage"] == "home" and row["why"].startswith("~home was not granted")
     assert "Homes page" in row["step"] and "CB_AGENT_HOMES" in row["step"]
+    assert port.failure is not None and port.home_refused() == row["why"]  # final: no second look needed
+
+
+async def test_home_the_own_home_not_granted_keeps_the_session_off_the_bus(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.10 step 8: on_bus False and `reason` in bus_info, a tool call refused with the reason,
+    nothing sent over Mattermost instead."""
+    from choirbus import compose, server
+    from choirbus.nats_port import NatsPortError
+
+    bus = Bus()
+    bus.granted = {"guest": "g" * 26, "lobby": "l" * 26}
+    port, _, _ = _port(bus)
+    monkeypatch.setattr(compose, "nats_port_of", lambda client: port)
+    out = server._own_home_reason(object())  # type: ignore[arg-type]
+    assert out["on_bus"] is False and out["reason"].startswith("~home was not granted")
+    with pytest.raises(NatsPortError, match="~home was not granted"):
+        await port.post("hello", channel_id="x")
+
+
+def test_home_a_guest_not_granted_keeps_the_session_on_the_bus(monkeypatch: pytest.MonkeyPatch) -> None:
+    from choirbus import compose, server
+
+    bus = Bus()
+    bus.granted = {"home": "h" * 26, "lobby": "l" * 26}
+    port, _, _ = _port(bus)
+    monkeypatch.setattr(compose, "nats_port_of", lambda client: port)
+    assert server._own_home_reason(object()) == {}  # type: ignore[arg-type]
+    assert port.failure is None and "~guest was not granted" in startstage.line()
     bus.granted = {c: c * 3 for c in ("home", "guest", "lobby")}
-    port.check_homes()  # once per bus: no second look
-    assert startstage.current()[0]["stage"] == "home"
     port._ungranted_told = None
     port.check_homes()
     assert startstage.current() == []
@@ -273,3 +299,121 @@ def test_bus_info_has_for_person_first(monkeypatch: pytest.MonkeyPatch) -> None:
     assert server._person_line()["for_person"].startswith("Choirbus start: login:")
     startstage.clear("login")
     assert server._person_line() == {}
+
+
+# --- the stop sticks only while the inputs stay ----------------------------------------------
+
+def _refuse_three_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    for _ in range(3):
+        monkeypatch.setattr(startstage, "_entries", {})  # a new process each time
+        startstage.report("settings", "the lookup failed", "ask your operator")
+
+
+async def test_a_stop_ends_when_a_setting_changes_and_is_told(monkeypatch: pytest.MonkeyPatch,
+                                                                caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.34, #825: the real login.start stops after 3 refusals, tells it in this process,
+    and tries again once an input is another."""
+    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://id.example.org/realms/bus")
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+    _refuse_three_times(monkeypatch)
+    assert _rows()[0]["count"] == 3 and _rows()[0]["key"] == startstage.inputs_key()
+    monkeypatch.setattr(startstage, "_entries", {})
+    monkeypatch.setattr(login, "_current", None)
+    with caplog.at_level(logging.WARNING):
+        assert login.start(lambda: None) is None  # type: ignore[arg-type, return-value]
+    row = _rows()[0]
+    assert row["count"] == 3  # the stop's own entry is no counted row
+    assert "login not started: stopped after 3 refused starts" in startstage.line()
+    assert startstage.note() == startstage.line() and startstage.line() in hookapi.start_notes()
+    ran: list[object] = []
+
+    async def run(self: object) -> None:
+        ran.append(self)
+
+    monkeypatch.setattr(login.Login, "run", run)
+    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://id2.example.org/realms/bus")  # a changed input
+    try:
+        task = login.start(lambda: None)  # type: ignore[arg-type, return-value]
+        assert task is not None
+        await task
+        assert len(ran) == 1
+    finally:
+        login.stop()
+
+
+async def test_bus_info_carries_the_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    from choirbus import server
+
+    startstage.note_stop("login", "login not started: stopped after 3 refused starts in 5 minutes; "
+                                  "after fixing: restart the session (or delete x)")
+    monkeypatch.setattr(server, "_client", None)
+    monkeypatch.setattr(server, "_get_client", lambda: (_ for _ in ()).throw(RuntimeError("no bus")))
+    out = json.loads(await server.bus_info())
+    assert "login not started: stopped after 3 refused starts" in out["for_person"]
+
+
+async def test_login_again_clears_every_stop() -> None:
+    """RT-6.34 step 10: /choirbus:join again lifts a stop (the rows stay)."""
+    for _ in range(3):
+        startstage._entries.clear()
+        startstage.report("settings", "mismatch", "ask")
+    assert startstage.stopped("settings")
+    startstage.note_stop("login", "login not started: stopped")
+    status, _ = await hookapi.login_again(None, {}, {})  # type: ignore[arg-type]
+    assert status == 503 and startstage.stopped("settings") == ""
+    assert _rows()[0]["stage"] == "settings" and _rows()[0]["count"] == 0
+    assert "stopped" not in startstage.line()
+
+
+# --- one file per session ---------------------------------------------------------------------
+
+def test_two_sessions_do_not_see_clear_or_count_each_other(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "one")
+    first = _file()
+    startstage.report("login", "from one", "x")
+    startstage.report("nats", "down", "x")
+    monkeypatch.setattr(startstage, "_entries", {})
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "two")
+    assert _file() != first and startstage.refusals("login", "from one") == 0
+    startstage.report("login", "from two", "y")
+    startstage.clear("nats")  # not two's row: one's nats row stays
+    assert [r["why"] for r in _rows()] == ["from two"]
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "one")
+    assert sorted(r["stage"] for r in json.loads(first.read_text())) == ["login", "nats"]
+    assert first.name.startswith("start-stage-sid-") and len(first.stem) == len("start-stage-sid-") + 16
+
+
+def test_without_a_session_id_the_file_is_keyed_on_the_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import hashlib
+
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    key = hashlib.sha1(os.path.realpath(tmp_path).encode()).hexdigest()[:16]
+    assert _file().name == f"start-stage-{key}.json"
+
+
+def test_one_stage_clearing_keeps_the_other_rows() -> None:
+    startstage.report("login", "a", "x")
+    startstage.report("nats", "b", "x")
+    startstage._entries.clear()  # another process's view
+    startstage.clear("login")
+    assert [r["stage"] for r in _rows()] == ["nats"]
+
+
+# --- secrets stay out ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("secret, text", [
+    ("ABCD-EFGH", "the device code: ABCD-EFGH was refused"),
+    ("user_code=WXYZ-1234", "went to https://kc.example/device?user_code=WXYZ-1234#frag"),
+    ("code=123456", "the redirect https://x.example/y?code=123456 failed"),
+    ("eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl", "the answer eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl was not valid"),
+    ("secret: hunter2", "client secret: hunter2 rejected"),
+    ("A" * 40, "key " + "A" * 40 + " seen"),
+])
+def test_secrets_never_reach_the_file_or_the_line(secret: str, text: str) -> None:
+    needles = [secret, secret.split("=")[-1], secret.split(": ")[-1]]
+    startstage.report("login", text, text)
+    body = _file().read_text() + startstage.line()
+    for needle in needles:
+        assert needle not in body
+    assert startstage.sanitise("see https://x/y?code=1#f now") == "see https://x/y now"

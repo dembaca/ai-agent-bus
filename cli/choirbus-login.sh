@@ -40,7 +40,8 @@ fi
 # data only, never run: control characters dropped, at most 300 characters per text, a file
 # older than 3 days left out.
 last_start() {
-  local f="${XDG_STATE_HOME:-$HOME/.local/state}/choirbus/start-stage.json" now age at
+  local f now age at
+  f="$(cb_start_file)" || return 0
   [[ -f "$f" && ! -L "$f" ]] || return 0
   now="$(date +%s)"
   jq -r --argjson now "$now" '

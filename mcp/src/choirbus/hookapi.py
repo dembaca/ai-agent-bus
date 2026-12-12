@@ -1653,6 +1653,7 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import login as login_mod
     from . import server
 
+    startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info())}

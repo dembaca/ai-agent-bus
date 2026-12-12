@@ -67,7 +67,7 @@ For the release entry (`Needs:` lines go there, not here):
 - **A session start that fails says so, with the next step** (#825): a new `startstage.py` records
   each failed stage (a removed name, the console's served settings, the login, the bus, a home the
   credential does not grant) and shows it in the session start's line, as the first key `for_person` of
-  `bus_info` and in `/choirbus:join`, which also reads the last refusal from `start-stage.json` in the
+  `bus_info` and in `/choirbus:join`, which also reads the last refusal from this session's `start-stage-…json` in the
   state directory when no server answers (exit 3). The fingerprint lookup is tried three times (at most
   about 12 s) and its failure says "restart the session", never "set the fingerprint"; every case in
   which no login runs is logged; a guest home that is not granted is named and left out, the

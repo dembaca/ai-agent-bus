@@ -1541,6 +1541,7 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
     for stage in startstage.STAGES:  # the same refusal three times in 5 minutes: no new try (#825)
         if stage != "home" and (stop := startstage.stopped(stage)):
             log.warning("login not started: %s: %s", stage, stop)
+            startstage.note_stop(stage, f"login not started: {stop}")
             return None
     from . import nobot
     from .login_notice import Combined, DMNotifier, Shown
