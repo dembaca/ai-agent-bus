@@ -31,8 +31,10 @@ def main(argv: list[str] | None = None) -> None:
     try:  # two names that disagree, an old or a removed name refuse the start (docs/env-names.md)
         config.check()
     except config.EnvConflict as exc:
+        # the refusal line below is the report: one line on stderr (RT-6.49, smoke row 11)
         startstage.report("name", str(exc),
-                          "remove or rename the setting as the text says, then restart the session")
+                          "remove or rename the setting as the text says, then restart the session",
+                          log_it=False)
         sys.exit(fail(str(exc)))
     startstage.clear("name")
     if line := sandbox.guard_old_host():
