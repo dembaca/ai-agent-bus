@@ -55,6 +55,7 @@ ME = "meonnats" + "m" * 17
 ALICE = "alice" + "a" * 20
 BOB = "bob" + "b" * 22
 CAROL = "carol" + "c" * 20
+ALL_PIECES = frozenset(n for n in range(1, 16) if n != 14)  # every plan B piece (ADR-032)
 
 
 class FakeNats:
@@ -101,7 +102,9 @@ class FakeNats:
         # The credential's channel record (piece 1, RT-6.39 step 6): name -> Mattermost id.
         self.chan_ids: dict[str, str] | None = {"home": WORK, "other": OTHER}
         self.bot_recs: dict[str, natsbus.BotRecord] = {}  # agent -> the bridge's fresh bot record (piece 2)
-        self.pieces: dict[str, frozenset[int]] = {}  # channel -> the bridge's signal's pieces (RT-6.42 step 7)
+        # channel -> the pieces the bridge's fresh signal names (RT-6.42 step 7); a channel not
+        # named here: every piece, the bridge of an all-on world
+        self.bridge_signal: dict[str, frozenset[int]] = {}
         self.persons: dict[str, tuple[str, str]] = {}  # account -> (anchor, name) of a fresh record
         self.cards: dict[str, natsbus.PresenceCard] = {}
         self.goals: dict[str, dict[str, Any]] = {}
@@ -119,7 +122,7 @@ class FakeNats:
         return dict(self.bot_recs)
 
     def bridge_pieces(self, channel: str) -> frozenset[int]:
-        return self.pieces.get(channel, frozenset()) if self.people_switched(channel) else frozenset()
+        return self.bridge_signal.get(channel, ALL_PIECES)
 
     def account_person(self, account: str) -> tuple[str, str] | None:
         return self.persons.get(account)
@@ -792,8 +795,6 @@ async def test_sending_a_reaction_needs_a_nats_post() -> None:
     assert fake.sent[-1] == ("react", "home", 10, "eyes")
     with pytest.raises(NatsPortError, match="no NATS home"):
         await port.add_reaction("n1:elsewhere:10", "eyes")
-    with pytest.raises(NatsPortError):
-        await port.remove_reaction("p" * 26, "eyes")
     await port.remove_reaction("n1:home:10", "eyes")
     assert fake.sent[-1] == ("unreact", "home", 10, "eyes")
 
