@@ -898,6 +898,10 @@ def _no_edits() -> list[unread.Pending]:
 # read watermark, which unread.channels reads from.
 edits: Callable[[], list[unread.Pending]] = _no_edits
 
+# Set by server.py: what waits in the inbox's queue per channel (WebSocketInbox.queued), the
+# count of a session without a bot (#812).
+queued: Callable[[], list[unread.Pending]] = _no_edits
+
 # Set by server.py: opens the inbox's WebSocket if it is not open, so a post
 # rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
 # check of a long poll, never raises into it.
@@ -922,6 +926,17 @@ async def counted(client: ChatPort) -> list[unread.Pending]:
     """What waits for the agent (RT-6.2 step 1): in a guest channel only a
     mention or a reply in its own thread there (RT-6.22); and the queued edits
     that made a post name it (RT-6.12 step 3), each post once."""
+    if identity.bot_less(client):
+        # A session over NATS has no chat counters to read (#812): what waits is what the inbox
+        # queued, the events wait_for_events hands over, each post once with the edits.
+        await _uid(client)  # a name that went mid-route is a 503, never a count (RT-6.17)
+        rows = list(queued())
+        have = {p.id for row in rows for p in row.posts}
+        for row in edits():
+            posts = [p for p in row.posts if p.id not in have]
+            if posts:
+                rows.append(unread.Pending(row.channel, len(posts), posts))
+        return rows
     guests = await guest_ids(client)
     if not guests:
         rows = await unread.channels(client, await watched(client))

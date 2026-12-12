@@ -829,6 +829,19 @@ class WebSocketInbox:
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
 
+    def queued(self) -> list[unread.Pending]:
+        """What waits in the queue for the agent, per channel: the events wait_for_events would
+        hand over now (RT-6.2 step 1), not gated (RT-6.16) and none the server raises itself
+        (OWN_EVENTS: a stall has its own count). A session over NATS is counted from here, not
+        from a chat's unread counters (#812): the DM lane's DMs, mentions, replies in own
+        threads and reactions to an open ask are all queued events."""
+        found: dict[str, list[ClassifiedEvent]] = {}
+        for e in self._waiting():
+            if not e.gated and e.kind not in OWN_EVENTS:
+                found.setdefault(e.post.channel_id, []).append(e)
+        return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
+                               [e.post for e in events]) for cid, events in found.items()]
+
     def _oldest_unhanded(self, lane: str, post: Post) -> tuple[str, int]:
         """The oldest unhanded NATS post of the lane as (id, create_at): this one, a
         queued one, or one the backfill's snapshot still holds (#224)."""
