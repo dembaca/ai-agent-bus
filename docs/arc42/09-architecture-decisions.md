@@ -13844,18 +13844,12 @@ fails):
 
 ## ADR-032: The core on NATS without Mattermost: plan B is the only plan
 
-**Status:** Proposed 2026-12-12 ([#828](https://github.com/dembaca/choirbus/issues/828)),
-from the owner's decisions of the same day in the thread of bus ask
-n1:ai-agent-bus-dev:15385: the plan B switches go (post `d494emx79id1zjfs1fq8i5dhzy`), all
-of it in 0.118.0, no channel stays on Mattermost only, the homes `nats-pilot`,
-`agents-stats` and `agent-playground` go (post `shz5xp1tnbdsfjqcc7mn8pcdzr`), and "core
-choirbus on NATS shall not have Mattermost dependencies besides what is needed to use the
-bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`). For 0.118.0; 0.119.0 adds trusted people by
-invitation (ADR-024) and bug fixes, and 0.120.0 is the first pilot outside the lab. It
-supersedes the switches of ADR-014's amendment of 2026-11-26 (phase 5 as plan B) and the
-login rule's Mattermost check (RT-6.43 step 1, RT-6.50 step 1). Accepted 2026-12-12 by the
-owner with its four open points as recommended (post `rzw4occj5igximm5rhrewthqgr`, on ask
-n1:ai-agent-bus-dev:15418). Nothing is built.
+**Status:** Accepted 2026-12-12 ([#828](https://github.com/dembaca/choirbus/issues/828),
+ask n1:ai-agent-bus-dev:15418), not built; for 0.118.0. It supersedes the switches of
+ADR-014's amendment of 2026-11-26 (phase 5 as plan B) and the login rule's Mattermost check
+(RT-6.43 step 1, RT-6.50 step 1). From the owner's words of that day in the thread of bus ask
+n1:ai-agent-bus-dev:15385: "core choirbus on NATS shall not have Mattermost dependencies
+besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
 
 **Context:**
 
@@ -13893,7 +13887,7 @@ n1:ai-agent-bus-dev:15418). Nothing is built.
    name), and nothing on a host or the bridge asks whether a piece is on. Piece 15 (the file
    ids in a person's post) is on like the others. For hosts before 0.118.0 the login service
    writes the plan B record with every piece on until 0.120.0, so the order of updates stays
-   free (open point 3).
+   free.
 2. **No Mattermost on the hosts.** The MCP server has one port, `NatsPort`, which stands on
    its own: no Mattermost adapter, no WebSocket to Mattermost, no bot, no registration, no
    bot token, no call to Mattermost's API from the server or any shell client. A session
@@ -13966,11 +13960,7 @@ n1:ai-agent-bus-dev:15418). Nothing is built.
   settings of point 5.
 - **E, docs, site, test and dev.**
 
-**Decided with the acceptance** (the four points that were open, each as recommended):
-
-1. Piece 15 is on for good like 1 to 13.
-2. The STATS stay, on NATS without the `agents-stats` channel: the console's import reads
-   the stream instead of the channel.
-3. The login service writes every piece on for hosts before 0.118.0 until 0.120.0.
-4. The moved security property is accepted: a person deactivated only in Mattermost is no
-   longer refused; the realm is the place to offboard.
+**Decided with the acceptance:** the STATS stay, on NATS without the `agents-stats`
+channel (the console's import reads the stream instead), and the moved security property
+is accepted (the realm is the place to offboard). Piece 15 and the record for older hosts
+are in point 1.
