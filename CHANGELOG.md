@@ -80,9 +80,8 @@ For the release entry (`Needs:` lines go there, not here):
   (as the group mapper writes it, with or without a leading `/`) whose members may use the bus. Unset,
   the login service does not start. An agent's token without the group gets no credential (`login: not a
   member of the bus's group`), and a console person without it is outside the login rule (403 on every
-  route that takes a console token). Offboarding is now also: take the person out of that group. Parts to
-  follow in the same release: the person's credential of the console's operators and the rule that the
-  directory entry is written only once a login was granted a home.
+  route that takes a console token). Offboarding is now also: take the person out of that group. The console's
+  operators need it too (their credential, RT-6.43 step 2).
 - **The bridge proves the binding of a Mattermost account to a person itself** (ADR-032, #833, part
   two): it reads the identity record `<presence>.identity.<token>.v1` through its own consumer
   `bridge_identity` instead of the account records and proofs (`bridge_accounts` is gone), proves

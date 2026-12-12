@@ -434,6 +434,18 @@ func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identit
 	return anchor, tok, nil
 }
 
+// personAllowed: the operator group names the console's operators (ErrNotOperator), and an
+// operator is first one of the bus's members (CB_AUTH_MEMBER_GROUP, ErrNotMember, ADR-032 point 3).
+func (s *Service) personAllowed(id token.Identity) error {
+	if !slices.Contains(id.Groups, s.cfg.Console.OperatorGroup) {
+		return ErrNotOperator
+	}
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
+		return ErrNotMember
+	}
+	return nil
+}
+
 // authorizePerson issues an operator's credential.
 func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationRequestClaims, raw string, now time.Time) (string, []any, error) {
 	opts := req.ConnectOptions
@@ -454,8 +466,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, err
 	}
 	who = append(who, "sub", id.Subject, "jti", id.ID)
-	if !slices.Contains(id.Groups, s.cfg.Console.OperatorGroup) {
-		return "", who, ErrNotOperator
+	if err := s.personAllowed(id); err != nil {
+		return "", who, err
 	}
 	anchor, tok, err := s.enrolPerson(ctx, h.dir, id)
 	if err != nil {

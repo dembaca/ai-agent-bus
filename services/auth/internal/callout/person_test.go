@@ -142,7 +142,7 @@ func (c *cl) personPath() *fakePersons {
 // delete it.
 func (c *cl) consoleToken(owner string, edit func(jwt.MapClaims)) string {
 	return c.realm.Token(owner, func(m jwt.MapClaims) {
-		m["azp"], m["aud"], m["groups"] = consoleClient, []string{consoleClient}, []string{operators}
+		m["azp"], m["aud"], m["groups"] = consoleClient, []string{consoleClient}, []string{operators, testrealm.MemberGroup}
 		m["auth_time"] = time.Now().Unix()
 		if edit != nil {
 			edit(m)
@@ -560,9 +560,11 @@ func TestOperatorsRefused(t *testing.T) {
 			token.ErrAudience.Error()},
 		"not an operator": {c.consoleToken("ann", func(m jwt.MapClaims) { m["groups"] = []string{testrealm.Group} }), ErrNotOperator.Error()},
 		"no group claim":  {c.consoleToken("ann", func(m jwt.MapClaims) { delete(m, "groups") }), ErrNotOperator.Error()},
-		"unbound sub":     {c.consoleToken("bob", nil), ErrUnbound.Error()},
-		"expired":         {c.consoleToken("ann", func(m jwt.MapClaims) { m["exp"] = time.Now().Add(-time.Hour).Unix() }), token.ErrExpired.Error()},
-		"other issuer":    {c.consoleToken("ann", func(m jwt.MapClaims) { m["iss"] = "https://evil.example/realms/test" }), token.ErrIssuer.Error()},
+		// ADR-032 point 3: an operator is first one of the bus's members
+		"an operator outside the bus's group": {c.consoleToken("ann", func(m jwt.MapClaims) { m["groups"] = []string{operators} }), ErrNotMember.Error()},
+		"unbound sub":                         {c.consoleToken("bob", nil), ErrUnbound.Error()},
+		"expired":                             {c.consoleToken("ann", func(m jwt.MapClaims) { m["exp"] = time.Now().Add(-time.Hour).Unix() }), token.ErrExpired.Error()},
+		"other issuer":                        {c.consoleToken("ann", func(m jwt.MapClaims) { m["iss"] = "https://evil.example/realms/test" }), token.ErrIssuer.Error()},
 		"in an agent hello": {func() string {
 			raw, _ := jsonMarshal(Hello{Token: c.consoleToken("ann", nil), Home: "home"})
 			return string(raw)
