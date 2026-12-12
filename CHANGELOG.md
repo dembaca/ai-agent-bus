@@ -7,7 +7,7 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
-- A session's own home and guest homes go over NATS when the host has a join (the join file or `CB_JOIN_URL`), not only the join's own home, so agents whose project sets `CB_MM_PROJECT_CHANNEL` no longer drop off the bus after a restart (#814, RT-6.51 step 6).
+- **A session without a Mattermost bot puts its own home and guest homes on NATS when the host has a join** (the join file or `CB_JOIN_URL`), not only the join's own home, so agents under corral whose project sets `CB_MM_PROJECT_CHANNEL` no longer drop off the bus after a restart (#814, RT-6.51 step 6). The lobby still has to be in the console's served `CB_NATS_HOMES`. A session with a bot keeps the old rule. The login service still grants a home only to its members.
 
 ## 0.117.0
 

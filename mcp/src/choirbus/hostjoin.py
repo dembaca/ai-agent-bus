@@ -41,6 +41,8 @@ OWNER = "CB_OWNER"
 HOME = "CB_MM_PROJECT_CHANNEL"
 NATS_HOMES = "CB_NATS_HOMES"
 NATS_URL = "CB_NATS_URL"
+# a channel's name as the bus takes it (natsbus.CHANNEL_RE, Go checkToken), lower case
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # where the person gets a join URL, in every line that says none is set
 WHERE = ("your human gets a join URL from the console's \"Add agent\" (its Homes or Agents page) and runs "
          "`choirbus join <url>` in their own shell on this host; an agent never sets it (ADR-028)")
@@ -59,7 +61,7 @@ class State:
     file: str = ""                         # the join file's path
     unreadable: str = ""                   # why the file's place could not be looked at
     home_applied: bool = False             # the URL's home became CB_MM_PROJECT_CHANNEL
-    nats_home: bool = False                # nats_home added a session home to CB_NATS_HOMES (with a join, any source)
+    nats_home: bool = False                # nats_home added any of the session's homes to CB_NATS_HOMES
     notices: tuple[str, ...] = ()
     reason: str = ""                       # not empty: the gate is closed
 
@@ -202,15 +204,30 @@ def _names_of(text: str) -> list[str]:
     return [n for n in re.split(r"[,\s]+", text) if n.lstrip("~")]
 
 
+def _session_homes(env: Mapping[str, str]) -> list[str]:
+    """The homes nats_home may add. With a Mattermost bot (``CB_MM_BOT_TOKEN``) only the home
+    this join set, as before 0.117.1, so a host with a bot keeps a hand-set or project home on
+    Mattermost. Without one (a corral sandbox, RT-6.18) every entry of
+    ``CB_MM_PROJECT_CHANNEL``, the home and the guests, whoever set it, read as
+    client.channel_list reads it (comma-separated, a leading ~ dropped). A name that is no
+    channel name (``NAME_RE``) is never added."""
+    s = _state
+    if config.env("CB_MM_BOT_TOKEN", environ=env).strip():
+        names = [s.url.home] if s.home_applied and s.url is not None and s.url.home else []
+    else:
+        names = [n.strip().lstrip("~").strip() for n in config.env(HOME, environ=env).split(",")]
+    return [n for n in names if NAME_RE.fullmatch(n.lower())]
+
+
 def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
     """After the console's settings are applied (``hostsettings.start``): the session's homes
     run over NATS. The console serves ``CB_NATS_HOMES`` as a fixed list, which a home made
     on the Homes page is not in, so its session would stay on Mattermost and start no NATS
     login (RT-6.51 step 6; #814). With a usable join (the join file or ``CB_JOIN_URL`` read,
-    the gate open) and a NATS address, every entry of ``CB_MM_PROJECT_CHANNEL`` (the home and
-    the guest homes, whether set by the join, by hand or by the project) that the list does
-    not name is added to it; the lobby never. Without a join nothing is added. The list is a
-    pre-filter: the login service grants a home only to the directory's members (RT-6.39)."""
+    the gate open) and a NATS address, the homes of ``_session_homes`` that the list does not
+    name are appended to it; the lobby only where ``CB_MM_PROJECT_CHANNEL`` names it. Without
+    a join nothing is added. The list is a pre-filter: the login service grants a home only to
+    the directory's members (RT-6.39)."""
     env = os.environ if environ is None else environ
     s = _state
     if s.reason or s.url is None or not config.env(NATS_URL, environ=env).strip():
@@ -218,10 +235,8 @@ def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
     listed = _names_of(config.env(NATS_HOMES, environ=env))
     seen = {n.lstrip("~").lower() for n in listed}
     added: list[str] = []
-    # CB_MM_PROJECT_CHANNEL as client.channel_list reads it (comma-separated, a leading ~
-    # dropped), so exactly the session's channels are added (login.deferrable's rule)
-    for n in (n.strip().lstrip("~").strip() for n in config.env(HOME, environ=env).split(",")):
-        if n and n.lower() not in seen:
+    for n in _session_homes(env):
+        if n.lower() not in seen:
             seen.add(n.lower())
             added.append(n)
     if added:

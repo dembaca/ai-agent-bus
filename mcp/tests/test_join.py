@@ -213,6 +213,32 @@ def test_a_home_already_listed_is_not_added_again(tmp_path):
     assert env["CB_NATS_HOMES"] == "PROJ, ~Guest" and hostjoin.state().nats_home is False
 
 
+def test_a_repeated_or_no_channel_name_is_added_once_or_never(tmp_path):
+    """RT-6.51 step 6: a name twice (case, ~) is added once; one that is no channel name never."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "a,~A, my home ,b", "CB_NATS_HOMES": "lobby"}
+    boot(env, tmp_path)
+    assert env["CB_NATS_HOMES"] == "lobby,a,b"
+
+
+def test_a_host_with_a_bot_keeps_a_project_home_on_mattermost(tmp_path):
+    """RT-6.51 step 6 (#814): with a Mattermost bot only the join's own home is added, as before
+    0.117.1; a hand-set or project home stays where it was."""
+    joined()
+    env = {"CB_MM_PROJECT_CHANNEL": "proj,guest", "CB_NATS_HOMES": "lobby", "CB_MM_BOT_TOKEN": "t"}
+    boot(env, tmp_path)
+    assert env["CB_NATS_HOMES"] == "lobby" and hostjoin.state().nats_home is False
+
+
+def test_a_closed_join_adds_no_project_home(tmp_path):
+    """RT-6.51 step 6: a closed gate adds nothing, a hand-set home neither."""
+    joined()
+    env = {"CB_RESPONSIBLE_HUMAN": "bob", "CB_NATS_URL": "tls://nats.example.org:4222",
+           "CB_MM_PROJECT_CHANNEL": "proj"}
+    boot(env, tmp_path)
+    assert hostjoin.state().reason and "CB_NATS_HOMES" not in env
+
+
 @pytest.mark.parametrize("hand", [{"CB_MM_PROJECT_CHANNEL": "mine"},
                                   {"CB_MM_PROJECT_CHANNEL": "mine", "CB_NATS_HOMES": "agents"}])
 def test_without_a_join_no_home_is_added(tmp_path, hand):
