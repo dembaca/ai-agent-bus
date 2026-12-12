@@ -652,6 +652,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # moved from SKILL.md to coordinator.md; members keep the short crown block.
 # 0.117.1 (RT-6.51, RT-6.34 step 10): the OpenCode and pi "Join: none yet..." literals name no line any more,
 # the line is its own "Join with, in your own shell on this host: ..." line:
+# 0.118.0 (#838, ADR-032, #832): choirbus-status.sh lost its Mattermost path and its comment and error lines
+# (the model reads that script's lines); the hash had not moved with #838 (the review ran two test files).
+# #844 (#812) changes no text the model reads.
 _MODEL_TEXT_SHA256 = "ae1529438d9d20ee7ff6b7149fac0fcab9aea129c8122e8a479d6554a12be821"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
