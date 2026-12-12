@@ -13,10 +13,10 @@ code does today and point here where a decision will change them.
 | ADR-002 | One home per agent; guests only talk; a crown per (agent, home); `CB_MM_CHANNEL` is the lobby | Decided 2026-10-29; built 0.59.0 to 0.64.0 | — |
 | ADR-003 | An agent's owner came from its registrar-bound bot description; kept as a stub | Obsolete since 0.106.0 (stub): the owner comes from the login service, not a registrar bot | — |
 | ADR-004 | Ask delegates (never built); kept as a stub | Obsolete (stub): proposed 2026-11-01, never built | #83 |
-| ADR-005 | Ask routing modes: workers ask their coordinator first; the coordinator answers questions, never grants approvals; a mode per home, switched by a trusted human | Accepted 2026-11-01; `direct` and `coordinator` built (0.67.0, 0.68.0), set by the console since 0.115.0 (ADR-029); `delegated` and standing approvals not built | #83 |
+| ADR-005 | Ask routing modes: workers ask their coordinator first; the coordinator answers questions, never grants approvals; a mode per home, switched by a trusted human | Accepted 2026-11-01; `direct` and `coordinator` built (0.67.0, 0.68.0), set by the console since 0.115.0 (ADR-029); `delegated` obsolete with ADR-004, standing approvals not built (ADR-025) | #83 |
 | ADR-006 | Mandate for a role: a trusted human's pinned post in a home lets the holder of a named crown (`👑 of ~<home>`) give tasks and priorities there; never approvals, never over another owner's agents | Accepted 2026-11-04; built (0.71.0, 0.71.18, RT-6.26), set by the console since 0.115.0 (ADR-029) | #141 |
-| ADR-007 | A dead 👑 is found in seconds: a short crown lease for the holder only, a 👀 acknowledgement on demand, the crown stays with the new holder; amended: reachable only with a sign of life of the agent, the 👀 once the agent has the post, stale server copies stay off the bus, the crown only for peers | Accepted 2026-11-04, amended 2026-11-04 and 2026-11-24; built 0.71.7 to 0.80.0 (RT-6.6, RT-6.38); the ping and the prompt rule not built | – |
-| ADR-008 | Context and limits of the agents in the chat: the status line's numbers reach the server, the bot's status, the roster and one fyi line per threshold; a blocked agent is marked, answered for and not reachable | Proposed 2026-11-04; built in part (0.71.6, 0.76.0): the tap and the context threshold; the window thresholds and the blocked state open | – |
+| ADR-007 | A dead 👑 is found in seconds: a short crown lease for the holder only, a 👀 acknowledgement on demand, the crown stays with the new holder; amended: reachable only with a sign of life of the agent, the 👀 once the agent has the post, stale server copies stay off the bus, the crown only for peers | Accepted 2026-11-04, amended 2026-11-04, 2026-11-24 and 2026-12-03 (#539, built 0.110.0); built 0.75.0 to 0.80.0 (RT-6.6, RT-6.38); the ping and the prompt rule not built | – |
+| ADR-008 | Context and limits of the agents in the chat: the status line's numbers reach the server, the bot's status, the roster and one fyi line per threshold; a blocked agent is marked, answered for and not reachable | Proposed 2026-11-04; built in part: the tap and the options A and C (0.71.6), the context threshold (0.76.0, RT-6.6 step 9); the numbers stay proposals; window thresholds, the blocked state and option B open | – |
 | ADR-009 | Push for plugin runtimes: a long-poll wake endpoint, OpenCode without a listen window, a pi adapter | Decided 2026-11-04; built 0.71.8 to 0.79.0 (RT-6.27) | – |
 | ADR-010 | MCP debug: a trusted human switches, per home, which categories of its own MCP server's decisions show (`/agent-debug`, additive, an hour by default, a signed record); the agent's own post carries them as a grey `debug` attachment, the agent gets them in its channel tag and `wait_for_events`; never in a guest channel or the lobby, in a DM only what the other side may see | Decided; built (0.85.0, RT-6.31); set by the console since 0.115.0 (ADR-029) | – |
 | ADR-011 | Updates from a signed release only; kept as a stub | Accepted 2026-11-09; the host copy went in 0.106.0; signed tags never moved, `Needs:`/`Withdrawn:` and the console's pin check stay (stub) | – |
@@ -24,7 +24,7 @@ code does today and point here where a decision will change them.
 | ADR-013 | The channel banner shows what waits (withdrawn); kept as a stub | Withdrawn 2026-11-16 (stub): depends on the Mattermost edition | — |
 
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted (2026-11-22) by the owner, with the review's recommendations; three later points open (below), none of them blocks the first NATS code. Phase 2 built; phase 3 built in part in 0.97.0: the login service with the host's Keycloak login, consumers, a home over NATS, owner, presence and crown over NATS (RT-6.34 to RT-6.38), the attestation after 0.97.0 (RT-6.41); phase 1 built in part: the fault-run rig `testrig/` runs against the bus over NATS (first finding: a hard-stopped coordinator's crown passes after 89 to 120 s, target 30 s); not built: the central adapter, the pod path, role addressing, files over NATS, signed human-origin events, shutting the registrar down; agent DMs over NATS built 2026-11-27 behind plan B's switch (#244 piece 3), and every check of a trusted human and of an agent's owner from the login service's records (#244 piece 4), and asks to humans and their answers over NATS (#244 piece 6). Amendment 2026-11-26: phase 5 as plan B (no Mattermost token in any agent), pieces in order, proposed; its switch per channel, a flag in the channel directory, decided by the owner | — |
-| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. An agent's version and context on its card come from the presence's `release` and `usage` fields — the 5-hour window and the cost among them, shown as the card's `limits` line, so a session without a Mattermost bot carries the numbers as a bot-backed one does — its repository from the card's optional `project` (added in 0.108.0, #473: `owner/repo`, one line, shown as text and never a link, with the reach `task` and `branch` already have, and an empty one grouped as `no repo`; the list says under itself that a group is the
+| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23 (the console stands alone: Keycloak login, reads and writes only the bus on NATS); built, first shipped 0.99.0; writes answers and settings since 0.115.0 
 exact string an agent states, so two agents saying `bus` share one and a group proves no
 common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; its six points and the reads' four proposals decided by the owner the same day. Amendment of 2026-12-11 proposed (#796): the console reads a home's threads, for an operator only and in the channels that person may see, through an ephemeral consumer the login service makes per read on `BUS` (a home's posts and its people's, never a direct message), shown as text without props, held in the console's memory only; nothing built, the build in 0.118.0 once accepted | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
@@ -220,6 +220,12 @@ the agent declared and what the server derived from objective features, so an ag
 understate it; `high` only the delegator approved). An agent delegate recommended and approved only
 `low`, and had to be the delegator's own agent. The delegation was a record the registrar signed.
 
+**Kept, step 7 (audit):** every decision a delegate takes lands in the delegator's digest, so the
+delegator can review it and revoke the delegation. The reason is the core boundary: nothing on the
+bus but a trusted human approves, and a delegate is its only, bounded exception, narrow because of
+prompt injection. Any later design that lets someone other than the asked human approve starts from
+that rule (ADR-005 cites it).
+
 **Why obsolete:** it was built on a registrar slash command and the registrar's signing key, both
 gone. The need (an away human blocks agents) is met by ask routing through the coordinator
 (ADR-005) and by what a person's own key signs (ADR-021, ADR-022, ADR-025), which also replace the
@@ -231,12 +237,12 @@ impact classes with the classes of what an agent asks for.
 
 ## ADR-005: Ask routing modes
 
-**Status:** Accepted 2026-11-01; phases 1 and 2 built (0.67.0, 0.68.0): RT-6.25; phases 3 and 4 not built (the `delegated` mode with ADR-004, standing approvals).
+**Status:** Accepted 2026-11-01; phases 1 and 2 built (0.67.0, 0.68.0): RT-6.25; phases 3 and 4 not built (the `delegated` mode, obsolete with ADR-004; standing approvals, ADR-025).
 
 **Built as / notes:**
 - Phase 1 (RT-6.25): the `kind` of an ask and the server's floor (step 5), the two modes `direct` and `coordinator` (step 2), switched by source (a) of step 3 as the interim it names, the mode kept per server; the fallback to `direct` on stall is the open question's answer.
 - Phase 2 (RT-6.25 step 8): with the registrar's keys pinned, the signed record is the only source and source (a) switches nothing; without pinned keys source (a) holds.
-- The `delegated` mode depends on the signed owner attestation (#83, RT-6.24, built on the bus side in 0.66.0).
+- The `delegated` mode and its dependency on ADR-004 and the signed owner attestation (#83, RT-6.24) are obsolete: ADR-004 was never built and the registrar is gone, so the mode is not planned; the audit rule of ADR-004 step 7 stays the reference.
 
 **Today (since 0.115.0, ADR-029):** the `/agent-ask-mode` slash command and the registrar record are gone. The home's owner sets the ask mode on the console's Homes page, the login service keeps it in the home's directory record, and the bridge signs the record the hosts read. Text below that names the command describes how the mode was set before.
 
@@ -362,6 +368,8 @@ coordinator's own asks go to the human (or the delegate), not to itself.
 ## ADR-006: Mandate for a role
 
 **Status:** Accepted 2026-11-04; built (0.71.0, with the registrar's signed record in 0.71.18): RT-6.26.
+
+**Builds on:** ADR-001 (trust), ADR-002 (a crown per agent and home) and the overview across homes (RT-6.14 step 9).
 
 **Built as / notes:**
 - Phase 1: the pinned post, with RT-6.16, RT-6.14 and RT-6.22 changed as step 12 names. Phase 2: the registrar's signed `/agent-mandate` record (RT-6.26 step 8), the only source with pinned keys; it depends on the registrar's signing (#83, RT-6.24), as the ask modes' phase 2 (ADR-005) did.
@@ -1394,10 +1402,12 @@ widen it.
 
 ## ADR-008: Context and limits of the agents in the chat
 
-**Status:** Proposed 2026-11-04; built in part: the tap and the first and third options (0.71.6), the context threshold (0.76.0, RT-6.6 step 9); the window thresholds, the blocked state and the second option are not built.
+**Status:** Proposed 2026-11-04; built in part: the tap and the options A and C (0.71.6), the context threshold (0.76.0, RT-6.6 step 9); the window thresholds, the blocked state and option B are not built; the numbers below stay proposals.
+
+**Builds on:** RT-6.6 (the status lease), RT-6.10 and RT-6.17 (the status line helper and the hook API), RT-6.21 (the answer for an agent that cannot answer) and ADR-007 (who counts as reachable).
 
 **Built as / notes:**
-- Stage 1 was decided by a trusted human on 2026-11-04: the tap (step 1) and the options named A, C and D (steps 2 to 4); the second option (B) is stage 2 and only an outlook, E and F are alternatives. Step 4's "a blocked agent is not reachable" was proposed by the author and confirmed by a trusted human the same day.
+- Stage 1 was decided by a trusted human on 2026-11-04: the tap (step 1) and the options A, C and D (steps 2 to 4); option B is stage 2 and only an outlook, E and F are alternatives. Step 4's "a blocked agent is not reachable" was proposed by the author and confirmed by a trusted human the same day.
 - The window thresholds and the blocked state wait on a measurement: Claude Code reports no `rate_limits` behind the gateway (see the open questions).
 - Of the other runtimes, pi reports the context use since 0.79.0 (RT-6.27 step 4); OpenCode, Cursor and Codex report nothing.
 
@@ -1628,6 +1638,8 @@ description to decide.
 ## ADR-009: Push for plugin runtimes, OpenCode without a listen window, a pi adapter
 
 **Status:** Decided 2026-11-04 (one ADR in three phases); built: the long poll of `GET /v1/wake` (0.71.8), OpenCode without a listen window (0.71.10), the pi extension (0.79.0, RT-6.27).
+
+**Builds on:** RT-6.2 (the listener and its window), RT-6.12 (the channel push), RT-6.17 (the hook API), RT-6.18 (the keyless session), RT-6.20 (OpenCode through its plugin) and ADR-008 (the numbers for the status).
 
 **Built as / notes:** where the built code differs from the draft below:
 - Long poll (RT-6.17 step 7): it may leave `until` out (no listen window ends it, the other gates of RT-6.2 step 3 hold); `wait` is a hard deadline; a replaced request answers with reason `replaced` and gives up its running check. The inbox rings it when it queues an event, but posts and reactions reach the inbox only once it is connected.
@@ -2040,18 +2052,35 @@ checked by eye trusts whatever the clone holds, an online key for code on every 
 key's leak a compromise of every host, and a server that updates itself would install code from
 inside the process that holds the token, triggered by what it reads on the bus.
 
-**What stays:**
+**What stays** (the point numbers are those other texts cite: RT-6.30, the release check's code, `doc-check`):
 
-- **Release tags are signed by the owner alone and never moved or re-signed.** A moved tag fails
-  where a pin names its commit. Agents never sign and never create or push version tags (CLAUDE.md,
-  *Releasing*).
-- **A release says what it needs and what it withdraws:** the CHANGELOG's `Needs:` and `Withdrawn:`
-  lines, enforced by `doc-check`, read by the release notice (RT-6.30).
-- **A signature is checked at the administrator's pin and on no host:** the console checks the pinned
-  tag's signature against its release keys at its start and serves no pin that does not verify
-  (RT-6.48 step 5); the bridge's signed release record names the withdrawn releases
-  (`CB_BRIDGE_RELEASE_WITHDRAWN`, RT-6.30 step 2); the publishing workflow checks the tag before it
-  publishes the packages.
+- **Point 1, the source is a signed release, never a clone.** Release tags are signed by the owner
+  alone and never moved or re-signed; a moved tag fails where a pin names its commit. Agents never
+  sign and never create or push version tags (CLAUDE.md, *Releasing*). A signature is checked at the
+  administrator's pin and on no host: the console checks the pinned tag's signature against its
+  release keys at its start and serves no pin that does not verify (RT-6.48 step 5); the publishing
+  workflow checks the tag before it publishes the packages.
+- **Point 3, the notice shows only what a signature covers.** It installs nothing. It shows the
+  newest release, whether it is a patch or a minor, `Breaking` when its entry has that section, and
+  what it needs first, from a fixed line of the release's CHANGELOG entry (`Needs:`: variable names,
+  versions and a few fixed words, bounded in length, never free prose, since it reaches every agent's
+  context), plus `Withdrawn:` (enforced by `doc-check`). When the newest release is older than the
+  running one, it says so. Phase 3's successor is the bridge's signed release record, which names
+  the newest release and the withdrawn ones (`CB_BRIDGE_RELEASE_WITHDRAWN`, RT-6.30 step 2) for the
+  notice only; nothing installs from it.
+- **Point 4, a human approves every update; a breaking one never runs by itself.** No part of the
+  bus installs itself; the harness's own plugin or MCP setup updates the server, and a person chooses
+  when. A minor release with `### Breaking` names its `Needs:` lines in the notice first.
+- **Point 6, mixed versions on one bus** (RISK-04). What one server writes for another (props `a2a`
+  with its `v`, status texts, records) changes only additively within a minor version, and a reader
+  ignores what it does not know; a change that breaks that is `### Breaking` and says in its
+  `Needs:` line what must match across the bus. A state file format changes only additively within a
+  minor, so a rollback reads what the newer version wrote; otherwise the CHANGELOG says that a
+  rollback loses it. The roster shows each agent's version, so the coordinator sees a mixed bus.
+
+Points 2 (a directory per version, one switch, one step back), 5 (running sessions across an
+update) and 7 (the same without corral), and phases 1 to 3 (the installer, `--release`, the
+registrar's key and version record, corral's self-update) went with the host copy.
 
 **Why the rest is obsolete:** since 0.106.0 the bus has no host side (Section 7.1): the server runs
 from the harness's own plugin or MCP setup, and `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL` are read by
@@ -4416,11 +4445,11 @@ gets onto the bus. It widens point 16's credential, not its rights:
 
 ## ADR-015: Operator web console
 
-**Status:** Decided 2026-11-23 by the owner (the console stands alone); built in part: the read-only console, first shipped in 0.99.0.
+**Status:** Decided 2026-11-23 by the owner (the console stands alone); built (first shipped 0.99.0; it writes answers and settings since 0.115.0).
 
 **Built as / notes:**
 - The owner's decisions of 2026-11-23: the console stands alone, its only login is Keycloak (OpenID Connect), and it reads and writes only the bus on NATS, with no dependency on Mattermost. So it shows only what the bus carries on NATS; much of what it needs is not there yet (point 12), and one need changes ADR-014 point 10.
-- Decided the same day (ADR-016 is the source): the console is built reading only for now (open point 5); its server is in Python, reusing `tasks.py` and `stats.py`, with Go as the fallback (open point 6); an operator sees the public channels, the channels of their own agents and those of agents that trust them directly, never transitively, with an agent's guest channels read-only (open point 3 and point 4).
+- Decided the same day (ADR-016 is the source): the console was built reading only first (open point 5; it writes since 0.115.0); its server is in Python, reusing `tasks.py` and `stats.py`, with Go as the fallback (open point 6); an operator sees the public channels, the channels of their own agents and those of agents that trust them directly, never transitively, with an agent's guest channels read-only (open point 3 and point 4).
 - Until the bus has its own channel directory, the login service takes membership from Mattermost behind a replaceable interface: a temporary exception to "no dependency on Mattermost".
 - What the proposal did not verify is listed in point 13. The rest of stage 1 (a NATS credential per person, the asks, the `STATS` lines on NATS) is specified in the addition of 2026-11-25 at the end of this record (fifteen points).
 
@@ -10599,6 +10628,8 @@ ADR-023. No code is designed here; the build tasks are named.
 
 **Status:** Proposed 2026-12-08; not built (to be built after the pattern setting of ADR-026).
 
+**Builds on:** ADR-022 (signed approvals), ADR-024 (pins at the host), ADR-025 (the log) and ADR-026 (the organisation patterns).
+
 **Built as / notes:**
 
 - The owner decided that the record is designed in this step and built after the pattern setting of ADR-026 (bus ask n1:ai-agent-bus-dev:12362).
@@ -10960,7 +10991,9 @@ ADR-023. No code is designed here; the build tasks are named.
 
 ## ADR-028: Joining with one URL: the console's address in a join URL, its settings' fingerprint in DNS
 
-**Status:** Proposed 2026-12-09, accepted; built in part 0.114.0 to 0.116.0 (not built: the login's link and code outside the model, point 5, and `console-settings-fingerprint`'s part beyond the record's line); amended 2026-12-11 (#772), accepted and built.
+**Status:** Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0, point 5 (the login's link and code to the human, not the model) through the amendment of 2026-12-11 (#772, accepted and built); not built: `console-settings-fingerprint`'s part beyond the record's line.
+
+**Builds on:** a person's own homes (ADR-023) and trusted people by invitation (ADR-024); it changes how a host finds the console whose settings it follows (RT-6.48) and removes the single host name (RT-6.49).
 
 **Built as / notes:**
 
