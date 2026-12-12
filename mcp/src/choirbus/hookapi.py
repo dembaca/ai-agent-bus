@@ -110,7 +110,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import config
 from . import (
     a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, ownpost, release,
-    session_file, stall, stats, tasks, turnend, unanswered, unread, usage,
+    session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import guest_ids, watched_channel_ids
 from .ids import NATS_POST, InvalidId, mm_id, mm_name, post_id_arg
@@ -1560,7 +1560,8 @@ def start_notes() -> list[str]:
     from . import config, hostsettings, lease
 
     return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
-            *([n] if (n := hostsettings.note()) else []), *hostsettings.notices()]
+            *([n] if (n := hostsettings.note()) else []), *hostsettings.notices(),
+            *([n] if (n := startstage.note()) else [])]
 
 
 async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1571,6 +1572,10 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
 
     running = login_mod.current()
     line = running.pending_line() if running is not None else None
+    from . import compose
+
+    if (port := compose.nats_port_of(client)) is not None:
+        port.check_homes()  # #825: a channel the credential did not grant is told once
     notes = start_notes()
     # The theft warning (RT-6.34): `start=1` (a session start) every live one, else the new ones.
     extra = {**({"notes": notes} if notes else {}), **theft_fields(start=query.get("start") == "1")}
@@ -1636,7 +1641,8 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
-    return 200, _for_the_person(server.login_info())
+    start = startstage.current()
+    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {})}
 
 
 async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1647,6 +1653,7 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import login as login_mod
     from . import server
 
+    startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info())}

@@ -139,6 +139,11 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_hostjoin, "_state", _hostjoin.State())
 
     monkeypatch.setattr(_hostsettings, "_state", _hostsettings.State())
+    monkeypatch.setattr(_hostsettings, "LOOKUP_PAUSES", (0.0, 0.0))  # no waiting between tries
+    # What failed at this start (#825): none, and its file lies in the test's own state dir.
+    from choirbus import startstage as _startstage
+
+    monkeypatch.setattr(_startstage, "_entries", {})
     # The NATS link tag a started port registers for the status (RT-6.37).
     from choirbus import lease as _lease
 

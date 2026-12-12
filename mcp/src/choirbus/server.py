@@ -30,7 +30,7 @@ from . import (
     hookapi,
     hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
-    identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
+    identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, unanswered, unread, usage,
     workspace_project,
 )
 from .a2a import attachment_props, props_view, with_debug
@@ -1431,6 +1431,22 @@ async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
     return {"trusted_humans": {"humans": humans, "source": source}, "attestation": label}
 
 
+def _person_line() -> dict[str, str]:
+    """bus_info's first key: what failed at this start, said to the person (#825)."""
+    return {"for_person": line} if (line := startstage.line()) else {}
+
+
+def _own_home_reason(client: BusClient | None) -> dict[str, Any]:
+    """#825: once per bus, tells the person which channel the credential did not grant. The
+    session's own home among them keeps the session off the bus: on_bus False, `reason` its text
+    (a guest or the lobby not granted is only told)."""
+    port = compose.nats_port_of(client) if client is not None else None
+    if port is None:
+        return {}
+    port.check_homes()
+    return {"on_bus": False, "reason": why} if (why := port.home_refused()) else {}
+
+
 async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     """bus_info without a Mattermost bot (RT-6.18 step 13): why (nobot.status); decided so
     (identity.bot_less, plan B piece 14c-2b) also the NATS name the session is known by, why its
@@ -1445,6 +1461,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     state = login_info(for_model=True)
     why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
     out: dict[str, Any] = {
+        **_person_line(),
         "version": VERSION, "on_bus": up, "login": state,
         **({} if up else {"reason": f"the NATS bus is not up yet{why}"}),
         "bot": None, "no_bot": no_bot,
@@ -1464,6 +1481,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         **await _no_bot_trust(client),
         **_joined_warning(sandbox.old_host_warning(), attest.keys_warning(), lease.closed_home_note()),
     }
+    out.update(_own_home_reason(client))
     if identity.bot_less(client):
         name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
         out["nats_name"] = name
@@ -1659,6 +1677,7 @@ async def bus_info() -> str:
         if client is not None and (no_bot := nobot.state()):
             return _out("bus_info", await _no_bot_info(client, no_bot))
         return _out("bus_info", {
+            **_person_line(),
             "version": VERSION,
             "on_bus": False,
             "reason": _off_bus_reason(client, exc),
@@ -1671,6 +1690,7 @@ async def bus_info() -> str:
             **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
             **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                               sandbox.old_host_warning(), attest.keys_warning()),
+            **_own_home_reason(client),
         })
     trusted = await client.trusted_humans()
     humans: list[dict[str, str | None]] = []
@@ -1692,6 +1712,7 @@ async def bus_info() -> str:
     warnings = [w for w in (unbound, *own.warnings, attest.keys_warning(), _hook_warning().get("warning", ""),
                             sandbox.old_host_warning(), *lease.nats_notes(), *config.unknown_names()) if w]
     return _out("bus_info", {
+        **_person_line(),
         "version": VERSION,
         "on_bus": True,
         "login": login_info(for_model=True),
@@ -1744,6 +1765,7 @@ async def bus_info() -> str:
         # RT-6.48 step 12: where the settings came from, what differs or changed, the pin.
         "settings": hostsettings.info(),
         **({"warning": "; ".join(warnings)} if warnings else {}),
+        **_own_home_reason(client),
     })
 
 

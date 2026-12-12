@@ -43,10 +43,11 @@ def put(store, token, human="alice", issuer=ISSUER, client="agent-bus"):
 
 # --- settings -------------------------------------------------------------------
 
-def test_both_unset_the_login_is_off_and_silent(monkeypatch, caplog):
+def test_both_unset_the_login_is_off_with_a_warning(monkeypatch, caplog):
+    """RT-6.34: off, one warning (no exception), and a failed start stage for the person (#825)."""
     with caplog.at_level(logging.DEBUG):
         assert login.settings_from_env() is None
-    assert caplog.records == []
+    assert "login is off: CB_LOGIN_ISSUER and CB_LOGIN_CLIENT_ID are not set" in caplog.text
 
 
 def test_one_without_the_other_is_a_logged_configuration_error(monkeypatch, caplog):

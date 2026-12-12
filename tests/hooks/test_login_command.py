@@ -55,9 +55,11 @@ def _serve(answers: dict[tuple[str, str], tuple[int, dict]], seen: list[tuple[st
     return srv
 
 
-def _run(tmp_path: Path, endpoint: str, *args: str) -> subprocess.CompletedProcess[str]:
+def _run(tmp_path: Path, endpoint: str, *args: str, sid: str = "") -> subprocess.CompletedProcess[str]:
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
            "CB_BUS_ENDPOINT": endpoint, "CB_BUS_KEY": "k" * 32}
+    if sid:
+        env["CLAUDE_CODE_SESSION_ID"] = sid
     return subprocess.run(["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True,
                           timeout=30)
 
@@ -191,3 +193,50 @@ def test_the_script_prints_the_shared_lines(tmp_path, case):
         # A 503 prints the state all the same and exits 1, as the server has no login running.
         assert p.returncode == (0 if status == 200 else 1), p.stderr
         assert p.stdout.splitlines() == case["lines"]
+
+
+def _start_file(tmp_path: Path, rows: list[dict], sid: str = "") -> None:
+    import hashlib
+    import json as _json
+
+    d = tmp_path / "state" / "choirbus"
+    d.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(sid.encode()).hexdigest()[:16]
+    (d / f"start-stage-sid-{key}.json").write_text(_json.dumps(rows))
+
+
+def test_without_a_server_it_prints_the_last_start_from_the_file(tmp_path):
+    """RT-6.34, RT-6.48: no server answers, the last start's failure is read as data (#825)."""
+    import time
+
+    _start_file(tmp_path, [
+        {"stage": "settings", "why": "the lookup failed\x1b[31m (no answer)", "step": "restart the session",
+         "at": int(time.time()) - 120, "count": 1, "key": ""},
+        {"stage": "name", "why": "old", "step": "old", "at": int(time.time()) - 5 * 86400, "count": 1, "key": ""},
+    ], sid="sess-1")
+    p = _run(tmp_path, "http://127.0.0.1:1", sid="sess-1")
+    assert p.returncode == 3
+    lines = p.stdout.splitlines()
+    assert lines[0].startswith("No MCP server of this session answers")
+    assert "Last start (2 min ago): settings: the lookup failed[31m (no answer). Next: restart the session." in lines
+    assert "\x1b" not in p.stdout
+    assert "old" not in p.stdout
+
+
+def test_it_reads_only_its_own_sessions_start_file(tmp_path):
+    """RT-6.34: another session's file is not this session's last start (#825)."""
+    import time
+
+    row = {"stage": "login", "why": "the other one", "step": "restart", "at": int(time.time()), "count": 1, "key": ""}
+    _start_file(tmp_path, [row], sid="other")
+    mine = _run(tmp_path, "http://127.0.0.1:1", sid="mine")
+    assert mine.returncode == 3 and "Last start" not in mine.stdout
+    assert "Last start" in _run(tmp_path, "http://127.0.0.1:1", sid="other").stdout
+
+
+def test_the_state_prints_start_lines(tmp_path):
+    """RT-6.34: /choirbus:join prints what failed at the start with its next step (#825)."""
+    start = [{"stage": "login", "why": "no login is set up", "step": "join a console", "at": 1, "count": 1}]
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, {**WAITING, "start": start})})
+    assert p.returncode == 0, p.stderr
+    assert "Start: login: no login is set up. Next: join a console." in p.stdout.splitlines()

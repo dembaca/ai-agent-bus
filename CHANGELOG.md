@@ -64,6 +64,17 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **A session start that fails says so, with the next step** (#825): a new `startstage.py` records
+  each failed stage (a removed name, the console's served settings, the login, the bus, a home the
+  credential does not grant) and shows it in the session start's line, as the first key `for_person` of
+  `bus_info` and in `/choirbus:join`, which also reads the last refusal from this session's `start-stage-…json` in the
+  state directory when no server answers (exit 3). The fingerprint lookup is tried three times (at most
+  about 12 s) and its failure says "restart the session", never "set the fingerprint"; every case in
+  which no login runs is logged; a guest home that is not granted is named and left out, the
+  session's own home not granted keeps it off with its reason; the same refusal three times in five
+  minutes stops the next start from logging in (a success, a changed setting, `/choirbus:join again` or
+  five minutes end it); the grant is checked at the start itself.
+
 - **The bridge proves the binding of a Mattermost account to a person itself** (ADR-032, #833, part
   two): it reads the identity record `<presence>.identity.<token>.v1` through its own consumer
   `bridge_identity` instead of the account records and proofs (`bridge_accounts` is gone), proves

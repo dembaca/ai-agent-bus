@@ -36,6 +36,29 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 2
 fi
 
+# What failed at the last start, from the file the server leaves in the state directory (#825):
+# data only, never run: control characters dropped, at most 300 characters per text, a file
+# older than 3 days left out.
+last_start() {
+  local f now age at
+  f="$(cb_start_file)" || return 0
+  [[ -f "$f" && ! -L "$f" ]] || return 0
+  now="$(date +%s)"
+  jq -r --argjson now "$now" '
+    def clean: strings | gsub("[[:cntrl:]]"; "") | .[0:300];
+    (if type == "array" then .[] else empty end)
+    | select((.at | type) == "number" and ($now - .at) < 259200 and ($now - .at) >= 0)
+    | "\(($now - .at) | floor)\t\(.stage | clean)\t\(.why | clean)\t\(.step | clean)"' \
+    "$f" 2>/dev/null | while IFS=$'\t' read -r age stage why step; do
+    [[ -n "$stage" ]] || continue
+    if (( age < 90 )); then at="${age} s ago"
+    elif (( age < 5400 )); then at="$(( age / 60 )) min ago"
+    elif (( age < 129600 )); then at="$(( age / 3600 )) h ago"
+    else at="$(( age / 86400 )) days ago"; fi
+    echo "Last start (${at}): ${stage}: ${why}. Next: ${step}."
+  done
+}
+
 if [[ "$method" == POST ]]; then
   cb_bus POST "$path" '{}'
 else
@@ -46,6 +69,7 @@ status="${CB_BUS_STATUS:-}"
 if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -n "${cb_bus_session_refused:-}" ]]; then
   echo "No MCP server of this session answers, so its login state is not known here."
   cb_bus_explain
+  last_start
   exit 3
 fi
 if (( ok != 0 )) && [[ "$status" != 503 ]]; then
@@ -108,6 +132,11 @@ if [[ -n "$why" ]]; then
   [[ -n "$with_line" ]] || echo "Join with, in your own shell on this host: ${line}"
 fi
 
+# What failed at this start, with the next step (server: `start`); text as data, as field does.
+jq -r '.start // [] | if type == "array" then .[] else empty end
+  | select(type == "object")
+  | "Start: \(.stage | strings | gsub("[[:cntrl:]]"; "") | .[0:300]): \(.why | strings | gsub("[[:cntrl:]]"; "") | .[0:300]). Next: \(.step | strings | gsub("[[:cntrl:]]"; "") | .[0:300])."' \
+  <<<"$CB_BUS_BODY" 2>/dev/null
 echo "Login state: ${state}"
 # a name, never a number turned into one
 user="$(jq -r '.logged_in_as // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
