@@ -207,6 +207,36 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 		AuthData: raw.AuthData}, nil
 }
 
+// ListUsers reads one page (from 0) of the active accounts, perPage at a time,
+// with what GetUser sets: a system admin's token sees how each logs in
+// (AuthService, AuthData); for another both are empty. A page shorter than
+// perPage is the last. The bridge's binding sweep reads all accounts so.
+func (c *Client) ListUsers(ctx context.Context, page, perPage int) ([]User, error) {
+	var raw []struct {
+		ID          string `json:"id"`
+		Username    string `json:"username"`
+		IsBot       bool   `json:"is_bot"`
+		DeleteAt    int64  `json:"delete_at"`
+		Roles       string `json:"roles"`
+		AuthService string `json:"auth_service"`
+		AuthData    string `json:"auth_data"`
+	}
+	path := fmt.Sprintf("/api/v4/users?page=%d&per_page=%d&active=true", page, perPage)
+	if err := c.do(ctx, "GET", path, nil, &raw); err != nil {
+		return nil, fmt.Errorf("mattermost: users page %d: %w", page, err)
+	}
+	out := make([]User, 0, len(raw))
+	for _, r := range raw {
+		if r.ID == "" {
+			continue
+		}
+		out = append(out, User{ID: r.ID, Username: r.Username, IsBot: r.IsBot, Deactivated: r.DeleteAt != 0,
+			Guest: slices.Contains(strings.Fields(r.Roles), "system_guest"), AuthService: r.AuthService,
+			AuthData: r.AuthData})
+	}
+	return out, nil
+}
+
 // Username is an account's username for a note (the console answer's,
 // RT-6.42 step 14): "" for an account that is gone (404, an answer naming no
 // user, or deactivated); every other failure, a 401 or 403 of a broken token

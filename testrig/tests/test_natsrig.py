@@ -369,13 +369,13 @@ def test_kill_client_reports_told_gone_without_failing(monkeypatch):
 
 
 def test_the_presence_filters_carry_what_the_roster_from_nats_reads():
-    """manager.go desired() is the original: the bridge's records and the plan B record
-    must reach the sessions, or the rig's roster has no linked bot."""
+    """manager.go desired() is the original: the anchor record, the bridge's records and the
+    plan B record must reach the sessions, or the rig's roster has no linked bot."""
     manager = (REPO / "services" / "auth" / "internal" / "consumers" / "manager.go").read_text()
-    for part in ('".account.mattermost.*.v1"', '".bot.*.v1"', '".bridge."+ch+".v1"', '".planb."+ch+".v1"'):
+    for part in ('".anchor.*.v1"', '".bot.*.v1"', '".bridge."+ch+".v1"', '".planb."+ch+".v1"'):
         assert part in manager
     pres = {name: cfg for _, name, cfg in natsrig.consumer_specs("a", ["agents"])}["a_presence"]
-    for subject in ("presence.*.*", "presence.account.mattermost.*.v1", "presence.bot.*.v1",
+    for subject in ("presence.*.*", "presence.anchor.*.v1", "presence.bot.*.v1",
                     "presence.crown.agents.*", "presence.member.agents.*",
                     "presence.bridge.agents.v1", "presence.planb.agents.v1"):
         assert subject in pres["filter_subjects"]

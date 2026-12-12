@@ -12828,8 +12828,9 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
      anchor and, where the realm gives one, its LDAP id), with no Mattermost in it; the
      bridge reads the Mattermost account with its own token, proves it by the same two
      proofs as today (OpenID `auth_data` equal to the `sub`, LDAP `auth_data` equal to the
-     LDAP id), and keeps the binding in its own bucket (`BUS_BRIDGE`), where its inbound
-     path reads it. The bridge still gets no right on the directory (ADR-016), and the
+     LDAP id), and keeps the binding in its own memory, rebuilt at every start and every 15 minutes from
+     Mattermost's accounts (a sweep with its admin token), where its inbound path reads it;
+     until the first sweep is done no home carries, and the catch-up reads what waited. The bridge still gets no right on the directory (ADR-016), and the
      login service no longer writes `binding.mattermost.*` or the account records on
      `<presence>.account.mattermost.*`; whatever read those for a person's name (the
      readable agent name's uniqueness check, ADR-018) reads the identity record instead.
@@ -12863,7 +12864,9 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
   identity records, the bridge before people post into a new home; hosts before 0.118.0
   keep working while the login service writes every piece on (point 1).
 - **Tests:** the compose smoke test keeps Mattermost only for the bridge; the testrig and
-  every host test lose their bot path; each removed name gets its refusal test.
+  every host test lose their bot path; each removed name gets its refusal test. The testrig's stand-in bridge writes the login service's
+  anchor record (`presence.anchor.<token>.v1`) instead of the Mattermost account record, and
+  its consumers carry that filter.
 - **The docs move with it:** ADR-014's amendment (pointing here), RT-6.10 step 8, RT-6.18
   step 13, RT-6.39 step 5, RT-6.42 step 3, RT-6.43 step 1, RT-6.50 steps 1 and 2, the
   operator guide's chapter on the directory, `docs/env-names.md`, `SKILL.md`, the MCP

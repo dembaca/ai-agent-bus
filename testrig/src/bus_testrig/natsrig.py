@@ -126,9 +126,10 @@ def consumer_specs(agent: str, channels: list[str],
     A copy of test_natsbus.py `_consumer_specs`."""
     since = since or {}
     out: list[tuple[str, str, dict[str, Any]]] = []
-    # every agent's presence: <owner>.<name> (RT-6.37); the people's account records and
-    # the bridge's bot records (RT-6.42, RT-6.44 step 3), as manager.go desired() has them
-    filters = ["presence.*.*", "presence.attest.*.v1", "presence.account.mattermost.*.v1",
+    # every agent's presence: <owner>.<name> (RT-6.37); the login service's record of a person
+    # for the hosts (ADR-032 point 4) and the bridge's bot records (RT-6.44 step 3), as
+    # manager.go desired() has them
+    filters = ["presence.*.*", "presence.attest.*.v1", "presence.anchor.*.v1",
                "presence.bot.*.v1"]
 
     def cfg(name: str, deliver: str, flt: list[str], policy: str = "new") -> dict[str, Any]:
@@ -513,9 +514,9 @@ class Admin:
     async def play_bridge(self, agents: list[Identity], home: str = HOME) -> None:
         """What the bridge writes for the roster from NATS (plan B piece 2, RT-6.44 steps 2
         and 3), until cancelled: its signal for `home` with the bot prefix, a bot record per
-        agent (`<prefix><NATS name>`, the agent's stub bot) and the account record that binds
-        the owner's anchor to the bots' owner account, so that `owned_link` links each bot
-        to its NATS name and the roster shows `agent-<name>`. Written again every
+        agent (`<prefix><NATS name>`, the agent's stub bot, owned by a stand-in account) and,
+        as the login service does since 0.118.0, the owner's anchor record (`presence.anchor.*`),
+        so that the roster shows `agent-<name>`. Written again every
         BRIDGE_REFRESH_SEC; a write that fails under a fault is the next one's to make."""
         account = "".join(secrets.choice(_ID_ALPHABET) for _ in range(26))
         while True:
@@ -523,8 +524,8 @@ class Admin:
             records = [(f"presence.bridge.{home}.v1",
                         {"v": 1, "home": home, "people": True, "iat": now, "exp": now + 180,
                          "bot_prefix": BOT_PREFIX}),
-                       (f"presence.account.mattermost.{account}.v1",
-                        {"v": 1, "account": account, "anchor": OWNER, "name": OWNER, "approver": False,
+                       (f"presence.anchor.{OWNER.replace('.', '~')}.v1",
+                        {"v": 1, "anchor": OWNER, "approver": False,
                          "token_iat": now, "iat": now, "exp": now + 900})]
             records += [(f"presence.bot.{a.name}.v1",
                          {"v": 1, "agent": a.name, "bot": a.uid, "username": BOT_PREFIX + a.name,

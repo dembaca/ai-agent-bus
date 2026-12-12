@@ -110,33 +110,46 @@ func TestTheSenderToken(t *testing.T) {
 	}
 }
 
-// RT-6.42 steps 3 and 10: an account record decodes strictly — format v1,
-// exactly its fields, no unknown or duplicate key, nothing empty; a JSON
-// answer that landed on the subject is none.
-func TestAnAccountRecordDecodesStrictly(t *testing.T) {
-	id := strings.Repeat("a", 26)
-	good := `{"v":1,"account":"` + id + `","anchor":"alice","name":"alice","approver":true,"token_iat":1,"iat":2,"exp":3}`
-	rec, err := DecodeAccount([]byte(good))
-	if err != nil || rec.Anchor != "alice" || !rec.Approver || rec.Exp != 3 {
+// RT-6.42 steps 3 and 10 (ADR-032): an identity record decodes strictly —
+// format v1, its fields (ldap_id may be left out) and no other, no unknown or
+// duplicate key, nothing empty, an anchor that fits, and a subject whose token
+// is the anchor with "." as "~"; a JSON answer that landed on the subject is none.
+func TestAnIdentityRecordDecodesStrictly(t *testing.T) {
+	const subj = "presence.identity.alice~example.v1"
+	good := `{"v":1,"sub":"sub-a","anchor":"alice.example","ldap_id":"l-1","approver":true,"token_iat":1,"iat":2,"exp":3}`
+	rec, err := DecodeIdentity(subj, []byte(good))
+	if err != nil || rec.Anchor != "alice.example" || rec.Sub != "sub-a" || rec.LdapID != "l-1" || !rec.Approver ||
+		rec.TokenIat != 1 || rec.Iat != 2 || rec.Exp != 3 {
 		t.Fatalf("%+v %v", rec, err)
 	}
-	if rec, err := DecodeAccount([]byte(strings.Replace(good, `"alice","name"`, `null,"name"`, 1))); err != nil || rec.Anchor != "" {
-		t.Fatalf("anchor null: %+v %v", rec, err)
+	noLdap := strings.Replace(good, `"ldap_id":"l-1",`, ``, 1)
+	if rec, err := DecodeIdentity(subj, []byte(noLdap)); err != nil || rec.LdapID != "" {
+		t.Fatalf("ldap_id left out: %+v %v", rec, err)
 	}
 	for name, bad := range map[string]string{
-		"empty":      ``,
-		"not v1":     strings.Replace(good, `"v":1`, `"v":2`, 1),
-		"unknown":    strings.Replace(good, `"exp":3`, `"exp":3,"props":{}`, 1),
-		"duplicate":  strings.Replace(good, `"exp":3`, `"exp":3,"anchor":"bob"`, 1),
-		"missing":    strings.Replace(good, `,"exp":3`, ``, 1),
-		"null name":  strings.Replace(good, `"name":"alice"`, `"name":null`, 1),
-		"bad anchor": strings.Replace(good, `"anchor":"alice"`, `"anchor":"Alice *"`, 1),
-		"bad id":     strings.Replace(good, id, "x", 1),
-		"trailing":   good + `{}`,
-		"js answer":  `{"type":"io.nats.jetstream.api.v1.pub_ack","stream":"PRESENCE","seq":4}`,
+		"empty":       ``,
+		"not v1":      strings.Replace(good, `"v":1`, `"v":2`, 1),
+		"unknown":     strings.Replace(good, `"exp":3`, `"exp":3,"account":"x"`, 1),
+		"duplicate":   strings.Replace(good, `"exp":3`, `"exp":3,"sub":"sub-b"`, 1),
+		"dup ldap":    strings.Replace(good, `"exp":3`, `"exp":3,"ldap_id":"l-2"`, 1),
+		"missing":     strings.Replace(good, `,"exp":3`, ``, 1),
+		"null sub":    strings.Replace(good, `"sub":"sub-a"`, `"sub":null`, 1),
+		"empty sub":   strings.Replace(good, `"sub":"sub-a"`, `"sub":""`, 1),
+		"null anchor": strings.Replace(good, `"anchor":"alice.example"`, `"anchor":null`, 1),
+		"bad anchor":  strings.Replace(good, `"anchor":"alice.example"`, `"anchor":"Alice *"`, 1),
+		"other token": strings.Replace(good, `"anchor":"alice.example"`, `"anchor":"bob"`, 1),
+		"trailing":    good + `{}`,
+		"js answer":   `{"type":"io.nats.jetstream.api.v1.pub_ack","stream":"PRESENCE","seq":4}`,
 	} {
-		if _, err := DecodeAccount([]byte(bad)); err == nil {
+		if _, err := DecodeIdentity(subj, []byte(bad)); err == nil {
 			t.Errorf("%s decoded: %s", name, bad)
+		}
+	}
+	// the subject's token must be the anchor's: "." as "~", nothing else
+	for _, bad := range []string{"presence.identity.alice.example.v1", "presence.identity.alice.example",
+		"presence.identity.bob.v1", "presence.account.mattermost.alice~example.v1", "presence.identity..v1"} {
+		if _, err := DecodeIdentity(bad, []byte(good)); err == nil {
+			t.Errorf("subject %q accepted", bad)
 		}
 	}
 }
