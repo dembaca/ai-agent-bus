@@ -569,7 +569,7 @@ func TestDefuseMentionsMatchesTheSharedVectors(t *testing.T) {
 
 func TestDefuseMentionsExceptKeepsOnlyItsOwnMention(t *testing.T) {
 	got := DefuseMentionsExcept("🙋 @dembaca and @bob `@keep`\n```\n@x\n```", "dembaca")
-	want := "🙋 @dembaca and @​bob `@keep` ```\n@x\n```"
+	want := "🙋 @dembaca and @​bob `@keep`\n```\n@x\n```"
 	if got != want {
 		t.Errorf("got %q want %q", got, want)
 	}
