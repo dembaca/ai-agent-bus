@@ -20,6 +20,9 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **`cli/choirbus-unread.sh` is gone** (ADR-032, #832, part of package C): its only job was to mark a
+  fresh bot's channels read, which no host does since 0.106.0, and it called Mattermost's API
+  with a bot token. Nothing called it.
 - **The bus skill's crown text split between members and the holder** (#806, text only, no
   behaviour changed): the election (the oldest peer, the lowest claim in a NATS home), the
   👑 status, the receipt timings and `for_crown` moved from `SKILL.md` to `coordinator.md`,
