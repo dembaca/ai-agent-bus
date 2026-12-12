@@ -2834,3 +2834,43 @@ async def test_a_readable_bots_copy_is_dropped_and_the_bot_less_sees_it_too(
         owner_account="a", exp=0.0)
     other = _by(inner2, "o" * 26, ALICE_BOT, 10, "not the form")
     assert not await port2.mirrored(other)
+
+
+# --- #856: a thread read right after the start -----------------------------------------------
+
+async def test_a_thread_read_waits_for_the_bridge_to_know_the_membership(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#856 (RT-6.42 step 11): a session that just started asks for a person's post it never
+    read; the bridge answers `not_this_channel` while it has not read the session's membership.
+    The read asks again after a short wait and gets the thread; when every round says so, it
+    refuses with the reason instead of an empty thread."""
+    from choirbus import identity, nats_port
+    from choirbus import requests as bridge_requests
+    from choirbus.model import Thread
+
+    port, _inner, fake = make()
+    assert fake is not None
+    monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01, 0.01))
+    monkeypatch.setattr(nats_port, "THREAD_READY_SEC", 0.05)
+    monkeypatch.setattr(identity, "bot_less", lambda _c: True)
+    monkeypatch.setattr(port, "_piece5_homes", lambda: ["home"])
+    unknown = "x" * 26
+    answers: list[str] = ["not", "found"]
+    asked: list[str] = []
+
+    async def at(home: str, post_id: str) -> Thread:
+        asked.append(home)
+        if answers and answers.pop(0) == "not":
+            raise bridge_requests.RequestError("not a channel of that agent", code="not_this_channel")
+        return Thread(post_id, (post_id,), (Post(id=post_id, channel_id=WORK, user_id=HUMAN, message="hi"),))
+
+    monkeypatch.setattr(port, "_history_thread_at", at)
+    fake.members.add(("home", fake.name))  # the own membership came back on the stream
+    got = await port.thread(unknown)
+    assert [p.id for p in got.posts] == [unknown] and asked == ["home", "home"]
+
+    answers[:] = ["not"] * 10
+    asked.clear()
+    with pytest.raises(nats_port.NatsPortRefusal, match="no home of this session has that post"):
+        await port.thread(unknown)
+    assert len(asked) == 3  # the first round and one per retry, then the refusal

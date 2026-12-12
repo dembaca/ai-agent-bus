@@ -498,6 +498,34 @@ func TestAnAdministratorCreatesNoHomeForAnotherPerson(t *testing.T) {
 	want(t, "create for oneself", code, 201, body)
 }
 
+// #856: a home created with an owner (`authd dir create --owner`) has the owner
+// as its member, as a home made on the Homes page does: every grant reads the
+// members, so a private home would otherwise be granted to nobody. An update
+// leaves the members as they are.
+func TestACreatedHomesOwnerIsItsMember(t *testing.T) {
+	e := setupHomes(t, Config{})
+	code, body, _ := e.do(t, "PUT", "/v1/directory/channels/private", e.admin, `{"owner":"sub-alice"}`, "If-None-Match", "*")
+	want(t, "create", code, 201, body)
+	if c := e.home(t, "private"); c.Public || !slices.Equal(c.Members, []string{"sub-alice"}) {
+		t.Fatalf("%+v", c)
+	}
+	got, err := e.store.Memberships(ctx(t), "sub-alice", []string{"private"})
+	if err != nil || !got["private"] {
+		t.Fatalf("granted %v %v", got, err)
+	}
+	code, body, _ = e.do(t, "PUT", "/v1/directory/channels/nobodys", e.admin, `{}`, "If-None-Match", "*")
+	want(t, "create without owner", code, 201, body)
+	if c := e.home(t, "nobodys"); len(c.Members) != 0 {
+		t.Fatalf("%+v", c)
+	}
+	_, _, h := e.do(t, "GET", "/v1/directory/channels/private", e.admin, "")
+	code, body, _ = e.do(t, "PUT", "/v1/directory/channels/private", e.admin, `{"owner":"sub-alice","public":true}`, "If-Match", h.Get("ETag"))
+	want(t, "update", code, 200, body)
+	if c := e.home(t, "private"); !c.Public || !slices.Equal(c.Members, []string{"sub-alice"}) {
+		t.Fatalf("%+v", c)
+	}
+}
+
 func TestOrphanOffer(t *testing.T) {
 	realm := &fakeRealm{gone: map[string]bool{"sub-carol": true}, err: map[string]error{}}
 	e := setupHomes(t, Config{Realm: realm})

@@ -35,7 +35,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, dnsfp, hostjoin, joinfile, keystore, release, served
+from . import config, dnsfp, hostjoin, joinfile, keystore, release, served, startstage
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +46,9 @@ CONFIRMED_ENTRY = "served_confirmed"
 # the five served values outside the fingerprint: followed at the next start, named in `changed`
 OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED)
 TLS_ONLY = dnsfp.TLS_ONLY
+LOOKUP_PAUSES = (1.0, 2.0)  # the TXT lookup is tried 3 times at a start: pauses between the tries
+LOOKUP_STEP = ("restart the session; the lookup is tried 3 times at each start; an operator can "
+               "check the TXT record")
 # where a fingerprint comes from, in every reason that shows one (RT-6.48 step 10)
 WHERE = ("A fingerprint comes only from your operator: the TXT record they publish at "
          "_choirbus.<the console's host>, or by another way than the console (the hand-out, a "
@@ -366,7 +369,7 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
         return ""
     state.fingerprint_source = "none"
     try:
-        record = dnsfp.lookup(state.console, resolve=resolve)
+        record = _lookup(state.console, resolve)
     except served.Refused as exc:
         state.dns = {"name": dnsfp.record_name(state.console), "refused": str(exc)}
         raise
@@ -383,6 +386,18 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
     elif record.fingerprints:
         state.fingerprint_source, state.given = "dns", record.fingerprints
     return record.why_none()
+
+
+def _lookup(url: str, resolve: dnsfp.Resolve | None) -> dnsfp.Record:
+    """The record, tried again after LOOKUP_PAUSES when the lookup got no answer (a record
+    that answers, also 'no record', is final; at most 3 x dnsfp.TIMEOUT plus the pauses)."""
+    record = dnsfp.lookup(url, resolve=resolve)
+    for pause in LOOKUP_PAUSES:
+        if not record.failed or not record.name:
+            break
+        time.sleep(pause)
+        record = dnsfp.lookup(url, resolve=resolve)
+    return record
 
 
 BESIDE_TIMEOUT = 1.5  # the lookup beside a hand-set fingerprint only informs: kept short
@@ -520,6 +535,10 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     hostjoin.nats_home(env)
     if _state.reason:
         log.warning("served settings: %s", _state.reason)
+        failed = bool((_state.dns or {}).get("failed")) and _state.fingerprint_source == "none"
+        startstage.report("settings", _state.reason, LOOKUP_STEP if failed else HOW)
+    else:
+        startstage.clear("settings")
     for line in _state.notices:
         log.warning("served settings: %s", line)
     return _state

@@ -13,7 +13,7 @@ import sys
 
 # The standard library only, imported and run before every other module of the package:
 # a dependency the package's pins did not bring never runs a line first (RT-6.20 step 1).
-from . import pins
+from . import pins, startstage
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -31,7 +31,10 @@ def main(argv: list[str] | None = None) -> None:
     try:  # two names that disagree, an old or a removed name refuse the start (docs/env-names.md)
         config.check()
     except config.EnvConflict as exc:
+        startstage.report("name", str(exc),
+                          "remove or rename the setting as the text says, then restart the session")
         sys.exit(fail(str(exc)))
+    startstage.clear("name")
     if line := sandbox.guard_old_host():
         print(f"choirbus: {line}", file=sys.stderr, flush=True)
     # The console's served settings, once per start and before the server module reads any

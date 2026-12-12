@@ -65,6 +65,16 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **A session start that fails says so, with the next step** (#825): a new `startstage.py` records
+  each failed stage (a removed name, the console's served settings, the login, the bus, a home the
+  credential does not grant) and shows it in the session start's line, as the first key `for_person` of
+  `bus_info` and in `/choirbus:join`, which also reads the last refusal from this session's `start-stage-…json` in the
+  state directory when no server answers (exit 3). The fingerprint lookup is tried three times (at most
+  about 12 s) and its failure says "restart the session", never "set the fingerprint"; every case in
+  which no login runs is logged; a guest home that is not granted is named and left out, the
+  session's own home not granted keeps it off with its reason; the same refusal three times in five
+  minutes stops the next start from logging in (a success, a changed setting, `/choirbus:join again` or
+  five minutes end it); the grant is checked at the start itself.
 - **The login service takes only the bus's members** (ADR-032 point 3, #832 follow-up, decided by dembaca,
   ask n1:ai-agent-bus-dev:15646): the new required setting `CB_AUTH_MEMBER_GROUP` names the Keycloak group
   (as the group mapper writes it, with or without a leading `/`) whose members may use the bus. Unset,
@@ -133,6 +143,23 @@ For the release entry (`Needs:` lines go there, not here):
   which the holder reads; members keep the short crown block (who holds it, never claim it,
   the 👀/⏳ receipts, a move told and never acted on, stay quiet while the 👑 answers).
   `SKILL.md` has 330 characters more room under its budget (RT-6.9).
+
+### Fixed
+
+- **Three release blockers from the first smoke run of 0.118.0** (#856):
+  - **An admin-created home with an owner has the owner as its member.** `PUT
+    /v1/directory/channels/<name>` with `If-None-Match: *` and an `owner` (`authd dir create
+    --owner`) stored no member, and every grant reads the members, so a private home was granted
+    to nobody and nobody could hold its crown. An update keeps the members as before.
+  - **An operator who never logged an agent in reads the bus at the console.** Since the import
+    went (#842) only an agent's login wrote a person's directory entry. The console's login now
+    writes it the same way (anchor, then the account index from `preferred_username`, a name held
+    by another identity refused) and, like the agents' path, needs the realm role
+    `offline_access` in the console's token (Keycloak's `roles` scope on the console's client).
+  - **A thread read right after a session's start finds a person's post.** The bridge reads
+    history only for a member it has read: the MCP server now waits for its own membership to
+    come back, asks again after a short backoff, and refuses with the reason instead of
+    returning an empty thread. The `get_file` refusals no longer name plan B pieces.
 
 ## 0.117.1
 

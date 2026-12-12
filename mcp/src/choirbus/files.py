@@ -139,12 +139,12 @@ async def fetch(client: ChatPort, file_id: str) -> Fetched:
     if identity.bot_less(client):  # plan B gate 3: no Mattermost read without a bot
         if not channel_of(file_id):
             raise Refused(f"file {file_id} was not named by a post this session saw (a post "
-                          "that carries only a file count names no ids: plan B piece 15 is off "
-                          "in its home, or the bridge is older); a session without a bot reads "
-                          "no Mattermost file")
-        raise Refused(f"file {file_id}: its channel does not serve files over NATS (plan B "
-                      "piece 8 off, or a DM); a session without a bot reads no Mattermost file; "
-                      "start the session with a Mattermost bot")
+                          "that carries only a file count names no ids: the bridge is older, or "
+                          "its file handler is not wired); a session without a bot reads no "
+                          "Mattermost file")
+        raise Refused(f"file {file_id}: its channel does not serve files over NATS (a DM, or "
+                      "the bridge's file handler is not wired); a session without a bot reads "
+                      "no Mattermost file")
     info = await client.file_info(file_id)
     meta: dict[str, Any] = hint(info)
     if info.mime_type:

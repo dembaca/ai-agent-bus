@@ -162,6 +162,10 @@ var (
 	ErrPersonPath  = errors.New("the console's path is not set up")
 	ErrNotOperator = errors.New("not in the operators' group")
 	ErrUnbound     = errors.New("no anchor in the directory for this identity")
+	// ErrNoOfflineAccess refuses a console token without the realm role the
+	// agents' device flow needs: the console's path writes the directory as an
+	// agent's login does (#856), so it admits no one the agents' path would not.
+	ErrNoOfflineAccess = errors.New("the realm role offline_access is missing from the token (the console's client needs Keycloak's roles scope)")
 )
 
 // SetPersons wires the console's path: the console's token check and the
@@ -393,6 +397,43 @@ func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identi
 	return anchor, tok, nil
 }
 
+// enrolPerson is the person's anchor, written as an agent's login writes it
+// (#856, RT-6.43 step 1): since ADR-032 no import makes a person known, so an
+// operator who never logged an agent in is known from their first console
+// login. The same checks as the agents' path: the realm role offline_access, a
+// usable username, the brake by `sub` and then by the anchor, a pending claim
+// redeemed by Anchors.Anchor, and the account index's held-name rule. Without a directory that writes
+// (anchorHook nil, unit tests) it only reads, as before.
+func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identity) (anchor, tok string, err error) {
+	if s.anchorHook() == nil {
+		return s.personAnchor(ctx, dir, id)
+	}
+	if !id.OfflineAccess {
+		return "", "", ErrNoOfflineAccess
+	}
+	if id.Owner == "" {
+		return "", "", ErrBadUsername
+	}
+	if err := s.braked(ctx, id); err != nil {
+		return "", "", err
+	}
+	if anchor, err = s.anchorOf(ctx, id); err != nil {
+		return anchor, "", err
+	}
+	if tok = ownerToken(anchor); tok == "-" {
+		return anchor, "", ErrUnbound
+	}
+	// As on the agents' path, the account index from the token's
+	// `preferred_username` (ADR-032 point 3): a name another identity holds
+	// refuses the login until an administrator confirms the move.
+	if ai, ok := s.anchorHook().(AccountIndex); ok {
+		if err := ai.Account(ctx, id.Subject, id.Owner); err != nil {
+			return anchor, "", accountIndexError(err)
+		}
+	}
+	return anchor, tok, nil
+}
+
 // authorizePerson issues an operator's credential.
 func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationRequestClaims, raw string, now time.Time) (string, []any, error) {
 	opts := req.ConnectOptions
@@ -416,7 +457,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if !slices.Contains(id.Groups, s.cfg.Console.OperatorGroup) {
 		return "", who, ErrNotOperator
 	}
-	anchor, tok, err := s.personAnchor(ctx, h.dir, id)
+	anchor, tok, err := s.enrolPerson(ctx, h.dir, id)
 	if err != nil {
 		return "", append(who, "anchor", anchor), err
 	}

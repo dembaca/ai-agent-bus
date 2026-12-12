@@ -195,7 +195,7 @@ async def test_a_bot_less_session_refuses_a_file_no_seen_post_named(monkeypatch)
         nobot.reset()
     assert json.loads(out[0])["refused"] == (
         f"file {TXT} was not named by a post this session saw (a post that carries only a "
-        "file count names no ids: plan B piece 15 is off in its home, or the bridge is older); "
+        "file count names no ids: the bridge is older, or its file handler is not wired); "
         "a session without a bot reads no Mattermost file")
 
 
@@ -250,8 +250,8 @@ async def test_a_bot_less_session_refuses_a_seen_file_nats_does_not_serve(monkey
         nobot.reset()
         files._seen.pop(TXT, None)
     assert json.loads(out[0])["refused"] == (
-        f"file {TXT}: its channel does not serve files over NATS (plan B piece 8 off, or a DM); "
-        "a session without a bot reads no Mattermost file; start the session with a Mattermost bot")
+        f"file {TXT}: its channel does not serve files over NATS (a DM, or the bridge's file "
+        "handler is not wired); a session without a bot reads no Mattermost file")
 
 
 @pytest.mark.asyncio

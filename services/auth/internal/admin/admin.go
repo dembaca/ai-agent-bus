@@ -457,6 +457,11 @@ func (h *handler) putChannel(w http.ResponseWriter, r *http.Request, id token.Id
 		fail(w, http.StatusConflict, "a home for another person is an offer: POST /v1/admin/homes/{name}/offer")
 		return
 	}
+	if create && b.Owner != "" {
+		// The owner is the home's member, as on the Homes page (newHome): every grant reads
+		// the members, never the owner, so a private home would be granted to nobody (#856).
+		c.Members = []string{b.Owner}
+	}
 	var rev uint64
 	if !create {
 		var ok bool

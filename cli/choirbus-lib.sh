@@ -592,6 +592,34 @@ cb_bus_file() {
   done
 }
 
+# This session's start-stage file (startstage.py, #825): start-stage-sid-<key>.json, else the
+# workspace's start-stage-<key>.json, keyed as the endpoint file is (same candidates, same
+# order as cb_bus_file, without its tie check: the file is read as data only). Prints the
+# newest such file in the state folders, returns 1 when there is none.
+cb_start_file() {
+  local dir key v sid="${CLAUDE_CODE_SESSION_ID:-}"
+  sid="${sid//[[:space:]]/}"
+  if [[ -n "$sid" ]]; then
+    key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    [[ -n "$key" ]] && cb_state_pick "start-stage-sid-${key}.json"
+    return
+  fi
+  for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
+    [[ -n "${!v:-}" ]] || continue
+    dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
+    key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    [[ -n "$key" ]] && cb_state_pick "start-stage-${key}.json"
+    return
+  done
+  dir="$(pwd -P 2>/dev/null)" || return 1
+  while :; do
+    key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    if [[ -n "$key" ]] && cb_state_pick "start-stage-${key}.json"; then return 0; fi
+    [[ "$dir" == "/" || -e "$dir/.git" ]] && return 1
+    dir="$(dirname "$dir")"
+  done
+}
+
 # This shell's harness session as the server writes it (CB_TIE,
 # session_file.session_tie and tie): `opencode:` or `pi:` and the first 16 hex
 # of sha1 of OPENCODE_SESSION_ID or PI_SESSION_ID, the first one set; empty
