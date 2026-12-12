@@ -87,8 +87,7 @@ she makes her own homes on the console's Homes page (row 14).
 The Homes page is on (RT-6.50 step 10): the console calls the login service's admin API at
 `https://localhost:8443` in the loopback namespace they share (`CB_CONSOLE_DIRECTORY_API`, the
 stack's CA), and the login service offers Mattermost as a home's bridge (`CB_AUTH_HOMES_BRIDGES`),
-gives a new home the seeded homes' plan B pieces (`CB_AUTH_HOMES_PLANB`; without them its sessions
-would need a bot) and allows 50 homes per person (`CB_AUTH_HOMES_PER_PERSON`; each run of row 14
+allows 50 homes per person (`CB_AUTH_HOMES_PER_PERSON`; each run of row 14
 retires one of carol's, which counts for the retired term).
 
 The Mattermost accounts of alice, bob and carol are OpenID accounts bound to their Keycloak ids
@@ -174,8 +173,7 @@ containers: the smoke test starts real MCP servers on the host, as a session doe
   login as a person of the test realm, without a browser (standard library only): it
   types the code the server showed on Keycloak's code page, as a person does.
 - `dir.sh <authd dir command>` runs `authd dir` from this checkout against the
-  admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`,
-  `./dir.sh planb <channel> 1,…,13,15` (the list `seed.sh` sets).
+  admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`.
 - `seed.sh --stack` is the second phase alone, on a running stack.
 
 ## The smoke test
