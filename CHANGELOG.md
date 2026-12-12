@@ -7,7 +7,7 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
-- Every text that tells you to join names the line that needs only `uv` (`uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join <url>`), and `/choirbus:join` prints it with this release filled in: the plugin puts no `choirbus` on your PATH.
+- Every text that tells you to join names the line that needs `uv` and `git` (`uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join <url>`), and `/choirbus:join` prints it with this release filled in: the plugin puts no `choirbus` on your PATH. The line is its own line in `bus_info.settings.join.line`, and `/choirbus:join` (and the OpenCode and pi commands) print it as `Join with, in your own shell on this host: …` when no join is set and after a refusal; the refusals themselves point at that line instead of repeating it.
 
 ## 0.117.0
 

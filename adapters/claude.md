@@ -76,7 +76,7 @@ still read under the old names, is in the
 ## Settings from the console
 
 Where your operator runs a console that serves the settings, the session needs one join
-URL from it (release 0.114.0): run `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` yourself (the release your console pins, as its "Add agent" drawer shows it; the plugin puts no `choirbus` on your PATH), in your own shell on
+URL from it (release 0.114.0): run `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` yourself (needs uv and git; the release your console pins, as its "Add agent" drawer shows it; the plugin puts no `choirbus` on your PATH), in your own shell on
 the host and never through the agent; it logs you in there, which makes you the agent's
 owner (from release 0.116.0; before, it asks you to confirm the owner), and writes
 `~/.config/choirbus/join.json`

@@ -212,11 +212,13 @@
         "reason": "no NATS login in this session",
         "join": {
           "source": "none",
-          "note": "no join URL is set: your human runs uvx --from 'git+https://github.com/dembaca/choirbus@v1.2.3#subdirectory=mcp' choirbus join '<url>'"
+          "note": "no join URL is set: your human runs uvx --from 'git+https://github.com/dembaca/choirbus@v1.2.3#subdirectory=mcp' choirbus join '<url>'",
+          "line": "uvx --from 'git+https://github.com/dembaca/choirbus@v0.117.1#subdirectory=mcp' choirbus join '<url>'"
         }
       },
       "lines": [
-        "Join: none yet. Get a join URL from the console's \"Add agent\" and run, in your own shell on this host: uvx --from 'git+https://github.com/dembaca/choirbus@v1.2.3#subdirectory=mcp' choirbus join '<url>'",
+        "Join: none yet. Get a join URL from the console's \"Add agent\".",
+        "Join with, in your own shell on this host: uvx --from 'git+https://github.com/dembaca/choirbus@v0.117.1#subdirectory=mcp' choirbus join '<url>'",
         "Login state: none",
         "Reason: no NATS login in this session"
       ]
@@ -227,12 +229,14 @@
         "state": "none",
         "join": {
           "source": "file",
-          "reason": "the join file's owner is not CB_RESPONSIBLE_HUMAN\u0007"
+          "reason": "the join file's owner is not CB_RESPONSIBLE_HUMAN\u0007",
+          "line": "uvx --from 'git+https://github.com/dembaca/choirbus@v0.117.1#subdirectory=mcp' choirbus join '<url>'"
         }
       },
       "lines": [
         "Join: from the join file",
         "Join refused: the join file's owner is not CB_RESPONSIBLE_HUMAN",
+        "Join with, in your own shell on this host: uvx --from 'git+https://github.com/dembaca/choirbus@v0.117.1#subdirectory=mcp' choirbus join '<url>'",
         "Login state: none"
       ]
     },

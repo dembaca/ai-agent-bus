@@ -373,7 +373,7 @@ def test_a_session_whose_login_issuer_differs_from_the_joins_stays_off(tmp_path)
     env = {"CB_LOGIN_ISSUER": "https://other.example.org/realms/bus"}  # set by hand: it wins
     reason = boot(env, tmp_path).reason
     assert "the join file's owner alice logged in at https://id.example.org/realms/bus" in reason
-    assert "choirbus join '<url>'` again" in reason and hostsettings.gate() == reason
+    assert "the join line `/choirbus:join` shows" in reason and hostsettings.gate() == reason
 
 
 def test_a_join_file_from_before_the_login_reads_as_a_typed_owner(tmp_path):
@@ -434,10 +434,20 @@ def test_without_a_join_url_the_start_line_says_where_to_get_one(tmp_path):
     line = [n for n in hookapi.start_notes() if "no join URL" in n]
     assert line == [f"no join URL is set: {hostjoin.WHERE}"]
     assert "\"Add agent\"" in line[0] and "an agent never sets it" in line[0]
-    # the plugin puts no `choirbus` on the PATH: the line needs only uv, with this version
+    # the plugin puts no `choirbus` on the PATH: the line needs uv and git, with this version
     assert (f"uvx --from 'git+https://github.com/dembaca/choirbus@v{__version__}"
             "#subdirectory=mcp' choirbus join '<url>'") in line[0]
     assert hostsettings.info()["join"]["note"].startswith("no join URL is set")
+
+
+def test_info_gives_the_join_line_with_and_without_a_join(tmp_path):
+    """RT-6.51 step 9: `line` is the join command for the person, whatever the join's source."""
+    want = f"{config.JOIN_LINE} '<url>'"
+    boot({}, tmp_path)
+    assert hostjoin.info()["source"] == "none" and hostjoin.info()["line"] == want
+    boot({"CB_JOIN_URL": "https://console.example.org/join?owner=alice"}, tmp_path)
+    assert hostjoin.info()["source"] == "env" and hostjoin.info()["line"] == want
+    assert f"@v{__version__}#subdirectory=mcp" in want and "dembaca/choirbus@v" in want
 
 
 def test_bus_info_says_when_no_sandbox_stands_between_the_agent_and_the_file(monkeypatch):
@@ -738,7 +748,7 @@ def test_an_environment_tls_only_is_refused_where_the_mark_lies(tmp_path):
     joined()
     state = boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path)
     assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here: the mark")
-    assert "--fingerprint tls-only` at your terminal" in state.reason
+    assert "`--fingerprint tls-only` at its end" in state.reason
     joined(fingerprint="tls-only")  # the person's choice at the terminal removes the mark
     assert not joinfile.mark_path().exists()
     assert boot({"CB_SETTINGS_FINGERPRINT": "tls-only"}, tmp_path, resolve=zone()).reason == ""
@@ -796,7 +806,7 @@ def test_cb_host_set_refuses_the_start_in_one_line_naming_the_join(monkeypatch, 
         entry.main([])
     err = capsys.readouterr().err
     assert stop.value.code == 1 and err.count("\n") == 1
-    assert "CB_HOST is removed since 0.114.0" in err and "choirbus join" in err and "CB_JOIN_URL" in err
+    assert "CB_HOST is removed since 0.114.0" in err and "the join line" in err and "CB_JOIN_URL" in err
     assert (value or "bus.example.org") not in err.replace("CB_HOST", "")
 
 
@@ -811,8 +821,8 @@ def test_cb_settings_url_alone_is_read_one_more_release_with_a_notice(tmp_path):
     seen: list[str] = []
     state = boot({"CB_SETTINGS_URL": "https://console.example.org"}, tmp_path, transport=answering(seen))
     assert state.reason == "" and seen == ["https://console.example.org/settings/v1"]
-    line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: join with "
-            f"`{config.JOIN_LINE} '<the console>/join'` in your own shell, or set CB_JOIN_URL (ADR-028)")
+    line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: run the join line "
+            "`/choirbus:join` shows in your own shell, or set CB_JOIN_URL (ADR-028)")
     assert line in hookapi.start_notes()
     assert not [n for n in hookapi.start_notes() if "no join URL" in n]
 

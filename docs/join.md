@@ -30,13 +30,17 @@ How a session logs in is in
 ## The join
 
 ```bash
-# needs only uv; the plugin and the npm packages put no `choirbus` on your PATH.
+# needs uv and git; the plugin and the npm packages put no `choirbus` on your PATH.
 # <version> is the release your console pins, as its "Add agent" drawer shows it
 uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' \
     choirbus join 'https://<console>/join/<home>?owner=<you>'
 # or from a checkout of the release tag, verified (below)
 uv run --directory mcp choirbus join 'https://<console>/join/<home>?owner=<you>'
 ```
+
+The host prints its own release in the line (`/choirbus:join` shows it). The tag exists only once the
+owner tagged the release, and the console's "Add agent" drawer names the release it pins; either works
+once the tag exists.
 
 With `choirbus` installed (`uv tool install` of the same tag's `mcp` directory), the short
 `choirbus join 'https://<console>/join/<home>?owner=<you>'` does the same.

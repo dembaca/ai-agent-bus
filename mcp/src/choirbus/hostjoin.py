@@ -41,9 +41,9 @@ HOME = "CB_MM_PROJECT_CHANNEL"
 NATS_HOMES = "CB_NATS_HOMES"
 NATS_URL = "CB_NATS_URL"
 # where the person gets a join URL, in every line that says none is set
-# (the plugin puts no `choirbus` on the PATH, so the line needs only uv: config.JOIN_LINE)
+# (the plugin puts no `choirbus` on the PATH, so the line needs uv and git: config.JOIN_LINE)
 WHERE = ("your human gets a join URL from the console's \"Add agent\" (its Homes or Agents page) and runs, "
-         f"in their own shell on this host, with only uv installed: {config.JOIN_LINE} '<url>'; "
+         f"in their own shell on this host, with uv and git installed: {config.JOIN_LINE} '<url>'; "
          "an agent never sets it (ADR-028)")
 
 
@@ -94,11 +94,11 @@ def _apply_owner(owner: str, env: MutableMapping[str, str], what: str = "the joi
     hand, hand_owner = _presets(env)
     if hand and not _same(hand, owner):
         raise served.Refused(f"{what} is {owner}, but {RESPONSIBLE} is set by hand to "
-                             f"{hand}: remove {RESPONSIBLE} or run `{config.JOIN_LINE} '<url>'` again with the "
+                             f"{hand}: remove {RESPONSIBLE} or run the join line `/choirbus:join` shows again with the "
                              "right owner")
     if hand_owner and not _same(hand_owner, owner):
         raise served.Refused(f"{what} is {owner}, but {OWNER} is set by hand to "
-                             f"{hand_owner}: remove {OWNER} or run `{config.JOIN_LINE} '<url>'` again with the "
+                             f"{hand_owner}: remove {OWNER} or run the join line `/choirbus:join` shows again with the "
                              "right owner")
     config.put(RESPONSIBLE, owner, env)
     # read as owners._trusted_names reads it: CB_TRUSTED_HUMANS, else CB_OWNER's list
@@ -168,7 +168,7 @@ def _from_env(state: State, env: MutableMapping[str, str]) -> None:
     if not _hand_responsible(env):
         raise served.Refused(f"{joinfile.ENV} is set without an owner: use the join URL from the "
                              f"console's Homes page, which names you (?owner=), set {RESPONSIBLE} "
-                             "beside it in your own shell profile, or join with `" + config.JOIN_LINE + " '<url>'`, "
+                             "beside it in your own shell profile, or run the join line `/choirbus:join` shows, "
                              "which logs you in")
     state.owner_from = "preset"
 
@@ -303,7 +303,7 @@ def issuer_differs(environ: Mapping[str, str] | None = None) -> str:
     if not recorded or not issuer or issuer == recorded:
         return ""
     return (f"the join file's owner {_state.owner} logged in at {served.shown(recorded)}, but this "
-            f"session's login issuer is {served.shown(issuer)}: run `{config.JOIN_LINE} '<url>'` "
+            f"session's login issuer is {served.shown(issuer)}: run the join line `/choirbus:join` shows "
             "again in your own shell (ADR-028)")
 
 
@@ -316,7 +316,7 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     home and the recorded owner; without one, where to get one; without a sandbox, that the
     agent could run the command itself."""
     s = _state
-    out: dict[str, Any] = {"source": s.source}
+    out: dict[str, Any] = {"source": s.source, "line": f"{config.JOIN_LINE} '<url>'"}
     if s.url is not None:
         out |= {"url": served.shown(s.url.url), "console": served.shown(s.url.console),
                 "home": s.url.home or None,

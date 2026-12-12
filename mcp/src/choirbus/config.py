@@ -34,7 +34,7 @@ from . import __version__
 
 log = logging.getLogger(__name__)
 
-# The person's join command that needs only uv: the plugin puts no `choirbus` on the PATH
+# The person's join command that needs uv and git: the plugin puts no `choirbus` on the PATH
 # (ADR-028, RT-6.51).
 JOIN_LINE = f"uvx --from 'git+https://github.com/dembaca/choirbus@v{__version__}#subdirectory=mcp' choirbus join"
 
@@ -220,7 +220,7 @@ REMOVED_IN = "0.106.0"
 # go: refuse, never ignore"): set, they refuse the start with this line, which names what
 # replaces them. Names only, never a value.
 REMOVED: dict[str, str] = {
-    "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): join with `" + JOIN_LINE + " '<url>'` "
+    "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): run the join line `/choirbus:join` shows "
                 "or set CB_JOIN_URL, and the NATS address comes from the console or by hand "
                 "(ADR-028)"),
 }

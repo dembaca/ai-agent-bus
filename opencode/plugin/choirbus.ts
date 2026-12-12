@@ -272,6 +272,15 @@ function joinField(j: any, k: string): string {
   return typeof v === "string" ? loginField({ [k]: v }, k) : ""
 }
 
+// The join command, as the server sends it (`line`); an older server sends none, so the build is
+// taken from its note's version. The line needs uv and git.
+function joinCommand(j: any): string {
+  const line = joinField(j, "line")
+  if (line) return line
+  const ver = /choirbus@v([0-9][0-9.]*)#/.exec(joinField(j, "note"))?.[1] ?? "<version>"
+  return `uvx --from 'git+https://github.com/dembaca/choirbus@v${ver}#subdirectory=mcp' choirbus join '<url>'`
+}
+
 // The join lines, before the login state; none when `join` is no object.
 function joinLines(r: any): string[] {
   const j = r?.join
@@ -279,17 +288,15 @@ function joinLines(r: any): string[] {
   const out: string[] = []
   const source = joinField(j, "source")
   const file = joinField(j, "file")
+  const withLine = `Join with, in your own shell on this host: ${joinCommand(j)}`
   if (source === "file") out.push(`Join: from the join file${file ? ` (${file})` : ""}`)
   else if (source === "env") out.push("Join: from CB_JOIN_URL")
-  else if (source === "none") {
-    // the plugin puts no `choirbus` on the PATH: the line needs only uv; the version is the server's note's
-    const ver = /choirbus@v([0-9][0-9.]*)#/.exec(joinField(j, "note"))?.[1] ?? "<version>"
-    out.push("Join: none yet. Get a join URL from the console's \"Add agent\" and run, in your own shell on this host: " +
-      `uvx --from 'git+https://github.com/dembaca/choirbus@v${ver}#subdirectory=mcp' choirbus join '<url>'`)
-  }
+  else if (source === "none") out.push("Join: none yet. Get a join URL from the console's \"Add agent\".", withLine)
   for (const [k, label] of [["console", "Console"], ["home", "Home"], ["owner", "Owner"], ["reason", "Join refused"]]) {
     const v = joinField(j, k)
-    if (v) out.push(`${label}: ${v}`)
+    if (!v) continue
+    out.push(`${label}: ${v}`)
+    if (k === "reason" && source !== "none") out.push(withLine)
   }
   return out
 }
