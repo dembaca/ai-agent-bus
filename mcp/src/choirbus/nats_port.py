@@ -858,6 +858,7 @@ class NatsPort:
         # Mattermost account at the read, by that account's record then (`unapproved`)
         self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
         self._watch: asyncio.Task[None] | None = None
+        self._homes_task: asyncio.Task[None] | None = None  # #825: the grant check after the start
         # The HELLO card's data the presence carries (RT-6.37, ADR-015); the MCP server sets
         # it, read at every presence the bus sends. None:
         # no card's data. Called with the home's channel id (home_id), so that the last post
@@ -1004,6 +1005,7 @@ class NatsPort:
                 self._guests_moved()
                 self._watch = asyncio.create_task(self._watch_people())
                 startstage.clear("nats")
+                self._homes_task = asyncio.create_task(self._check_homes_when_read(bus))
                 return
             except asyncio.CancelledError:
                 raise
@@ -1144,6 +1146,22 @@ class NatsPort:
         """Why the session's own home is not granted, '' when it is (bus_info's `reason`)."""
         return self._home_refused
 
+    async def _check_homes_when_read(self, bus: Any) -> None:
+        """#825: once the credential's channel record is read and the bus is synced, tell which
+        channel it does not grant, without waiting for a bus_info call (the own home not granted
+        then keeps the session off). Gives up quietly after about 40 s."""
+        try:
+            await bus.wait_channel_ids(30.0)
+            for _ in range(20):
+                if getattr(bus, "synced", False):
+                    break
+                await asyncio.sleep(0.5)
+            self.check_homes()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+            log.debug("nats: the granted channels were not checked (%s)", type(exc).__name__)
+
     def check_homes(self) -> None:
         """Once per synced bus: say to the person which channel of the session the credential
         did not grant, or clear the stage (#825, RT-6.10 step 8). Does nothing before the bus is
@@ -1166,13 +1184,13 @@ class NatsPort:
         own = [m for m in missing if m["own"]]
         if own:
             startstage.report("home", own[0]["why"], "make or join it on the console's Homes page, "
-                              "or take it out of CB_MM_PROJECT_CHANNEL/CB_AGENT_HOMES")
+                              "or take it out of CB_MM_PROJECT_CHANNEL")
             self._home_refused = own[0]["why"]  # final: the session stays off the bus (RT-6.10 step 8)
             self.fail(NatsPortError(self._home_refused))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "
-                              "of CB_MM_CHANNEL/CB_AGENT_HOMES")
+                              "of CB_MM_PROJECT_CHANNEL")
         else:
             startstage.clear("home")
 
@@ -1372,7 +1390,8 @@ class NatsPort:
         if self._bus is not None:
             lease.use_nats_link(None)  # a stopped bus links nothing any more
         bus, self._bus = self._bus, None
-        for t in [*self._catching_up, *([self._watch] if self._watch is not None else [])]:
+        for t in [*self._catching_up, *([self._watch] if self._watch is not None else []),
+                  *([self._homes_task] if self._homes_task is not None else [])]:
             t.cancel()
         self._watch = None
         self._tell(None)

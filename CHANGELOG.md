@@ -72,7 +72,8 @@ For the release entry (`Needs:` lines go there, not here):
   about 12 s) and its failure says "restart the session", never "set the fingerprint"; every case in
   which no login runs is logged; a guest home that is not granted is named and left out, the
   session's own home not granted keeps it off with its reason; the same refusal three times in five
-  minutes stops the next start from logging in (a success, a changed reason or five minutes end it).
+  minutes stops the next start from logging in (a success, a changed setting, `/choirbus:join again` or
+  five minutes end it); the grant is checked at the start itself.
 
 - **The bridge proves the binding of a Mattermost account to a person itself** (ADR-032, #833, part
   two): it reads the identity record `<presence>.identity.<token>.v1` through its own consumer
