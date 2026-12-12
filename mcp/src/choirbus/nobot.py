@@ -1,34 +1,20 @@
 """Registration ends, all or nothing: the decision (plan B piece 14a, ADR-014; RT-6.18 step 13,
-RT-6.10 step 8).
+RT-6.10 step 8), now always "no bot" (ADR-032 point 1: plan B is the only plan).
 
-A session whose every channel - the home, each guest channel and the lobby - runs over NATS
-with every plan B piece on registers no Mattermost bot and holds no Mattermost token (its STATS
-go on NATS alone, #542). With any channel or piece off it registers as before. The answer comes from the login
-service's records alone, as this session's NATS bus read them (`NatsPort.bot_needed`): never
-from the environment, CB_PLANB_TEST included.
+A session with a NATS side (compose built a NatsPort) and no bot handed in holds no Mattermost
+bot and no Mattermost token; its STATS go on NATS alone (#542). It no longer waits for the login
+service's plan B records: every piece is on. A bot handed in (CB_MM_BOT_TOKEN) still takes the
+old path until #831 removes it.
 
 Who decides: the MCP server itself, at its start once its NATS bus runs (`server._nats_start`),
-and when `session_start` is called first (`decide` there), inside a corral sandbox too: there it
-holds no bot when all is on, and refuses the registration otherwise (sandbox.py, RT-6.18). Nobody
-calls `session_start` for a corral session by itself (the host process that decided there went
-with plan B piece 14d), so the start's decision is the one such a session gets.
+and when `session_start` is called first (`decide` there), inside a corral sandbox too.
 
-Fail safe in one direction only: what cannot be decided - no NATS side, no login within
-DECIDE_SEC, the bus not synced, a stale or missing record, any error - registers as before.
-Never the other way: a doubtful read never skips the registration.
-
-The decision is taken once and kept. A session started without a bot never registers one later:
-a record that goes stale or is switched off while it runs leaves it without Mattermost, and what
-then takes the old path fails with `reason()`'s text (client.MattermostAdapter._auth_headers).
-
-Only a session that may be fully switched waits for the decision at all (`deferrable`): one whose
-every channel is listed in CB_NATS_HOMES, the opt-in for "this channel runs over NATS". Any
-other registers at once, as before 14a.
+The decision is taken once and kept. What still takes the old path fails with `reason()`'s text
+(client.MattermostAdapter._auth_headers). The module goes with #831.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -38,10 +24,6 @@ log = logging.getLogger(__name__)
 # planb.MAX_PIECE, which also counts later switches (15, the file ids on a person's post,
 # RT-6.42 step 2): a home holds no bot whether or not those are on.
 ALL_PIECES = frozenset(range(1, 14))
-# How long a session that may be fully switched waits for its NATS read before it registers as
-# before: the login connects within seconds of the start, and a stored login needs no approval.
-DECIDE_SEC = 60.0
-POLL_SEC = 0.1
 
 # The decision once taken without a bot: why (the error text of what needs Mattermost).
 _held = ""
@@ -138,41 +120,17 @@ def deferrable(client: Any, environ: Any = None) -> bool:
 
 
 async def decide(client: Any, timeout: float | None = None) -> str:
-    """'' when this session needs no Mattermost bot, else why it does (it then registers as
-    before). Waits up to `timeout` for the NATS bus to be up and to have read the plan B records;
-    never raises. Keeps a decision without a bot (`hold`)."""
-    global _needed
+    """'' when this session needs no Mattermost bot, else why it does. Plan B is the only plan
+    (ADR-032 point 1): a session with a NATS side and no bot handed in holds none, without
+    waiting for a record. `timeout` is kept for the callers and unused."""
     if _held:
         return ""
-    port = _port(client)
-    if port is None:
+    if _port(client) is None:
         return "no channel runs over NATS"
-    loop = asyncio.get_running_loop()
-    end = loop.time() + max(0.0, DECIDE_SEC if timeout is None else timeout)
-    why = "the plan B records are not read"
-    while True:
-        try:
-            why = port.bot_needed()
-        except Exception as exc:  # noqa: BLE001 — in doubt a bot, as before
-            why = f"the decision failed ({type(exc).__name__})"
-        if not why:
-            # Checked again right before hold, with no await between: while this call polled,
-            # session_start may have registered a bot or a second decide (the server's start and
-            # session_start both run one) may have held already.
-            if _held:
-                return ""
-            if has_bot(client):
-                return "a Mattermost bot was registered meanwhile"
-            hold(client)
-            return ""
-        if why != port.NOT_READ or loop.time() >= end:
-            # Kept for bus_info (#427): the decision's reason, so a session that needs a bot can
-            # say why instead of the generic "bot token required". A bot that appeared while this
-            # call polled needs none, so it sets no reason.
-            if not has_bot(client):
-                _needed = why
-            return why
-        await asyncio.sleep(POLL_SEC)
+    if has_bot(client):
+        return "a Mattermost bot was handed in"
+    hold(client)
+    return ""
 
 
 def hold(client: Any) -> None:
