@@ -832,6 +832,20 @@ func (c *cli) raw(b []byte) error {
 	return nil
 }
 
+// create makes a channel (admins): the owner and visibility from the flags, and with --bridge
+// the product's binding under the channel's own name, as a home made on the Homes page has it.
+func (c *cli) create(name string) error {
+	b := putBody{Owner: c.s.owner, Public: c.s.public}
+	if c.s.bridge != "" {
+		b.Bindings = map[string]string{c.s.bridge: name}
+	}
+	r, err := c.call("PUT", "/v1/directory/channels/"+esc(name), map[string]string{"If-None-Match": "*"}, b)
+	if err != nil {
+		return err
+	}
+	return c.printChannel(r)
+}
+
 func (c *cli) command(pos []string) error {
 	switch pos[0] {
 	case "ls":
@@ -856,15 +870,7 @@ func (c *cli) command(pos []string) error {
 		}
 		return c.printChannel(r)
 	case "create":
-		b := putBody{Owner: c.s.owner, Public: c.s.public}
-		if c.s.bridge != "" { // the binding of the product is the home's own name, as a home made on the Homes page has it
-			b.Bindings = map[string]string{c.s.bridge: pos[1]}
-		}
-		r, err := c.call("PUT", "/v1/directory/channels/"+esc(pos[1]), map[string]string{"If-None-Match": "*"}, b)
-		if err != nil {
-			return err
-		}
-		return c.printChannel(r)
+		return c.create(pos[1])
 	case "offer", "accept", "decline", "halt", "lift", "retire", "orphaned", "agents":
 		return c.homeCall(pos)
 	case "public", "chat-id":
