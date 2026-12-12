@@ -872,7 +872,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if err := os.WriteFile(brake, []byte("# nobody stopped\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(Config{Account: "BUS", Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey, realm.Verifier(), chat,
+	svc, err := New(Config{Account: "BUS", MemberGroup: testrealm.MemberGroup, Lobby: "lobby", Bridge: Bridge{Nkey: k.bridgePub}}.WithDefaults(), k.issuer, k.xkey, realm.Verifier(), chat,
 		NewBrake(brake, nil), slogTo(logs))
 	if err != nil {
 		t.Fatal(err)

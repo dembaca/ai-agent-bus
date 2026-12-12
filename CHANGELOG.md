@@ -52,6 +52,7 @@ before 0.5.0 are described in the git history.
 
 For the release entry (`Needs:` lines go there, not here):
 
+- `Needs: CB_AUTH_MEMBER_GROUP on the login service.`
 - `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or every person goes out unbound.` (#840, #850: the
   proof of the account binding is always required and the bridge lists the users with that token;
   without it every person's post is carried under `-`.)
@@ -64,6 +65,14 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **The login service takes only the bus's members** (ADR-032 point 3, #832 follow-up, decided by dembaca,
+  ask n1:ai-agent-bus-dev:15646): the new required setting `CB_AUTH_MEMBER_GROUP` names the Keycloak group
+  (as the group mapper writes it, with or without a leading `/`) whose members may use the bus. Unset,
+  the login service does not start. An agent's token without the group gets no credential (`login: not a
+  member of the bus's group`), and a console person without it is outside the login rule (403 on every
+  route that takes a console token). Offboarding is now also: take the person out of that group. Parts to
+  follow in the same release: the person's credential of the console's operators and the rule that the
+  directory entry is written only once a login was granted a home.
 - **The bridge proves the binding of a Mattermost account to a person itself** (ADR-032, #833, part
   two): it reads the identity record `<presence>.identity.<token>.v1` through its own consumer
   `bridge_identity` instead of the account records and proofs (`bridge_accounts` is gone), proves

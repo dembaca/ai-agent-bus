@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
 
 const agentsPath = "/v1/homes/mine/agents"
@@ -131,7 +133,7 @@ func TestAgentsValidation(t *testing.T) {
 // mal has no identity record in the directory, so no anchor to name.
 func TestAgentsNeedAnAnchor(t *testing.T) {
 	e := setupHomes(t, Config{})
-	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} })
 	e.create(t, mal, "malhome")
 	out := e.send(t, "PUT", "/v1/homes/malhome/agents", mal, `{"ask_mode":"direct"}`, 409)
 	if !strings.Contains(out, "anchor") || e.home(t, "malhome").Agents != nil {

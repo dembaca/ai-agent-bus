@@ -48,6 +48,10 @@ type Config struct {
 	Console Console
 	// Limit bounds the requests per source before any check (#652, limit.go).
 	Limit Limit
+	// MemberGroup is the Keycloak group whose members may use the bus (CB_AUTH_MEMBER_GROUP);
+	// a token without it gets no credential (ErrNotMember). Required: New refuses a
+	// service without one.
+	MemberGroup string
 	// Bridge is the central bridge's path through the callout (#318,
 	// bridge.go); its Nkey empty: none.
 	Bridge Bridge

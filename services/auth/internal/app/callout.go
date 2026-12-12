@@ -78,6 +78,11 @@ type Settings struct {
 	// DirectoryAdminGroup is the token group that makes a directory admin
 	// (CB_AUTH_DIRECTORY_ADMIN_GROUP); required with AdminListenAddr.
 	DirectoryAdminGroup string
+	// MemberGroup is the Keycloak group whose members may use the bus at all
+	// (CB_AUTH_MEMBER_GROUP, as the group mapper writes it, with or without the leading
+	// "/"); required: the agents' callout, the person's and the admin API's person rule
+	// refuse a token without it.
+	MemberGroup string
 	// A person's own homes (ADR-023): CB_AUTH_HOMES_PER_PERSON (default 3, 0:
 	// off), CB_AUTH_HOMES_RETIRED_TERM (default 720h) and CB_AUTH_HOMES_BRIDGES.
 	HomesPerPerson   int
@@ -179,8 +184,10 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.AdminTLSCertFile = get("CB_AUTH_ADMIN_TLS_CERT_FILE")
 	s.AdminTLSKeyFile = get("CB_AUTH_ADMIN_TLS_KEY_FILE")
 	s.DirectoryAdminGroup = get("CB_AUTH_DIRECTORY_ADMIN_GROUP")
+	s.MemberGroup = get("CB_AUTH_MEMBER_GROUP")
+	s.Callout.MemberGroup = s.MemberGroup
 	// The admin API's settings, and the callout's limit per source (#652).
-	if err := cmp.Or(adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
+	if err := cmp.Or(memberSettings(s), adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
 		return Settings{}, true, err
 	}
 	if s.DirectoryBucket != "" && !bucketRE.MatchString(s.DirectoryBucket) {
@@ -335,6 +342,14 @@ func homesSettings(get func(string) string, s *Settings) error {
 			}
 			s.HomesBridges = append(s.HomesBridges, f)
 		}
+	}
+	return nil
+}
+
+// memberSettings checks the bus's member group (ADR-032 point 3): required.
+func memberSettings(s Settings) error {
+	if strings.Trim(s.MemberGroup, "/ ") == "" {
+		return fmt.Errorf("%w: CB_AUTH_MEMBER_GROUP: required, the Keycloak group whose members may use the bus", ErrConfig)
 	}
 	return nil
 }
@@ -596,7 +611,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		jsnc, dir, mgr, s.Callout.Subjects.Presence, log)()
 	var adminErr <-chan error
 	if s.AdminListenAddr != "" {
-		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, Log: log,
+		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, MemberGroup: s.MemberGroup, Log: log,
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
 			HomesBridges: s.HomesBridges,
 			Rooms:        mgr} // mgr is never nil here, so no typed nil in the interface

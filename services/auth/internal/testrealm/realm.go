@@ -26,6 +26,9 @@ import (
 const (
 	Client = "agent-bus"
 	Group  = "bus-approvers"
+	// MemberGroup is the bus's member group of the tests (CB_AUTH_MEMBER_GROUP): every token holds
+	// it unless a test takes it away; Group (the approvers') is a different one.
+	MemberGroup = "bus-members"
 )
 
 // Realm serves one signing key "k1".
@@ -80,7 +83,7 @@ func (r *Realm) Token(owner string, edit func(jwt.MapClaims)) string {
 	c := jwt.MapClaims{
 		"iss": r.srv.URL + "/realms/test", "aud": []string{Client, "account"}, "azp": Client,
 		"typ": "Bearer", "sub": "sub-" + owner, "preferred_username": owner,
-		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "groups": []string{Group},
+		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "groups": []string{Group, MemberGroup},
 	}
 	if edit != nil {
 		edit(c)

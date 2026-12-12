@@ -235,7 +235,7 @@ func TestASourceOverItsLimitNeverReachesTheTokenCheck(t *testing.T) {
 	chat := testrealm.NewChat("alice")
 	chat.Channels["alice"] = []string{"home", "lobby"}
 	v := &countingVerifier{Verifier: r.Verifier()}
-	s, err := New(Config{Account: "BUS", Lobby: "lobby", Limit: Limit{Rate: 0.01, Burst: 10}}.WithDefaults(),
+	s, err := New(Config{Account: "BUS", MemberGroup: testrealm.MemberGroup, Lobby: "lobby", Limit: Limit{Rate: 0.01, Burst: 10}}.WithDefaults(),
 		issuer, nil, v, chat, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +316,7 @@ func TestAnOutageWeighsOneRequestABadTokenTen(t *testing.T) {
 		issuer, _ := nkeys.CreateAccount()
 		chat := testrealm.NewChat("alice")
 		v := &failingVerifier{err: c.err}
-		s, err := New(Config{Account: "BUS", Limit: Limit{Rate: 0.001, Burst: 10}}.WithDefaults(),
+		s, err := New(Config{Account: "BUS", MemberGroup: testrealm.MemberGroup, Limit: Limit{Rate: 0.001, Burst: 10}}.WithDefaults(),
 			issuer, nil, v, chat, nil, slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)

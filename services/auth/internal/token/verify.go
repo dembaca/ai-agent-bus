@@ -13,6 +13,7 @@ package token
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -218,6 +219,13 @@ func (v *Verifier) inApproverGroup(claims jwt.MapClaims) bool {
 // callout, CB_AUTH_OPERATOR_GROUP).
 func sameApproverGroup(claim, want string) bool {
 	return claim != "" && want != "" && topLevelGroup(claim) == topLevelGroup(want)
+}
+
+// InGroup says whether one of groups (the token's group claim, Identity.Groups) is the group
+// want, written as the group mapper writes it: with or without a leading "/" for a top-level
+// group, a subgroup by its full path. An empty want is in no group: nobody is a member of "".
+func InGroup(groups []string, want string) bool {
+	return slices.ContainsFunc(groups, func(g string) bool { return sameApproverGroup(g, want) })
 }
 
 // topLevelGroup is a top-level group's short name for "/X"; any other string

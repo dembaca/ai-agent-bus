@@ -46,7 +46,10 @@ type Persons interface {
 // Config configures the handler.
 type Config struct {
 	AdminGroup string // the token group that makes an admin; required
-	BodyMax    int64  // default 64 KiB
+	// MemberGroup is the token group of the bus's members (CB_AUTH_MEMBER_GROUP); required:
+	// a console person outside it is outside the login rule (outsideRule).
+	MemberGroup string
+	BodyMax     int64 // default 64 KiB
 	// RatePerSec and Burst limit one identity (token Subject) after its
 	// token is accepted (default 2/s, burst 10).
 	RatePerSec float64
@@ -99,6 +102,9 @@ type handler struct {
 func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, error) {
 	if strings.Trim(cfg.AdminGroup, "/ ") == "" {
 		return nil, errors.New("admin: the admin group must be set")
+	}
+	if strings.Trim(cfg.MemberGroup, "/ ") == "" {
+		return nil, errors.New("admin: the bus's member group must be set")
 	}
 	if cfg.BodyMax <= 0 {
 		cfg.BodyMax = 64 << 10
@@ -264,6 +270,13 @@ func (h *handler) verify(w http.ResponseWriter, r *http.Request, kind routeKind,
 		return id, false
 	}
 	if viaPerson {
+		// The login rule's group check (CB_AUTH_MEMBER_GROUP, ADR-032 point 3, RT-6.50 step 1) reads the
+		// groups, which go next: a console person outside the bus's group is outside the rule.
+		if id.Owner != "" && !token.InGroup(id.Groups, h.cfg.MemberGroup) {
+			why := "you are not a member of the bus's group"
+			h.refuse(w, r, http.StatusForbidden, "not under the bus's login rule: "+why, "console token outside the login rule: "+why, &id)
+			return id, false
+		}
 		id.Groups = nil
 	}
 	return id, true

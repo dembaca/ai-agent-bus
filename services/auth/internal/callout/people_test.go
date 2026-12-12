@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
@@ -275,7 +276,7 @@ func TestTheIdentityRecordLifetimeDoesNotDependOnASecondBoundary(t *testing.T) {
 
 func TestTheRecordSaysNoApproverWhenTheTokenHasNoGroup(t *testing.T) {
 	l, f, _ := accountLab(t)
-	if _, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { delete(c, "groups") }), Hello{Home: "home"}, nil); err != nil {
+	if _, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { c["groups"] = []string{testrealm.MemberGroup} }), Hello{Home: "home"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if rs := f.records(); len(rs) != 1 || rs[0].Approver {
@@ -293,7 +294,7 @@ func TestAnOlderTokenNeverReplacesTheRecord(t *testing.T) {
 		tok := l.realm.Token("alice", func(c gojwt.MapClaims) {
 			c["iat"] = iat
 			if !groups {
-				delete(c, "groups")
+				c["groups"] = []string{testrealm.MemberGroup} // still a member, no longer an approver
 			}
 		})
 		if _, err := l.connect("alice", tok, Hello{Home: "home"}, nil); err != nil {

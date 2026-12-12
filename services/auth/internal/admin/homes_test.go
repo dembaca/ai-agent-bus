@@ -71,13 +71,14 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 	if err := store.MarkImported(ctx(t), now); err != nil { // homes come after the import
 		t.Fatal(err)
 	}
+	cfg.MemberGroup = testrealm.MemberGroup
 	h, err := New(cfg, realm.Verifier(), store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	other := func(c jwt.MapClaims) { c["groups"] = []string{"other"} }
+	other := func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} }
 	e.env = &env{realm: realm, store: store, srv: srv, admin: realm.Token("alice", nil),
 		bob: realm.Token("bob", other), carol: realm.Token("carol", other)}
 	for _, n := range []string{"alice", "bob", "carol", "dave"} {
@@ -91,8 +92,9 @@ func (e *homesEnv) console(owner string, admin bool) string {
 	return e.realm.Token(owner, func(c jwt.MapClaims) {
 		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
 		c["realm_access"] = map[string]any{"roles": []string{"offline_access", "default-roles-bus"}}
-		if !admin {
-			c["groups"] = []string{"other"}
+		c["groups"] = []string{"other", testrealm.MemberGroup}
+		if admin {
+			c["groups"] = []string{testrealm.Group, testrealm.MemberGroup}
 		}
 	})
 }
@@ -328,7 +330,7 @@ func TestHomeHandoverAccept(t *testing.T) {
 	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", e.carol, "", 200)), &list); err != nil || len(list.Owned) != 1 || len(list.Offered) != 0 {
 		t.Fatalf("carol's list %+v %v", list, err)
 	}
-	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} })
 	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", dave, "", 200)), &list); err != nil || len(list.Offered) != 1 {
 		t.Fatalf("dave's list %+v %v", list, err)
 	}
@@ -406,8 +408,8 @@ func TestHomeOwnerRoutesRefuseOthers(t *testing.T) {
 		{"POST", "/retire", ""}, {"POST", "/handover", `{"to":"dave"}`}, {"DELETE", "/handover", ""},
 		{"POST", "/accept", ""}, {"DELETE", "/offer", ""},
 	} {
-		e.send(t, r[0], "/v1/homes/mine"+r[1], e.bob, r[2], 403)                                                                            // a member sees it, owns it not
-		e.send(t, r[0], "/v1/homes/mine"+r[1], e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} }), r[2], 404) // sees nothing
+		e.send(t, r[0], "/v1/homes/mine"+r[1], e.bob, r[2], 403)                                                                                                   // a member sees it, owns it not
+		e.send(t, r[0], "/v1/homes/mine"+r[1], e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} }), r[2], 404) // sees nothing
 	}
 }
 
@@ -523,7 +525,7 @@ func TestOrphanOffer(t *testing.T) {
 	if c.Owner != "" || len(c.Members) != 0 || c.Public || c.Offer == nil || c.Offer.To != "sub-dave" {
 		t.Fatalf("fresh %+v", c)
 	}
-	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} })
 	e.send(t, "POST", "/v1/homes/fresh/accept", dave, "", 200)
 	if c := e.home(t, "fresh"); c.Owner != "sub-dave" {
 		t.Fatalf("%+v", c)
@@ -750,6 +752,18 @@ func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
 			}
 		}
 	}
+	// a person outside the bus's group (CB_AUTH_MEMBER_GROUP, ADR-032 point 3) is outside it first
+	nonMember := e.realm.Token("mal", func(c jwt.MapClaims) {
+		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
+		c["realm_access"] = map[string]any{"roles": []string{"offline_access"}}
+		c["groups"] = []string{"other"}
+	})
+	for _, r := range routes {
+		out := e.send(t, r[0], r[1], nonMember, r[2], 403)
+		if !strings.Contains(out, "not under the bus's login rule: you are not a member of the bus's group") {
+			t.Fatalf("%v: %s", r, out)
+		}
+	}
 	// a chat account the directory has never seen log in
 	check("the directory does not know you yet")
 	// the other routes that take a console token hold the same rule
@@ -769,7 +783,7 @@ func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
 		t.Fatal("a home was made outside the rule")
 	}
 	// the bus client's token keeps its own rule (the chat check at Verify)
-	e.send(t, "GET", "/v1/homes", e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"} }), "", 200)
+	e.send(t, "GET", "/v1/homes", e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} }), "", 200)
 	// inside the rule, the console's token passes
 	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
 }
@@ -823,7 +837,7 @@ func TestHomeConsoleTokenNeedsOfflineAccess(t *testing.T) {
 	} {
 		tok := e.realm.Token("carol", func(c jwt.MapClaims) {
 			c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
-			c["groups"] = []string{"other"}
+			c["groups"] = []string{"other", testrealm.MemberGroup}
 			if roles == nil {
 				delete(c, "realm_access")
 			} else {

@@ -414,13 +414,19 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$gid" -r bus -n
+    # the bus's member group (CB_AUTH_MEMBER_GROUP): the realm has it; bob and carol join it here
+    local mid
+    mid=$(kc get groups -r bus -q search=members --fields id,name | jq -r '.[] | select(.name == "members") | .id')
+    quiet kc update "users/$uid/groups/$mid" -r bus -n
     # carol: no operator, member of nothing; she makes her own home on the Homes page (row 14)
     if [ -z "$(kc get users -r bus -q username=carol --fields id | jq -r '.[0].id // empty')" ]; then
         kc create users -r bus -s username=carol -s enabled=true -s emailVerified=true \
             -s email=carol@example.test -s firstName=Carol -s lastName=Person >/dev/null
         kc set-password -r bus --username carol --new-password "$DEV_KC_CAROL_PASSWORD"
     fi
-    say "Keycloak: client choirbus-console, group ops with alice and bob, carol in no group, device grants $life s"
+    uid=$(kc get users -r bus -q username=carol --fields id | jq -r '.[0].id')
+    quiet kc update "users/$uid/groups/$mid" -r bus -n
+    say "Keycloak: client choirbus-console, group ops with alice and bob, carol in the members group only, device grants $life s"
 }
 
 # kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.

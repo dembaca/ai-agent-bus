@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -170,6 +171,15 @@ func (s *Service) anchorOf(ctx context.Context, id token.Identity) (string, erro
 	return anchor, nil
 }
 
+// admitted refuses a token outside the bus's member group (ErrNotMember, ADR-032 point 3), then an
+// identity the emergency brake holds (braked).
+func (s *Service) admitted(ctx context.Context, id token.Identity) error {
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
+		return ErrNotMember
+	}
+	return s.braked(ctx, id)
+}
+
 // braked refuses an identity the emergency brake holds (RT-6.39 step 4): by its `sub` and by the
 // anchor the directory holds for it (without a directory its username, as before ADR-016). Since
 // 0.113.0 today's username alone holds nothing (#336): a new identity is held once its first anchor
@@ -316,6 +326,9 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 	}
 	if v == nil || ch == nil || log == nil {
 		return nil, errors.New("callout: verifier, channels and logger must be set")
+	}
+	if strings.Trim(cfg.MemberGroup, "/ ") == "" {
+		return nil, errors.New("callout: the bus's member group must be set (CB_AUTH_MEMBER_GROUP)")
 	}
 	if cfg.Limit.Off {
 		log.Warn("auth callout", "event", "no limit per source",
@@ -578,8 +591,9 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if err != nil {
 		return "", who, err
 	}
-	// The brake holds the identity (#336), before anything is written.
-	if err := s.braked(ctx, id); err != nil {
+	// Only the bus's members get a credential (CB_AUTH_MEMBER_GROUP) and the brake holds the identity
+	// (#336), both before anything is read or written about it.
+	if err := s.admitted(ctx, id); err != nil {
 		return "", append(who, "owner", id.Owner, "sub", id.Subject), err
 	}
 	anchor, err := s.anchorOf(ctx, id)
@@ -810,6 +824,9 @@ func name(owner, hostNkey, session string) string {
 // sessionRE is the session part's form (#163): 26 characters of lower-case
 // base32, the same alphabet and length as the name's digest.
 var sessionRE = regexp.MustCompile(`^[a-z2-7]{26}$`)
+
+// ErrNotMember refuses a token of a person outside the bus's group (CB_AUTH_MEMBER_GROUP).
+var ErrNotMember = errors.New("login: not a member of the bus's group; ask an administrator to add you to it")
 
 // ErrNameHeld refuses a login whose username another identity holds in the
 // account index; an administrator confirms the move (`authd dir account set`).

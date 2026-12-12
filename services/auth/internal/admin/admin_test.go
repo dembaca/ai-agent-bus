@@ -79,13 +79,14 @@ func setupWith(t *testing.T, cfg Config, chat *testrealm.Chat) *env {
 	v := realm.Verifier()
 	store := newStore(t)
 	cfg.AdminGroup = testrealm.Group
+	cfg.MemberGroup = testrealm.MemberGroup
 	h, err := New(cfg, v, store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	other := func(c jwt.MapClaims) { c["groups"] = []string{"other"} }
+	other := func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} }
 	return &env{realm: realm, store: store, srv: srv, admin: realm.Token("alice", nil),
 		bob: realm.Token("bob", other), carol: realm.Token("carol", other)}
 }
@@ -291,7 +292,7 @@ func TestPatchDoesNotRevealAPrivateChannel(t *testing.T) {
 	_, _, _ = e.do(t, "PATCH", "/v1/directory/channels/secret/members", e.carol, `{"add":["sub-bob"]}`, "If-Match", tag)
 	_, _, h = e.do(t, "GET", "/v1/directory/channels/secret", e.carol, "")
 	tag = h.Get("ETag")
-	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} })
 	code, missing, _ := e.do(t, "PATCH", "/v1/directory/channels/nowhere/members", mal, `{"add":["x"]}`, "If-Match", tag)
 	want(t, "missing", code, 404, missing)
 	code, body, _ := e.do(t, "PATCH", "/v1/directory/channels/secret/members", mal, `{"add":["x"]}`, "If-Match", tag)
@@ -359,7 +360,10 @@ func TestOwnershipComparesTheSubNotTheUserName(t *testing.T) {
 	chat := testrealm.NewChat("alice", "carol", "mal")
 	e := setupWith(t, Config{Burst: 100}, chat)
 	_, _, h := e.do(t, "PUT", "/v1/directory/channels/secret", e.admin, `{"owner":"sub-carol","public":false,"bindings":{}}`, "If-None-Match", "*")
-	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"}; c["preferred_username"] = "sub-carol" })
+	mal := e.realm.Token("mal", func(c jwt.MapClaims) {
+		c["groups"] = []string{"other", testrealm.MemberGroup}
+		c["preferred_username"] = "sub-carol"
+	})
 	code, body, _ := e.do(t, "PATCH", "/v1/directory/channels/secret/members", mal, `{"add":["x"]}`, "If-Match", h.Get("ETag"))
 	if code != 403 && code != 404 {
 		t.Fatalf("patch by a look-alike: HTTP %d: %s", code, body)
