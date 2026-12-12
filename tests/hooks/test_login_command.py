@@ -191,3 +191,37 @@ def test_the_script_prints_the_shared_lines(tmp_path, case):
         # A 503 prints the state all the same and exits 1, as the server has no login running.
         assert p.returncode == (0 if status == 200 else 1), p.stderr
         assert p.stdout.splitlines() == case["lines"]
+
+
+def _start_file(tmp_path: Path, rows: list[dict]) -> None:
+    import json as _json
+
+    d = tmp_path / "state" / "choirbus"
+    d.mkdir(parents=True)
+    (d / "start-stage.json").write_text(_json.dumps(rows))
+
+
+def test_without_a_server_it_prints_the_last_start_from_the_file(tmp_path):
+    """RT-6.34, RT-6.48: no server answers, the last start's failure is read as data (#825)."""
+    import time
+
+    _start_file(tmp_path, [
+        {"stage": "settings", "why": "the lookup failed\x1b[31m (no answer)", "step": "restart the session",
+         "at": int(time.time()) - 120, "count": 1, "key": ""},
+        {"stage": "name", "why": "old", "step": "old", "at": int(time.time()) - 5 * 86400, "count": 1, "key": ""},
+    ])
+    p = _run(tmp_path, "http://127.0.0.1:1")
+    assert p.returncode == 3
+    lines = p.stdout.splitlines()
+    assert lines[0].startswith("No MCP server of this session answers")
+    assert "Last start (2 min ago): settings: the lookup failed[31m (no answer). Next: restart the session." in lines
+    assert "\x1b" not in p.stdout
+    assert "old" not in p.stdout
+
+
+def test_the_state_prints_start_lines(tmp_path):
+    """RT-6.34: /choirbus:join prints what failed at the start with its next step (#825)."""
+    start = [{"stage": "login", "why": "no login is set up", "step": "join a console", "at": 1, "count": 1}]
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, {**WAITING, "start": start})})
+    assert p.returncode == 0, p.stderr
+    assert "Start: login: no login is set up. Next: join a console." in p.stdout.splitlines()

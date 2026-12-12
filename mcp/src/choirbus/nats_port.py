@@ -139,7 +139,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, owners, planb, session_file
+from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, owners, planb, session_file, startstage
 from . import requests as bridge_requests
 from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
@@ -769,6 +769,7 @@ class NatsPort:
         self._bus_options = dict(bus_options or {})
         self._bus: BusLike | None = None
         self._fatal: NatsPortError | None = None
+        self._ungranted_told: Any = None  # the bus whose ungranted channels were told (#825)
         self._up = False  # the bus is started: once it is synced the switch can be read
         # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): the session may be fully switched and
         # has no bot yet, so the bus starts without one (nobot.deferrable); compose sets it.
@@ -1001,12 +1002,15 @@ class NatsPort:
                     await self._closed_by_name()  # their Mattermost ids, whose events are dropped
                 self._guests_moved()
                 self._watch = asyncio.create_task(self._watch_people())
+                startstage.clear("nats")
                 return
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — final, or it may pass: again
                 if _final(exc):
                     self.fail(exc)
+                    startstage.report("nats", f"the bus did not start: {_describe(exc)}",
+                                      "check the bus URL and your network, then restart the session")
                     raise
                 self._bus = None
                 self._up = False
@@ -1113,6 +1117,57 @@ class NatsPort:
             if missing:
                 return f"plan B piece {min(missing)} is off in ~{ch}"
         return ""
+
+    def ungranted(self) -> list[dict[str, Any]]:
+        """The session's channels (home, guests, lobby) listed for NATS that the credential does
+        not grant (#428, #825): {channel, why, own}; `own` is the session's own home. A closed
+        home (RT-6.50 step 8) is left out; [] while the bus is not up and synced or reads no
+        channel record."""
+        from . import nobot
+
+        bus = self._live()
+        if not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False):
+            return []
+        ids = getattr(bus, "channel_ids", None)
+        granted = ids() if callable(ids) else None
+        if granted is None:
+            return []
+        on_nats = set(getattr(bus, "channels", ()))
+        lobby = (getattr(self.inner, "channel_name", "") or "").strip().lstrip("~").lower()
+        own = self._s.home.strip().lstrip("~").lower()
+        return [{"channel": ch, "why": self._not_granted(ch, lobby), "own": ch == own}
+                for ch in self._open(nobot.session_channels(self.inner))
+                if ch in on_nats and ch not in granted]
+
+    def check_homes(self) -> None:
+        """Once per synced bus: say to the person which channel of the session the credential
+        did not grant, or clear the stage (#825, RT-6.10 step 8). Does nothing before the bus is
+        up and synced, and no second time for the same bus. Never raises."""
+        bus = self._live()
+        if (not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False)
+                or self._ungranted_told is bus):
+            return
+        ids = getattr(bus, "channel_ids", None)
+        if not callable(ids) or ids() is None:
+            return  # the credential's channel record is not read yet
+        try:
+            self._tell_ungranted(bus)
+        except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+            log.debug("nats: the granted channels were not checked (%s)", type(exc).__name__)
+
+    def _tell_ungranted(self, bus: Any) -> None:
+        self._ungranted_told = bus
+        missing = self.ungranted()
+        own = [m for m in missing if m["own"]]
+        if own:
+            startstage.report("home", own[0]["why"], "make or join it on the console's Homes page, "
+                              "or take it out of CB_MM_PROJECT_CHANNEL/CB_AGENT_HOMES")
+        elif missing:
+            startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
+                              "granted; make or join it on the console's Homes page, or take it out "
+                              "of CB_MM_CHANNEL/CB_AGENT_HOMES")
+        else:
+            startstage.clear("home")
 
     def _open(self, chans: list[str]) -> list[str]:
         """The session's channels but its closed homes (RT-6.50 step 8): the login service grants

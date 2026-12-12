@@ -60,7 +60,7 @@ from urllib.parse import SplitResult, unquote_plus, urlsplit
 import httpx
 import nkeys
 
-from . import keystore, owners, session_file
+from . import keystore, owners, session_file, startstage
 from .config import env
 from .sandbox import corral_sandbox
 
@@ -304,10 +304,14 @@ def default_store() -> keystore.KeyStore:
 
 def settings_from_env() -> Settings | None:
     """The settings, or None when the login is off. Both variables unset: off,
-    silently. One without the other, or a wrong value: off, with the reason in
-    the log."""
+    with a warning. One without the other, or a wrong value: off, with the reason in
+    the log. Each reason is also a failed start stage the person is told (#825)."""
     issuer, client = env("CB_LOGIN_ISSUER").strip(), env("CB_LOGIN_CLIENT_ID").strip()
     if not issuer and not client:
+        log.warning("login is off: CB_LOGIN_ISSUER and CB_LOGIN_CLIENT_ID are not set (the console "
+                    "serves them once a join URL is in place)")
+        startstage.report("login", "no login is set up: the issuer and client id are not set",
+                          "join a console: /choirbus:join (a join URL from the console's Add agent)")
         return None
     try:
         if not issuer or not client:
@@ -318,7 +322,10 @@ def settings_from_env() -> Settings | None:
             raise ConfigError(f"{NKEY_ENV} must be one of: {', '.join(NKEY_STORES)}")
     except ConfigError as exc:
         log.error("login is off: %s", exc)
+        startstage.report("login", f"the login is off: {exc}",
+                          "correct the login settings as the text says, then restart the session")
         return None
+    startstage.clear("login")  # a set-up login: an earlier refusal of its settings is over
     return Settings(issuer=issuer.rstrip("/"), client_id=client, nkey_store=store)
 
 
@@ -1045,6 +1052,7 @@ class Login:
             # Warning: Claude Code's MCP log keeps warnings and errors, and the login coming
             # up is exactly what the human waits for (#427).
             log.warning("login: ready")
+            startstage.clear("login")
         except asyncio.CancelledError:
             raise
         except LoginError as exc:
@@ -1530,6 +1538,10 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
     settings = settings_from_env()
     if settings is None:
         return None
+    for stage in startstage.STAGES:  # the same refusal three times in 5 minutes: no new try (#825)
+        if stage != "home" and (stop := startstage.stopped(stage)):
+            log.warning("login not started: %s: %s", stage, stop)
+            return None
     from . import nobot
     from .login_notice import Combined, DMNotifier, Shown
 
