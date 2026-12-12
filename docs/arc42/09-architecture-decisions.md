@@ -4264,6 +4264,11 @@ Proposed as well: the pieces, their order and the acceptance below.
 Built so far: the switch per piece and channel (below, RT-6.39 step 5),
 which each piece reads for itself.
 
+**Superseded in part by [ADR-032](#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)
+(accepted 2026-12-12, for 0.118.0):** plan B is the only plan, so the switches
+go, and with them the second transport on the hosts; the pieces below stay as
+the record of how the move was made.
+
 - **Context.** Phase 5 is accepted when the bus's scenarios with humans
   run without any agent holding a Mattermost token. A home over NATS
   (RT-6.36) still uses a Mattermost bot whose token the MCP server holds
