@@ -909,6 +909,34 @@ removed`, a host that ran the old host login before plan B removes them by hand:
 says none is found) or `secret-tool clear service mm-agent-bus-login` (Linux). The new
 service, `choirbus-login`, stays as it is.
 
+### Updating to 0.118.0: the core without Mattermost (the lab's steps)
+
+From 0.118.0 plan B is the only plan ([ADR-032](arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)):
+no host holds a Mattermost bot or token, and the login service asks Mattermost nothing.
+Keycloak and the directory's membership decide who logs in; only the bridge still talks
+to Mattermost. Do these after the release, in this order:
+
+1. **Update as under *Updating*:** the login service before the bridge (the bridge reads
+   the identity record the login service now publishes), then the console, then the hosts.
+   Hosts before 0.118.0 keep working until 0.120.0: the login service keeps writing the
+   plan B record with every piece on for them.
+2. **Check every home has a binding and an owner** (`authd dir show <home>`). A home with
+   no plan B record of its own is no longer a trap; the switches are not read at all.
+3. **Retire the homes `nats-pilot`, `agents-stats` and `agent-playground`** on the console's
+   Homes page (or `authd dir retire <home> --yes`): they leave every served list, and their
+   Mattermost channels are archived by the bridge.
+4. **Remove the Mattermost settings from the login service:** `CB_AUTH_MM_URL`,
+   `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE` and the other settings
+   [`docs/env-names.md`](env-names.md) lists as removed; the service refuses to start
+   while one is set. Keep them on the bridge, which owns everything Mattermost.
+5. **Remove the Mattermost settings from the hosts:** `CB_MM_BOT_TOKEN` and the other
+   removed names (same list); a host that still sets one refuses the start. What the
+   console still serves for older hosts is ignored by a 0.118.0 host.
+6. **Offboard in Keycloak.** A person deactivated or made a guest only in Mattermost is no
+   longer refused at the next login. Disable the identity in the realm, or remove the
+   person from the directory's homes; the [emergency brake](../services/auth/README.md#auth-callout-internalcallout) still holds a person
+   by identity. The bridge still refuses to carry the posts of an account it cannot prove.
+
 ### Hosts before a bridge that makes readable bots
 
 One exception to that order. From 0.109.0 on, the bridge makes an agent's new bot
