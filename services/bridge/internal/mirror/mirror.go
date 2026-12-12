@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
@@ -544,20 +545,89 @@ func attribution(shown, text, keep string) string {
 // agent's own bot alike, so no text imitates a sender line.
 func unmark(text string) string { return strings.ReplaceAll(text, SenderMark, "▏") }
 
-// DefuseMentions makes @channel, @all and @name in a mirrored text plain text.
-func DefuseMentions(text string) string {
+// DefuseMentions makes @channel, @all and @name in a mirrored text plain text, as the MCP
+// server reads a mention (RT-6.11 step 1, server._MENTION_RE): an @ that Mattermost would read
+// as one gets a zero-width space after it, which is an @ that no letter or digit stands before
+// and a letter or digit follows. Code is left as written (#827): a fenced block and a code span
+// keep every @, Mattermost takes no mention from them, so a command copied from a post (a
+// jsonpath `[?(@.name=="x")]`, `user@host`, `@choirbus/pi`) stays what it was.
+func DefuseMentions(text string) string { return defuse(text, -1) }
+
+// defuse is DefuseMentions, but the @ at byte keep (an ask's own mention, ask.go) stays; with
+// keep < 0 none does.
+func defuse(text string, keep int) string {
 	if !strings.Contains(text, "@") {
 		return text
 	}
 	var b strings.Builder
 	b.Grow(len(text) + 8)
-	for _, r := range text {
-		b.WriteRune(r)
-		if r == '@' {
+	for i := 0; i < len(text); {
+		if n := codeEnd(text, i); n > i {
+			b.WriteString(text[i:n])
+			i = n
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[i:])
+		b.WriteString(text[i : i+size])
+		if r == '@' && i != keep && readAsMention(text, i) {
 			b.WriteRune('\u200b')
 		}
+		i += size
 	}
 	return b.String()
+}
+
+// readAsMention: the @ at i starts something Mattermost reads as a mention: no letter or digit
+// stands before it (so not `a@b.example`), an ASCII letter or digit follows (a name's start).
+func readAsMention(text string, i int) bool {
+	if i > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(text[:i])
+		if unicode.IsLetter(prev) || unicode.IsDigit(prev) {
+			return false
+		}
+	}
+	if i+1 >= len(text) {
+		return false
+	}
+	c := text[i+1]
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// codeEnd: where the code that starts at byte i ends (exclusive), or i when none starts there.
+// A fenced block is a run of three or more backticks to the next occurrence of that run, or the
+// text's end; a code span is a run of one or two backticks to the next run of the same length
+// on the same line (a span that does not close there is no code: the safe side, it would
+// otherwise hide the rest of the text from the guard).
+func codeEnd(text string, i int) int {
+	if text[i] != '`' {
+		return i
+	}
+	n := 1
+	for i+n < len(text) && text[i+n] == '`' {
+		n++
+	}
+	run := text[i : i+n]
+	if n >= 3 {
+		if j := strings.Index(text[i+n:], run); j >= 0 {
+			return i + n + j + n
+		}
+		return len(text)
+	}
+	line := text[i+n:]
+	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+		line = line[:nl]
+	}
+	for from := 0; ; {
+		j := strings.Index(line[from:], run)
+		if j < 0 {
+			return i
+		}
+		j += from
+		if j > 0 && line[j-1] != '`' && (j+n >= len(line) || line[j+n] != '`') {
+			return i + n + j + n
+		}
+		from = j + n
+	}
 }
 
 // Cut shortens text to MaxPost runes, with a mark when it did.

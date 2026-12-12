@@ -2,11 +2,13 @@ package mirror
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math/bits"
+	"os"
 	"strings"
 	"testing"
 
@@ -477,8 +479,8 @@ func TestPostIdsAreLinkedInTheBridgeBotsTextAndTheOwnBotsAlike(t *testing.T) {
 func TestALinkThatWouldPassTheLimitOnlyAfterTheMentionsAreDefusedLeavesTheIdsAsText(t *testing.T) {
 	m, sink, _ := newMirror(t)
 	m.PostLinks = &fakePostLinks{}
-	// linked it is 5 runes under MaxPost; ten @ each take a zero-width space when the post is made
-	text := strings.Repeat("x", MaxPost-35) + strings.Repeat("@", 10) + " ID"
+	// linked it is 5 runes under MaxPost; ten "@a " each take a zero-width space when the post is made
+	text := strings.Repeat("x", MaxPost-54) + strings.Repeat("@a ", 10) + "ID"
 	if err := m.Handle(context.Background(), channel, "agent-a", 4, message.Msg{Kind: message.Post, Text: text}); err != nil {
 		t.Fatal(err)
 	}
@@ -534,5 +536,52 @@ func TestAMisleadingLinkIsWrittenOutAndTheBridgesOwnPermalinksStay(t *testing.T)
 	}
 	if f := cards[0].(map[string]any)["fallback"]; f != "github.com (https://evil.example)" {
 		t.Fatalf("the card: %v", f)
+	}
+}
+
+// vector is one case of tests/vectors/mentions.json (#827): `out` is the mirrored text, a
+// zero-width space after every @ Mattermost would read as a mention outside code. The MCP
+// server's tests read the same file against its own rule (mcp/tests/test_mentions_vectors.py).
+type mentionVector struct {
+	Why string `json:"why"`
+	In  string `json:"in"`
+	Out string `json:"out"`
+}
+
+func TestDefuseMentionsMatchesTheSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile("../../../../tests/vectors/mentions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []mentionVector
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) < 10 {
+		t.Fatalf("the vectors: %v, %d cases", err, len(cases))
+	}
+	for _, c := range cases {
+		if got := DefuseMentions(c.In); got != c.Out {
+			t.Errorf("%s: DefuseMentions(%q)\n got  %q\n want %q", c.Why, c.In, got, c.Out)
+		}
+		if again := DefuseMentions(c.Out); again != c.Out {
+			t.Errorf("%s: a second pass changes it: %q", c.Why, again)
+		}
+	}
+}
+
+func TestDefuseMentionsExceptKeepsOnlyItsOwnMention(t *testing.T) {
+	got := DefuseMentionsExcept("🙋 @dembaca and @bob `@keep` ```\n@x\n```", "dembaca")
+	want := "🙋 @dembaca and @​bob `@keep` ```\n@x\n```"
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+// A span is code only on its own line: Go-only, not a shared vector, since the MCP server's
+// _CODE_SPAN reads across lines. A stray backtick must never hide the rest of a text from the
+// guard: a mention left undefused notifies a person through the bridge's bot.
+func TestAStrayBacktickHidesNothingFromTheGuard(t *testing.T) {
+	in := "a ` @x\nb ` @y"
+	want := "a ` @\u200bx\nb ` @\u200by"
+	if got := DefuseMentions(in); got != want {
+		t.Errorf("DefuseMentions(%q) = %q; want %q", in, got, want)
 	}
 }
