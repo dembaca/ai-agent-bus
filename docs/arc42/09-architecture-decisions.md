@@ -13886,8 +13886,10 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
    `CB_AUTH_HOMES_PLANB` are removed (a removed name refuses the start, as for every removed
    name), and nothing on a host or the bridge asks whether a piece is on. Piece 15 (the file
    ids in a person's post) is on like the others. For hosts before 0.118.0 the login service
-   writes the plan B record with every piece on until 0.120.0, so the order of updates stays
-   free.
+   keeps publishing the plan B record on the presence stream
+   (`<presence>.planb.<home>.v1`, RT-6.39 step 5) for every granted home, with pieces 1 to
+   15 on whatever the directory once held, until 0.120.0, so the order of updates stays
+   free; the directory's field itself is gone.
 2. **No Mattermost on the hosts.** The MCP server has one port, `NatsPort`, which stands on
    its own: no Mattermost adapter, no WebSocket to Mattermost, no bot, no registration, no
    bot token, no call to Mattermost's API from the server or any shell client. A session
@@ -13916,12 +13918,20 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
      anchor and, where the realm gives one, its LDAP id), with no Mattermost in it; the
      bridge reads the Mattermost account with its own token, proves it by the same two
      proofs as today (OpenID `auth_data` equal to the `sub`, LDAP `auth_data` equal to the
-     LDAP id), and writes the binding the inbound path reads. Name equality alone still
-     proves nothing.
+     LDAP id), and keeps the binding in its own bucket (`BUS_BRIDGE`), where its inbound
+     path reads it. The bridge still gets no right on the directory (ADR-016), and the
+     login service no longer writes `binding.mattermost.*` or the account records on
+     `<presence>.account.mattermost.*`; whatever read those for a person's name (the
+     readable agent name's uniqueness check, ADR-018) reads the identity record instead.
+     Name equality alone still proves nothing.
    - Whom an agent trusts is named by anchor (`hu:<anchor>`); a Mattermost user id appears
      only in the bridge's binding.
-5. **The console serves no Mattermost setting for hosts.** Its Homes page still shows a
-   home's mirror, from the home record.
+5. **The console serves no Mattermost setting for hosts** from 0.120.0 on. Until then it
+   keeps serving the ones older hosts read (`CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL`,
+   `CB_MM_BRIDGE_BOT`), with the same grace as point 1, so the served settings and their
+   fingerprint do not change in 0.118.0; hosts of 0.118.0 ignore the ones they no longer
+   need and read `CB_MM_CHANNEL` only as the lobby's old name (point 2). Its Homes
+   page still shows a home's mirror, from the home record.
 6. **What goes with it in the lab** (after the release, the operator's): the homes
    `nats-pilot`, `agents-stats` and `agent-playground` are retired and leave every served
    list; the login service's and the hosts' Mattermost settings are removed.
