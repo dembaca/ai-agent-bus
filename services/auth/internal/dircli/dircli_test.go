@@ -177,15 +177,8 @@ func (r *rig) serveAPI(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.WriteString(w, chJSON)
 	case strings.HasPrefix(p, "/v1/homes/") && ((req.Method == "POST" && strings.HasSuffix(p, "/accept")) || (req.Method == "DELETE" && strings.HasSuffix(p, "/offer"))):
 		_, _ = io.WriteString(w, chJSON)
-	case p == "/v1/directory/import":
-		_, _ = io.WriteString(w, `{"channels_created":["a","b"],"channels_updated":[],"channels_skipped":[{"name":"x","reason":"bad name"}],`+
-			`"identities":3,"members_added":4,"pending_added":1,"accounts_skipped":[{"username":"bob","reason":"password account"}],"next":"set CB_AUTH_DIRECTORY_IMPORTED=true and restart"}`)
-	case p == "/v1/stats/import": // RT-6.45
-		all := ""
-		if req.URL.Query().Get("all") == "true" {
-			all = `"all":true,`
-		}
-		_, _ = io.WriteString(w, `{`+all+`"read":9,"published":3,"published_without_sid":1,"confirmed":3,"truncated":"lines","not_stats":1,"skipped_in_stats":1,"skipped_imported":1,"known_before":"2026-11-27T06:00:00Z","skipped_invalid":1,"skipped_too_big":1,"skipped_name":1,"skipped_recent":2,"skipped_over_cap":4,"skipped_room":2,"oldest":"2026-09-01T12:00:00Z","newest":"2026-11-20T08:00:00Z"}`)
+	case p == "/v1/directory/init":
+		_, _ = io.WriteString(w, `{"marked":true}`)
 	case p == "/v1/directory/pending":
 		_, _ = io.WriteString(w, r.pend)
 	case req.Method == "DELETE" && strings.HasPrefix(p, "/v1/directory/pending/"):
@@ -379,6 +372,7 @@ func TestCommands(t *testing.T) {
 		{"chat-id", []string{"chat-id", "dev team", "mattermost", "abcdefghijklmnopqrstuvwxyz"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"abcdefghijklmnopqrstuvwxyz"}}`},
 		// removing the last chat id sends an empty map, which clears them; leaving the key out would keep them
 		{"chat-id remove", []string{"chat-id", "dev team", "mattermost", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{}}`},
+		{"init", []string{"init"}, "POST", "/v1/directory/init", "", "", ""},
 		{"pending", []string{"pending"}, "GET", "/v1/directory/pending", "", "", ""},
 		{"confirm", []string{"confirm", "alice"}, "POST", "/v1/directory/pending/alice/confirm", `"7"`, "", ""},
 	}
@@ -702,16 +696,12 @@ func jsonOf(t *testing.T, v any) string {
 
 func TestServerTextIsCleaned(t *testing.T) {
 	ch := map[string]any{"name": dirt, "owner": dirt, "public": true, "members": []string{dirt, "m2"}}
-	imp := map[string]any{"channels_created": []string{dirt}, "channels_updated": []string{},
-		"channels_skipped": []map[string]string{{"name": dirt, "reason": dirt}},
-		"accounts_skipped": []map[string]string{{"username": dirt, "reason": dirt}}, "next": dirt}
 	pend := []map[string]any{{"name": dirt, "channels": []string{dirt}, "confirmed": false, "revision": 1}}
 	r := newRig(t)
 	r.etag = "\"5\u202e\""
 	r.body = map[string]string{
 		"/v1/directory/channels":           "[" + jsonOf(t, ch) + "]",
 		"/v1/directory/channels/dev":       jsonOf(t, ch),
-		"/v1/directory/import":             jsonOf(t, imp),
 		"/v1/directory/pending":            jsonOf(t, pend),
 		"/v1/directory/pending/ev%1B%5B2J": "{}",
 	}

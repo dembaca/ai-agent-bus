@@ -159,10 +159,17 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Identity, error) {
 	}, nil
 }
 
-// ldapID is the token's LDAP id claim, "" when it is missing or no string:
-// then there is no LDAP proof.
+// maxLDAPID bounds the LDAP id claim: an LDAP entry's id is a UUID or a
+// short string, and the record carries it on the bus.
+const maxLDAPID = 256
+
+// ldapID is the token's LDAP id claim, "" when it is missing, no string or
+// longer than maxLDAPID: then there is no LDAP proof.
 func (v *Verifier) ldapID(claims jwt.MapClaims) string {
 	s, _ := claims[v.cfg.LDAPIDClaim].(string)
+	if len(s) > maxLDAPID {
+		return ""
+	}
 	return s
 }
 

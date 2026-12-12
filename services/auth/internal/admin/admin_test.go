@@ -587,3 +587,21 @@ func TestAPlanBKeyInAPutIsIgnored(t *testing.T) {
 		t.Errorf("stored %s, %v", raw, err)
 	}
 }
+
+// ADR-032 point 3: an installation with nothing to import marks its directory
+// with `POST /v1/directory/init` (`authd dir init`), an administrator's, once.
+func TestAnAdminMarksTheDirectoryOnce(t *testing.T) {
+	e := setup(t, Config{Burst: 100})
+	code, body, _ := e.do(t, "POST", "/v1/directory/init", e.bob, "")
+	want(t, "non-admin init", code, 403, body)
+	if ok, err := e.store.Imported(ctx(t)); err != nil || ok {
+		t.Fatalf("marked by a non-admin: %v %v", ok, err)
+	}
+	code, body, _ = e.do(t, "POST", "/v1/directory/init", e.admin, "")
+	want(t, "init", code, 200, body)
+	if ok, err := e.store.Imported(ctx(t)); err != nil || !ok {
+		t.Fatalf("not marked: %v %v", ok, err)
+	}
+	code, body, _ = e.do(t, "POST", "/v1/directory/init", e.admin, "")
+	want(t, "second init", code, 409, body)
+}

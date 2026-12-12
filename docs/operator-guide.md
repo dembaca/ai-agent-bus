@@ -458,7 +458,7 @@ directory, not from Mattermost
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
 the administration commands (channels, `offer`, `public`, the import, the
-claims, the account index and the stats import) need the directory administrators'
+claims, the account index and `init`) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
 administrators' group to let them keep members. Point it at the admin listener with
@@ -469,9 +469,10 @@ administrators' group to let them keep members. Point it at the admin listener w
 
 1. **The directory is the source** (since 0.118.0; `authd dir import` is gone, the import
    ran once, everywhere, before it). A fresh bucket needs no import: the first login makes
-   its identity, and channels and members are made with the commands below. Set
-   `CB_AUTH_DIRECTORY_IMPORTED=true` once the directory holds its `meta.imported` mark:
-   from then on a missing or unmarked directory refuses every login. The `binding.mattermost.*`
+   its identity, and channels and members are made with the commands below. Mark it
+   once with `authd dir init` (an administrator's; a second call is refused), then set
+   `CB_AUTH_DIRECTORY_IMPORTED=true` and restart the login service: from then on a
+   missing or unmarked directory refuses every login, the guard against a lost bucket. The `binding.mattermost.*`
    keys the login service once kept in the bucket are no longer read and can be deleted by hand.
 2. **Every channel is on NATS.** Plan B is the only plan (ADR-032): a home has no
    switch, `authd dir planb` and `CB_AUTH_HOMES_PLANB` are gone (set, the login
@@ -953,15 +954,10 @@ The channel can then go, in this order:
 1. **Every host runs 0.110.0 or later.** Hosts of 0.108.0 and 0.109.0 still post there.
    Once the channel is gone they only log that, and keep working: their day parts are
    not cut, and their whole session reaches NATS with its last part.
-2. **Import the channel's lines** with `authd dir stats-import` (the admin group, the
-   admin API on;
-   [the STATS history (RT-6.45)](arc42/06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel)).
-   A second run imports nothing; run it again until it reports nothing truncated.
+2. **Nothing to import any more.** The import (`authd dir stats-import`) is gone with 0.118.0; the lines from before 0.110.0 that lay in the channel are no longer imported.
 3. **Delete the channel** in Mattermost.
 
-The import stays in 0.110.0 and goes in a later release. `CB_MM_STATS_CHANNEL` keeps two
-meanings: `off` switches the counting off on a host, and the login service's import reads
-the channel by that name.
+`CB_MM_STATS_CHANNEL` now has one meaning: `off` switches the counting off on a host.
 
 ### The version pin and its signature check
 

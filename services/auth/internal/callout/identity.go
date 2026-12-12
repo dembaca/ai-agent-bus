@@ -1,14 +1,20 @@
 package callout
 
-// The identity record (RT-6.42 step 3, ADR-032 point 4): for each identity
-// that logged in, what Keycloak says about it, on a subject only this service
-// may publish on: its `sub`, its anchor, its LDAP id where the realm gives
-// one, whether the token placed it in the approvers' group. No Mattermost in
-// it. The bridge proves a Mattermost account against it (OpenID `auth_data`
+// The identity record and the anchor record (RT-6.42 step 3, ADR-032 point 4):
+// for each identity that logged in, what Keycloak says about it, on subjects
+// only this service may publish on. No Mattermost in either.
+//
+// The identity record is the bridge's: `sub`, anchor, the LDAP id where the
+// realm gives one, whether the token placed the identity in the approvers'
+// group. The bridge proves a Mattermost account against it (OpenID `auth_data`
 // equal to `sub`, LDAP `auth_data` equal to `ldap_id`) and keeps the binding
-// in its own bucket; the hosts take "approver" from it. Both decode it
-// strictly; an agent has no right to write it (perms.go gives an agent no
-// five-token presence subject).
+// itself. No agent's consumer delivers it: an agent has no business with
+// another person's `sub` or LDAP id.
+//
+// The anchor record is the hosts': anchor and approver flag only, which is all
+// a host needs of a person (who is an approver). Both decode strictly; an agent
+// has no right to write either (perms.go gives an agent no four-token presence
+// subject of these words).
 
 import (
 	"context"
@@ -50,14 +56,29 @@ type IdentityRecord struct {
 	Exp      int64  `json:"exp"` // the expiry of the NATS credential issued from the token
 }
 
-// identitySubject is where the record of an anchor is published: the anchor
-// as one token (ownerToken). "" for an anchor that is no token.
-func (s *Service) identitySubject(anchor string) string {
+// AnchorRecord is the hosts' body for an anchor (format v1): no `sub`, no LDAP
+// id.
+type AnchorRecord struct {
+	V        int    `json:"v"`
+	Anchor   string `json:"anchor"`
+	Approver bool   `json:"approver"`
+	TokenIat int64  `json:"token_iat"`
+	Iat      int64  `json:"iat"`
+	Exp      int64  `json:"exp"`
+}
+
+// identitySubject and anchorSubject are where the two records of an anchor are
+// published: the anchor as one token (ownerToken). "" for an anchor that is no
+// token.
+func (s *Service) identitySubject(anchor string) string { return s.recordSubject("identity", anchor) }
+func (s *Service) anchorSubject(anchor string) string   { return s.recordSubject("anchor", anchor) }
+
+func (s *Service) recordSubject(word, anchor string) string {
 	tok := ownerToken(anchor)
 	if tok == "-" {
 		return ""
 	}
-	return s.cfg.Subjects.Presence + ".identity." + tok + ".v1"
+	return s.cfg.Subjects.Presence + "." + word + "." + tok + ".v1"
 }
 
 // identityRecord publishes the record of the identity behind a verified
@@ -102,19 +123,29 @@ func (s *Service) identityRecord(ctx context.Context, a Attester, guard TokenGua
 	}
 	rec := IdentityRecord{V: 1, Sub: id.Subject, Anchor: anchor, LDAPID: id.LDAPID, Approver: approver,
 		TokenIat: id.IssuedAt.Unix(), Iat: iat, Exp: exp}
+	host, err := json.Marshal(AnchorRecord{V: 1, Anchor: anchor, Approver: approver,
+		TokenIat: rec.TokenIat, Iat: iat, Exp: exp})
+	if err != nil {
+		return "", err
+	}
 	body, err := json.Marshal(rec)
 	if err != nil {
 		return "", err
 	}
-	return "", s.publishIdentity(ctx, a, subject, anchor, body, rec.TokenIat)
+	// the hosts' record first, then the bridge's
+	if err := s.publishNewest(ctx, a, s.anchorSubject(anchor), anchor, host, rec.TokenIat); err != nil {
+		return "", err
+	}
+	return "", s.publishNewest(ctx, a, subject, anchor, body, rec.TokenIat)
 }
 
-// publishIdentity publishes an identity record; a stored record of the same
-// anchor from a newer token counts as written.
-func (s *Service) publishIdentity(ctx context.Context, a Attester, subject, anchor string, body []byte, tokenIat int64) error {
+// publishNewest publishes an identity or anchor record; a stored record of
+// the same anchor from a newer token counts as written (both bodies carry the
+// anchor and the token's issue time under the same keys).
+func (s *Service) publishNewest(ctx context.Context, a Attester, subject, anchor string, body []byte, tokenIat int64) error {
 	if rp, ok := a.(RecordPublisher); ok {
 		return rp.PublishRecord(ctx, subject, body, func(stored []byte) bool {
-			var got IdentityRecord
+			var got AnchorRecord
 			return json.Unmarshal(stored, &got) == nil && got.V == 1 && got.Anchor == anchor && got.TokenIat > tokenIat
 		})
 	}

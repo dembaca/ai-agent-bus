@@ -133,6 +133,7 @@ func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, e
 	mux.HandleFunc("GET /v1/directory/channels/{name}", h.auth(anyPerson, h.getChannel))
 	mux.HandleFunc("PUT /v1/directory/channels/{name}", h.auth(adminOnly, h.putChannel))
 	mux.HandleFunc("PATCH /v1/directory/channels/{name}/members", h.auth(anyPerson, h.patchMembers))
+	mux.HandleFunc("POST /v1/directory/init", h.auth(adminOnly, h.initDirectory))
 	mux.HandleFunc("GET /v1/directory/pending", h.auth(adminOnly, h.listPending))
 	mux.HandleFunc("POST /v1/directory/pending/{name}/confirm", h.auth(adminOnly, h.confirmPending))
 	mux.HandleFunc("DELETE /v1/directory/pending/{name}", h.auth(adminOnly, h.dropPending))
@@ -501,6 +502,24 @@ func (h *handler) overCurrent(w http.ResponseWriter, r *http.Request, b putBody,
 		c.ChatIDs = cur.ChatIDs
 	}
 	return want, true
+}
+
+// initDirectory writes the directory's mark `meta.imported` (ADR-032 point 3),
+// once, for an installation that has no import to make: with
+// CB_AUTH_DIRECTORY_IMPORTED=true the login service then knows the bucket is
+// the real one and not a lost one made anew. A second call is 409.
+func (h *handler) initDirectory(w http.ResponseWriter, _ *http.Request, id token.Identity) {
+	err := h.store.MarkImported(context.Background(), h.cfg.Now())
+	switch {
+	case errors.Is(err, directory.ErrConflict):
+		fail(w, http.StatusConflict, "the directory is marked already")
+		return
+	case err != nil:
+		h.storeError(w, err)
+		return
+	}
+	h.logWrite(id, "init", "", map[string]any{"marked": true})
+	reply(w, http.StatusOK, map[string]any{"marked": true})
 }
 
 func (h *handler) listPending(w http.ResponseWriter, r *http.Request, _ token.Identity) {

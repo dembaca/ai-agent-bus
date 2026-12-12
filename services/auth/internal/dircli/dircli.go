@@ -69,6 +69,8 @@ commands:
                                       service resolves it); after --sub, by Keycloak id
   members rm <channel> <name>... [--sub <sub>...]
                                       remove members, the same way
+  init                                mark a directory that has nothing to import (once; then
+                                      CB_AUTH_DIRECTORY_IMPORTED=true)
   pending                             list the pending name claims
   confirm <name>                      confirm a pending name claim
   drop <name>                         delete a pending name claim
@@ -257,7 +259,7 @@ func (c *cli) check(pos []string) error {
 		return nil
 	}
 	switch pos[0] {
-	case "ls", "pending":
+	case "ls", "pending", "init":
 		return need(0, true)
 	case "show", "confirm", "drop", "create", "accept", "decline":
 		return need(1, true)
@@ -949,7 +951,7 @@ func (c *cli) command(pos []string) error {
 		}
 		return fmt.Errorf("%q is not in the pending list", pos[1])
 	}
-	return nil
+	return c.last(pos)
 }
 
 type accountEntry struct {
@@ -1095,4 +1097,21 @@ func unknownCommand(name string) error {
 		return usageError(name + " is removed in 0.118.0 (ADR-032): the directory is the only source, and stats from before 0.110.0 are no longer imported")
 	}
 	return usageError("unknown command " + name)
+}
+
+// last is the commands after the big switch of command: init marks a directory
+// that has nothing to import (ADR-032 point 3).
+func (c *cli) last(pos []string) error {
+	if pos[0] != "init" {
+		return nil
+	}
+	r, err := c.call("POST", "/v1/directory/init", nil, nil)
+	if err != nil {
+		return err
+	}
+	if c.s.json {
+		return c.raw(r.body)
+	}
+	fmt.Fprintln(c.out, "the directory is marked; set CB_AUTH_DIRECTORY_IMPORTED=true and restart the login service")
+	return nil
 }

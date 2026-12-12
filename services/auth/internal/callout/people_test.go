@@ -56,13 +56,17 @@ func TestEachGrantedChannelGetsAPeopleConsumer(t *testing.T) {
 	if n := len(c.consumersOf(bob)); n != 6 {
 		t.Errorf("%d consumers: %v", n, c.consumersOf(bob))
 	}
-	// The presence consumer adds the account records and, per granted channel,
-	// the bridge's signal; nothing for a channel that is not granted.
+	// The presence consumer adds the anchor records (never the identity records,
+	// which are the bridge's alone) and, per granted channel, the bridge's
+	// signal; nothing for a channel that is not granted.
 	f := strings.Join(filtersOfInfo(c.info("PRESENCE", bob.name+"_presence")), " ")
-	for _, want := range []string{"presence.identity.*.v1", "presence.bridge.home.v1", "presence.bridge.secret.v1"} {
+	for _, want := range []string{"presence.anchor.*.v1", "presence.bridge.home.v1", "presence.bridge.secret.v1"} {
 		if !strings.Contains(f, want) {
 			t.Errorf("presence filters lack %s: %s", want, f)
 		}
+	}
+	if strings.Contains(f, "presence.identity") {
+		t.Errorf("an agent's presence consumer reads the identity records (sub and LDAP id): %s", f)
 	}
 	if strings.Contains(f, "presence.bridge.*") {
 		t.Errorf("presence reads the signal of every channel: %s", f)
@@ -156,6 +160,7 @@ func TestNoAgentMayPublishIdentityRecordsOrTheBridgesSignal(t *testing.T) {
 		// under a person's anchor, its owner's or its own name
 		"bus.ans.home.alice", "bus.ans.home.bob", "bus.ans.home." + bob.name, "bus.ans.secret.alice",
 		"presence.identity.bob.v1", "presence.identity.alice.v1", // the identity records (ADR-032 point 4)
+		"presence.anchor.bob.v1", "presence.anchor.alice.v1", // and the hosts' anchor records
 		"presence.bridge.home.v1", "presence.bridge.secret.v1",
 	} {
 		if err := bob.nc.Publish(subj, []byte("{}")); err != nil || !bob.denied(t) {
@@ -220,6 +225,22 @@ func TestALoginWritesTheIdentityRecord(t *testing.T) {
 	}
 	if strings.Contains(body, "mattermost") || strings.Contains(body, "account") {
 		t.Errorf("Mattermost in the record: %s", body)
+	}
+	// The hosts' record carries the anchor and the flag, never the person's sub or LDAP id.
+	var host string
+	f.mu.Lock()
+	for _, p := range f.got {
+		if p.subject == "presence.anchor.alice.v1" {
+			host = string(p.body)
+		}
+	}
+	f.mu.Unlock()
+	var ar AnchorRecord
+	dec := json.NewDecoder(strings.NewReader(host))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&ar); err != nil || ar.V != 1 || ar.Anchor != "alice" || !ar.Approver || ar.TokenIat != iat ||
+		strings.Contains(host, "sub-alice") || strings.Contains(host, "8d1f") {
+		t.Errorf("the hosts' record %q: %+v %v", host, ar, err)
 	}
 	rs := f.records()
 	if len(rs) != 1 {

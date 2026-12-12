@@ -115,15 +115,16 @@ func (a Anchors) NameHeld(ctx context.Context, name string) (bool, error) {
 // Account keeps the account index (a person's chat name beside their `sub`)
 // current from a verified login, by the token's `preferred_username`: the
 // caller (the callout) calls it at every login that names one. A name now
-// carried by another `sub` moves only by the rules of ClaimAccount (refused
-// until confirmed). An error fails the login: a stale index could hand trust
-// meant for the new holder of a name to the old one. A name that moves from
-// another identity is logged.
+// carried by another `sub` is ErrNameHeld and refuses the login until an
+// administrator confirms the move (PutAccount): Keycloak lets a username be
+// freed and given again, and trust lists name people by it. Any other error
+// fails the login too: a stale index could hand trust meant for the new
+// holder of a name to the old one.
 func (a Anchors) Account(ctx context.Context, sub, name string) error {
 	if _, err := a.Store.Imported(ctx); err != nil {
 		return err
 	}
-	m, err := a.Store.ClaimAccount(ctx, sub, "mattermost", name)
+	m, err := a.Store.ClaimFreeAccount(ctx, sub, "mattermost", name)
 	log := a.Log
 	if log == nil {
 		log = slog.Default()
@@ -132,9 +133,9 @@ func (a Anchors) Account(ctx context.Context, sub, name string) error {
 		log.Warn("directory: an unfinished move of a chat account name finished", "product", "mattermost",
 			"name", name, "released", Short(m.Released))
 	}
-	if m.From != "" { // reported once the key moved, also when the records did not follow
-		log.Warn("directory: chat account name moved", "product", "mattermost", "name", name,
-			"from", Short(m.From), "to", Short(sub), "complete", err == nil)
+	if errors.Is(err, ErrNameHeld) {
+		log.Warn("directory: a login names a chat account name another identity holds; refused until an administrator confirms",
+			"product", "mattermost", "name", name, "sub", Short(sub))
 	}
 	return err
 }

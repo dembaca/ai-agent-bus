@@ -38,12 +38,17 @@ before 0.5.0 are described in the git history.
   `CB_AUTH_NAME_BINDING` set refuse its start; `authd dir import` and `authd dir stats-import` are
   gone (stats from before 0.110.0 are no longer imported); the account index follows the token's
   `preferred_username` at every login; the bridge's alias check reads that index. It publishes
-  one **identity record** per person on `<presence>.identity.<anchor>.v1`
-  (`{"v":1,"sub","anchor","ldap_id","approver","token_iat","iat","exp"}`) instead of the account
-  record and its proof on `<presence>.account.mattermost.*`, writes no `binding.mattermost.*` and
+  two records per person instead of the account record and its proof on
+  `<presence>.account.mattermost.*`: the bridge's **identity record** on `<presence>.identity.<anchor>.v1`
+  (`{"v":1,"sub","anchor","ldap_id","approver","token_iat","iat","exp"}`, no agent reads it) and
+  the hosts' **anchor record** on `<presence>.anchor.<anchor>.v1`
+  (`{"v":1,"anchor","approver","token_iat","iat","exp"}`); a login whose username another identity
+  holds in the account index is refused until an administrator confirms the move
+  (`authd dir account set`); an installation with nothing to import marks its directory with the new
+  `authd dir init`; the login service writes no `binding.mattermost.*` and
   keeps no hourly sweep (old keys stay unread and can be deleted by hand). Hosts and the bridge read
   the new record in their own packages; the login service goes first, between the two people's posts
-  have no binding for a few minutes. The bridge's consumer is now `bridge_identity`.
+  have no binding for a few minutes. The bridge's consumer is now `bridge_identity`. `identity` and `anchor` are reserved agent names (the login service's, the MCP server's and the bridge's lists).
 
 For the release entry (`Needs:` lines go there, not here):
 

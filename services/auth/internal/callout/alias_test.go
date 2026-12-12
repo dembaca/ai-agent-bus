@@ -13,6 +13,8 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // fakeAlias is the attester with the reads the alias needs (#413): a map of
@@ -619,5 +621,20 @@ func TestTheHyphenRuleRefusesBareForms(t *testing.T) {
 	}
 	if err := newLab(t).svc.cfg.checkAlias("alice-bus-a1b2"); err != nil {
 		t.Errorf("a hyphenated name was refused: %v", err)
+	}
+}
+
+// ADR-032 point 3: the account index step refuses a login for a reason that says
+// what is wrong: a name another identity holds, a username the bus cannot use;
+// anything else is the directory's fault (a 503-like, not the person's).
+func TestTheAccountIndexRefusalSaysWhatIsWrong(t *testing.T) {
+	if err := accountIndexError(directory.ErrNameHeld); !errors.Is(err, ErrNameHeld) || errors.Is(err, token.ErrDirectory) {
+		t.Errorf("held: %v", err)
+	}
+	if err := accountIndexError(directory.ErrBadKey); !errors.Is(err, ErrBadUsername) || errors.Is(err, token.ErrDirectory) {
+		t.Errorf("bad key: %v", err)
+	}
+	if err := accountIndexError(errors.New("bucket gone")); !errors.Is(err, token.ErrDirectory) {
+		t.Errorf("other: %v", err)
 	}
 }

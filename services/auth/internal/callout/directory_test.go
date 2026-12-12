@@ -85,23 +85,21 @@ func TestTheDirectoryKeepsNamesAndPresenceTokens(t *testing.T) {
 		t.Fatalf("carol's identity %+v %v %v", id, ok, err)
 	}
 
-	// A new identity whose username another identity holds (alice, renamed in
-	// Keycloak, and a new alice): its anchor is its sub, so the name its host
-	// computes from "alice" is refused (NameMismatch on the host), never a
-	// credential under alice's name.
+	// A new identity whose username another identity holds (alice's, kept in the
+	// account index; the old alice deleted in Keycloak and a new alice created, or
+	// alice renamed): the login is refused until an administrator confirms the
+	// name's move (ADR-032 point 3), so the new alice gets no credential at all,
+	// and so no agent name under alice's name.
 	const newAliceSub = "5c4b3a29-1111-4222-8333-444455556666"
-	other, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { c["sub"] = newAliceSub }), Hello{Home: "home"}, nil)
-	if err != nil {
+	if _, err := l.connect("alice", l.realm.Token("alice", func(c gojwt.MapClaims) { c["sub"] = newAliceSub }), Hello{Home: "home"}, nil); err == nil ||
+		!strings.Contains(err.Error(), "Authorization Violation") {
 		t.Fatalf("the new alice after the import: %v", err)
 	}
-	if _, err := other.nc.SubscribeSync("deliver." + other.name + ".>"); err != nil || !other.denied(t) {
-		t.Fatal("the new alice got alice's agent name")
+	if !strings.Contains(l.logs.String(), "the chat name is held by another identity") {
+		t.Errorf("no reason in the log:\n%s", l.logs.String())
 	}
-	if err := other.nc.Publish(other.presence(), []byte("{}")); err != nil || !other.denied(t) {
-		t.Fatal("the new alice may publish presence under alice")
-	}
-	if id, _, ok, err := dir.Identity(ctx5(t), newAliceSub); err != nil || !ok || id.Anchor != newAliceSub {
-		t.Fatalf("the new alice's identity %+v %v %v", id, ok, err)
+	if id, ok, err := dir.ByAccount(ctx5(t), "mattermost", "alice"); err != nil || !ok || id.Sub != "sub-alice" {
+		t.Fatalf("the name left alice: %+v %v %v", id, ok, err)
 	}
 
 	// No agent reads or writes the bucket: no $KV, no $JS right (ADR-014 point 16).
@@ -141,10 +139,10 @@ func (a *accountSpy) Account(ctx context.Context, sub, name string) error {
 	return a.Anchors.Account(ctx, sub, name)
 }
 
-// RT-6.41 step 2, issue #59: after the import the account index follows a login whose chat
-// account is proven (OpenID), never one that logs in with a password, and an
-// index that cannot be written fails the login.
-func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
+// RT-6.41 step 2, ADR-032 point 3: the account index follows every login by the token's
+// `preferred_username`; a name another identity holds refuses the login until an
+// administrator confirms the move, and an index that cannot be written fails the login.
+func TestTheAccountIndexFollowsEveryLoginButNeverTakesAHeldName(t *testing.T) {
 	l := newLab(t)
 	nc, _ := l.admin()
 	js, err := jetstream.New(nc)
@@ -182,12 +180,24 @@ func TestTheAccountIndexFollowsOnlyAProvenLogin(t *testing.T) {
 	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != carolSub {
 		t.Fatalf("a failed login changed the index: %+v %v", id, ok)
 	}
-	// With a working index the new holder takes the name (the rules of a name that moves stay).
+	// With a working index the name is still carol's: a new holder (the first one deleted in
+	// Keycloak, another created) is refused, nothing moves.
+	if err := login(malSub); err == nil {
+		t.Fatal("a held name was taken over by a login")
+	}
+	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != carolSub {
+		t.Fatalf("the name moved: %+v %v", id, ok)
+	}
+	// The administrator confirms: the next login of the new holder passes and holds the name.
+	_, rev, _, _, _ := dir.Account(ctx5(t), "mattermost", "carol")
+	if _, err := dir.PutAccount(ctx5(t), malSub, "mattermost", "carol", rev); err != nil {
+		t.Fatal(err)
+	}
 	if err := login(malSub); err != nil {
 		t.Fatal(err)
 	}
-	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != malSub || id.MovedFrom["mattermost"] != carolSub {
-		t.Fatalf("the proven new holder: %+v %v", id, ok)
+	if id, ok, _ := dir.ByAccount(ctx5(t), "mattermost", "carol"); !ok || id.Sub != malSub {
+		t.Fatalf("the confirmed holder: %+v %v", id, ok)
 	}
 }
 

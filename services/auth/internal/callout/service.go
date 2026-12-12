@@ -26,6 +26,7 @@ import (
 	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/theft"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
@@ -605,8 +606,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	// point 3): a refused one leaves the directory as it is.
 	if ai, ok := s.anchorHook().(AccountIndex); ok && id.Owner != "" {
 		if err := ai.Account(ctx, id.Subject, id.Owner); err != nil {
-			return "", append(who, "owner", id.Owner, "sub", id.Subject),
-				fmt.Errorf("%w: account index: %v", token.ErrDirectory, err)
+			return "", append(who, "owner", id.Owner, "sub", id.Subject), accountIndexError(err)
 		}
 	}
 	channels, refused, err := s.grant(ctx, id.Owner, id.Subject, hello)
@@ -810,3 +810,23 @@ func name(owner, hostNkey, session string) string {
 // sessionRE is the session part's form (#163): 26 characters of lower-case
 // base32, the same alphabet and length as the name's digest.
 var sessionRE = regexp.MustCompile(`^[a-z2-7]{26}$`)
+
+// ErrNameHeld refuses a login whose username another identity holds in the
+// account index; an administrator confirms the move (`authd dir account set`).
+var ErrNameHeld = errors.New("the chat name is held by another identity; an administrator must confirm the move")
+
+// ErrBadUsername refuses a login whose `preferred_username` the bus cannot use
+// as a name (RT-6.39: 1 to 64 characters).
+var ErrBadUsername = errors.New("the token's preferred_username is no usable bus name (1 to 64 characters)")
+
+// accountIndexError is the refusal for a failed account index step: a held
+// name and an unusable one say so, anything else is the directory's fault.
+func accountIndexError(err error) error {
+	switch {
+	case errors.Is(err, directory.ErrNameHeld):
+		return ErrNameHeld
+	case errors.Is(err, directory.ErrBadKey):
+		return ErrBadUsername
+	}
+	return fmt.Errorf("%w: account index: %v", token.ErrDirectory, err)
+}

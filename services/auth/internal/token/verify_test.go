@@ -491,6 +491,8 @@ func TestTheIdentityCarriesTheIssueTimeAndTheLDAPID(t *testing.T) {
 		{"no claim", claim("other", "x"), nil, ""},
 		{"an empty claim", claim("ldap_id", ""), nil, ""},
 		{"a claim that is no string", claim("ldap_id", []any{"8d1f"}), nil, ""},
+		{"a claim over 256 bytes", claim("ldap_id", strings.Repeat("x", 257)), nil, ""},
+		{"a claim of 256 bytes", claim("ldap_id", strings.Repeat("x", 256)), nil, strings.Repeat("x", 256)},
 		{"the claim the setting names", claim("entry_uuid", "8d1f"), func(c *Config) { c.LDAPIDClaim = "entry_uuid" }, "8d1f"},
 		{"the default claim when another is set", claim("ldap_id", "8d1f"), func(c *Config) { c.LDAPIDClaim = "entry_uuid" }, ""},
 	} {

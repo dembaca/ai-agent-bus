@@ -833,6 +833,53 @@ func (s *Store) ClaimAccount(ctx context.Context, sub, product, name string) (Ac
 	return AccountMove{Released: released}, ErrConflict
 }
 
+// ErrNameHeld: the chat name is carried by another identity. A login never
+// takes it over (ADR-032 point 3): an administrator confirms the move
+// (`authd dir account set`, PutAccount).
+var ErrNameHeld = errors.New("directory: the name is held by another identity")
+
+// ClaimFreeAccount makes `name` the chat account of `product` of the identity
+// `sub` when the name is free or already sub's, and never otherwise: a name
+// another identity holds is ErrNameHeld, whatever that identity's state (a
+// deleted Keycloak user's name is not the next person's of that name). A move
+// of an old unfinished mark is finished as ClaimAccount finishes it. The
+// identity must exist (ErrNoIdentity).
+func (s *Store) ClaimFreeAccount(ctx context.Context, sub, product, name string) (AccountMove, error) {
+	if err := checkKey(sub); err != nil {
+		return AccountMove{}, err
+	}
+	key, err := accountKey(product, name)
+	if err != nil {
+		return AccountMove{}, err
+	}
+	if _, _, ok, err := s.Identity(ctx, sub); err != nil {
+		return AccountMove{}, err
+	} else if !ok {
+		return AccountMove{}, ErrNoIdentity
+	}
+	for range 5 {
+		_, err := s.kv.Create(ctx, key, []byte(sub))
+		if err == nil {
+			return s.settle(ctx, sub, product, name, "", "", true)
+		}
+		if !errors.Is(err, jetstream.ErrKeyExists) {
+			return AccountMove{}, err
+		}
+		e, err := s.kv.Get(ctx, key)
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			continue // deleted meanwhile: create it
+		}
+		if err != nil {
+			return AccountMove{}, err
+		}
+		if string(e.Value()) != sub {
+			return AccountMove{}, ErrNameHeld
+		}
+		return s.settle(ctx, sub, product, name, "", "", false)
+	}
+	return AccountMove{}, ErrConflict
+}
+
 // AccountMove is what a write of the index did besides pointing a name at
 // its holder. From: the `sub` the name moved from (also when the records did
 // not all follow, so that the move is reported anyway). Released: an earlier
